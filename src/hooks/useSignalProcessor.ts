@@ -349,12 +349,24 @@ export const useSignalProcessor = () => {
     log.info(`useSignalProcessor: Modo enviado al worker: ${mode}`);
   }, []);
 
+  /**
+   * HR real medido → worker (fire-and-forget, throttled por el llamador).
+   * Solo el path gym lo consume (sintonía del adaptativo + retardo a f_HR).
+   */
+  const setGymReferenceBpm = useCallback((bpm: number) => {
+    workerRef.current?.postMessage({
+      type: 'setGymReferenceBpm',
+      data: bpm,
+    });
+  }, []);
+
   return {
     isProcessing,
     lastSignal,
     currentStride,
     measurementMode,
     setMeasurementMode,
+    setGymReferenceBpm,
     startProcessing,
     stopProcessing,
     processFrame,

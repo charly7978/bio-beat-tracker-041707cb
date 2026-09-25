@@ -183,6 +183,22 @@ export class GymMotionCancellation {
   }
 
   /**
+   * Expone el biquad notch vigente (a0 = 1) para la compensación numérica de
+   * retardo de grupo. null cuando el notch está en bypass (misma condición
+   * que filterSample): pass-through ⇒ retardo cero. Copias, sin aliasing.
+   */
+  public getNotchBiquad(): {
+    b: [number, number, number];
+    a: [number, number, number];
+  } | null {
+    if (!this.isNotchConfigured || this.motionIntensityEma < 0.12) return null;
+    return {
+      b: [this.notchB0, this.notchB1, this.notchB2],
+      a: [1, this.notchA1, this.notchA2],
+    };
+  }
+
+  /**
    * Alias de filterSample para filtrado de señal rPPG.
    */
   public filterPPGSignal(rawRppgSample: number): number {

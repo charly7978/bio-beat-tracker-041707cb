@@ -55,6 +55,8 @@ Medición dual: finger (trasera+flash) vs gym (frontal POS Wang 2017, rPPG)
 | Honestidad de onda | `src/lib/ui/waveHonesty.ts` (`realSignalStrength = perf×per` AND — prioridad no-lectura) |
 | Backpressure | `src/lib/perf/backpressureConfig.ts` (stride 3↔4, checked 1 s, hysteresis) |
 | Suavizado EMA adaptativo | `src/lib/measurement/adaptiveEma.ts` (núcleo único; wrappers: `displaySmoothing.ts` capa UI y `modules/vital-signs/DisplaySmoothing.ts` capa procesador) |
+| POS frontal por ventanas + OLA | `src/lib/gym/windowedPos.ts` (Wang TBME 2017 Alg. 1 en streaming: media de ventana, α por ventana, solape L−1; solo gym) |
+| Pasa-banda adaptativo a HR + retardo de grupo | `src/lib/gym/hrAdaptiveBandpass.ts` (RBJ f0=HR/60) + `src/lib/gym/groupDelay.ts` (τg numérico + `GymTimingCorrector`; corrección a HBP vía `timingCorrectionMs`, finger 0) |
 | Servidores ICE (telemetría P2P) | `src/config/webrtc.ts` (consumido por `WebrtcCallWidget.tsx`) |
 
 CI ejecuta `npm run check:architecture` para impedir procesadores paralelos y rutas legacy.

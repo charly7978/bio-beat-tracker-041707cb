@@ -70,6 +70,7 @@ const Index = () => {
     currentStride,
     setSignalCallback,
     setCameraRuntimeHints,
+    setGymReferenceBpm,
     resetProcessor,
     measurementMode,
     setMeasurementMode,
@@ -131,6 +132,8 @@ const Index = () => {
     processVitalSigns: processVitalSignsApi,
     cameraHintsRef,
     ppgMeterRef,
+    // HR real → worker gym (sintonía del adaptativo + retardo a f_HR).
+    postGymReferenceBpm: setGymReferenceBpm,
   });
 
 

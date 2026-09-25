@@ -76,6 +76,12 @@ export interface ProcessedSignal {
       ambientLuminance?: number;
       illuminationStatus?: string;
       isCalibrated?: boolean;
+      /** Confianza del POS por ventanas [0..1] (pulsatilidad relativa). */
+      posConfidence?: number;
+      /** Tuning α = σ(S1)/σ(S2) de la ventana POS vigente. */
+      posAlpha?: number;
+      /** Magnitud OLA canónica (diagnóstico, escala ~L×instant). */
+      posOlaMagnitude?: number;
     };
   };
 }

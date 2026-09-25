@@ -39,7 +39,16 @@ interface HeartBeatProcessorAPI {
     contactState: ContactState,
     timestamp?: number,
     fingerConfirmed?: boolean,
-    ppgQuality?: { sqi: number; perfusionIndex?: number; motionScore?: number },
+    ppgQuality?: {
+      sqi: number;
+      perfusionIndex?: number;
+      motionScore?: number;
+      /**
+       * Corrección de retardo de grupo del path gym (ms, ≥0). El detector la
+       * resta de los timestamps de pico. Finger: 0/ausente (sin cambios).
+       */
+      timingCorrectionMs?: number;
+    },
   ) => {
     bpm: number;
     confidence: number;
@@ -94,6 +103,11 @@ interface UseSignalRouterInput {
   processVitalSigns: VitalSignsProcessorAPI;
   cameraHintsRef: React.MutableRefObject<CameraRuntimeHints>;
   ppgMeterRef?: React.RefObject<import('@/components/PPGSignalMeter').PPGSignalMeterHandle | null>;
+  /**
+   * Publica el HR real medido al worker (fire-and-forget). Solo el path gym
+   * lo consume (sintonía del adaptativo + retardo evaluado a f_HR).
+   */
+  postGymReferenceBpm?: (bpm: number) => void;
 }
 
 // Frame-gates de contacto y throttles/cadencia DSP — fuente única en VITAL_THRESHOLDS.
@@ -112,10 +126,12 @@ const {
   VITALS_PROCESS_EVERY_N_FRAMES,
 } = VITAL_THRESHOLDS.ROUTER;
 
-export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHintsRef, ppgMeterRef }: UseSignalRouterInput) {
+export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHintsRef, ppgMeterRef, postGymReferenceBpm }: UseSignalRouterInput) {
   // Refs estables para evitar regeneración y desmontaje de callbacks de alta frecuencia
   const heartBeatApiRef = useRef(processHeartBeat);
   heartBeatApiRef.current = processHeartBeat;
+  const postGymBpmRef = useRef(postGymReferenceBpm);
+  postGymBpmRef.current = postGymReferenceBpm;
   const vitalSignsApiRef = useRef(processVitalSigns);
   vitalSignsApiRef.current = processVitalSigns;
 
@@ -168,6 +184,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const lastRrPushRef = useRef(0);
   const lastDiagPushRef = useRef(0);
   const beatMarkerTimerRef = useRef<number | null>(null);
+  /** Último BPM publicado al worker como referencia gym (evita spam). */
+  const lastPostedGymBpmRef = useRef(0);
 
   // Sanity checker
   const [sanityProfileId, setSanityProfileId] = useState<string>(() => getActiveProfileId());
@@ -370,6 +388,11 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
         sqi: rawSqi,
         perfusionIndex: lastSignal.perfusionIndex ?? 0,
         motionScore: typeof sqm.motionScore === 'number' ? sqm.motionScore : 0,
+        // Retardo de grupo del path gym evaluado a HR real (0 en finger).
+        timingCorrectionMs:
+          typeof sqm.groupDelayMs === 'number' && sqm.groupDelayMs > 0
+            ? sqm.groupDelayMs
+            : 0,
       },
     );
 
@@ -420,6 +443,14 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     if (bpmLive > 0) {
       lastGoodBpmRef.current = bpmLive;
       lastBpmSeenAtRef.current = nowT;
+    }
+
+    // HR real → worker (gym): publica solo al cambiar el redondeo (O(1),
+    // sin spam de mensajes). El worker lo usa solo en modo gym.
+    const roundedLive = bpmLive > 0 ? Math.round(bpmLive) : 0;
+    if (roundedLive !== lastPostedGymBpmRef.current) {
+      lastPostedGymBpmRef.current = roundedLive;
+      postGymBpmRef.current?.(roundedLive);
     }
 
     const bpmOut =

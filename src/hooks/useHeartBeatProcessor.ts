@@ -65,7 +65,13 @@ export const useHeartBeatProcessor = () => {
     contactState: ContactState = 'STABLE_CONTACT',
     timestamp?: number,
     fingerConfirmed = true,
-    ppgQuality?: { sqi: number; perfusionIndex?: number; motionScore?: number },
+    ppgQuality?: {
+      sqi: number;
+      perfusionIndex?: number;
+      motionScore?: number;
+      /** Retardo de grupo del path gym (ms): se resta del timestamp de pico. */
+      timingCorrectionMs?: number;
+    },
   ): HeartBeatResult => {
     if (!processorRef.current || processingStateRef.current !== 'ACTIVE') {
       return {
@@ -79,6 +85,13 @@ export const useHeartBeatProcessor = () => {
     }
 
     const currentTime = timestamp ?? performance.now();
+    // Corrección de retardo de grupo (solo gym la envía; finger 0/ausente =
+    // sin cambios). Los RR son diferencias: invariantes ante offset constante;
+    // la corrección endereza la alineación absoluta y el borde vivo.
+    const rawCorr = ppgQuality?.timingCorrectionMs ?? 0;
+    const timingCorr =
+      Number.isFinite(rawCorr) ? Math.min(500, Math.max(0, rawCorr)) : 0;
+    const shiftedTime = currentTime - timingCorr;
 
     processorRef.current.setFingerContactConfirmed(fingerConfirmed);
     if (ppgQuality) {
@@ -122,14 +135,14 @@ export const useHeartBeatProcessor = () => {
         lastBpmRef.current = 0;
         lastConfidenceRef.current = 0;
       } else if (framesLost >= NO_CONTACT_PEAK_RESET_FRAMES) {
-        processorRef.current.softReacquirePeaks(timestamp);
+        processorRef.current.softReacquirePeaks(shiftedTime);
         lastBpmRef.current = 0;
       }
     }
     noContactFramesRef.current = 0;
     processedSignalsRef.current++;
 
-    const result = processorRef.current.processSignal(value, timestamp);
+    const result = processorRef.current.processSignal(value, shiftedTime);
     const rrIntervals = processorRef.current.getRRIntervals();
     const lastPeakTime = processorRef.current.getLastPeakTime();
     const roundedSQI = Math.round(result.sqi);

@@ -71,6 +71,9 @@ import { bandLimitedDominantFreq } from './shared/dsp';
 import { RESP_SMART_FUSION, RESPIRATION_DEFAULTS } from '../../config/signalProcessing';
 import { GymFaceTracker, type GymFaceTrackingResult } from '../../lib/gym/gymFaceTracker';
 import { GymMotionCancellation } from '../../lib/gym/gymMotionCancellation';
+import { WindowedPosOla } from '../../lib/gym/windowedPos';
+import { HrAdaptiveBandpass } from '../../lib/gym/hrAdaptiveBandpass';
+import { GymTimingCorrector, NOMINAL_HR_HZ } from '../../lib/gym/groupDelay';
 
 const log = createLogger('PPGSignalProcessor');
 // BUILD_STAMP: 2026-05-15 18:32:00
@@ -113,6 +116,22 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private readonly gymFaceTracker = new GymFaceTracker();
   private readonly gymMotionCancellation = new GymMotionCancellation(30);
   private lastGymFaceResult: GymFaceTrackingResult | null = null;
+  /**
+   * POS por ventanas + OLA canónico (solo frontal). Reemplaza el POS
+   * streaming por muestra: normalización por media de ventana (tono
+   * absoluto eliminado) y α por ventana con overlap-add.
+   */
+  private readonly windowedPos = new WindowedPosOla();
+  /**
+   * Pasa-banda centrado en HR real (solo frontal; el trasero conserva su
+   * bandpass fijo). Sintonía vía setGymReferenceBpm desde el hilo principal.
+   */
+  private gymAdaptiveBp: HrAdaptiveBandpass | null = null;
+  private gymAdaptiveBpFs = 0;
+  /** Corrector de retardo de grupo del path gym (notch + adaptativo). */
+  private readonly gymTiming = new GymTimingCorrector();
+  /** HR real medido (main thread). 0 = desconocido (nominal). Solo gym. */
+  private gymReferenceBpm = 0;
 
   private readonly ACDC_WINDOW = 120;
   private readonly TILE_COLUMNS = 5;
@@ -371,6 +390,16 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   }
 
   /**
+   * HR real medido en el hilo principal (bpm). SOLO path gym: sintoniza el
+   * pasa-banda adaptativo y fija la frecuencia a la que se evalúa el retardo
+   * de grupo. El trasero no lo consume (sin cambios traseros).
+   */
+  setGymReferenceBpm(bpm: number): void {
+    this.gymReferenceBpm =
+      Number.isFinite(bpm) && bpm >= 30 && bpm <= 220 ? Math.round(bpm) : 0;
+  }
+
+  /**
    * Pipeline especializado para Modo GYM (Cámara frontal rPPG con compensación activa de movimiento).
    */
   private processGymFrame(imageData: ImageData, timestamp: number): void {
@@ -464,38 +493,36 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.cachedPI = acPi;
     }
 
-    // 3. Algoritmo POS (Plane-Orthogonal-to-Skin, Wang et al. IEEE TBME 2017)
-    // Proyecta sobre el plano ortogonal al tono de piel para eliminar variaciones de modo común por movimiento
-    const rNorm = this.redBaseline > 0 ? (this.redBaseline - face.rawRed) / this.redBaseline : 0;
-    const gNorm = this.greenBaseline > 0 ? (this.greenBaseline - face.rawGreen) / this.greenBaseline : 0;
-    const bNorm = this.blueBaseline > 0 ? (this.blueBaseline - face.rawBlue) / this.blueBaseline : 0;
-
-    const clampMax = 0.06;
-    const clampPulse = (v: number) => clamp(v, -clampMax, clampMax);
-    const rPulse = clampPulse(rNorm);
-    const gPulse = clampPulse(gNorm);
-    const bPulse = clampPulse(bNorm);
-
-    const X = gPulse - bPulse;
-    const Y = gPulse + bPulse - 2 * rPulse;
-    this.xBuffer.push(X);
-    this.yBuffer.push(Y);
-
-    const stdX = this.calculateStdDev(this.xBuffer);
-    const stdY = this.calculateStdDev(this.yBuffer);
-    const rawAlpha = stdY > 1e-9 ? stdX / stdY : this.smoothedPosAlpha;
-    const reliability = clamp(stdY / Math.max(1, stdX * 0.5 + stdY), 0, 1);
-    const blendedAlpha = rawAlpha * reliability + this.smoothedPosAlpha * (1 - reliability);
-    this.smoothedPosAlpha = this.smoothedPosAlpha * 0.9 + blendedAlpha * 0.1;
-    const posPulse = (X + this.smoothedPosAlpha * Y) * 4400;
+    // 3. POS por ventanas con overlap-add (Wang et al. IEEE TBME 2017,
+    // canónico): normalización por media de ventana —el tono/DC absoluto
+    // desaparece, sin ramas por tono de piel—, α = σ(S1)/σ(S2) por ventana y
+    // OLA con solape L−1. Sin ventana llena no hay salida (warmup honesto:
+    // 0, sin fabricar pulso). Ganancia 4400 = dominio de amplitud legado
+    // (lineal: preserva la calibración de gates/AGC aguas abajo).
+    const fpsPos = clamp(this.estimatedSampleRate, 15, 60);
+    this.windowedPos.setSampleRate(fpsPos);
+    const posSample = this.windowedPos.pushSample(face.rawRed, face.rawGreen, face.rawBlue);
+    const POS_LEGACY_GAIN = 4400;
+    const posPulse = posSample ? posSample.instant * POS_LEGACY_GAIN : 0;
+    const posConfidence = posSample ? posSample.confidence : 0;
+    const posAlpha = posSample ? posSample.alpha : this.windowedPos.alpha;
+    const posOla = posSample ? posSample.ola * POS_LEGACY_GAIN : 0;
 
     // 4. Cancelador de armónicos de cadencia biomecánica (Adaptive Notch)
     const cleanedPos = this.gymMotionCancellation.filterSample(posPulse);
 
-    // 5. Acondicionamiento activo + Filtros Bandpass
+    // 5. Acondicionamiento activo + pasa-banda ADAPTATIVO a HR real (gym).
+    // Reemplaza el bandpass fijo SOLO en frontal: f0 = HR_medido/60 con
+    // histéresis; sin HR, nominal 1.2 Hz. El morfológico ancho se conserva.
     const endFilt = ppgPerf.start('bandpass');
     const stabilizedInput = stabilizeSample(this.activeStabilizer, cleanedPos);
-    const filtered = this.bandpassFilter.filter(stabilizedInput);
+    const gymFs = Math.round(fpsPos);
+    if (!this.gymAdaptiveBp || this.gymAdaptiveBpFs !== gymFs) {
+      this.gymAdaptiveBp = new HrAdaptiveBandpass(gymFs);
+      this.gymAdaptiveBpFs = gymFs;
+    }
+    this.gymAdaptiveBp.setReferenceBpm(this.gymReferenceBpm);
+    const filtered = this.gymAdaptiveBp.filter(stabilizedInput);
     const morphFiltered = this.morphBandpassFilter.filter(cleanedPos);
     const enhanced = applyPulseAgc(
       this.pulseAgcState,
@@ -506,6 +533,19 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.contactState === 'STABLE_CONTACT',
     );
     endFilt();
+
+    // 5b. Retardo de grupo del path de picos evaluado a HR REAL: notch
+    // vigente + pasa-banda adaptativo (biquads vivos, τg numérico). Se publica
+    // en sqm y viaja al detector para corregir timestamps absolutos (los RR,
+    // al ser diferencias, son invariantes ante offset constante; la alineación
+    // absoluta y el borde vivo de emisión quedan honestos).
+    this.gymTiming.setNotch(this.gymMotionCancellation.getNotchBiquad());
+    this.gymTiming.setBandpass(this.gymAdaptiveBp.getBiquad());
+    const fHrHz =
+      this.gymReferenceBpm >= 30 && this.gymReferenceBpm <= 220
+        ? this.gymReferenceBpm / 60
+        : NOMINAL_HR_HZ;
+    const gymGroupDelayMs = Math.round(this.gymTiming.correctionMs(fHrHz, gymFs));
 
     this.rawBuffer.push(cleanedPos);
     this.filteredBuffer.push(enhanced);
@@ -610,6 +650,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           motionScore: face.motionScore,
           fpsEffective: this.estimatedSampleRate,
           timestampJitterMs: snapPerf.jitterMs,
+          groupDelayMs: gymGroupDelayMs,
         },
         gymMetrics: {
           ...gymState,
@@ -619,6 +660,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           ambientLuminance: face.ambientLuminance ?? 128,
           illuminationStatus: face.illuminationStatus ?? 'OPTIMAL',
           isCalibrated: face.isCalibrated ?? false,
+          posConfidence,
+          posAlpha,
+          posOlaMagnitude: posOla,
         },
       },
     });
@@ -2051,6 +2095,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.gymFaceTracker.reset();
     this.gymMotionCancellation.reset();
     this.lastGymFaceResult = null;
+    // Estado exclusivo frontal: ventanas POS, adaptativo a HR, timing y
+    // referencia (el trasero no los usa; el cambio de modo ya pasa por aquí).
+    this.windowedPos.reset();
+    this.gymAdaptiveBp?.reset();
+    this.gymTiming.reset();
+    this.gymReferenceBpm = 0;
     this.placementMode = 'hybrid';
     this.placementStreak = { mode: 'hybrid', count: 0 };
     // Resetear contadores y caches para que el WARMUP gate (frameCount < 28)

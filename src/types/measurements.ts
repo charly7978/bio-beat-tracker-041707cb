@@ -47,6 +47,12 @@ export interface SignalQualityMetrics {
   hjorthComplexity?: number;
   /** Potencia relativa en banda cardíaca 0.5-4Hz (0-1) */
   relativePower?: number;
+  /**
+   * Retardo de grupo estimado del path de detección (ms, modo gym):
+   * notch vigente + pasa-banda adaptativo evaluados a HR real. El detector
+   * lo resta de los timestamps de pico (RR invariante ante offset).
+   */
+  groupDelayMs?: number;
 }
 
 export interface CalibrationInfo {

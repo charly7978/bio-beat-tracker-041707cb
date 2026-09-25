@@ -117,6 +117,13 @@ self.onmessage = async (event: MessageEvent) => {
         }
         break;
 
+      case 'setGymReferenceBpm':
+        // HR real medido (main thread) → solo path gym. El trasero no lo usa.
+        if (processor) {
+          processor.setGymReferenceBpm(typeof data === 'number' ? data : 0);
+        }
+        break;
+
       default:
         // Tipo de mensaje no reconocido - ignorado silenciosamente
     }
