@@ -103,4 +103,48 @@ describe('GymMotionCancellation', () => {
     expect(state.motionIntensity).toBe(0);
     expect(state.isNotchActive).toBe(false);
   });
+
+  it('no fija cadencia arbitraria sobre entrada plana (gate de varianza)', () => {
+    for (let i = 0; i < 120; i++) canceller.pushMotionSample(0.5);
+    const state = canceller.getState();
+    expect(state.cadenceBpm).toBe(0);
+    expect(state.isNotchActive).toBe(false);
+    expect(canceller.getNotchBiquad()).toBeNull();
+  });
+
+  it('la cadencia se sigue actualizando tras llenar el buffer (sin congelar)', () => {
+    // 260 pushes rítmicos a 2 Hz: con el bug del `length % 15` la estimación
+    // se congelaba al saturar el buffer en 128.
+    for (let i = 0; i < 260; i++) {
+      const t = i / 30;
+      canceller.pushMotionSample(Math.sin(2 * Math.PI * 2 * t) * 5);
+    }
+    const state = canceller.getState();
+    expect(state.cadenceBpm).toBeGreaterThan(90);
+    expect(state.cadenceBpm).toBeLessThan(150);
+  });
+
+  it('expone el biquad notch vigente con coeficientes finitos', () => {
+    for (let i = 0; i < 90; i++) {
+      const t = i / 30;
+      canceller.pushMotionSample(Math.sin(2 * Math.PI * 2.4 * t) * 6);
+    }
+    expect(canceller.isNotchFiltering()).toBe(true);
+    const bq = canceller.getNotchBiquad();
+    expect(bq).not.toBeNull();
+    for (const v of [...bq!.b, ...bq!.a]) expect(Number.isFinite(v)).toBe(true);
+    expect(bq!.a[0]).toBe(1);
+  });
+
+  it('setSampleRate re-sintoniza y resetea cadencia', () => {
+    for (let i = 0; i < 90; i++) {
+      const t = i / 30;
+      canceller.pushMotionSample(Math.sin(2 * Math.PI * 2.4 * t) * 6);
+    }
+    expect(canceller.getState().cadenceBpm).toBeGreaterThan(0);
+    canceller.setSampleRate(15);
+    expect(canceller.getState().cadenceBpm).toBe(0);
+    expect(canceller.getNotchBiquad()).toBeNull();
+    canceller.setSampleRate(15); // idempotente, sin throw
+  });
 });

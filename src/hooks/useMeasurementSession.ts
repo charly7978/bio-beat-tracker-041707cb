@@ -60,6 +60,8 @@ interface UseMeasurementSessionInput {
   isMonitoringRef: React.MutableRefObject<boolean>;
   lastSignal: import('@/types/signal').ProcessedSignal | null;
   sanityProfileId: string;
+  /** Modo de adquisición (mensajes del veredicto honestos dedo/rostro). */
+  mode?: 'finger' | 'gym';
   getBackpressureConfig: () => import('@/lib/perf/backpressureConfig').BackpressureConfig;
   setHeartBeatRuntimeHints: (hints: import('@/lib/device/cameraDeviceProfile').CameraRuntimeHints) => void;
 }
@@ -89,6 +91,7 @@ export function useMeasurementSession({
   lastSignal,
   sanityProfileId,
   getBackpressureConfig: _getBackpressureConfig,
+  mode = 'finger',
   setHeartBeatRuntimeHints,
 }: UseMeasurementSessionInput) {
   const [isMonitoring, setIsMonitoring] = useState(false);
@@ -310,7 +313,7 @@ export function useMeasurementSession({
 
     // Validación de la ventana acumulada contra DURACIÓN REAL de sesión
     // (elapsedTime del reloj de sesión, no conteo de frames con FPS supuesto).
-    const verdict = MeasurementWindowValidator.validate(validationBufferRef.current, elapsedTime);
+    const verdict = MeasurementWindowValidator.validate(validationBufferRef.current, elapsedTime, mode);
     setValidationVerdict(verdict);
 
     // La calibración solo se fuerza a cierre si la ventana es aceptada: cerrar
@@ -322,14 +325,21 @@ export function useMeasurementSession({
     const savedResults = resetVitalSigns();
 
     let dataToSave = savedResults ?? vitalSignsRef.current;
-    // Puerta de honestidad: sin HR listo por veredicto, el pulso se publica
-    // como NO disponible (0/NO_VALID_SIGNAL), nunca se conserva un latido
-    // anterior como "resultado". SpO₂/PA dependen de HR listo por
-    // construcción del validador, así que tampoco sobreviven.
+    // Puerta de honestidad: sin HR listo por veredicto, TODA la ventana se
+    // publica como NO disponible (0/NO_VALID_SIGNAL), nunca se conserva un
+    // latido anterior como "resultado". SpO2/PA dependen de HR listo por
+    // construcción del validador (spo2Ready/bpReady ⇒ hrReady), así que sin
+    // HR tampoco sobreviven: el modal muestra `--` en todo y no se guarda fila.
     if (!verdict.vitalReadiness.hr) {
       dataToSave = {
         ...dataToSave,
         heartRate: { ...dataToSave.heartRate, value: 0, status: 'NO_VALID_SIGNAL' as const },
+        spo2: { ...dataToSave.spo2, value: 0, status: 'NO_VALID_SIGNAL' as const },
+        bloodPressure: {
+          ...dataToSave.bloodPressure,
+          value: { systolic: 0, diastolic: 0 },
+          status: 'NO_VALID_SIGNAL' as const,
+        },
       };
     }
     const sqForSave = Math.round(
@@ -375,9 +385,11 @@ export function useMeasurementSession({
     isMonitoringRef.current = false;
     releaseWakeLock();
 
-    if (savedResults) {
-      setVitalSigns(savedResults);
-    }
+    // La UI muestra EXACTAMENTE lo que se evaluó: si el veredicto no acepta
+    // HR, dataToSave ya lleva el pulso a 0/NO_VALID_SIGNAL (BPM en `--`).
+    // Restaurar `savedResults` sin cerear exhibía números que el propio
+    // veredicto acababa de invalidar.
+    setVitalSigns(dataToSave);
     setLocalShowResults(true);
 
     const total = totalBeatsRef.current;
@@ -389,7 +401,7 @@ export function useMeasurementSession({
     });
 
     setElapsedTime(0);
-  }, [isMonitoring, cameraStream, elapsedTime, stopFrameLoop, stopProcessing, forceCalibrationCompletion, resetVitalSigns, saveMeasurement, vitalSignsRef, lastSignal, releaseWakeLock, isMonitoringRef, totalBeatsRef, arrhythmiaBeatsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns]);
+  }, [isMonitoring, cameraStream, elapsedTime, mode, stopFrameLoop, stopProcessing, forceCalibrationCompletion, resetVitalSigns, saveMeasurement, vitalSignsRef, lastSignal, releaseWakeLock, isMonitoringRef, totalBeatsRef, arrhythmiaBeatsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns]);
 
   // === RESET COMPLETO ===
   const handleReset = useCallback(() => {

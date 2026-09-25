@@ -16,6 +16,11 @@ export interface VitalsTelemetryPacket {
     diastolic?: number | null;
     arrhythmiaStatus?: string;
     signalQuality?: number;
+    /**
+     * Telemetría de bienestar: SpO2/PA son estimaciones experimentales de
+     * cámara, nunca mediciones clínicas. El receptor debe mostrarlo.
+     */
+    experimental?: boolean;
   };
 }
 
@@ -137,6 +142,7 @@ export function WebrtcCallWidget({ vitals }: WebrtcCallWidgetProps) {
           diastolic: vitals.bloodPressure.value?.diastolic,
           arrhythmiaStatus: vitals.arrhythmia.value?.status,
           signalQuality: vitals.signalQuality,
+          experimental: true,
         },
       };
       try {
@@ -294,7 +300,7 @@ export function WebrtcCallWidget({ vitals }: WebrtcCallWidgetProps) {
           <textarea
             value={remoteInput}
             onChange={(e) => setRemoteInput(e.target.value)}
-            placeholder="Pega el SDP remoto del médico/paciente aquí..."
+            placeholder="Pega el SDP remoto del otro dispositivo aquí..."
             className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-[9px] text-zinc-300 font-mono h-14 resize-none focus:outline-none focus:border-emerald-500 placeholder:text-zinc-600"
           />
           <button
@@ -333,19 +339,22 @@ export function WebrtcCallWidget({ vitals }: WebrtcCallWidgetProps) {
                 </div>
               </div>
               <div className="bg-black/40 p-1.5 rounded border border-zinc-800 text-center">
-                <div className="text-[7px] text-zinc-500 uppercase">SpO₂ Remoto</div>
+                <div className="text-[7px] text-zinc-500 uppercase">SpO₂ Remoto ·EXP</div>
                 <div className="text-[11px] font-bold text-cyan-400 font-mono">
                   {remoteVitals.spo2 ?? '--'}%
                 </div>
               </div>
               <div className="bg-black/40 p-1.5 rounded border border-zinc-800 text-center">
-                <div className="text-[7px] text-zinc-500 uppercase">PA Remota</div>
+                <div className="text-[7px] text-zinc-500 uppercase">PA Remota ·EXP</div>
                 <div className="text-[11px] font-bold text-indigo-400 font-mono">
                   {remoteVitals.systolic ? `${remoteVitals.systolic}/${remoteVitals.diastolic}` : '--'}
                 </div>
               </div>
             </div>
           )}
+          <p className="text-zinc-600 text-[7px] font-mono leading-tight">
+            ·EXP = estimación experimental de bienestar (cámara), no medición clínica.
+          </p>
         </div>
       )}
 

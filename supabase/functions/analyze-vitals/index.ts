@@ -10,8 +10,10 @@ const corsHeaders = {
 interface VitalSignsInput {
   heartRate?: number;
   spo2?: number;
+  spo2Experimental?: boolean;
   systolic?: number;
   diastolic?: number;
+  bpExperimental?: boolean;
   arrhythmiaCount?: number;
   quality: number;
   confidence?: string;
@@ -57,8 +59,10 @@ function validateInput(data: unknown): { valid: boolean; error?: string; parsed?
     parsed: {
       heartRate,
       spo2,
+      spo2Experimental: d.spo2Experimental === true,
       systolic,
       diastolic,
+      bpExperimental: d.bpExperimental === true,
       arrhythmiaCount: Number(d.arrhythmiaCount) || 0,
       quality,
       confidence: (["HIGH","MEDIUM","LOW","INVALID","INSUFFICIENT"] as const).includes(d.confidence as never) ? (d.confidence as string) : undefined,
@@ -70,13 +74,13 @@ function buildPrompt(v: VitalSignsInput): string {
   let vitalsText = `## Datos de Signos Vitales del Paciente\n`;
 
   if (v.heartRate !== undefined && v.heartRate > 0) {
-    vitalsText += `\n- **Frecuencia Cardíaca:** ${v.heartRate} BPM`;
+    vitalsText += `\n- **Frecuencia Cardíaca:** ${v.heartRate} BPM (pulso medido por temporización de latidos)`;
   }
   if (v.spo2 !== undefined && v.spo2 > 0) {
-    vitalsText += `\n- **SpO2 (Saturación de Oxígeno):** ${v.spo2}%`;
+    vitalsText += `\n- **SpO2 (Saturación de Oxígeno):** ${v.spo2}% (ESTIMACIÓN EXPERIMENTAL de cámara, NO equivale a oxímetro)`;
   }
   if (v.systolic !== undefined && v.diastolic !== undefined && v.systolic > 0) {
-    vitalsText += `\n- **Presión Arterial:** ${v.systolic}/${v.diastolic} mmHg`;
+    vitalsText += `\n- **Presión Arterial:** ${v.systolic}/${v.diastolic} mmHg (ESTIMACIÓN EXPERIMENTAL de cámara, NO equivale a tensiómetro)`;
   }
   if (v.arrhythmiaCount !== undefined && v.arrhythmiaCount > 0) {
     vitalsText += `\n- **Arritmias detectadas:** ${v.arrhythmiaCount}`;

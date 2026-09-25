@@ -161,8 +161,7 @@ describe('WindowedPosOla (POS canónico en streaming)', () => {
     expect(last!.confidence).toBeLessThan(0.5);
   });
 
-  it('reset vacía ventana y OLA (sin estado arrastrado)', () => {
-    const pos = new WindowedPosOla();
+  it('reset vacía ventana y OLA (sin estado arrastrado)', () => {    const pos = new WindowedPosOla();
     pos.setSampleRate(30);
     const { r, g, b } = synthTone(120, 30, 120, 72, 0.01);
     for (let i = 0; i < 120; i++) pos.pushSample(r[i]!, g[i]!, b[i]!);
@@ -179,5 +178,48 @@ describe('WindowedPosOla (POS canónico en streaming)', () => {
     const s = pos.pushSample(r[0]!, g[0]!, b[0]!);
     expect(s).not.toBeNull();
     expect(Number.isFinite(s!.instant)).toBe(true);
+  });
+
+  it('spike monocanal: el clamp rezagado acota y el stream se recupera', () => {
+    const fs = 30;
+    const N = 420;
+    const { r, g, b } = synthTone(N, fs, 120, 72, 0.01);
+    // Glitch de sensor: 1 frame con verde ×5 (el clamp con escala actual lo
+    // dejaría pasar al inflar su propio σ; el rezagado lo recorta).
+    const gg = [...g];
+    gg[150] = gg[150]! * 5;
+    const pos = new WindowedPosOla();
+    pos.setSampleRate(fs);
+    const inst: number[] = [];
+    for (let i = 0; i < N; i++) {
+      const s = pos.pushSample(r[i]!, gg[i]!, b[i]!);
+      if (s) inst.push(s.instant);
+    }
+    for (const v of inst) expect(Number.isFinite(v)).toBe(true);
+    const peak = Math.max(...inst.map((v) => Math.abs(v)));
+    // Sin clamp rezagado el spike llegaría a ~10; acotado a ~4σ históricas.
+    expect(peak).toBeLessThan(0.5);
+    // Recuperación: 6 s limpios tras el spike (ventanas que aún lo contienen
+    // quedan fuera) siguen a 72 lpm.
+    const f = dominantHz(inst.slice(-180), fs);
+    expect(f).toBeGreaterThan(1.2 * 0.85);
+    expect(f).toBeLessThan(1.2 * 1.15);
+  });
+
+  it('penumbra (DC≈5): confianza colapsa sin NaN (sensor hambriento)', () => {
+    const fs = 30;
+    const N = 200;
+    const { r, g, b } = synthTone(N, fs, 5, 72, 0.01);
+    const pos = new WindowedPosOla();
+    pos.setSampleRate(fs);
+    let conf = 1;
+    for (let i = 0; i < N; i++) {
+      const s = pos.pushSample(r[i]!, g[i]!, b[i]!);
+      if (s) {
+        conf = s.confidence;
+        expect(Number.isFinite(s.instant)).toBe(true);
+      }
+    }
+    expect(conf).toBeLessThan(0.3);
   });
 });

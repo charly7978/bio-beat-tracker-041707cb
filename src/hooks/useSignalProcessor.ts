@@ -55,14 +55,23 @@ export const useSignalProcessor = () => {
    * frame en vuelo, el productor (rAF/RVFC) descarta el frame nuevo mientras
    * el worker procesa (drop-newest, O(1)): la latencia queda acotada a un
    * tiempo de proceso y el FPS efectivo baja con elegancia en vez de
-   * acumular deuda. El descarte se contabiliza para diagnóstico.
+   * acumular deuda. El descarte se contabiliza para diagnóstico. Sin
+   * "resync" por timeout: postMessage es fiable y el worker monohilo siempre
+   * responde (signalReady) o reporta (error); re-postear a ciegas crearía
+   * 2 frames en vuelo y violaría la cota.
    */
   const frameInFlightRef = useRef(false);
-  const frameInFlightAtRef = useRef(0);
   const droppedFramesRef = useRef(0);
   const lastDropLogAtRef = useRef(0);
-  /** El worker tarda > este tiempo ⇒ se considera atascado y se resincroniza. */
-  const IN_FLIGHT_STALE_MS = 500;
+  /**
+   * Watchdog de stall: última señal del worker. Si el pipeline está activo y
+   * pasan >3 s sin signalReady, la UI quedaría congelada con valores rancios
+   * sin indicarlo. Solo REPORTA (evento + log): la ranura se libera UNICAMENTE
+   * por signalReady/error/stop/reset para no violar la cota de 1 en vuelo.
+   */
+  const lastSignalAtRef = useRef(0);
+  const lastStallEventAtRef = useRef(0);
+  const PROCESSOR_STALL_MS = 3000;
   const lastUiContactRef = useRef<{ finger: boolean; contact: string }>({
     finger: false,
     contact: 'NO_CONTACT',
@@ -102,6 +111,8 @@ export const useSignalProcessor = () => {
           const { signal, rgbStats, backpressureState } = data;
           // El worker terminó: la ranura de vuelo queda libre.
           frameInFlightRef.current = false;
+          lastSignalAtRef.current =
+            typeof performance !== 'undefined' ? performance.now() : Date.now();
 
           // Actualizar las caches de telemetría
           if (rgbStats) rgbStatsRef.current = rgbStats;
@@ -139,6 +150,9 @@ export const useSignalProcessor = () => {
             backpressureStateRef.current.config = data;
           }
         } else if (type === 'error') {
+          // El worker falló el frame en vuelo: liberar la ranura (si no, el
+          // productor descartaría para siempre esperando un signalReady).
+          frameInFlightRef.current = false;
           const err = data as ProcessingError;
           console.error(`PPGSignalProcessor Web Worker error: ${err.code} ${err.message}`);
         }
@@ -236,6 +250,8 @@ export const useSignalProcessor = () => {
     lastUiContactRef.current = { finger: false, contact: 'NO_CONTACT' };
     // Liberar la ranura de vuelo: el reset del worker descarta trabajo previo.
     frameInFlightRef.current = false;
+    lastSignalAtRef.current = 0;
+    lastStallEventAtRef.current = 0;
     workerRef.current?.postMessage({ type: 'reset' });
   }, []);
 
@@ -244,6 +260,8 @@ export const useSignalProcessor = () => {
     isProcessingRef.current = false;
     setIsProcessing(false);
     frameInFlightRef.current = false;
+    lastSignalAtRef.current = 0;
+    lastStallEventAtRef.current = 0;
     if (workerRef.current) {
       workerRef.current.postMessage({ type: 'stop' });
     }
@@ -261,23 +279,31 @@ export const useSignalProcessor = () => {
       return;
     }
 
-    // Contrapresión: si hay un frame en vuelo, descartar el nuevo (drop-newest)
-    // en vez de encolar deuda. Resincronizar si la ranura lleva demasiado
-    // tiempo ocupada (worker atascado o mensaje perdido).
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // Contrapresión estricta: si hay un frame en vuelo, descartar el nuevo
+    // (drop-newest) en vez de encolar deuda. Sin timeout de "resync": el
+    // worker siempre responde (signalReady) o reporta (error), y ambas vías
+    // liberan la ranura; re-postear crearía 2 en vuelo y violaría la cota.
+    const nowStall = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (
+      isProcessingRef.current &&
+      lastSignalAtRef.current > 0 &&
+      nowStall - lastSignalAtRef.current > PROCESSOR_STALL_MS &&
+      nowStall - lastStallEventAtRef.current > 10000
+    ) {
+      lastStallEventAtRef.current = nowStall;
+      log.warn('Processor stall: >3 s sin signalReady con pipeline activo');
+      window.dispatchEvent(new CustomEvent('processor-stall'));
+    }
     if (frameInFlightRef.current) {
-      if (nowMs - frameInFlightAtRef.current < IN_FLIGHT_STALE_MS) {
-        droppedFramesRef.current += 1;
-        if (nowMs - lastDropLogAtRef.current > 5000) {
-          lastDropLogAtRef.current = nowMs;
-          log.info(`Backpressure: ${droppedFramesRef.current} frames descartados (worker saturado)`);
-        }
-        return;
+      droppedFramesRef.current += 1;
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (nowMs - lastDropLogAtRef.current > 5000) {
+        lastDropLogAtRef.current = nowMs;
+        log.info(`Backpressure: ${droppedFramesRef.current} frames descartados (worker saturado)`);
       }
-      frameInFlightRef.current = false;
+      return;
     }
     frameInFlightRef.current = true;
-    frameInFlightAtRef.current = nowMs;
 
     // Transferir el buffer de píxeles (Uint8ClampedArray.buffer) de forma eficiente sin copiar
     const buffer = imageData.data.buffer;

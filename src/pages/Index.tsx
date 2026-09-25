@@ -82,6 +82,7 @@ const Index = () => {
     setRuntimeHints: setHeartBeatRuntimeHints,
     reset: resetHeartBeat,
     reacquirePeaks: reacquireHeartPeaks,
+    getAppliedCorrection: getHeartBeatAppliedCorrection,
   } = useHeartBeatProcessor();
 
   const { 
@@ -117,7 +118,8 @@ const Index = () => {
     setRuntimeHints: setHeartBeatRuntimeHints,
     reacquirePeaks: reacquireHeartPeaks,
     reset: resetHeartBeat,
-  }), [processHeartBeat, setHeartBeatPlacementMode, setHeartBeatRuntimeHints, reacquireHeartPeaks, resetHeartBeat]);
+    getAppliedCorrection: getHeartBeatAppliedCorrection,
+  }), [processHeartBeat, setHeartBeatPlacementMode, setHeartBeatRuntimeHints, reacquireHeartPeaks, resetHeartBeat, getHeartBeatAppliedCorrection]);
 
   const processVitalSignsApi = useMemo(() => ({
     processSignal: processVitalSigns,
@@ -179,6 +181,7 @@ const Index = () => {
     isMonitoringRef: router.isMonitoringRef,
     lastSignal,
     sanityProfileId: router.sanityProfileId,
+    mode: measurementMode,
     getBackpressureConfig,
     setHeartBeatRuntimeHints,
   });
@@ -216,15 +219,21 @@ const Index = () => {
     }
   }, [lastSignal?.contactState, measurementMode]);
 
-  // Sincronizar resultados post-medición
+  // Sincronizar resultados post-medición (solo veredictos aceptados: un
+  // veredicto inválido ya cereó el estado a `--` y reinyectar lastValidResults
+  // —de una sesión anterior válida— exhibiría números invalidados).
   const { setVitalSigns: routerSetVitalSigns } = router;
   const { setLocalShowResults: sessionSetLocalShowResults } = session;
   useEffect(() => {
-    if (lastValidResults && !session.isMonitoring) {
+    if (
+      lastValidResults &&
+      !session.isMonitoring &&
+      (!session.validationVerdict || session.validationVerdict.accepted)
+    ) {
       routerSetVitalSigns(lastValidResults);
       sessionSetLocalShowResults(true);
     }
-  }, [lastValidResults, session.isMonitoring, routerSetVitalSigns, sessionSetLocalShowResults]);
+  }, [lastValidResults, session.isMonitoring, session.validationVerdict, routerSetVitalSigns, sessionSetLocalShowResults]);
 
   // UI states
   const [showAIAnalysis, setShowAIAnalysis] = useState(false);
@@ -315,8 +324,20 @@ const Index = () => {
     // 0 = métrica no disponible (nunca se exporta como medición clínica).
     const vitalsCell = (v: number | null | undefined): string =>
       v != null && v > 0 ? String(Math.round(v)) : 'no disponible';
+    // EXP = estimación experimental de bienestar (cámara), no medición clínica.
+    // MED = pulso medido por temporización de latidos (única medición directa).
+    // Cabecera entrecomillada campo por campo: las comas internas (%, EXP)
+    // no deben crear columnas fantasma (RFC 4180).
     const rows: string[] = [
-      'Fecha,Origen,Pulso (bpm),SpO2 (%),Presion Sistolica (mmHg),Presion Diastolica (mmHg),Latidos Irregulares',
+      [
+        esc('Fecha'),
+        esc('Origen'),
+        esc('Pulso (bpm, MED)'),
+        esc('SpO2 (%, EXP)'),
+        esc('Presion Sistolica (mmHg, EXP)'),
+        esc('Presion Diastolica (mmHg, EXP)'),
+        esc('Latidos Irregulares'),
+      ].join(','),
     ];
 
     history.forEach((m) => {
@@ -327,10 +348,8 @@ const Index = () => {
       const sys = vitalsCell(m.systolic);
       const dia = vitalsCell(m.diastolic);
       const arr = m.arrhythmia_count ?? 0;
-      rows.push([esc(date), esc(origin), hr, spo2, sys, dia, String(arr)].join(','));
+      rows.push([esc(date), esc(origin), esc(hr), esc(spo2), esc(sys), esc(dia), esc(String(arr))].join(','));
     });
-    // Nota de honestidad: las estimaciones no equivalen a medición clínica.
-    rows.push(esc('NOTA: SpO2/PA son estimaciones experimentales de bienestar, no mediciones clinicas. "no disponible" = sin senal suficiente o sin referencia vigente.'));
 
     // BOM UTF-8 para que Excel/libros abran tildes correctamente.
     const csvContent = '﻿' + rows.join('\r\n') + '\r\n';
@@ -501,7 +520,7 @@ const Index = () => {
     
     toast({
       title: "Perfil Guardado",
-      description: "Parámetros antropométricos aplicados al motor hemodinámico.",
+      description: "Parámetros guardados para el cálculo de bienestar (estimaciones experimentales).",
     });
   }, [age, height, weight, gender, syncAnthropometric]);
 
@@ -574,7 +593,7 @@ const Index = () => {
     }
 
     if (calibratedBP || calibratedSpo2) {
-      alert("Calibración completada con éxito. Los offsets han sido guardados y se aplicarán de inmediato.");
+      alert("Referencia guardada. Se aplicará a las estimaciones experimentales de bienestar (no es validación clínica).");
       setRefSys("");
       setRefDia("");
       setRefSpo2("");
@@ -704,7 +723,10 @@ const Index = () => {
     return () => clearInterval(interval);
   }, [router.vitalSigns.isCalibrating, getCalibrationProgress]);
 
-  // Camera error toast
+  // Camera error toast (+ recuperación ante errores fatales)
+  // sessionResetRef evita clausura rancia: handleReset cambia de identidad.
+  const sessionResetRef = useRef(session.handleReset);
+  sessionResetRef.current = session.handleReset;
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail;
@@ -732,6 +754,14 @@ const Index = () => {
         description: descriptions[errType] || "Verifica los permisos de cámara e intenta nuevamente.",
         duration: 6000,
       });
+      // Error fatal (sin cámara posible): detener la sesión en vez de dejarla
+      // ciega corriendo (timer activo sin frames). Transitorios solo avisan.
+      if (
+        (errType === 'permission_denied' || errType === 'not_found') &&
+        router.isMonitoringRef.current
+      ) {
+        sessionResetRef.current();
+      }
     };
     const interruptedHandler = () => {
       toast({
@@ -740,13 +770,27 @@ const Index = () => {
         duration: 5000,
       });
     };
+    // El pipeline DSP no responde: la UI mostraría valores congelados sin
+    // indicarlo. Se avisa para reiniciar (los gates ya degradan a `--`).
+    const stallHandler = () => {
+      if (!router.isMonitoringRef.current) return;
+      toast({
+        title: "Procesamiento detenido",
+        description: "Sin señal del procesador. Detén y reinicia la medición.",
+        variant: "destructive",
+        duration: 6000,
+      });
+    };
     window.addEventListener('camera-error', handler);
     window.addEventListener('camera-interrupted', interruptedHandler);
+    window.addEventListener('processor-stall', stallHandler);
     return () => {
       window.removeEventListener('camera-error', handler);
       window.removeEventListener('camera-interrupted', interruptedHandler);
+      window.removeEventListener('processor-stall', stallHandler);
     };
-  }, []);
+    // router.isMonitoringRef es un ref estable (misma identidad entre renders).
+  }, [router.isMonitoringRef]);
 
   const handleToggleMonitoring = () => {
     if (session.isMonitoring) {
@@ -797,7 +841,7 @@ const Index = () => {
               <div className="flex items-center justify-center gap-2">
                 <span className="h-[1px] w-6 bg-emerald-500/40" />
                 <p className="text-emerald-400/80 text-[10px] font-bold tracking-[0.25em] uppercase font-mono">
-                  Monitor de Grado Clínico
+                  Monitor de Bienestar
                 </p>
                 <span className="h-[1px] w-6 bg-emerald-500/40" />
               </div>
@@ -807,20 +851,24 @@ const Index = () => {
             <div className="flex items-center gap-1.5 p-1 bg-black/40 backdrop-blur-md rounded-2xl border border-white/10">
               <button
                 type="button"
+                aria-pressed={measurementMode === 'finger'}
+                aria-label="Modo dedo (cámara trasera)"
                 onClick={() => { setMeasurementMode('finger'); resetProcessor(); }}
-                className={`px-3.5 py-1.5 rounded-xl text-[10px] font-mono font-bold tracking-wider transition-all duration-200 flex items-center gap-1.5 ${
+                className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-[10px] font-mono font-bold tracking-wider transition-all duration-200 flex items-center gap-1.5 ${
                   measurementMode === 'finger'
                     ? 'bg-emerald-500 text-black shadow-lg shadow-emerald-500/30'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 <Heart className="w-3 h-3" />
-                CLÍNICO (DEDO)
+                DEDO (TRASERA)
               </button>
               <button
                 type="button"
+                aria-pressed={measurementMode === 'gym'}
+                aria-label="Modo gym facial (cámara frontal)"
                 onClick={() => { setMeasurementMode('gym'); resetProcessor(); }}
-                className={`px-3.5 py-1.5 rounded-xl text-[10px] font-mono font-bold tracking-wider transition-all duration-200 flex items-center gap-1.5 ${
+                className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-[10px] font-mono font-bold tracking-wider transition-all duration-200 flex items-center gap-1.5 ${
                   measurementMode === 'gym'
                     ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/30'
                     : 'text-zinc-400 hover:text-white'
@@ -849,7 +897,7 @@ const Index = () => {
             <div className="pt-6 grid grid-cols-2 gap-x-6 gap-y-4 opacity-90 animate-in slide-in-from-bottom-6 duration-700 delay-200 fill-mode-both">
               <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
                 <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Pipeline</p>
-                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">ZERO-ALLOCATION<br/>ULTRA LOW LATENCY</p>
+                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">RING BUFFERS<br/>TIEMPO REAL</p>
               </div>
               <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
                 <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Engine</p>
@@ -857,7 +905,7 @@ const Index = () => {
               </div>
               <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
                 <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Analytics</p>
-                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">HRV CLINICAL<br/>RMSSD / PNN50</p>
+                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">HRV BIENESTAR<br/>RMSSD / PNN50</p>
               </div>
               <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
                 <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Security</p>
@@ -865,9 +913,9 @@ const Index = () => {
               </div>
             </div>
 
-            <div className="pt-4 space-y-1 opacity-50 text-center font-mono text-[8px] text-zinc-400 uppercase tracking-widest">
-              <p>Hardware: WebRTC Optical Sensor</p>
-              <p>Engine v4.0.2 • Build 2026.SOTA</p>
+            <div className="pt-4 space-y-1 opacity-70 text-center font-mono text-[8px] text-zinc-400 uppercase tracking-widest">
+              <p>Hardware: sensor óptico de cámara (bienestar, no médico)</p>
+              <p>Engine v4.0.2 · estimaciones experimentales</p>
             </div>
           </div>
         </div>
@@ -886,7 +934,7 @@ const Index = () => {
           />
         </div>
 
-        {/* BARRA SUPERIOR CLÍNICA UNIFICADA (Glassmorphism, non-overlapping) */}
+        {/* BARRA SUPERIOR UNIFICADA (Glassmorphism, non-overlapping) */}
         <div className="absolute top-0 left-0 right-0 z-30 flex items-center justify-between px-3.5 h-11 glass-panel border-b border-white/10 shadow-lg">
           {/* Lado Izquierdo: Branding & Estado de Monitorización */}
           <div className="flex items-center gap-2">
@@ -938,15 +986,15 @@ const Index = () => {
                 }
                 setMeasurementMode(nextMode);
                 toast({
-                  title: nextMode === 'gym' ? "MODO GYM ACTIVADO" : "MODO CLÍNICO ACTIVADO",
+                  title: nextMode === 'gym' ? "MODO GYM ACTIVADO" : "MODO DEDO ACTIVADO",
                   description: nextMode === 'gym'
                     ? "Cámara frontal + algoritmo POS + filtro biomecánico activados."
-                    : "Cámara trasera con flash para máxima precisión de laboratorio.",
+                    : "Cámara trasera con flash para la mejor señal de pulso.",
                   duration: 2500,
                 });
               }}
               aria-label="Cambiar Modo"
-              title={measurementMode === 'gym' ? "Cambiar a Modo Clínico (Dedo)" : "Cambiar a Modo GYM (Facial rPPG)"}
+              title={measurementMode === 'gym' ? "Cambiar a Modo Dedo (trasera)" : "Cambiar a Modo GYM (Facial rPPG)"}
               className={`px-2 py-0.5 rounded-full border text-[8px] font-mono font-bold tracking-wider flex items-center gap-1 transition-all duration-200 ${
                 measurementMode === 'gym'
                   ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_8px_rgba(245,158,11,0.4)]'
@@ -961,7 +1009,7 @@ const Index = () => {
               ) : (
                 <>
                   <Heart className="w-2.5 h-2.5 text-emerald-400" />
-                  <span>CLÍNICO</span>
+                  <span>DEDO</span>
                 </>
               )}
             </button>
@@ -972,7 +1020,7 @@ const Index = () => {
               onClick={() => setShowTelemedicine(true)}
               aria-label="Telemedicina"
               title="Telemedicina P2P WebRTC"
-              className="p-1.5 rounded-xl bg-white/5 hover:bg-emerald-500/20 text-emerald-400/90 hover:text-emerald-300 active:scale-95 transition-all duration-150 border border-white/10 hover:border-emerald-500/40"
+              className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-emerald-500/20 text-emerald-400/90 hover:text-emerald-300 active:scale-95 transition-all duration-150 border border-white/10 hover:border-emerald-500/40"
             >
               <Activity className="h-3.5 w-3.5" />
             </button>
@@ -983,7 +1031,7 @@ const Index = () => {
               onClick={() => setShowSettings(true)}
               aria-label="Ajustes"
               title="Ajustes y Calibración"
-              className="p-1.5 rounded-xl bg-white/5 hover:bg-white/15 text-zinc-300 hover:text-white active:scale-95 transition-all duration-150 border border-white/10 hover:border-white/20"
+              className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/15 text-zinc-300 hover:text-white active:scale-95 transition-all duration-150 border border-white/10 hover:border-white/20"
             >
               <Sliders className="h-3.5 w-3.5" />
             </button>
@@ -1000,20 +1048,21 @@ const Index = () => {
                     <Activity className="w-4 h-4 text-emerald-400" />
                   </div>
                   <div>
-                    <h3 className="text-white text-sm font-bold font-heading">Telemedicina P2P</h3>
-                    <p className="text-[9px] text-zinc-400 font-mono">WebRTC Secure Telemetry Bridge</p>
+                    <h3 className="text-white text-sm font-bold font-heading">Telemedicina P2P ·EXP</h3>
+                    <p className="text-[9px] text-zinc-400 font-mono">Puente de bienestar (no clínico)</p>
                   </div>
                 </div>
                 <button
                   onClick={() => setShowTelemedicine(false)}
-                  className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+                  aria-label="Cerrar telemedicina"
+                  className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 <p className="text-zinc-400 text-[10px] leading-relaxed">
-                  Conexión directa P2P encriptada. Copia tu descriptor de sesión (SDP) para enlazar en vivo con el médico.
+                  Conexión directa P2P entre dispositivos. Comparte tu descriptor de sesión (SDP) para una vista remota de bienestar (no clínica).
                 </p>
                 <WebrtcCallWidget vitals={router.vitalSigns} />
               </div>
@@ -1074,9 +1123,11 @@ const Index = () => {
             const { totalBeats, arrhythmiaBeats, normalPercent } = session.measurementSummary;
             const normalBeats = totalBeats - arrhythmiaBeats;
             const avgBpm = (router.vitalSigns.heartRate.value ?? 0) > 0 ? Math.round(router.vitalSigns.heartRate.value!) : '--';
-            const statusColor = normalPercent >= 95 ? 'emerald' : normalPercent >= 80 ? 'yellow' : 'red';
-            const statusText = normalPercent >= 95 ? 'RITMO NORMAL' : normalPercent >= 80 ? 'LEVE IRREGULARIDAD' : 'IRREGULARIDAD DETECTADA';
-            const statusIcon = normalPercent >= 95 ? CheckCircle2 : normalPercent >= 80 ? AlertTriangle : XCircle;
+            // Sin pulso válido no hay ritmo que calificar: el estado describe
+            // la sesión, no un diagnóstico sobre latidos inexistentes.
+            const statusColor = avgBpm === '--' ? 'yellow' : normalPercent >= 95 ? 'emerald' : normalPercent >= 80 ? 'yellow' : 'red';
+            const statusText = avgBpm === '--' ? 'SIN PULSO VÁLIDO' : normalPercent >= 95 ? 'RITMO NORMAL' : normalPercent >= 80 ? 'LEVE IRREGULARIDAD' : 'IRREGULARIDAD DETECTADA';
+            const statusIcon = avgBpm === '--' ? AlertTriangle : normalPercent >= 95 ? CheckCircle2 : normalPercent >= 80 ? AlertTriangle : XCircle;
             const bgClass = statusColor === 'emerald' ? 'bg-emerald-500/10' : statusColor === 'yellow' ? 'bg-yellow-500/10' : 'bg-red-500/10';
             const textClass = statusColor === 'emerald' ? 'text-emerald-400' : statusColor === 'yellow' ? 'text-yellow-400' : 'text-red-400';
             const strokeClass = statusColor === 'emerald' ? 'stroke-emerald-400' : statusColor === 'yellow' ? 'stroke-yellow-400' : 'stroke-red-400';
@@ -1105,7 +1156,8 @@ const Index = () => {
                           session.setLocalMeasurementSummary(null);
                           session.setLocalShowResults(false);
                         }}
-                        className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+                        aria-label="Cerrar resultados"
+                        className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -1151,7 +1203,7 @@ const Index = () => {
                         </div>
                         <div className="flex-1">
                           <div className="flex items-center justify-between mb-0.5">
-                            <div className="text-zinc-400 text-[9px] font-mono uppercase tracking-wider">PRESIÓN ARTERIAL</div>
+                            <div className="text-zinc-400 text-[9px] font-mono uppercase tracking-wider">PRESIÓN ARTERIAL · experimental</div>
                             {router.vitalSigns.bloodPressure.calibration?.available ? (
                               <span className="text-[7px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">CALIBRADO</span>
                             ) : (
@@ -1247,7 +1299,7 @@ const Index = () => {
                               <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
                             )}
                             <span className={`text-[10px] font-bold font-mono tracking-wider uppercase ${session.validationVerdict.accepted ? 'text-emerald-400' : 'text-amber-400'}`}>
-                              {session.validationVerdict.accepted ? 'VENTANA CLÍNICA VALIDADA' : 'CALIDAD DE SEÑAL SUBÓPTIMA'}
+                              {session.validationVerdict.accepted ? 'VENTANA VALIDADA' : 'CALIDAD DE SEÑAL SUBÓPTIMA'}
                             </span>
                           </div>
                           <span className="text-[9px] font-mono text-zinc-400">
@@ -1270,9 +1322,28 @@ const Index = () => {
                       </div>
                     )}
 
-                    {/* Botón Análisis AI */}
+                    {/* Botón Análisis AI (requiere sesión: el backend exige Bearer) */}
                     <button
-                      onClick={() => {
+                      onClick={async () => {
+                        try {
+                          const { data: { user } } = await supabase.auth.getUser();
+                          if (!user) {
+                            toast({
+                              title: "Inicia sesión para el análisis IA",
+                              description: "El análisis en la nube requiere cuenta (el historial local sigue disponible sin entrar).",
+                              duration: 5000,
+                            });
+                            return;
+                          }
+                        } catch {
+                          toast({
+                            title: "Sin conexión de cuenta",
+                            description: "No se pudo verificar la sesión. Intenta de nuevo.",
+                            variant: "destructive",
+                            duration: 4000,
+                          });
+                          return;
+                        }
                         analyzeVitals({ vitalSigns: router.vitalSigns, quality: lastSignal?.quality || 0 });
                         setShowAIAnalysis(true);
                       }}
@@ -1302,7 +1373,8 @@ const Index = () => {
                   </div>
                   <button
                     onClick={() => { setShowAIAnalysis(false); clearAnalysis(); }}
-                    className="p-1.5 rounded-full bg-zinc-900 hover:bg-slate-700 transition-colors"
+                    aria-label="Cerrar análisis"
+                    className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-zinc-900 hover:bg-slate-700 transition-colors"
                   >
                     <X className="w-4 h-4 text-zinc-400" />
                   </button>
@@ -1341,12 +1413,13 @@ const Index = () => {
                       </div>
                       <div>
                         <h3 className="text-white text-sm font-bold font-heading tracking-wide uppercase">Ajustes del Sistema</h3>
-                        <p className="text-zinc-400 text-[8px] font-mono tracking-wider uppercase">Monitorización y calibración clínica</p>
+                        <p className="text-zinc-400 text-[8px] font-mono tracking-wider uppercase">Monitorización y calibración de bienestar ·EXP</p>
                       </div>
                     </div>
                     <button 
                       onClick={() => setShowSettings(false)}
-                      className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+                      aria-label="Cerrar ajustes"
+                      className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -1356,7 +1429,7 @@ const Index = () => {
                   <div className="flex gap-1 p-1 bg-black/40 rounded-2xl border border-white/5 text-[9px] font-bold font-mono mb-2">
                     <button 
                       onClick={() => setActiveTab('profile')}
-                      className={`flex-1 py-1.5 px-2 text-center rounded-xl transition-all duration-200 ${
+                      className={`flex-1 py-2.5 min-h-[44px] px-2 text-center rounded-xl transition-all duration-200 ${
                         activeTab === 'profile'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shadow-md'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -1366,7 +1439,7 @@ const Index = () => {
                     </button>
                     <button 
                       onClick={() => setActiveTab('calibration')}
-                      className={`flex-1 py-1.5 px-2 text-center rounded-xl transition-all duration-200 ${
+                      className={`flex-1 py-2.5 min-h-[44px] px-2 text-center rounded-xl transition-all duration-200 ${
                         activeTab === 'calibration'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shadow-md'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -1376,7 +1449,7 @@ const Index = () => {
                     </button>
                     <button 
                       onClick={() => setActiveTab('history')}
-                      className={`flex-1 py-1.5 px-2 text-center rounded-xl transition-all duration-200 ${
+                      className={`flex-1 py-2.5 min-h-[44px] px-2 text-center rounded-xl transition-all duration-200 ${
                         activeTab === 'history'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shadow-md'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -1386,7 +1459,7 @@ const Index = () => {
                     </button>
                     <button 
                       onClick={() => setActiveTab('account')}
-                      className={`flex-1 py-1.5 px-2 text-center rounded-xl transition-all duration-200 ${
+                      className={`flex-1 py-2.5 min-h-[44px] px-2 text-center rounded-xl transition-all duration-200 ${
                         activeTab === 'account'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shadow-md'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -1428,15 +1501,19 @@ const Index = () => {
                               <div className="grid grid-cols-2 gap-1 bg-black p-0.5 rounded-lg border border-zinc-900">
                                 <button 
                                   type="button"
+                                  aria-pressed={gender === 'male'}
+                                  aria-label="Sexo masculino"
                                   onClick={() => setGender('male')}
-                                  className={`py-1 text-[10px] font-bold rounded ${gender === 'male' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-zinc-500 hover:text-white'}`}
+                                  className={`py-2.5 min-h-[44px] text-[10px] font-bold rounded ${gender === 'male' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-zinc-500 hover:text-white'}`}
                                 >
                                   MASC
                                 </button>
                                 <button 
                                   type="button"
+                                  aria-pressed={gender === 'female'}
+                                  aria-label="Sexo femenino"
                                   onClick={() => setGender('female')}
-                                  className={`py-1 text-[10px] font-bold rounded ${gender === 'female' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-zinc-500 hover:text-white'}`}
+                                  className={`py-2.5 min-h-[44px] text-[10px] font-bold rounded ${gender === 'female' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-zinc-500 hover:text-white'}`}
                                 >
                                   FEM
                                 </button>
@@ -1487,18 +1564,19 @@ const Index = () => {
                       <div className="space-y-3">
                         <div className="flex items-center gap-1.5 text-zinc-400 text-[10px] font-bold uppercase tracking-wider">
                           <Activity className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Calibración con Dispositivo Médico</span>
+                          <span>Calibración con tu tensiómetro/oxímetro externo ·EXP</span>
                         </div>
 
                         <div className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-3.5 space-y-3.5">
                           {lastValidResults ? (
                             <>
                               <div className="bg-black/60 rounded-lg p-2.5 border border-zinc-900/40 text-[10px] space-y-1">
-                                <span className="text-zinc-500 font-semibold block uppercase">Última medición registrada:</span>
+                                <span className="text-zinc-500 font-semibold block uppercase">Última medición registrada: <span className="text-amber-400/80">·EXP</span></span>
                                 <div className="flex justify-between text-white font-bold">
                                   <span>PA: {lastValidResults.bloodPressure.value ? `${Math.round(lastValidResults.bloodPressure.value.systolic)}/${Math.round(lastValidResults.bloodPressure.value.diastolic)} mmHg` : 'No detectada'}</span>
                                   <span>SpO₂: {lastValidResults.spo2.value ? `${Math.round(lastValidResults.spo2.value)}%` : 'No detectado'}</span>
                                 </div>
+                                <span className="text-zinc-600 text-[8px] font-mono block">Estimaciones experimentales de bienestar, no referencia clínica.</span>
                               </div>
 
                               <div className="space-y-2.5">
@@ -1541,7 +1619,7 @@ const Index = () => {
                                   onClick={handleCalibrateReference}
                                   className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors flex items-center justify-center gap-1.5"
                                 >
-                                  <Activity className="w-3.5 h-3.5" /> CALIBRAR DISPOSITIVO
+                                  <Activity className="w-3.5 h-3.5" /> GUARDAR REFERENCIA ·EXP
                                 </button>
                               </div>
                             </>
@@ -1560,14 +1638,14 @@ const Index = () => {
                       <div className="space-y-3">
                         <div className="flex items-center gap-1.5 text-zinc-400 text-[10px] font-bold uppercase tracking-wider">
                           <Shield className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Calibraciones Activas</span>
+                          <span>Calibraciones Activas ·EXP</span>
                         </div>
 
                         <div className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-3.5 space-y-2 text-[10px] font-semibold text-zinc-400">
                           <div className="flex justify-between items-center py-1 border-b border-zinc-900/50">
                             <span>Presión Arterial (BP)</span>
                             {CalibrationManager.getInstance().getCalibrationInfo('BP').available ? (
-                              <span className="text-emerald-400 font-bold uppercase">Activo (Válido)</span>
+                              <span className="text-emerald-400 font-bold uppercase">Activo (Vigente)</span>
                             ) : (
                               <span className="text-slate-600 uppercase">Sin calibrar</span>
                             )}
@@ -1575,11 +1653,14 @@ const Index = () => {
                           <div className="flex justify-between items-center py-1">
                             <span>Oxígeno en Sangre (SpO2)</span>
                             {CalibrationManager.getInstance().getCalibrationInfo('SPO2').available ? (
-                              <span className="text-emerald-400 font-bold uppercase">Activo (Válido)</span>
+                              <span className="text-emerald-400 font-bold uppercase">Activo (Vigente)</span>
                             ) : (
                               <span className="text-slate-600 uppercase">Sin calibrar</span>
                             )}
                           </div>
+                          <p className="text-zinc-600 text-[8px] font-mono leading-tight">
+                            Vigente = referencia guardada, no sello clínico. Las estimaciones siguen siendo experimentales.
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -1619,14 +1700,14 @@ const Index = () => {
                                 <div className="flex justify-between items-center">
                                   <span className="text-[10px] text-zinc-500 font-bold uppercase">{dateStr}</span>
                                   {m.isCloud ? (
-                                    <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-400">NUBE</span>
+                                    <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-400">NUBE ·EXP</span>
                                   ) : (
-                                    <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-zinc-900 text-zinc-400">LOCAL</span>
+                                    <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-zinc-900 text-zinc-400">LOCAL ·EXP</span>
                                   )}
                                 </div>
                                 <div className="grid grid-cols-3 gap-2 text-center">
                                   <div className="bg-black/40 rounded-lg py-1 border border-zinc-950">
-                                    <span className="text-zinc-500 text-[8px] block font-bold">PULSO</span>
+                                    <span className="text-zinc-500 text-[8px] block font-bold">PULSO ·MED</span>
                                     <span className="text-white text-xs font-bold">{m.heart_rate || '--'} <span className="text-[8px] text-zinc-400">bpm</span></span>
                                   </div>
                                   <div className="bg-black/40 rounded-lg py-1 border border-zinc-950">
@@ -1650,8 +1731,8 @@ const Index = () => {
                           </div>
                         )}
                         {history.length > 0 && (
-                          <p className="text-zinc-600 text-[8px] font-mono leading-tight px-1">
-                            ·EXP = estimación experimental de bienestar, no medición clínica. «--» = no disponible (sin señal suficiente o sin referencia vigente).
+                          <p className="text-zinc-500 text-[8px] font-mono leading-tight px-1">
+                            ·MED = pulso medido · ·EXP = estimación experimental de bienestar, no medición clínica (igual en nube y local). «--» = no disponible.
                           </p>
                         )}
                       </div>
@@ -1671,7 +1752,7 @@ const Index = () => {
                             <p className="text-zinc-400 text-[10px] font-mono">{currentUser.email}</p>
                           </div>
                           <p className="text-zinc-500 text-[9px] leading-relaxed">
-                            Tus signos vitales se guardarán automáticamente en la nube y se sincronizarán en todos tus dispositivos.
+                            Tus signos vitales se guardarán automáticamente en la nube y se sincronizarán en todos tus dispositivos. La nube guarda los mismos datos experimentales de bienestar (no es validación clínica).
                           </p>
                           <button
                             type="button"
@@ -1758,16 +1839,16 @@ const Index = () => {
 
                 <div className="flex-1 overflow-y-auto text-zinc-400 text-[11px] leading-relaxed space-y-3.5 pr-1 border-y border-zinc-950 py-4">
                   <p>
-                    Esta aplicación utiliza fotopletismografía (PPG) a través de la cámara y el flash de su smartphone para estimar el pulso, la variabilidad de la frecuencia cardíaca, la saturación de oxígeno ($SpO_2$) y la presión arterial.
+                    Esta aplicación utiliza fotopletismografía (PPG) a través de la cámara y el flash de su smartphone para medir el pulso y producir estimaciones experimentales de la variabilidad de la frecuencia cardíaca, la saturación de oxígeno (SpO₂) y la presión arterial.
                   </p>
                   <p className="font-semibold text-white">
-                    Esta aplicación NO es un dispositivo médico y NO ha sido certificada por la FDA, EMA ni ninguna entidad reguladora de salud.
+                    Esta aplicación NO es un dispositivo médico y NO ha sido certificada por la FDA, EMA ni ninguna entidad reguladora de salud. Solo el pulso es una medición directa; SpO₂ y PA son estimaciones experimentales de bienestar.
                   </p>
                   <p>
-                    Los resultados mostrados son aproximaciones con fines informativos y de bienestar personal. No deben utilizarse para autodiagnóstico, prevención o tratamiento de ninguna condición médica.
+                    Los resultados mostrados son estimaciones experimentales con fines informativos y de bienestar personal. No deben utilizarse para autodiagnóstico, prevención o tratamiento de ninguna condición médica.
                   </p>
                   <p>
-                    Si usted tiene antecedentes de hipertensión, arritmia u otras afecciones cardiovasculares, debe utilizar dispositivos clínicos de grado médico validados y consultar con su médico antes de tomar cualquier decisión clínica.
+                    Si usted tiene antecedentes de hipertensión, arritmia u otras afecciones cardiovasculares, debe utilizar dispositivos de medición validados y consultar con su médico antes de tomar cualquier decisión sobre su salud.
                   </p>
                   <p>
                     Al hacer clic en "Aceptar y Continuar", usted confirma que comprende y acepta que el uso de esta app es bajo su propio riesgo y discreción.

@@ -10,6 +10,7 @@ export type MeasurementStatus =
   | "WARMUP"
   | "LOW_SIGNAL_QUALITY"
   | "NO_FINGER"
+  | "NO_FACE"
   | "MOTION_ARTIFACT"
   | "SATURATED"
   | "UNDEREXPOSED"

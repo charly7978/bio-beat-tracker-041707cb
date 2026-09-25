@@ -51,7 +51,7 @@ export const useVitalSignsProcessor = () => {
     quality: number,
     bpm: number,
     rrData?: { intervals: number[], lastPeakTime: number | null, timestampNow?: number },
-    /** PI (AC/DC) del PPGSignalProcessor — alinea SpO2/“clínico” con la perfusión real del dedo */
+    /** PI (AC/DC) del PPGSignalProcessor — alinea SpO2/…clínico… con la perfusión real del dedo */
     perfusionIndexFromPpg?: number,
     sqmBundle?: Partial<SignalQualityMetrics>,
     morphologyValue?: number,
@@ -68,6 +68,12 @@ export const useVitalSignsProcessor = () => {
         dcBlue?: number;
       };
     },
+    /** Pulso facial independiente (Kalman gym) para fusión ponderada. Solo gym. */
+    faceBvp?: number,
+    /** BPM facial independiente (Kalman gym) para fusión ponderada. Solo gym. */
+    faceBpm?: number,
+    /** Calidad facial 0–100 para ponderar la fusión. Solo gym. */
+    faceQuality?: number,
   ): VitalSignsResult => {
     if (!processorRef.current) return createDefaultVitalSignsResult();
 
@@ -80,6 +86,9 @@ export const useVitalSignsProcessor = () => {
       sqmBundle,
       morphologyValue,
       splitterChannels,
+      faceBvp,
+      faceBpm,
+      faceQuality,
     );
     
     // Guardar la última ventana realmente válida para cierre/exportación en ref para evitar re-renderizados constantes

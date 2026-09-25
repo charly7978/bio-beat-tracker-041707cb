@@ -43,6 +43,15 @@ export const useHeartBeatProcessor = () => {
   const lastSqiRef = useRef<number>(0);
   const noContactFramesRef = useRef<number>(0);
   const wasNoContactRef = useRef(true);
+  /**
+   * Corrección aplicada (slew-rate limited hacia el objetivo): un salto
+   * brusco 0→80 ms (toggle de notch, cambio de bpm) haría retroceder el
+   * tiempo del detector y suprimiría picos reales (refractario/minGap y
+   * buffers asumen cronología). Slew ≤15 ms/llamada converge en ~5 frames.
+   */
+  const appliedCorrRef = useRef(0);
+  /** Slew máximo de la corrección por llamada (ms). */
+  const CORR_SLEW_MS = 15;
 
   useEffect(() => {
     const t = Date.now().toString(36);
@@ -89,9 +98,13 @@ export const useHeartBeatProcessor = () => {
     // sin cambios). Los RR son diferencias: invariantes ante offset constante;
     // la corrección endereza la alineación absoluta y el borde vivo.
     const rawCorr = ppgQuality?.timingCorrectionMs ?? 0;
-    const timingCorr =
+    const targetCorr =
       Number.isFinite(rawCorr) ? Math.min(500, Math.max(0, rawCorr)) : 0;
-    const shiftedTime = currentTime - timingCorr;
+    const prevCorr = appliedCorrRef.current;
+    const appliedCorr =
+      prevCorr + Math.min(CORR_SLEW_MS, Math.max(-CORR_SLEW_MS, targetCorr - prevCorr));
+    appliedCorrRef.current = appliedCorr;
+    const shiftedTime = currentTime - appliedCorr;
 
     processorRef.current.setFingerContactConfirmed(fingerConfirmed);
     if (ppgQuality) {
@@ -105,6 +118,10 @@ export const useHeartBeatProcessor = () => {
     if (contactState === 'NO_CONTACT' || !fingerConfirmed) {
       noContactFramesRef.current += 1;
       wasNoContactRef.current = true;
+      // Sin contacto no hay picos que alinear: la corrección vuelve a 0 para
+      // no mezclar bases temporales al reenganchar (el slew la re-aplicaría
+      // con retardo sobre la primera ventana válida).
+      appliedCorrRef.current = 0;
 
       if (noContactFramesRef.current >= NO_CONTACT_PEAK_RESET_FRAMES) {
         processorRef.current.resetPeakTracking();
@@ -181,16 +198,26 @@ export const useHeartBeatProcessor = () => {
     processorRef.current?.softReacquirePeaks(timestamp);
   }, []);
 
+  /**
+   * Corrección aplicada vigente (ms): el router la resta de `timestampNow`
+   * para que los gates de frescura (4000/2500 ms) comparen en la misma base
+   * temporal fisiológica que `lastPeakTime` (shifted). Sin esto, la corrección
+   * sesgaría esos bordes hasta 500 ms.
+   */
+  const getAppliedCorrection = useCallback((): number => {
+    return appliedCorrRef.current;
+  }, []);
+
   const reset = useCallback(() => {
     if (processingStateRef.current === 'RESETTING') return;
     processingStateRef.current = 'RESETTING';
-
     if (processorRef.current) processorRef.current.reset();
 
     lastBpmRef.current = 0;
     lastConfidenceRef.current = 0;
     lastSqiRef.current = 0;
     lastFilteredValueRef.current = 0;
+    appliedCorrRef.current = 0;
     processedSignalsRef.current = 0;
     noContactFramesRef.current = 0;
     wasNoContactRef.current = true;
@@ -204,6 +231,7 @@ export const useHeartBeatProcessor = () => {
     setRuntimeHints,
     reacquirePeaks,
     reset,
+    getAppliedCorrection,
     debugInfo: {
       sessionId: sessionIdRef.current,
       processingState: processingStateRef.current,

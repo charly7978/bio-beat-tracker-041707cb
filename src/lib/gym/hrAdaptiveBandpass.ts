@@ -83,6 +83,12 @@ export class HrAdaptiveBandpass {
     if (Math.abs(rate - this.sampleRate) < 1e-9) return;
     this.sampleRate = rate;
     this.computeCoefficients();
+    // Estados de la sintonía vieja con coeficientes nuevos = transitorio que
+    // contaminaría picos: se limpian (igual que en re-sintonía por HR).
+    this.x1 = 0;
+    this.x2 = 0;
+    this.y1 = 0;
+    this.y2 = 0;
   }
 
   /**
@@ -113,13 +119,19 @@ export class HrAdaptiveBandpass {
     if (!Number.isFinite(x)) return 0;
     const y = this.b0 * x + this.b1 * this.x1 + this.b2 * this.x2
       - this.a1 * this.y1 - this.a2 * this.y2;
+    if (!Number.isFinite(y) || Math.abs(y) > 1e10) {
+      // Blowup: contención total (los estados grandes retenidos regenerarían
+      // la inestabilidad en el siguiente filter si solo se limpiara y1).
+      this.x1 = 0;
+      this.x2 = 0;
+      this.y1 = 0;
+      this.y2 = 0;
+      return 0;
+    }
     this.x2 = this.x1;
     this.x1 = x;
     this.y2 = this.y1;
-    this.y1 = Number.isFinite(y) ? y : 0;
-    if (!Number.isFinite(this.y1) || Math.abs(this.y1) > 1e10) {
-      this.y1 = 0;
-    }
+    this.y1 = y;
     return this.y1;
   }
 
@@ -136,7 +148,9 @@ export class HrAdaptiveBandpass {
   private computeCoefficients(): void {
     const w0 = (2 * Math.PI * this.centerHz) / this.sampleRate;
     if (!(w0 > 0) || w0 >= Math.PI) {
-      this.b0 = 0;
+      // Fuera de rango (inalcanzable con los clamps 0.5–3.5 Hz / fs ≥ 15):
+      // pass-through en vez de silencio permanente (salida ≡ 0 sin error).
+      this.b0 = 1;
       this.b1 = 0;
       this.b2 = 0;
       this.a1 = 0;

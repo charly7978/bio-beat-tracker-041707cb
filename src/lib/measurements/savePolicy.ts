@@ -88,7 +88,7 @@ export function evaluateFinalMeasurementSave(
   reasons: string[];
 } {
   const reasons: string[] = [];
-  const minSqi = VITAL_THRESHOLDS.QUALITY.MIN_FOR_CLINICAL;
+  const minSqi = VITAL_THRESHOLDS.QUALITY.MIN_FOR_VALID;
 
   if (signalQuality < minSqi) {
     reasons.push(`SQI_${signalQuality}_LT_${minSqi}`);

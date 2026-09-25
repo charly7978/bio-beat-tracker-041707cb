@@ -1,24 +1,33 @@
 /**
  * COMPENSACIÓN DE RETARDO DE GRUPO PARA TEMPORIZACIÓN DE PICOS (modo frontal).
  *
- * Fundamento: los IIR del path de detección desplazan los picos en el tiempo
- * (retardos >0.1 s a bajas frecuencias; el retardo depende no-linealmente de
- * la frecuencia — Liu et al. 2021; Sci. Rep. 2024). Como el retardo a la
- * frecuencia del pulso crece al bajar el HR, compensar con una constante fija
- * sesgaría sistemáticamente a HR bajos. Aquí el retardo se evalúa a
- * f = HR_real/60 y se resta de los timestamps de pico (los intervalos RR,
+ * Fundamento: los IIR causales del path de detección desplazan los picos en
+ * el tiempo (retardos de decenas de ms a la frecuencia del pulso; el retardo
+ * depende no-linealmente de la frecuencia — Liu et al. 2021; Sci. Rep. 2024).
+ * Como el retardo a la frecuencia del pulso crece al bajar el HR, se evalúa
+ * a f = HR_real/60 y se resta de los timestamps de pico (los intervalos RR,
  * al ser diferencias, son invariantes ante offset constante; la corrección
  * endereza la alineación absoluta y el borde vivo de emisión).
  *
- * Alcance honesto: se compensan los términos COMPUTABLES exactamente —
- * medianas/Hampel ((W−1)/2 muestras, exacto) y biquads IIR (retardo numérico
- * por respuesta en frecuencia). Residuos documentados y NO compensados:
- * estabilizador edge-preserving (<1 muestra típico) y AGC (ganancia sin
- * memoria: retardo cero). El filtro Bessel se evita en el path de temporización
- * gym (fase casi-lineal pero igual desplaza); el adaptativo RBJ lo reemplaza.
+ * Alcance exacto (verificado, sin sobredimensionar):
+ *  - COMPENSADOS: notch de cadencia + pasa-banda adaptativo del path de
+ *    picos gym (biquads vivos, τg numérico por respuesta en frecuencia).
+ *  - CERO retardo por construcción: el Hampel (`hampel1D`) y las medias
+ *    móviles (`slidingMA`) del detector Elgendi son CENTRADOS (ventanas
+ *    simétricas i±half) y los picos se localizan sobre timestamps
+ *    preservados: no aportan desplazamiento sistemático.
+ *  - NO compensado (documentado, fuera del camino de picos): `HampelOnline`
+ *    y `RunningMean` del splitter son CAUSALES (pasado+presente) pero viven
+ *    en las ramas de morfología/SpO2/arritmia del splitter, que NO alimentan
+ *    la detección de picos de HBP (usa la rama directa `enhanced`).
+ *  - RESIDUOS documentados (no compensados): estabilizador edge-preserving
+ *    (<1 muestra típico) y AGC (ganancia sin memoria: retardo cero).
+ * `medianDelayMs`/`setExtraMs` son utilidades exactas y probadas para etapas
+ * de mediana CAUSALES si el path las incorpora en el futuro; hoy ninguna
+ * etapa causal de mediana alimenta la temporización de picos.
  *
- * Cómputo O(etapas), una vez por cambio de configuración; evaluación por
- * frame O(1). Sin allocs en el camino caliente.
+ * Cómputo O(etapas), throttled por el llamador; evaluación O(1). La fase de
+ * diferenciación no aloca en el camino caliente (el llamador memoiza).
  */
 
 export interface BiquadStage {

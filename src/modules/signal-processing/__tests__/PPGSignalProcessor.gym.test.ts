@@ -39,15 +39,20 @@ describe('PPGSignalProcessor (modo gym: POS ventanas + HR adaptativo)', () => {
   });
 
   it('setGymReferenceBpm valida y solo afecta al estado gym', () => {
-    const raw = proc as unknown as { gymReferenceBpm: number };
+    const raw = proc as unknown as { gymReferenceBpm: number; lastKnownBpm: number };
     proc.setGymReferenceBpm(72);
     expect(raw.gymReferenceBpm).toBe(72);
     proc.setGymReferenceBpm(NaN);
     expect(raw.gymReferenceBpm).toBe(0);
     proc.setGymReferenceBpm(500);
     expect(raw.gymReferenceBpm).toBe(0);
-    // El campo legado del trasero queda intacto (trasero sin cambios).
-    expect((proc as unknown as { lastKnownBpm: number }).lastKnownBpm).toBe(0);
+    // En finger (modo por defecto) el splitter conserva su 0 histórico.
+    expect(raw.lastKnownBpm).toBe(0);
+    // En gym, el splitter (canal arritmias) sí recibe el HR real.
+    proc.setMeasurementMode('gym');
+    proc.setGymReferenceBpm(72);
+    expect(raw.lastKnownBpm).toBe(72);
+    expect(raw.gymReferenceBpm).toBe(72);
   });
 
   it('emite señales gym finitas con frames de tono piel pulsátil', () => {
@@ -69,12 +74,10 @@ describe('PPGSignalProcessor (modo gym: POS ventanas + HR adaptativo)', () => {
       const pulse = Math.round(150 + 5 * Math.sin(2 * Math.PI * 1.2 * (i / 30)));
       proc.processFrame(makeFrame(96, 96, pulse, 110, 95));
     }
+    // El frame uniforme de tono piel dispara el tracker facial de forma
+    // determinista: la aserción de temporización es incondicional.
     const withFace = signals.filter((s) => s.faceDetected);
-    if (withFace.length === 0) {
-      // Sin rostro no hay path de temporización: nada que compensar.
-      expect(signals.length).toBeGreaterThan(0);
-      return;
-    }
+    expect(withFace.length).toBeGreaterThan(0);
     for (const s of withFace) {
       const gd = (s.diagnostics?.sqm as { groupDelayMs?: unknown } | undefined)?.groupDelayMs;
       expect(typeof gd).toBe('number');

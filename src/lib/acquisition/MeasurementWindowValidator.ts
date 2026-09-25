@@ -73,8 +73,13 @@ export class MeasurementWindowValidator {
    * @param frames frames acumulados de la sesión (calidad/contacto por frame).
    * @param elapsedSeconds segundos de reloj de la sesión (preferido). Si se
    *   omite o no es finito, se estima como n / fpsMediano observado.
+   * @param mode modo de adquisición (mensajes honestos dedo/rostro).
    */
-  public static validate(frames: ValidationFrame[], elapsedSeconds?: number): ValidationVerdict {
+  public static validate(
+    frames: ValidationFrame[],
+    elapsedSeconds?: number,
+    mode: 'finger' | 'gym' = 'finger',
+  ): ValidationVerdict {
     const reasons: string[] = [];
     const n = frames.length;
 
@@ -148,8 +153,16 @@ export class MeasurementWindowValidator {
     const arrhythmiaReady = hrReady && observedSeconds >= WINDOW_SECONDS.MIN_ARRHYTHMIA;
 
     if (sqiMedian < 30) reasons.push("Calidad de señal insuficiente (SQI mediano bajo)");
-    if (validContactRatio < 0.75) reasons.push("Contacto de dedo inestable durante la sesión");
-    if (fpsMedian < 24) reasons.push("Rendimiento del dispositivo bajo (FPS < 24)");
+    if (validContactRatio < 0.75) {
+      reasons.push(
+        mode === 'gym'
+          ? "Rostro inestable en el encuadre durante la sesión"
+          : "Contacto de dedo inestable durante la sesión",
+      );
+    }
+    // El mínimo declarado de cámara es 15 fps (banda 4 Hz ⇒ Nyquist 7.5 Hz:
+    // el pulso sigue siendo medible). Por debajo hay infrarrendimiento real.
+    if (fpsMedian < 15) reasons.push("Rendimiento del dispositivo bajo (FPS < 15)");
     if (motionP95 > 0.4) reasons.push("Exceso de movimiento detectado");
     if (clippingRatio > 0.15) reasons.push("Saturación de sensor detectada (clipping)");
 

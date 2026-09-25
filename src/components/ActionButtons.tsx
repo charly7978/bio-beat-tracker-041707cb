@@ -67,6 +67,7 @@ export function ActionButtons({
 
         {riskResult && (
           <span
+            title="Nivel de seguimiento del pulso medido (bienestar experimental, no diagnóstico)"
             className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[8px] font-mono font-bold tracking-wider uppercase border transition-all duration-300 ${
               riskResult === 'IMMEDIATE'
                 ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 glow-rose animate-pulse'

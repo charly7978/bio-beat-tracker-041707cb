@@ -27,12 +27,27 @@ export interface GymMotionCancellationState {
 }
 
 export class GymMotionCancellation {
-  private readonly sampleRate: number;
+  /** Frescura máxima de la cadencia para que el notch siga activo (ms). */
+  private static readonly CADENCE_FRESH_MS = 5000;
+  private sampleRate: number;
 
   // Buffer circular para aceleraciones y velocidad óptica (128 muestras ~ 4.2 segundos a 30 FPS)
   private readonly motionBuffer = new RingF32(128);
   private lastMotionCadenceHz = 0;
   private motionIntensityEma = 0;
+  /**
+   * Marca temporal (ms, performance.now) de la última cadencia VÁLIDA.
+   * La varianza insuficiente conserva el estado previo (no fija lags
+   * arbitrarios), pero una cadencia obsoleta no debe sintonizar el notch
+   * para siempre: `isNotchFiltering` exige frescura < CADENCE_FRESH_MS.
+   */
+  private lastCadenceUpdateMs = 0;
+  /**
+   * Contador monótono de pushes: `motionBuffer.length` satura en 128 y
+   * `128 % 15 !== 0` congelaría la estimación de cadencia para siempre tras
+   * llenar el buffer. El contador no satura (Number, 2^53 pushes).
+   */
+  private motionPushes = 0;
 
   // Filtro Notch IIR de 2º orden para cadencia de paso
   // H(z) = (1 - 2*cos(w0)*z^-1 + z^-2) / (1 - 2*r*cos(w0)*z^-1 + r^2*z^-2)
@@ -64,17 +79,22 @@ export class GymMotionCancellation {
   }
 
   /**
+   * Actualiza la frecuencia de muestreo (el notch vive en w0 = 2πf/fs: con fs
+   * rancia el notch cae en frecuencia equivocada). Resetea cadencia/notch
+   * porque los lags de autocorrelación dependen de fs (transitorio honesto).
+   */
+  public setSampleRate(fs: number): void {
+    const rate = clamp(Math.round(fs), 15, 60);
+    if (rate === this.sampleRate) return;
+    this.sampleRate = rate;
+    this.reset();
+  }
+
+  /**
    * Resetea el cancelador y el filtro de Kalman.
    */
   public reset(): void {
-    this.motionBuffer.reset();
-    this.lastMotionCadenceHz = 0;
-    this.motionIntensityEma = 0;
-    this.notchX1 = 0;
-    this.notchX2 = 0;
-    this.notchY1 = 0;
-    this.notchY2 = 0;
-    this.isNotchConfigured = false;
+    this.resetCadence();
     this.kStateF = 1.25;
     this.kStateDf = 0.0;
     this.kP00 = 0.5;
@@ -84,14 +104,38 @@ export class GymMotionCancellation {
   }
 
   /**
-   * Alimenta una muestra de movimiento físico (magnitud de aceleración IMU o velocidad óptica).
+   * Resetea solo cadencia/notch/movimiento (los lags dependen de fs).
+   * El Kalman (frecuencia en Hz) es independiente de fs y se preserva.
+   */
+  private resetCadence(): void {
+    this.motionBuffer.reset();
+    this.motionPushes = 0;
+    this.lastMotionCadenceHz = 0;
+    this.lastCadenceUpdateMs = 0;
+    this.motionIntensityEma = 0;
+    this.notchX1 = 0;
+    this.notchX2 = 0;
+    this.notchY1 = 0;
+    this.notchY2 = 0;
+    this.isNotchConfigured = false;
+  }
+
+  /**
+   * Alimenta una muestra de movimiento físico (magnitud de aceleración IMU o
+   * velocidad óptica NORMALIZADA a fracción de frame/s por el llamador).
+   *
+   * Unidades coherentes por diseño: el IMU llega en m/s² (~0–5) y lo óptico
+   * ya normalizado a fracción de frame (0–1+); ambas escalas representan
+   * intensidad de movimiento comparable ante el mismo umbral 0.12. Sin esta
+   * normalización, px/s crudos (decenas/centenas) saturarían el gate siempre.
    */
   public pushMotionSample(motionMagnitude: number): void {
     this.motionBuffer.push(motionMagnitude);
+    this.motionPushes += 1;
     this.motionIntensityEma = this.motionIntensityEma * 0.95 + Math.abs(motionMagnitude) * 0.05;
 
     // Actualizar estimación de cadencia cada 15 muestras (~0.5s) si hay suficiente historial
-    if (this.motionBuffer.length >= 64 && this.motionBuffer.length % 15 === 0) {
+    if (this.motionBuffer.length >= 64 && this.motionPushes % 15 === 0) {
       this.updateCadenceEstimation();
     }
   }
@@ -107,6 +151,17 @@ export class GymMotionCancellation {
     let mean = 0;
     for (let i = 0; i < N; i++) mean += data[i];
     mean /= N;
+
+    // Gate de varianza: entrada plana (sin información periódica) ⇒ cualquier
+    // lag "ganador" sería arbitrario y fijaría un notch aleatorio que puede
+    // suprimir banda útil. Se conserva el estado previo.
+    let variance = 0;
+    for (let i = 0; i < N; i++) {
+      const d = data[i] - mean;
+      variance += d * d;
+    }
+    variance /= N;
+    if (!(variance > 1e-9)) return;
 
     // Rango de cadencia fisiológica en ejercicio: 60 a 210 pasos/min (1.0 Hz a 3.5 Hz)
     const minLag = Math.floor(this.sampleRate / 3.5);
@@ -132,6 +187,7 @@ export class GymMotionCancellation {
       this.lastMotionCadenceHz = this.lastMotionCadenceHz > 0
         ? this.lastMotionCadenceHz * 0.8 + estimatedCadenceHz * 0.2
         : estimatedCadenceHz;
+      this.lastCadenceUpdateMs = performance.now();
 
       this.updateNotchCoefficients(this.lastMotionCadenceHz);
     }
@@ -140,8 +196,7 @@ export class GymMotionCancellation {
   /**
    * Actualiza los coeficientes del filtro Notch IIR de 2º orden.
    */
-  private updateNotchCoefficients(targetFreqHz: number): void {
-    // Evitar notch si la cadencia coincide exactamente con el pulso cardíaco actual (+- 0.15 Hz)
+  private updateNotchCoefficients(targetFreqHz: number): void {    // Evitar notch si la cadencia coincide exactamente con el pulso cardíaco actual (+- 0.15 Hz)
     // para no eliminar la sístole verdadera cuando transitoriamente se cruzan
     const distToHr = Math.abs(targetFreqHz - this.kStateF);
     if (distToHr < 0.18 || targetFreqHz < 0.8 || targetFreqHz > 4.0) {
@@ -162,10 +217,23 @@ export class GymMotionCancellation {
   }
 
   /**
+   * ¿Está el notch filtrando de verdad? (misma condición que filterSample;
+   * sin allocs: para decidir sin construir el biquad). Exige además cadencia
+   * FRESCA (<5 s): ante entrada plana prolongada el gate de varianza conserva
+   * la última cadencia, pero un notch sintonizado a un ritmo que ya no existe
+   * suprimiría banda útil.
+   */
+  public isNotchFiltering(): boolean {
+    if (!this.isNotchConfigured || this.motionIntensityEma < 0.12) return false;
+    if (this.lastCadenceUpdateMs <= 0) return false;
+    return performance.now() - this.lastCadenceUpdateMs < GymMotionCancellation.CADENCE_FRESH_MS;
+  }
+
+  /**
    * Aplica el cancelador de movimiento sobre la muestra de señal rPPG.
    */
   public filterSample(rawRppgSample: number): number {
-    if (!this.isNotchConfigured || this.motionIntensityEma < 0.12) {
+    if (!this.isNotchFiltering()) {
       return rawRppgSample;
     }
 
@@ -191,7 +259,7 @@ export class GymMotionCancellation {
     b: [number, number, number];
     a: [number, number, number];
   } | null {
-    if (!this.isNotchConfigured || this.motionIntensityEma < 0.12) return null;
+    if (!this.isNotchFiltering()) return null;
     return {
       b: [this.notchB0, this.notchB1, this.notchB2],
       a: [1, this.notchA1, this.notchA2],
@@ -274,14 +342,17 @@ export class GymMotionCancellation {
   public getState(): GymMotionCancellationState {
     const cadenceBpm = Math.round(this.lastMotionCadenceHz * 60);
     const kalmanBpm = Math.round(this.kStateF * 60);
+    // Telemetría coherente: +6.5 dB solo si el notch filtra de verdad (misma
+    // condición que filterSample, incluida frescura de cadencia).
+    const filtering = this.isNotchFiltering();
 
     return {
       cadenceBpm,
       cadenceFreqHz: this.lastMotionCadenceHz,
       motionIntensity: this.motionIntensityEma,
       kalmanBpm,
-      isNotchActive: this.isNotchConfigured && this.motionIntensityEma >= 0.12,
-      snrBoostDb: this.isNotchConfigured ? 6.5 : 0.0,
+      isNotchActive: filtering,
+      snrBoostDb: filtering ? 6.5 : 0.0,
     };
   }
 }

@@ -73,6 +73,14 @@ const ALPHA_EPS = 1e-12;
 /** Rango de rampa de confianza sobre pulsatilidad relativa (inclusivo). */
 const PULSATILITY_LO = 0.0002;
 const PULSATILITY_REF = 0.002;
+/**
+ * Piso de DC absoluto (unidades crudas 0–255) bajo el cual el sensor está
+ * hambriento de luz sea cual sea el tono: la división Cn = C/media amplifica
+ * ruido sin límite. Piel oscura en buena luz (DC≫30) no se ve afectada:
+ * el factor solo degrada en penumbra real, nunca por tono.
+ */
+const DC_FLOOR = 6;
+const DC_REF = 30;
 
 export class WindowedPosOla {
   private readonly windowSeconds: number;
@@ -97,6 +105,12 @@ export class WindowedPosOla {
 
   private lastAlpha = 1;
   private alphaEmaDelta = 0;
+  /**
+   * Escala de clamp rezagada (EMA de σ_h de ventanas PASADAS): un spike de la
+   * ventana actual no puede inflar su propio umbral (protección circular).
+   * 0 = sin historial (bootstrap con la σ actual, exposición de 1 ventana).
+   */
+  private scaleEma = 0;
 
   constructor(config: WindowedPosConfig = {}) {
     this.windowSeconds = config.windowSeconds ?? DEFAULTS.windowSeconds;
@@ -141,6 +155,7 @@ export class WindowedPosOla {
     this.frameIndex = 0;
     this.lastAlpha = 1;
     this.alphaEmaDelta = 0;
+    this.scaleEma = 0;
   }
 
   private retuneWindow(): void {
@@ -149,7 +164,11 @@ export class WindowedPosOla {
       this.minWindow,
       this.maxWindow,
     );
-    if (L !== this.windowLen) {
+    // Histéresis (|ΔL| ≥ 4): el fps estimado fluctúa ±1–2 y cada re-sintonía
+    // descarta 1.6 s de ventana (re-warmups perpetuos). ±3 muestras sobre
+    // 1.6 s no comprometen el ciclo cardíaco mínimo cubierto.
+    const fresh = this.count === 0 && this.frameIndex === 0;
+    if (L !== this.windowLen && (fresh || Math.abs(L - this.windowLen) >= 4)) {
       this.windowLen = L;
       // Reinicio de ventana: los índices circulares dependen de L y mezclar
       // bases temporales distintas corrompería el orden cronológico. Se
@@ -252,7 +271,13 @@ export class WindowedPosOla {
       vh += d * d;
     }
     const sdH = Math.sqrt(vh / L);
-    const clampMax = Math.max(this.clampSigma * sdH, 1e-9);
+    // Clamp con escala REZAGADA (ventanas pasadas): el outlier actual no
+    // infla su propio umbral. Inicialización directa con la primera σ (un EMA
+    // que arrancara en 0 recortaría señal real durante ~30 ventanas).
+    if (!(this.scaleEma > 0)) this.scaleEma = sdH;
+    const clampBase = this.scaleEma;
+    this.scaleEma += (sdH - this.scaleEma) * 0.1;
+    const clampMax = Math.max(this.clampSigma * clampBase, 1e-9);
     for (let i = 0; i < L; i++) {
       this.hseg[i] = clamp(this.hseg[i]! - mh, -clampMax, clampMax);
     }
@@ -272,17 +297,13 @@ export class WindowedPosOla {
 
     const instant = this.hseg[L - 1]!;
 
-    // 6. Confianza: pulsatilidad RELATIVA con rampa inclusiva + penalización
-    // por α inestable o congelada. Nota de unidades: sdH ya es adimensional
-    // (σ sobre señales normalizadas por la media de ventana), es decir, la
-    // fracción pulsátil AC/DC misma — dividirla otra vez por el DC crudo
-    // sería un error de unidades que anularía la confianza. Al ser relativa,
-    // es independiente del tono absoluto: DC bajo ⇒ misma fracción ⇒ misma
-    // confianza (el tono absoluto solo vive en dcLevel, diagnóstico).
+    // 6. Confianza: pulsatilidad RELATIVA con rampa inclusiva × estabilidad
+    // de α (×0.5 si α congelada) × factor DC absoluto (penumbra real).
     const relPuls = sdH;
     const pulsConf = clamp((relPuls - PULSATILITY_LO) / (PULSATILITY_REF - PULSATILITY_LO), 0, 1);
     const alphaStability = clamp(1 - this.alphaEmaDelta * 2, 0, 1);
-    const confidence = clamp(pulsConf * (0.5 + 0.5 * alphaStability) * (alphaHeld ? 0.5 : 1), 0, 1);
+    const dcConf = clamp((dcLevel - DC_FLOOR) / (DC_REF - DC_FLOOR), 0, 1);
+    const confidence = clamp(pulsConf * (0.5 + 0.5 * alphaStability) * (alphaHeld ? 0.5 : 1) * dcConf, 0, 1);
 
     return { instant, ola, alpha, confidence, dcLevel, warm: true };
   }

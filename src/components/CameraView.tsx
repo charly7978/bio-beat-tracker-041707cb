@@ -770,7 +770,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 textTransform: "uppercase",
               }}
             >
-              {faceDetected ? "ROSTRO BLOQUEADO" : "ENFOCAR ROSTRO"}
+              {faceDetected ? "ROSTRO BLOQUEADO" : "COLOCA TU ROSTRO EN EL ENCUADRE"}
             </div>
           </div>
         </div>

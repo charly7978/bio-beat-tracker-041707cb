@@ -64,6 +64,8 @@ interface HeartBeatProcessorAPI {
   setRuntimeHints: (hints: CameraRuntimeHints) => void;
   reacquirePeaks: (timestamp?: number) => void;
   reset: () => void;
+  /** Corrección de retardo aplicada vigente (ms) para coherencia de bases. */
+  getAppliedCorrection?: () => number;
 }
 
 interface VitalSignsProcessorAPI {
@@ -166,7 +168,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const lastBpmSeenAtRef = useRef(0);
   const prevHasUsableContactRef = useRef(false);
   const noContactSessionFramesRef = useRef(0);
-  const lastHbInputRef = useRef(0);
   const displayHrRef = useRef(0);
   const displaySpo2Ref = useRef(0);
   const displayBpRef = useRef({ systolic: 0, diastolic: 0 });
@@ -271,7 +272,9 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     displayHrRef.current = 0;
     displaySpo2Ref.current = 0;
     displayBpRef.current = { systolic: 0, diastolic: 0 };
-    lastHbInputRef.current = 0;
+    // Forzar repost de la referencia gym al reenganchar (si el redondeo no
+    // cambió, el worker seguiría en 0/nominal tras el reset de sesión).
+    lastPostedGymBpmRef.current = 0;
     lastHrPushRef.current = 0;
     lastVitalsPushRef.current = 0;
     lastRrPushRef.current = 0;
@@ -293,6 +296,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     prevHasUsableContactRef.current = false;
     noContactSessionFramesRef.current = 0;
     lastRrSnapshotRef.current = null;
+    // Reforzar repost de referencia gym tras reset de sesión (ver arriba).
+    lastPostedGymBpmRef.current = 0;
     motionArtifactFramesRef.current = 0;
     saturationFramesRef.current = 0;
     underexposedFramesRef.current = 0;
@@ -367,17 +372,11 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
         ? diag.sqm.sqi
         : lastSignal.quality) || 0;
 
-    let hbInput = 0;
-    if (presenceConfirmed) {
-      if (Math.abs(signalValue) > 1e-7) {
-        lastHbInputRef.current = signalValue;
-        hbInput = signalValue;
-      } else if (Math.abs(lastHbInputRef.current) > 1e-7) {
-        hbInput = lastHbInputRef.current;
-      }
-    } else {
-      lastHbInputRef.current = 0;
-    }
+    // Sin hold de continuidad: un 0 en presencia (warmup POS, hueco real)
+    // viaja como 0 y el detector lo ignora (|v|≤1e-6 no se inserta). Repetir
+    // el último valor no-cero fabricaría una meseta plana que enmascara la
+    // pérdida de señal y sostiene periodicidad espuria.
+    const hbInput = presenceConfirmed ? signalValue : 0;
 
     const heartBeatResult = heartBeatApiRef.current.processSignal(
       hbInput,
@@ -743,11 +742,21 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
         fullVitalsReady &&
         heartBeatResult.rrData &&
         heartBeatResult.rrData.intervals.length >= 2
-          ? { ...heartBeatResult.rrData, timestampNow: nowT }
+          ? {
+              ...heartBeatResult.rrData,
+              // Misma base fisiológica que lastPeakTime (shifted): los gates
+              // de frescura (4000/2500 ms) no deben mezclar relojes.
+              timestampNow:
+                nowT - (heartBeatApiRef.current.getAppliedCorrection?.() ?? 0),
+            }
           : fullVitalsReady &&
               lastRrSnapshotRef.current &&
               lastRrSnapshotRef.current.intervals.length >= 2
-            ? { ...lastRrSnapshotRef.current, timestampNow: nowT }
+            ? {
+                ...lastRrSnapshotRef.current,
+                timestampNow:
+                  nowT - (heartBeatApiRef.current.getAppliedCorrection?.() ?? 0),
+              }
             : undefined;
 
       // Extraer canales del banco de filtros especializado (PPGSignalSplitter)
@@ -760,6 +769,18 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
       const effectiveBpm = bpmOut || lastGoodBpmRef.current;
 
+      // Fusión facial (solo gym, antes muerta): segunda fuente INDEPENDIENTE
+      // (Kalman de cadencia/HR gym) para ponderar en VitalSignsProcessor. En
+      // finger viaja undefined y la fusión queda inactiva (vía genérica).
+      const isGymMode = lastSignal.measurementMode === 'gym';
+      const kalmanFace = diag?.gymMetrics?.kalmanBpm;
+      const faceBpm =
+        isGymMode && presenceConfirmed && typeof kalmanFace === 'number' && kalmanFace > 0
+          ? kalmanFace
+          : undefined;
+      const faceQuality = isGymMode && presenceConfirmed ? rawSqi : undefined;
+      const faceBvp = isGymMode && presenceConfirmed ? hbInput : undefined;
+
       const vitals = vitalSignsApiRef.current.processSignal(
         lastSignal.filteredValue,
         rawSqi || lastSignal.quality || 0,
@@ -768,7 +789,10 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
         lastSignal.perfusionIndex,
         enrichedSqm,
         lastSignal.morphologyValue ?? lastSignal.filteredValue,
-        splitterChannels
+        splitterChannels,
+        faceBvp,
+        faceBpm,
+        faceQuality
       );
 
       vitalSignsRef.current = vitals;

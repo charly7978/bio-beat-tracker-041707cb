@@ -37,14 +37,17 @@ export function resolveAcquisitionStatus(input: AcquisitionStatusInput): Measure
     ? Boolean(input.faceDetected || input.fingerDetected)
     : Boolean(input.fingerDetected);
 
+  // Sin presencia: estado honesto por modo (nunca "dedo" en frontal).
   if (!hasPresence || input.contactState === 'NO_CONTACT') {
-    return 'NO_FINGER';
+    return isGym ? 'NO_FACE' : 'NO_FINGER';
   }
 
   if (input.saturationRatio > 0.75) return 'SATURATED';
   if ((input.underexposureRatio ?? 0) > 0.82) return 'UNDEREXPOSED';
   if (input.motionScore > Q.MAX_MOTION) return 'MOTION_ARTIFACT';
-  if (input.fpsEffective > 0 && input.fpsEffective < 20) return 'LOW_FPS';
+  // Umbral coherente con el mínimo declarado de cámara (15 fps): por debajo
+  // hay infrarrendimiento real; 15–20 fps ya degradan SQI/jitter por sí solos.
+  if (input.fpsEffective > 0 && input.fpsEffective < 15) return 'LOW_FPS';
   if (input.timestampJitterMs > Q.MAX_JITTER_MS) return 'LOW_FPS';
 
   if (input.perfusionIndex > 0 && input.perfusionIndex < Q.MIN_PI * 0.35) {

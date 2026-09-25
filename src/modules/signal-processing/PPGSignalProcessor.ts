@@ -132,6 +132,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private readonly gymTiming = new GymTimingCorrector();
   /** HR real medido (main thread). 0 = desconocido (nominal). Solo gym. */
   private gymReferenceBpm = 0;
+  /** Memo de corrección de retardo (recomputo throttled, cero allocs/frame). */
+  private gymCorrCacheMs = 0;
+  private gymCorrRef = -1;
+  private gymCorrFs = 0;
+  private gymCorrCenter = 0;
+  private gymCorrNotch = false;
 
   private readonly ACDC_WINDOW = 120;
   private readonly TILE_COLUMNS = 5;
@@ -216,6 +222,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private blueBaseline = 0;
   private estimatedSampleRate: number = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE;
   private lastFrameTimestamp = 0;
+  /**
+   * Vetos consecutivos de updateSampleRate (Δ<10 o >200 ms). 1–2 vetos se
+   * ignoran (transitorio); ≥3 aceptan el nuevo régimen con deltas reales
+   * topados (evidencia observada, no inventada) para no dejar el fps
+   * congelado alto bajo backpressure sostenido.
+   */
+  private vetoStreak = 0;
 
   private frameCount = 0;
   private lastLogTime = 0;
@@ -391,12 +404,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   /**
    * HR real medido en el hilo principal (bpm). SOLO path gym: sintoniza el
-   * pasa-banda adaptativo y fija la frecuencia a la que se evalúa el retardo
-   * de grupo. El trasero no lo consume (sin cambios traseros).
+   * pasa-banda adaptativo, fija la frecuencia de evaluación del retardo y
+   * alimenta el notch del splitter. En finger, `lastKnownBpm` conserva su 0
+   * histórico (trasero intacto).
    */
   setGymReferenceBpm(bpm: number): void {
-    this.gymReferenceBpm =
+    const valid =
       Number.isFinite(bpm) && bpm >= 30 && bpm <= 220 ? Math.round(bpm) : 0;
+    this.gymReferenceBpm = valid;
+    if (this.measurementMode === 'gym') this.lastKnownBpm = valid;
   }
 
   /**
@@ -408,7 +424,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastGymFaceResult = face;
     endRoi();
 
-    this.gymMotionCancellation.pushMotionSample(face.headVelocity);
+    // fs entero del frame (15–60): base común de notch, POS, adaptativo y timing.
+    const gymFs = Math.max(15, Math.min(60, Math.round(this.estimatedSampleRate)));
+    this.gymMotionCancellation.setSampleRate(gymFs);
+    // Velocidad óptica NORMALIZADA a fracción de frame/s: px/s crudos
+    // (decenas/centenas) saturarían el gate 0.12 siempre. El IMU sigue en
+    // m/s² sin cambios (trasero intacto: misma escala, mismo umbral).
+    const frameDiag = Math.max(1, Math.min(imageData.width, imageData.height));
+    this.gymMotionCancellation.pushMotionSample(face.headVelocity / frameDiag);
 
     // 1. Pérdida o ausencia de rostro en el encuadre
     if (!face.faceDetected) {
@@ -423,6 +446,27 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.redBaseline = 0;
       this.greenBaseline = 0;
       this.blueBaseline = 0;
+      // Limpieza dirigida al perder el rostro (flanco de pérdida): los 120
+      // frames de ACDC y las ventanas POS retendrían la cara anterior ~4 s y
+      // contaminarían PI/SQI al reenganchar. También los buffers de la cadena
+      // de detección y la periodicidad/SQI derivados (si no, el reenganche
+      // hereda 3 s de ritmo rancio). Solo estado facial; la cadencia de
+      // movimiento (continua) y el Kalman se conservan.
+      if (this.consecutiveNoContactFrames === 1) {
+        this.redBuffer.reset();
+        this.greenBuffer.reset();
+        this.blueBuffer.reset();
+        this.redDC = 0; this.redAC = 0;
+        this.greenDC = 0; this.greenAC = 0;
+        this.blueDC = 0; this.blueAC = 0;
+        this.windowedPos.reset();
+        this.rawBuffer.reset();
+        this.filteredBuffer.reset();
+        this.periodicityEma = 0;
+        this.cachedPeriodicity = 0;
+        this.gymCorrCacheMs = 0;
+        this.gymCorrRef = -1;
+      }
 
       this.onSignalReady?.({
         timestamp,
@@ -448,7 +492,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           message: 'ENFOCA TU ROSTRO EN CÁMARA',
           hasPulsatility: false,
           pulsatilityValue: 0,
-          status: 'NO_FINGER',
+          status: 'NO_FACE',
           gymMetrics: {
             ...this.gymMotionCancellation.getState(),
             faceTrackConfidence: face.confidence,
@@ -514,11 +558,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // 5. Acondicionamiento activo + pasa-banda ADAPTATIVO a HR real (gym).
     // Reemplaza el bandpass fijo SOLO en frontal: f0 = HR_medido/60 con
     // histéresis; sin HR, nominal 1.2 Hz. El morfológico ancho se conserva.
+    // La instancia se REUTILIZA (setSampleRate preserva estados): recrearla
+    // por frame sería alloc + transitorio en el camino caliente.
     const endFilt = ppgPerf.start('bandpass');
     const stabilizedInput = stabilizeSample(this.activeStabilizer, cleanedPos);
-    const gymFs = Math.round(fpsPos);
-    if (!this.gymAdaptiveBp || this.gymAdaptiveBpFs !== gymFs) {
+    if (!this.gymAdaptiveBp) {
       this.gymAdaptiveBp = new HrAdaptiveBandpass(gymFs);
+      this.gymAdaptiveBpFs = gymFs;
+    } else if (this.gymAdaptiveBpFs !== gymFs) {
+      this.gymAdaptiveBp.setSampleRate(gymFs);
       this.gymAdaptiveBpFs = gymFs;
     }
     this.gymAdaptiveBp.setReferenceBpm(this.gymReferenceBpm);
@@ -535,17 +583,36 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     endFilt();
 
     // 5b. Retardo de grupo del path de picos evaluado a HR REAL: notch
-    // vigente + pasa-banda adaptativo (biquads vivos, τg numérico). Se publica
+    // vigente + pasa-banda adaptativo (biquads vivos, τg numérico). Recomputo
+    // throttled (cada 15 frames o al cambiar una entrada): la corrección
+    // deriva despacio y el cálculo por frame sería allocs inútiles. Se publica
     // en sqm y viaja al detector para corregir timestamps absolutos (los RR,
     // al ser diferencias, son invariantes ante offset constante; la alineación
     // absoluta y el borde vivo de emisión quedan honestos).
-    this.gymTiming.setNotch(this.gymMotionCancellation.getNotchBiquad());
-    this.gymTiming.setBandpass(this.gymAdaptiveBp.getBiquad());
-    const fHrHz =
-      this.gymReferenceBpm >= 30 && this.gymReferenceBpm <= 220
-        ? this.gymReferenceBpm / 60
-        : NOMINAL_HR_HZ;
-    const gymGroupDelayMs = Math.round(this.gymTiming.correctionMs(fHrHz, gymFs));
+    const notchOn = this.gymMotionCancellation.isNotchFiltering();
+    const centerMhz = Math.round(this.gymAdaptiveBp.getCenterHz() * 1000);
+    if (
+      this.gymCorrRef !== this.gymReferenceBpm ||
+      this.gymCorrFs !== gymFs ||
+      this.gymCorrCenter !== centerMhz ||
+      this.gymCorrNotch !== notchOn ||
+      this.frameCount % 15 === 0
+    ) {
+      this.gymCorrRef = this.gymReferenceBpm;
+      this.gymCorrFs = gymFs;
+      this.gymCorrCenter = centerMhz;
+      this.gymCorrNotch = notchOn;
+      this.gymTiming.setNotch(
+        notchOn ? this.gymMotionCancellation.getNotchBiquad() : null,
+      );
+      this.gymTiming.setBandpass(this.gymAdaptiveBp.getBiquad());
+      const fHrHz =
+        this.gymReferenceBpm >= 30 && this.gymReferenceBpm <= 220
+          ? this.gymReferenceBpm / 60
+          : NOMINAL_HR_HZ;
+      this.gymCorrCacheMs = Math.round(this.gymTiming.correctionMs(fHrHz, gymFs));
+    }
+    const gymGroupDelayMs = this.gymCorrCacheMs;
 
     this.rawBuffer.push(cleanedPos);
     this.filteredBuffer.push(enhanced);
@@ -572,11 +639,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.cachedPeriodicity = this.periodicityEma;
 
     const snapPerf = ppgPerf.snapshot();
-    const rawSqi = clamp(
-      Math.round((1 - face.motionScore * 0.45) * (this.cachedPeriodicity * 65 + 35)),
-      10,
-      98,
-    );
+    // SQI honesto: sin evidencia periódica no hay pulso que calificar. El
+    // suelo 10 histórico enmascaraba una foto/rostro inmóvil sin pulso como
+    // "usable" (19 con motion=1). Con periodicidad se conserva la fórmula.
+    const periodic = this.cachedPeriodicity;
+    const baseSqi = Math.round((1 - face.motionScore * 0.45) * (periodic * 65 + 35));
+    const rawSqi = periodic > 0.05 ? clamp(baseSqi, 10, 98) : clamp(baseSqi, 0, 12);
     this.cachedSqi = rawSqi;
     this.signalQuality = rawSqi;
 
@@ -1442,7 +1510,19 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const delta = timestamp - this.lastFrameTimestamp;
     this.lastFrameTimestamp = timestamp;
 
-    if (delta < 10 || delta > 200) return;
+    if (delta < 10 || delta > 200) {
+      this.vetoStreak += 1;
+      if (this.vetoStreak >= 3) {
+        // Régimen nuevo sostenido (p. ej. backpressure con huecos >200 ms):
+        // aceptar deltas reales topados [0, 1000] ms como evidencia para que
+        // el fps estimado siga a la realidad en vez de quedarse congelado
+        // alto. El max(0,·) excluye timestamps invertidos (reloj no monotónico).
+        this.vetoStreak = 0;
+        this.frameIntervalBuffer.push(Math.min(Math.max(0, delta), 1000));
+      }
+      return;
+    }
+    this.vetoStreak = 0;
 
     this.frameIntervalBuffer.push(delta);
 
@@ -1456,6 +1536,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const median = fiTail[Math.floor(fiTail.length / 2)] ?? 33;
     const estimatedFps = clamp(1000 / median, 10, 40);
 
+    // Deuda documentada (pre-existente): un salto |Δ|>2 resetea los estados
+    // IIR (transitorio de re-convergencia). En hardware estable casi nunca
+    // ocurre; eliminarlo exigiría morphing de estados entre fs (fuera de
+    // alcance; el adaptativo gym ya preserva estados vía setSampleRate).
     if (Math.abs(estimatedFps - this.estimatedSampleRate) > 2) {
       this.estimatedSampleRate = estimatedFps;
       this.bandpassFilter.setSampleRate(this.estimatedSampleRate);
@@ -2101,6 +2185,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.gymAdaptiveBp?.reset();
     this.gymTiming.reset();
     this.gymReferenceBpm = 0;
+    this.gymCorrCacheMs = 0;
+    this.gymCorrRef = -1;
+    this.gymCorrFs = 0;
+    this.gymCorrCenter = 0;
+    this.gymCorrNotch = false;
     this.placementMode = 'hybrid';
     this.placementStreak = { mode: 'hybrid', count: 0 };
     // Resetear contadores y caches para que el WARMUP gate (frameCount < 28)
@@ -2115,6 +2204,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.motionScore = 0;
     this.postMotionSuppression = 0;
     this.lastFrameTimestamp = 0;
+    this.vetoStreak = 0;
     this.lastLogTime = 0;
     this.underexposureEma = 0;
     this.consecutiveNoContactFrames = 0;

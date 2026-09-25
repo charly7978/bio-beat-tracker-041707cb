@@ -111,7 +111,7 @@ export const VITAL_THRESHOLDS = {
     MIN_ENSEMBLE_CONF_FOR_PEAK: 0.12,
     /** Acuerdo Elgendi mínimo para alimentar arritmias */
     MIN_DETECTOR_AGREEMENT_ARRHYTHMIA: 0.55,
-    MIN_FOR_CLINICAL: 55,
+    MIN_FOR_VALID: 55,
     /** PI (AC/DC) mínimo para marcar contacto STABLE — cámara suele dar 0.001–0.008 al inicio */
     MIN_PI: 0.0009,
     MAX_MOTION: 0.75,
@@ -223,8 +223,8 @@ export const VITAL_THRESHOLDS = {
       /** Frame drop ratio → penalty scale */
       DROP_RATIO_SCALE: 36,
     },
-    /** PI mínimo para validación clínica (SQI >= MIN_FOR_CLINICAL) */
-    CLINICAL_PI_MIN: 0.0012,
+    /** PI mínimo para fila final válida de bienestar (SQI >= MIN_FOR_VALID) */
+    VALID_PI_MIN: 0.0012,
     /** SQI mínimo para mostrar vitales estimados (cámara+dedo, no certificable) */
     ADEQUATE_SQI: 12,
     /** PI mínimo para mostrar vitales estimados */

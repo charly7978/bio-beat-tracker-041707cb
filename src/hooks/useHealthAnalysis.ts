@@ -41,15 +41,22 @@ export const useHealthAnalysis = () => {
       return;
     }
 
-    // Solo enviar datos que realmente se midieron — sin valores ficticios de relleno
+    // Solo enviar datos que realmente se midieron — sin valores ficticios de relleno.
+    // SpO2/PA viajan marcadas como estimaciones experimentales (nunca clínicas).
     const bodyPayload: Record<string, unknown> = {
       quality,
       arrhythmiaCount: vitalSigns.arrhythmia.value?.count ?? 0,
     };
     if (hr != null && hr > 0) bodyPayload.heartRate = hr;
-    if (vitalSigns.spo2.value != null && vitalSigns.spo2.value > 0) bodyPayload.spo2 = vitalSigns.spo2.value;
+    if (vitalSigns.spo2.value != null && vitalSigns.spo2.value > 0) {
+      bodyPayload.spo2 = vitalSigns.spo2.value;
+      bodyPayload.spo2Experimental = true;
+    }
     const bpVal = vitalSigns.bloodPressure.value;
-    if (bpVal && bpVal.systolic > 0) bodyPayload.systolic = bpVal.systolic;
+    if (bpVal && bpVal.systolic > 0) {
+      bodyPayload.systolic = bpVal.systolic;
+      bodyPayload.bpExperimental = true;
+    }
     if (bpVal && bpVal.diastolic > 0) bodyPayload.diastolic = bpVal.diastolic;
 
     setIsAnalyzing(true);

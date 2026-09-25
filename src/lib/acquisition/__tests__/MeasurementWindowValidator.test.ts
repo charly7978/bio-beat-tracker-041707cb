@@ -31,13 +31,28 @@ describe('MeasurementWindowValidator (ventanas temporales reales)', () => {
     expect(v.qualitySummary.observedSeconds).toBe(12);
   });
 
-  it('rechaza por FPS bajo aunque la duración alcance (300 frames @15fps = 20 s)', () => {
-    // La duración ya no se supone: 20 s reales, pero el gate de rendimiento
-    // (<24 fps) rechaza con motivo explícito en vez de validar a ciegas.
-    const v = MeasurementWindowValidator.validate(frames(300, 15), 20);
+  it('rechaza por FPS bajo aunque la duración alcance (300 frames @12fps)', () => {
+    // La duración ya no se supone: 25 s reales, pero el gate de rendimiento
+    // (<15 fps, bajo el mínimo declarado de cámara) rechaza con motivo
+    // explícito en vez de validar a ciegas.
+    const v = MeasurementWindowValidator.validate(frames(300, 12), 25);
     expect(v.accepted).toBe(false);
     expect(v.rejectionReasons.join(' ')).toContain('FPS');
-    expect(v.qualitySummary.observedSeconds).toBe(20);
+    expect(v.qualitySummary.observedSeconds).toBe(25);
+  });
+
+  it('acepta 15 fps sostenidos (mínimo declarado, Nyquist-suficiente)', () => {
+    const v = MeasurementWindowValidator.validate(frames(300, 15), 20);
+    expect(v.accepted).toBe(true);
+    expect(v.vitalReadiness.hr).toBe(true);
+  });
+
+  it('mensaje de contacto honesto según modo (dedo/rostro)', () => {
+    const bad = frames(400, 30).map((f) => ({ ...f, hasContact: false }));
+    const vf = MeasurementWindowValidator.validate(bad, 15, 'finger');
+    expect(vf.rejectionReasons.join(' ')).toContain('dedo');
+    const vg = MeasurementWindowValidator.validate(bad, 15, 'gym');
+    expect(vg.rejectionReasons.join(' ')).toContain('Rostro');
   });
 
   it('rechaza por corta aunque haya muchos frames si el reloj dice <10 s', () => {

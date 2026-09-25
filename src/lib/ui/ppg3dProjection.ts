@@ -647,8 +647,9 @@ export function drawWaveRibbon3D(
   state: PpgRenderState,
   coords: WaveCoord[],
   geom: WaveGeom,
+  count?: number,
 ): void {
-  const n = Math.min(coords.length, POOL_CAPACITY);
+  const n = Math.min(count ?? coords.length, POOL_CAPACITY);
   if (n < 2 || geom.waveH <= 0) return;
   const proj = makeProjector(state);
   const { plot } = state.layout;

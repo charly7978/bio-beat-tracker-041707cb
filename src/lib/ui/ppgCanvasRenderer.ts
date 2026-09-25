@@ -154,23 +154,46 @@ export interface PhysiologicalFiducials {
 /**
  * Análisis morfológico riguroso de la señal PPG basado en la 1ª derivada (VPG)
  * y 2ª derivada (APG) (Elgendi 2012, Charlton 2022).
+ *
+ * Cero allocs en régimen: escribe sobre el scratch reutilizable del módulo
+ * (`count` evita el `slice` del pool) y devuelve siempre el mismo objeto —
+ * consumir sincrónicamente dentro del frame (el único llamador lo hace).
  */
+const FIDUCIAL_CAP = 256;
+const FIDUCIAL_SCRATCH: PhysiologicalFiducials = {
+  systolicPeaks: [],
+  dicroticNotches: [],
+  tidalWaves: [],
+  diastolicTroughs: [],
+  maxDvDt: 0,
+  reflectionIndex: 0,
+};
+
 export function detectPhysiologicalFiducials(
   coords: WaveCoord[],
+  count: number,
   midValue: number,
-  safeRange: number
+  safeRange: number,
 ): PhysiologicalFiducials {
-  const systolicPeaks: PhysiologicalFiducials['systolicPeaks'] = [];
-  const dicroticNotches: PhysiologicalFiducials['dicroticNotches'] = [];
-  const tidalWaves: PhysiologicalFiducials['tidalWaves'] = [];
-  const diastolicTroughs: PhysiologicalFiducials['diastolicTroughs'] = [];
+  const systolicPeaks = FIDUCIAL_SCRATCH.systolicPeaks;
+  const dicroticNotches = FIDUCIAL_SCRATCH.dicroticNotches;
+  const tidalWaves = FIDUCIAL_SCRATCH.tidalWaves;
+  const diastolicTroughs = FIDUCIAL_SCRATCH.diastolicTroughs;
+  systolicPeaks.length = 0;
+  dicroticNotches.length = 0;
+  tidalWaves.length = 0;
+  diastolicTroughs.length = 0;
   let maxDvDt = 0;
   let lastTroughTime = 0;
   let lastSystolicVal = 0;
   let lastDiastolicVal = 0;
 
-  const n = coords.length;
-  if (n < 6) return { systolicPeaks, dicroticNotches, tidalWaves, diastolicTroughs, maxDvDt, reflectionIndex: 0 };
+  const n = Math.min(count, coords.length);
+  if (n < 6) {
+    FIDUCIAL_SCRATCH.maxDvDt = 0;
+    FIDUCIAL_SCRATCH.reflectionIndex = 0;
+    return FIDUCIAL_SCRATCH;
+  }
 
   // Derivadas discretas centrales filtradas
   for (let i = 2; i < n - 2; i++) {
@@ -190,14 +213,18 @@ export function detectPhysiologicalFiducials(
 
     // 1. Valle Diastólico (mínimo local)
     if (cCurr.val < cPrev.val && cCurr.val < cNext.val && cCurr.val < cPrev2.val && cCurr.val < cNext2.val && cCurr.val < midValue) {
-      diastolicTroughs.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val });
+      if (diastolicTroughs.length < FIDUCIAL_CAP) {
+        diastolicTroughs.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val });
+      }
       lastTroughTime = cCurr.time;
     }
 
     // 2. Pico Sistólico (máximo local principal)
     if (cCurr.val > cPrev.val && cCurr.val > cNext.val && cCurr.val > cPrev2.val && cCurr.val > cNext2.val && cCurr.val > midValue + safeRange * 0.08) {
       const riseTime = lastTroughTime > 0 ? Math.max(40, Math.min(300, cCurr.time - lastTroughTime)) : 110;
-      systolicPeaks.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val, isArr: cCurr.isArr, riseTimeMs: riseTime });
+      if (systolicPeaks.length < FIDUCIAL_CAP) {
+        systolicPeaks.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val, isArr: cCurr.isArr, riseTimeMs: riseTime });
+      }
       lastSystolicVal = cCurr.val;
     }
 
@@ -205,7 +232,9 @@ export function detectPhysiologicalFiducials(
     const isTidal = d1 < -0.10 && d2 > 0.18 && cCurr.val > midValue + safeRange * 0.04 && cPrev.val < cPrev2.val;
     if (isTidal) {
       if (tidalWaves.length === 0 || Math.abs(tidalWaves[tidalWaves.length - 1].x - cCurr.x) > 16) {
-        tidalWaves.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val });
+        if (tidalWaves.length < FIDUCIAL_CAP) {
+          tidalWaves.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val });
+        }
       }
     }
 
@@ -213,7 +242,9 @@ export function detectPhysiologicalFiducials(
     const isNotch = d1 < 0 && (cNext.val - cCurr.val) > (cCurr.val - cPrev.val) * 0.35 && cCurr.val > midValue - safeRange * 0.15;
     if (isNotch && systolicPeaks.length > 0 && (cCurr.x - systolicPeaks[systolicPeaks.length - 1].x) > 10) {
       if (dicroticNotches.length === 0 || Math.abs(dicroticNotches[dicroticNotches.length - 1].x - cCurr.x) > 18) {
-        dicroticNotches.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val });
+        if (dicroticNotches.length < FIDUCIAL_CAP) {
+          dicroticNotches.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val });
+        }
         lastDiastolicVal = cCurr.val;
       }
     }
@@ -221,7 +252,9 @@ export function detectPhysiologicalFiducials(
 
   const reflectionIndex = lastSystolicVal > 0 ? Math.max(10, Math.min(95, Math.round((lastDiastolicVal / lastSystolicVal) * 100))) : 42;
 
-  return { systolicPeaks, dicroticNotches, tidalWaves, diastolicTroughs, maxDvDt, reflectionIndex };
+  FIDUCIAL_SCRATCH.maxDvDt = maxDvDt;
+  FIDUCIAL_SCRATCH.reflectionIndex = reflectionIndex;
+  return FIDUCIAL_SCRATCH;
 }
 
 export interface PpgLayout {
@@ -483,12 +516,17 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const hideLowFlicker = diag?.status === 'LOW_SIGNAL_QUALITY' && diag.hasPulsatility === true;
   const placementHint = typeof diag?.placementHint === 'string' ? diag.placementHint : '';
   const stage = diag?.acquisitionStage;
+  // Sin flash hay modo tolerante declarado: si ya hay pulsatilidad real, el
+  // progreso de estabilización (que incluye sus propios gates de SQI/PI) no
+  // se oculta tras el badge de antorcha.
+  const torchBlocked = diag?.status === 'TORCH_UNAVAILABLE';
+  const torchTolerated = torchBlocked === true && diag?.hasPulsatility === true;
   const hardBlocker =
     diag?.status === 'MOTION_ARTIFACT' ||
     diag?.status === 'SATURATED' ||
     diag?.status === 'UNDEREXPOSED' ||
     diag?.status === 'LOW_FPS' ||
-    diag?.status === 'TORCH_UNAVAILABLE';
+    (torchBlocked === true && !torchTolerated);
 
   const centerBadgeW = 200;
   const centerBadgeH = 22;
@@ -517,7 +555,11 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.fillStyle = COLORS.TEXT_DANGER;
     ctx.font = `bold 10px ${FONT_MONO}`;
     ctx.textAlign = 'center';
-    ctx.fillText(`⚠ ${diag.status}`, header.w / 2, header.y + 24);
+    // Estados de presencia en lenguaje humano (nunca el enum crudo y nunca
+    // "dedo" en frontal: el status ya distingue NO_FACE/NO_FINGER por modo).
+    const friendlyStatus =
+      diag.status === 'NO_FACE' ? 'SIN ROSTRO' : diag.status === 'NO_FINGER' ? 'SIN DEDO' : diag.status;
+    ctx.fillText(`⚠ ${friendlyStatus}`, header.w / 2, header.y + 24);
   } else {
     ctx.font = `10px ${FONT_MONO}`;
     ctx.fillStyle = state.props.isMonitoring ? '#4ade80' : COLORS.TEXT_SECONDARY;
@@ -685,10 +727,10 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   // Etiquetas de RANGO (no diagnósticas): SpO₂ es estimación experimental.
   let spLabel = '';
   if (dispSpo2 > 0) {
-    if (dispSpo2 >= 95) spLabel = 'EN RANGO';
-    else if (dispSpo2 >= 90) spLabel = 'BAJA';
-    else if (dispSpo2 >= 85) spLabel = 'MUY BAJA';
-    else spLabel = 'FUERA DE RANGO';
+    if (dispSpo2 >= 95) spLabel = 'EN RANGO (EXP)';
+    else if (dispSpo2 >= 90) spLabel = 'BAJA (EXP)';
+    else if (dispSpo2 >= 85) spLabel = 'MUY BAJA (EXP)';
+    else spLabel = 'FUERA DE RANGO (EXP)';
   }
   ctx.font = `bold 9px ${FONT_MONO}`;
   ctx.fillStyle = spo2Color;
@@ -766,10 +808,10 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
 
     // Etiqueta de RANGO (no diagnóstica): PA es estimación experimental.
     let bpLabel = '';
-    if (sys >= 140 || dia >= 90) bpLabel = 'ALTA';
-    else if (sys >= 130 || dia >= 80) bpLabel = 'LIMÍTROFE';
-    else if (sys < 90 || dia < 60) bpLabel = 'BAJA';
-    else bpLabel = 'EN RANGO';
+    if (sys >= 140 || dia >= 90) bpLabel = 'ALTA (EXP)';
+    else if (sys >= 130 || dia >= 80) bpLabel = 'LIMÍTROFE (EXP)';
+    else if (sys < 90 || dia < 60) bpLabel = 'BAJA (EXP)';
+    else bpLabel = 'EN RANGO (EXP)';
     ctx.font = `bold 9px ${FONT_MONO}`;
     ctx.fillStyle = bpColor;
     ctx.fillText(bpLabel, card3X + colW - 8, cardY + cardH - 8);
@@ -1230,10 +1272,14 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   });
 
   if (coordCount < 2) return;
-  const coords = RENDER_COORD_POOL.slice(0, coordCount);
 
-  // Análisis morfológico riguroso de la señal visible
-  const fiducials = detectPhysiologicalFiducials(coords, midValue, safeRange);
+  // Vista sin allocs sobre el pool (longitud útil = coordCount; el resto son
+  // restos del frame anterior y nunca se leen: todos los bucles usan
+  // coordCount como cota, jamás coords.length).
+  const coords: WaveCoord[] = RENDER_COORD_POOL;
+
+  // Análisis morfológico riguroso de la señal visible (scratch reutilizado).
+  const fiducials = detectPhysiologicalFiducials(RENDER_COORD_POOL, coordCount, midValue, safeRange);
 
   ctx.save();
   ctx.beginPath();
@@ -1242,19 +1288,19 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 
   state.sweepPulse *= CARDIAC_WAVE_CONFIG.SWEEP_PULSE_DECAY;
 
-  const headCoord = coords[coords.length - 1];
+  const headCoord = coords[coordCount - 1];
 
   if (state.threeD?.enabled) {
-    drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue });
+    drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue }, coordCount);
   } else {
     // ── MODO 2D: RENDERIZADO DE HAZ DE FÓSFORO P31 Y BLOOM MULTICAPA ──
 
     // 1. Fondo de Alerta Roja para Segmentos con Arritmia
     let seg = 0;
-    while (seg < coords.length) {
+    while (seg < coordCount) {
       if (!coords[seg].isArr) { seg++; continue; }
       let end = seg;
-      while (end < coords.length && coords[end].isArr) end++;
+      while (end < coordCount && coords[end].isArr) end++;
       const x0 = coords[seg].x;
       const x1 = coords[end - 1].x;
       const arrGrad = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
@@ -1291,10 +1337,10 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     };
 
     let fi = 0;
-    while (fi < coords.length - 1) {
+    while (fi < coordCount - 1) {
       const arrSeg = coords[fi].isArr;
       let fj = fi;
-      while (fj < coords.length - 1 && coords[fj].isArr === arrSeg) fj++;
+      while (fj < coordCount - 1 && coords[fj].isArr === arrSeg) fj++;
       fillSegment(fi, fj + 1, arrSeg);
       fi = fj;
     }
@@ -1309,7 +1355,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       traceCatmullRomSpline(ctx, coords, startIdx, endIdx);
     };
 
-    const totalLen = coords.length;
+    const totalLen = coordCount;
     const recentCut = Math.max(0, totalLen - Math.floor(totalLen * 0.45));
     const leadingCut = Math.max(0, totalLen - Math.floor(totalLen * 0.16));
 

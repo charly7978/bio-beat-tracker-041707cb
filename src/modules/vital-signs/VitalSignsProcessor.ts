@@ -51,7 +51,7 @@ interface RRData {
  * CAMBIOS PRINCIPALES:
  * 1. SpO2 ratio-of-ratios (Beer–Lambert aprox.) + suavizado; la UI muestra estimación cuando SQI+PI son válidos aunque no haya perfil de oxímetro en `CalibrationManager`.
  * 2. Presión arterial PWA morfológica; misma política: estimación visible sin tensiómetro de referencia, con estado `REQUIRES_CALIBRATION` y menor confianza.
- * 3. `processSignal` acepta PI del PPG para no desalinear `isClinicallyValid` respecto al canal RGB usado solo en SpO2.
+ * 3. `processSignal` acepta PI del PPG para no desalinear `isValidForWellness` respecto al canal RGB usado solo en SpO2.
  *
  * Referencias:
  * - Ratio-of-Ratios: Webster 1997, Tremper 1989

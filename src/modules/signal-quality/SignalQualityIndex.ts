@@ -187,15 +187,15 @@ export class SignalQualityIndex {
   }
 
   /**
-   * Determina si la señal es apta para cálculos clínicos de alta precisión
+   * Determina si la señal es apta para una fila final válida de bienestar
    */
-  static isClinicallyValid(sqi: number, pi: number): boolean {
-    return sqi >= VITAL_THRESHOLDS.QUALITY.MIN_FOR_CLINICAL && pi >= VITAL_THRESHOLDS.QUALITY.CLINICAL_PI_MIN;
+  static isValidForWellness(sqi: number, pi: number): boolean {
+    return sqi >= VITAL_THRESHOLDS.QUALITY.MIN_FOR_VALID && pi >= VITAL_THRESHOLDS.QUALITY.VALID_PI_MIN;
   }
 
   /**
-   * Umbral más bajo que {@link isClinicallyValid}: suficiente para mostrar HR/SpO2/BP estimados
-   * en cámara+dedo cuando la señal es usable pero no “certificable”.
+   * Umbral más bajo que {@link isValidForWellness}: suficiente para mostrar HR/SpO2/BP estimados
+   * en cámara+dedo cuando la señal es usable pero no ‎certificable‎.
    */
   static isAdequateForLiveVitals(sqi: number, pi: number): boolean {
     return sqi >= VITAL_THRESHOLDS.QUALITY.ADEQUATE_SQI && pi >= VITAL_THRESHOLDS.QUALITY.ADEQUATE_PI;

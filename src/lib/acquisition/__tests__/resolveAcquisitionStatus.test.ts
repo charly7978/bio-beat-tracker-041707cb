@@ -44,7 +44,7 @@ describe('resolveAcquisitionStatus', () => {
     expect(resolveAcquisitionStatus(gymInput)).toBe('VALID');
   });
 
-  it('modo GYM: sin rostro → NO_FINGER', () => {
+  it('modo GYM: sin rostro → NO_FACE (nunca dedo en frontal)', () => {
     const gymInput = {
       ...base,
       mode: 'gym' as const,
@@ -53,6 +53,11 @@ describe('resolveAcquisitionStatus', () => {
       faceDetected: false,
       contactState: 'NO_CONTACT' as const,
     };
-    expect(resolveAcquisitionStatus(gymInput)).toBe('NO_FINGER');
+    expect(resolveAcquisitionStatus(gymInput)).toBe('NO_FACE');
+  });
+
+  it('LOW_FPS bajo el mínimo declarado (15), no 20', () => {
+    expect(resolveAcquisitionStatus({ ...base, fpsEffective: 14 })).toBe('LOW_FPS');
+    expect(resolveAcquisitionStatus({ ...base, fpsEffective: 18 }).not.toBe('LOW_FPS');
   });
 });
