@@ -46,7 +46,6 @@ interface UseMeasurementSessionInput {
   resetSessionRefs: () => void;
   setShowResults: (v: boolean) => void;
   setMeasurementSummary: (v: { totalBeats: number; arrhythmiaBeats: number; normalPercent: number } | null) => void;
-  setHeartbeatSignal: (v: number) => void;
   setBeatMarker: (v: number) => void;
   setRRIntervals: (v: number[]) => void;
   setVitalSigns: (v: VitalSignsResult | ((prev: VitalSignsResult) => VitalSignsResult)) => void;
@@ -79,7 +78,7 @@ export function useMeasurementSession({
   resetFingerContactSession,
   resetSessionRefs,
   setShowResults: _setShowResults, setMeasurementSummary: _setMeasurementSummary,
-  setHeartbeatSignal, setBeatMarker, setRRIntervals,
+  setBeatMarker, setRRIntervals,
   setVitalSigns,
   vitalSignsRef,
   totalBeatsRef, arrhythmiaBeatsRef,
@@ -421,11 +420,10 @@ export function useMeasurementSession({
     setVitalSigns(createDefaultVitalSignsResult());
 
     resetSessionRefs();
-    setHeartbeatSignal(0);
     setBeatMarker(0);
     setRRIntervals([]);
     lastArrhythmiaData.current = null;
-  }, [cameraStream, stopFrameLoop, stopProcessing, fullResetVitalSigns, resetHeartBeat, resetSessionRefs, isMonitoringRef, setHeartbeatSignal, setBeatMarker, setRRIntervals, lastArrhythmiaData, setVitalSigns]);
+  }, [cameraStream, stopFrameLoop, stopProcessing, fullResetVitalSigns, resetHeartBeat, resetSessionRefs, isMonitoringRef, setBeatMarker, setRRIntervals, lastArrhythmiaData, setVitalSigns]);
 
   // Interrupción de adquisición (pestaña oculta / descarga de página):
   // CameraView ya liberó pistas y torch. La sesión interrumpida NO es válida:

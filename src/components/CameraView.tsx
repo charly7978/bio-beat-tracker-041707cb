@@ -679,7 +679,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
   return (
     <>
-      {/* Video de cámara (trasera directa o frontal espejada para rPPG) */}
+      {/* Video de cámara (trasera directa o frontal espejada para rPPG).
+          El canvas de instrumentación lo ocluye por completo: se mantiene a
+          2×2 px para eliminar el composite fullscreen de la GPU (los frames
+          intrínsecos para captura/RVFC y la lente previsualizadora no dependen
+          del tamaño CSS). La previsualización visible es la lente óptica. */}
       <video
         ref={videoRef}
         playsInline
@@ -687,11 +691,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         autoPlay
         style={{
           position: "absolute",
-          inset: 0,
-          width: "100%",
-          height: "100%",
+          right: 0,
+          bottom: 0,
+          width: "2px",
+          height: "2px",
           objectFit: "cover",
-          imageRendering: "pixelated",
           opacity: 1,
           pointerEvents: "none",
           transform: measurementMode === 'gym' ? "scaleX(-1)" : "none",

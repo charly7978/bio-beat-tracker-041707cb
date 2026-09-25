@@ -7,7 +7,6 @@ import {
   lerpDisplayValue,
 } from '@/lib/measurement/displaySmoothing';
 import {
-  TARGET_FPS,
   BUFFER_SIZE,
   TREND_WINDOW_MS,
   TREND_MAX_POINTS,
@@ -22,13 +21,13 @@ import {
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
+import { createRenderPacingState, updateRenderPacing } from '@/lib/ui/renderPacing';
 import { drawGrid3D } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { ActionButtons } from './ActionButtons';
 
 export interface PPGSignalMeterProps {
-  value: number;
   quality: number;
   isFingerDetected: boolean;
   measurementMode?: 'finger' | 'gym';
@@ -107,7 +106,6 @@ function getSafeAreaBottom(): number {
 }
 
 const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProps>(({
-  value,
   quality,
   isFingerDetected,
   measurementMode = 'finger',
@@ -141,9 +139,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const animationRef = useRef<number | null>(null);
   const isRunningRef = useRef(false);
   const dataBufferRef = useRef<CircularBuffer | null>(null);
+  /** Contexto 2D cacheado: `getContext` por frame ×60fps es overhead puro. */
+  const ctx2dRef = useRef<CanvasRenderingContext2D | null>(null);
+  /** Pacing adaptativo 60⇄30fps (cero allocs, con histéresis). */
+  const pacingRef = useRef(createRenderPacingState());
 
   const propsRef = useRef({
-    value, quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
+    quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
     arrhythmiaCount, preserveResults, isPeak, bpm, spo2, rrIntervals,
     rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
     contactState, acquisitionStatus, getVideoElement, diagnostics,
@@ -204,7 +206,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
   useEffect(() => {
     propsRef.current = {
-      value, quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
+      quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
       arrhythmiaCount, preserveResults, isPeak, bpm, spo2, rrIntervals,
       rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
       contactState, acquisitionStatus, getVideoElement, diagnostics,
@@ -278,7 +280,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       displayDiaRef.current = 0;
     }
   }, [
-    value, quality, isFingerDetected, measurementMode, faceDetected, arrhythmiaStatus, preserveResults,
+    quality, isFingerDetected, measurementMode, faceDetected, arrhythmiaStatus, preserveResults,
     isPeak, bpm, spo2, rrIntervals, rawArrhythmiaData, elapsedTime,
     perfusionIndex, pressure, bpStatus, arrhythmiaCount, isMonitoring,
     contactState, acquisitionStatus, diagnostics, getVideoElement,
@@ -317,6 +319,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
+      // Cachear: el loop lo reutiliza sin re-fetch (se invalida al
+      // redimensionar porque `canvas.width=` resetea el contexto).
+      ctx2dRef.current = ctx;
+    } else {
+      ctx2dRef.current = null;
     }
 
     const header = { x: 0, y: 0, w: cssW, h: 40 };
@@ -362,7 +369,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     if (isRunningRef.current) return;
     isRunningRef.current = true;
 
-    const frameTime = 1000 / TARGET_FPS;
+    const pacing = pacingRef.current;
     let lastRenderTime = 0;
 
     const render = () => {
@@ -373,17 +380,23 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         animationRef.current = requestAnimationFrame(render);
         return;
       }
-      const ctx = canvas.getContext('2d', { alpha: false });
+      // Contexto cacheado (re-fetch solo si el resize lo invalidó).
+      let ctx = ctx2dRef.current;
+      if (!ctx || ctx.canvas !== canvas) {
+        ctx = canvas.getContext('2d', { alpha: false });
+        ctx2dRef.current = ctx;
+      }
       if (!ctx) {
         animationRef.current = requestAnimationFrame(render);
         return;
       }
       const now = Date.now();
-      if (now - lastRenderTime < frameTime) {
+      if (now - lastRenderTime < pacing.intervalMs) {
         animationRef.current = requestAnimationFrame(render);
         return;
       }
       lastRenderTime = now;
+      const costStart = typeof performance !== 'undefined' ? performance.now() : now;
 
       const p = propsRef.current;
       const fingerOn = p.measurementMode === 'gym' ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
@@ -429,7 +442,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const renderState: PpgRenderState = {
         layout: layoutRef.current,
         props: {
-          value: p.value, quality: p.quality, isFingerDetected: p.isFingerDetected,
+          quality: p.quality, isFingerDetected: p.isFingerDetected,
           measurementMode: p.measurementMode, faceDetected: p.faceDetected,
           isMonitoring: p.isMonitoring, isPeak: p.isPeak ?? false, preserveResults: p.preserveResults,
           bpm: p.bpm, spo2: p.spo2 ?? 0, rrIntervals: p.rrIntervals ?? [],
@@ -485,6 +498,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       pendingTrendArrRef.current = renderState.pendingTrendArr;
       beatHistoryRef.current = renderState.beatHistory;
       amplitudeStatsRef.current = renderState.amplitudeStats;
+
+      // Pacing adaptativo: si el costo medio supera el presupuesto, el loop
+      // baja solo a 30 fps estables (y remonta al recuperarse). En hardware
+      // capaz siempre son 60 fps: sin degradación visual.
+      if (typeof performance !== 'undefined') {
+        updateRenderPacing(pacing, performance.now() - costStart);
+      }
 
       animationRef.current = requestAnimationFrame(render);
     };

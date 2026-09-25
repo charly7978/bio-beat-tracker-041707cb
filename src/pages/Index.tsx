@@ -162,7 +162,6 @@ const Index = () => {
     resetSessionRefs: router.resetSessionRefs,
     setShowResults: (v) => session.setLocalShowResults(v),
     setMeasurementSummary: (v) => session.setLocalMeasurementSummary(v),
-    setHeartbeatSignal: (v) => router.setHeartbeatSignal(v),
     setBeatMarker: (v) => router.setBeatMarker(v),
     setRRIntervals: (v) => router.setRRIntervals(v),
     setVitalSigns: router.setVitalSigns,
@@ -1023,7 +1022,6 @@ const Index = () => {
           <div className="flex-1 h-full">
             <PPGSignalMeter 
               ref={ppgMeterRef}
-              value={router.heartbeatSignal}
               quality={lastSignal?.quality || 0}
               isFingerDetected={
                 measurementMode === 'gym'

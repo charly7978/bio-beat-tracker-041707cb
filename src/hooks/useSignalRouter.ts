@@ -119,9 +119,9 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const vitalSignsApiRef = useRef(processVitalSigns);
   vitalSignsApiRef.current = processVitalSigns;
 
-  // Estados de salida
+  // Estados de salida (la onda viaja por `ppgMeterRef.pushSignal`, imperativo
+  // y sin costo React; aquí solo estados UI throttleados, nunca por frame).
   const [vitalSigns, setVitalSigns] = useState<VitalSignsResult>(createDefaultVitalSignsResult);
-  const [heartbeatSignal, setHeartbeatSignal] = useState(0);
   const [beatMarker, setBeatMarker] = useState(0);
   const [rrIntervals, setRRIntervals] = useState<number[]>([]);
   const [currentDiagnostics, setCurrentDiagnostics] = useState<Record<string, unknown> | null>(null);
@@ -484,7 +484,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     if (ppgMeterRef?.current) {
       ppgMeterRef.current.pushSignal(displaySignal, Date.now());
     }
-    setHeartbeatSignal(displaySignal);
 
     if (hasUsableContact && nowT - lastHrPushRef.current >= HR_PUSH_THROTTLE_MS) {
       lastHrPushRef.current = nowT;
@@ -795,8 +794,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     // State outputs
     vitalSigns,
     setVitalSigns,
-    heartbeatSignal,
-    setHeartbeatSignal,
     beatMarker,
     setBeatMarker,
     rrIntervals,

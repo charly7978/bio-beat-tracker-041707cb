@@ -267,7 +267,6 @@ export interface AmplitudeStats {
 }
 
 export interface PpgRenderProps {
-  value: number;
   quality: number;
   isFingerDetected: boolean;
   faceDetected?: boolean;
@@ -1991,7 +1990,9 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   // UBICACIÓN CENTRAL FIJA EN EL MONITOR: cy = plot.centerY
   const cx = plot.x + plot.w / 2;
   const cy = plot.centerY;
-  const radius = Math.min(60, Math.max(40, Math.floor(plot.h * 0.20)));
+  // Ventana previsualizadora: radio sutilmente mayor (+20%) para apreciar el
+  // feed sin tapar la onda (la onda se dibuja después, por encima de la lente).
+  const radius = Math.min(72, Math.max(48, Math.floor(plot.h * 0.24)));
 
   drawLiveFingerOpticalLens(
     ctx,
