@@ -317,8 +317,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     const ctx = canvas.getContext('2d', { alpha: false });
     if (ctx) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      // Clínico: sin suavizado (grid bitmap nítida, trazo 2px quirúrgico).
+      ctx.imageSmoothingEnabled = false;
       // Cachear: el loop lo reutiliza sin re-fetch (se invalida al
       // redimensionar porque `canvas.width=` resetea el contexto).
       ctx2dRef.current = ctx;
@@ -328,7 +328,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
     const topBarH = 44; // Altura de la barra unificada superior de Index.tsx
     const header = { x: 0, y: topBarH, w: cssW, h: 32 };
-    const metricsH = Math.max(86, Math.min(100, Math.round(cssH * 0.11)));
+    // Métricas ICU: altura para números ≥48-52px en HR (jerarquía por criticidad)
+    const metricsH = Math.max(96, Math.min(116, Math.round(cssH * 0.13)));
     const metrics = { x: 0, y: topBarH + header.h, w: cssW, h: metricsH };
 
     const lowerH = Math.max(64, Math.min(80, Math.round(cssH * 0.09)));
@@ -539,7 +540,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   }, [onReset]);
 
   return (
-    <div ref={containerRef} className="fixed inset-0 bg-slate-950 overflow-hidden">
+    <div ref={containerRef} className="fixed inset-0 bg-black overflow-hidden">
       <canvas
         ref={canvasRef}
         className="absolute inset-0 w-full h-full"
