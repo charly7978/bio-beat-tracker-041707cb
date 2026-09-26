@@ -58,6 +58,6 @@ describe('resolveAcquisitionStatus', () => {
 
   it('LOW_FPS bajo el mínimo declarado (15), no 20', () => {
     expect(resolveAcquisitionStatus({ ...base, fpsEffective: 14 })).toBe('LOW_FPS');
-    expect(resolveAcquisitionStatus({ ...base, fpsEffective: 18 }).not.toBe('LOW_FPS');
+    expect(resolveAcquisitionStatus({ ...base, fpsEffective: 18 })).not.toBe('LOW_FPS');
   });
 });

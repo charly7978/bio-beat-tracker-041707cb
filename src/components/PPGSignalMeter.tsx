@@ -326,15 +326,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ctx2dRef.current = null;
     }
 
-    const header = { x: 0, y: 0, w: cssW, h: 40 };
-    const metricsH = Math.max(90, Math.min(106, Math.round(cssH * 0.11)));
-    const metrics = { x: 0, y: header.h, w: cssW, h: metricsH };
+    const topBarH = 44; // Altura de la barra unificada superior de Index.tsx
+    const header = { x: 0, y: topBarH, w: cssW, h: 32 };
+    const metricsH = Math.max(86, Math.min(100, Math.round(cssH * 0.11)));
+    const metrics = { x: 0, y: topBarH + header.h, w: cssW, h: metricsH };
 
-    const lowerH = Math.max(64, Math.min(82, Math.round(cssH * 0.09)));
-    const footerH = 46;
+    const lowerH = Math.max(64, Math.min(80, Math.round(cssH * 0.09)));
+    const footerH = 44;
     const safeAreaBottom = getSafeAreaBottom();
     const buttonsH = 88 + safeAreaBottom; // Bottom clinical deck unificado
-    const plotY = header.h + metricsH;
+    const plotY = topBarH + header.h + metricsH;
     const plotH = cssH - plotY - lowerH - footerH - buttonsH;
 
     const plotX = 12;

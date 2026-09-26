@@ -194,6 +194,13 @@ export class SignalQualityIndex {
   }
 
   /**
+   * Criterio clínico de validez para emisión y visualización de signos vitales.
+   */
+  static isClinicallyValid(sqi: number, pi: number): boolean {
+    return this.isValidForWellness(sqi, pi);
+  }
+
+  /**
    * Umbral más bajo que {@link isValidForWellness}: suficiente para mostrar HR/SpO2/BP estimados
    * en cámara+dedo cuando la señal es usable pero no ‎certificable‎.
    */
