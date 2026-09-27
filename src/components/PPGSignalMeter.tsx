@@ -335,7 +335,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     const lowerH = Math.max(64, Math.min(80, Math.round(cssH * 0.09)));
     const footerH = 44;
     const safeAreaBottom = getSafeAreaBottom();
-    const buttonsH = 88 + safeAreaBottom; // Bottom clinical deck unificado
+    // Deck inferior clínico: badges compactos + botón pulgar 60px + panel.
+    // 124px reserva el alcance del pulgar sin solapar el pie HRV.
+    const buttonsH = 124 + safeAreaBottom; // Bottom clinical deck unificado
     const plotY = topBarH + header.h + metricsH;
     const plotH = cssH - plotY - lowerH - footerH - buttonsH;
 

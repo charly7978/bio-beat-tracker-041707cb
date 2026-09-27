@@ -241,6 +241,66 @@
   }
 }
 
+/* Jerarquía por fase + zona de pulgar (una mano, dedo en trasera) — 2026.
+   Evidencia: M3 Expressive (tap ≥48–56px, hero único, contención) + CSS
+   baseline 2026 (color-mix, oklch). Todo movimiento respeta
+   prefers-reduced-motion (bloque final del archivo). */
+@keyframes phase-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.92; }
+  50% { transform: scale(1.035); opacity: 1; }
+}
+
+@keyframes beat-frame-glow {
+  0% { opacity: 0.55; }
+  18% { opacity: 1; }
+  100% { opacity: 0.25; }
+}
+
+@keyframes progress-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@layer utilities {
+  /* Píldora de guía de fase: transparencia perfecta con color-mix real. */
+  .glass-phase {
+    background: color-mix(in oklch, #020814 82%, transparent);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid color-mix(in oklch, #ffffff 22%, transparent);
+    box-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.65);
+  }
+
+  /* Guía respiratoria: llama la atención sin alarmar (fases M1/M2). */
+  .animate-phase-breathe {
+    animation: phase-breathe 2.4s ease-in-out infinite;
+  }
+
+  /* Botón primario de pulgar: 60px, alcance inferior, hero único. */
+  .thumb-primary {
+    min-height: 60px;
+    font-size: 0.85rem;
+    letter-spacing: 0.08em;
+  }
+
+  .thumb-secondary {
+    min-height: 52px;
+    min-width: 52px;
+  }
+
+  /* Progreso con brillo de barrido sutil (barra SQI / estabilización). */
+  .progress-shimmer {
+    background-image: linear-gradient(
+      100deg,
+      transparent 30%,
+      rgba(255, 255, 255, 0.25) 50%,
+      transparent 70%
+    );
+    background-size: 200% 100%;
+    animation: progress-shimmer 1.8s linear infinite;
+  }
+}
+
 /* Accesibilidad: foco visible y respeto a movimiento reducido. */
 @layer base {
   :focus-visible {
@@ -253,7 +313,9 @@
   .animate-cardiac,
   .animate-ripple,
   .animate-hologram,
-  .animate-scanline {
+  .animate-scanline,
+  .animate-phase-breathe,
+  .progress-shimmer {
     animation: none;
   }
   /* Tailwind + resto: ningún movimiento decorativo (ping/pulse/spin incluidos). */

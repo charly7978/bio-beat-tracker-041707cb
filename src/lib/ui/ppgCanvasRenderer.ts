@@ -58,6 +58,15 @@ export const CLINICAL_PALETTE = {
   ALARM_HIGH: '#FF3333',
   ALARM_MED: '#fde047',
   ALARM_LOW: '#67e8f9',
+  // ── Jerarquía por fase (M0–M4): atenuación y énfasis guiados por señal real ──
+  // Fase inactiva: celdas al 40% para que la guía de colocación sea el héroe.
+  PHASE_DIM_ALPHA: 0.42,
+  // Halo de latido periférico: verde clínico translúcido (sin shadowBlur por frame).
+  BEAT_FRAME: 'rgba(0, 255, 65, 0.55)',
+  BEAT_FRAME_ARR: 'rgba(255, 51, 51, 0.65)',
+  // Guía de fase: píldora de alta legibilidad a distancia de brazo.
+  GUIDE_PILL_BG: 'rgba(2, 8, 20, 0.82)',
+  GUIDE_PILL_BORDER: 'rgba(255, 255, 255, 0.22)',
 } as const;
 
 /** Alias de compatibilidad: no romper imports existentes. */
@@ -482,21 +491,27 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.lineTo(header.w, Math.round(header.y + header.h) + 0.5);
   ctx.stroke();
 
-  // 1. Estado del Sensor (lado izquierdo)
+  // 1. Estado del Sensor (lado izquierdo) — legible a distancia de brazo
   const dotX = 16;
   const dotY = header.y + header.h / 2;
   ctx.beginPath();
-  ctx.arc(Math.round(dotX), Math.round(dotY), 4, 0, Math.PI * 2);
+  ctx.arc(Math.round(dotX), Math.round(dotY), detected ? 5 : 4, 0, Math.PI * 2);
   ctx.fillStyle = detected ? CLINICAL_PALETTE.HR : 'rgba(148, 163, 184, 0.4)';
   ctx.fill();
+  // Anillo de presencia: redundancia de forma (no solo color) para daltonismo.
+  if (!detected) {
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
 
-  ctx.font = `bold 10px ${FONT_MONO}`;
+  ctx.font = `bold 11px ${FONT_MONO}`;
   ctx.textAlign = 'left';
   ctx.fillStyle = detected ? '#ffffff' : CLINICAL_PALETTE.TEXT_DIM;
   const headerStatusText = detected
-    ? (isGym ? 'MONITOREO rPPG FACIAL' : 'SENSOR ÓPTICO ESTABLE')
-    : (isGym ? 'ENFOCAR ROSTRO' : 'COLOCAR DEDO EN SENSOR');
-  ctx.fillText(headerStatusText, dotX + 10, dotY + 3.5);
+    ? (isGym ? '● MONITOREO rPPG FACIAL' : '● SENSOR ÓPTICO ESTABLE')
+    : (isGym ? '○ ENFOCAR ROSTRO' : '○ COLOCAR DEDO EN SENSOR');
+  ctx.fillText(headerStatusText, dotX + 12, dotY + 4);
 
   // 2. Reloj de Sesión y Diagnóstico de Fase (centro)
   const d = new Date(state.now);
@@ -583,11 +598,20 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const dispSys = state.displaySys;
   const dispDia = state.displayDia;
 
+  // ── Jerarquía por fase (M1/M2 vs M3): sin señal estable, las métricas se
+  // atenúan al 42% para que la guía de colocación/progreso sea el héroe visual
+  // (M3 Expressive: un solo hero por pantalla). Datos 100% reales.
+  const phaseReady = state.traceRevealed;
+  const metricsDim = !phaseReady;
+
   const drawMetricCell = (
     x: number, w: number, accent: string,
     label: string, value: string, valuePx: number,
     unit: string, status: string, subLeft: string, subRight: string,
+    dimCell = false,
   ): void => {
+    ctx.save();
+    if (dimCell) ctx.globalAlpha = CLINICAL_PALETTE.PHASE_DIM_ALPHA;
     ctx.fillStyle = '#000000';
     ctx.fillRect(x, cardY, w, cardH);
     ctx.strokeStyle = accent;
@@ -625,6 +649,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
       ctx.fillText(subRight, x + w - 8, cardY + 16);
       ctx.textAlign = 'left';
     }
+    ctx.restore();
   };
 
   // ── HR (45%) ──
@@ -645,10 +670,22 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   }
   const s = state.bpmStats;
   const hrX = padX;
-  drawMetricCell(hrX, hrW, hrAccent, '♥ HR', dispBpm > 0 ? String(dispBpm) : '--', hrValuePx, 'BPM', hrStatus, '', s.n > 0 ? `${s.min}–${s.max}` : '');
+  // Pop de latido REAL: en el instante del pico (sweepPulse) el número crece
+  // +3px y el corazón escala por curva fisiológica. Sin señal estable: atenuado.
+  const beatPop = phaseReady && dispBpm > 0 ? Math.max(0, Math.min(1, state.sweepPulse)) : 0;
+  const hrValuePxBeat = hrValuePx + Math.round(beatPop * 3);
+  drawMetricCell(hrX, hrW, hrAccent, '♥ HR', dispBpm > 0 ? String(dispBpm) : '--', hrValuePxBeat, 'BPM', hrStatus, '', s.n > 0 ? `${s.min}–${s.max}` : '', metricsDim);
   const pulseScale = getCardiacPulseScale(state.now, dispBpm);
-  if (dispBpm > 0) {
-    drawHeartGlyph(ctx, hrX + hrW - 16, cardY + 14, 11, pulseScale, hrAccent);
+  if (dispBpm > 0 && phaseReady) {
+    drawHeartGlyph(ctx, hrX + hrW - 16, cardY + 14, 11 + beatPop * 3, pulseScale, hrAccent);
+    // Anillo de latido: redundancia de forma del pulso (visible aun sin color).
+    if (beatPop > 0.35) {
+      ctx.beginPath();
+      ctx.arc(Math.round(hrX + hrW - 16), Math.round(cardY + 14), Math.round(10 + (1 - beatPop) * 8), 0, Math.PI * 2);
+      ctx.strokeStyle = beatPop > 0.7 ? hrAccent : 'rgba(255,255,255,0.25)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
   }
 
   // ── SpO2 (25%) ──
@@ -664,7 +701,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     else if (dispSpo2 >= 90) spo2Status = 'BAJA (EXP)';
     else spo2Status = 'FUERA RANGO';
   }
-  drawMetricCell(spo2X, spo2W, spo2Accent, 'SpO2 · EXP', dispSpo2 > 0 ? `${dispSpo2}%` : '--', spo2Px, pi > 0 ? `PI ${(pi * 100).toFixed(2)}%` : '%', spo2Status, '', '');
+  drawMetricCell(spo2X, spo2W, spo2Accent, 'SpO2 · EXP', dispSpo2 > 0 ? `${dispSpo2}%` : '--', spo2Px, pi > 0 ? `PI ${(pi * 100).toFixed(2)}%` : '%', spo2Status, '', '', metricsDim);
 
   // ── NIBP (20%) ──
   const sys = dispSys > 0 ? dispSys : pressure?.systolic || 0;
@@ -689,19 +726,28 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     else if (sys < 90 || dia < 60) bpStatus = 'BAJA';
     else bpStatus = 'EN RANGO';
   }
-  drawMetricCell(bpX, bpW, bpAccent, 'NIBP · EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 22 : 26, sys > 0 ? `MAP ${map}` : 'mmHg', bpStatus, '', sys > 0 ? `MAP ${map}` : '');
+  drawMetricCell(bpX, bpW, bpAccent, 'NIBP · EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 22 : 26, sys > 0 ? `MAP ${map}` : 'mmHg', bpStatus, '', sys > 0 ? `MAP ${map}` : '', metricsDim);
 
   // ── ARR compacto (10%): LED + conteo, veredicto único de ArrhythmiaProcessor ──
+  // Redundancia IEC/daltonismo: peligro = doble borde + franja ▲ + texto, no solo rojo.
   const arrX = bpX + bpW + gap;
   const rhythm = buildRhythmPanel(arr, arrCnt ?? 0, state.props.rrIntervals ?? [], state.hrv);
   const arrAccent = rhythm.level === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH
     : rhythm.level === 'warn' ? CLINICAL_PALETTE.ALARM_MED
     : 'rgba(148, 163, 184, 0.25)';
+  ctx.save();
+  if (metricsDim && rhythm.level !== 'danger') ctx.globalAlpha = CLINICAL_PALETTE.PHASE_DIM_ALPHA;
   ctx.fillStyle = '#000000';
   ctx.fillRect(arrX, cardY, arrW, cardH);
   ctx.strokeStyle = arrAccent;
-  ctx.lineWidth = 1;
+  ctx.lineWidth = rhythm.level === 'danger' ? 2 : 1;
   ctx.strokeRect(Math.round(arrX) + 0.5, Math.round(cardY) + 0.5, Math.round(arrW) - 1, Math.round(cardH) - 1);
+  if (rhythm.level === 'danger') {
+    // Segundo borde discontinuo: patrón táctil además del color.
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(Math.round(arrX + 3) + 0.5, Math.round(cardY + 3) + 0.5, Math.round(arrW) - 7, Math.round(cardH) - 7);
+    ctx.setLineDash([]);
+  }
   ctx.fillStyle = arrAccent;
   ctx.fillRect(arrX + 1, cardY + 1, arrW - 2, 2);
   ctx.font = `bold 9px ${FONT_MONO}`;
@@ -721,7 +767,8 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   ctx.fillText(String(arrCnt ?? 0), Math.round(arrX + arrW / 2), Math.round(cardY + cardH - 12));
   ctx.font = `bold 8px ${FONT_MONO}`;
   ctx.fillStyle = rhythm.level === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : rhythm.level === 'warn' ? CLINICAL_PALETTE.ALARM_MED : '#64748b';
-  ctx.fillText(rhythm.level === 'danger' ? 'ARRITMIA' : rhythm.level === 'warn' ? 'VARIACIÓN' : 'SINUSAL', Math.round(arrX + arrW / 2), Math.round(cardY + cardH - 2 + 8) - 8);
+  ctx.fillText(rhythm.level === 'danger' ? '▲ ARRITMIA' : rhythm.level === 'warn' ? '● VARIACIÓN' : 'SINUSAL', Math.round(arrX + arrW / 2), Math.round(cardY + cardH - 2 + 8) - 8);
+  ctx.restore();
 }
 
 /**
@@ -881,7 +928,7 @@ function drawUnifiedTelemetryCapsule(
   const { plot } = state.layout;
   const p = state.props;
 
-  const capsuleW = 120;
+  const capsuleW = 152;
   const capsuleH = 50;
   const capsuleX = Math.round(plot.x + plot.w - capsuleW - 8);
   const capsuleY = Math.round(plot.y + 8);
@@ -908,8 +955,9 @@ function drawUnifiedTelemetryCapsule(
 
   ctx.textAlign = 'right';
   const sqiVal = Math.round(p.quality);
+  const sqiWord = sqiVal >= 70 ? 'BUENA' : sqiVal >= 40 ? 'DÉBIL' : 'SIN SEÑAL';
   ctx.fillStyle = sqiVal >= 70 ? CLINICAL_PALETTE.HR : sqiVal >= 40 ? CLINICAL_PALETTE.ALARM_MED : CLINICAL_PALETTE.ALARM_HIGH;
-  ctx.fillText(`SQI ${sqiVal}%`, capsuleX + capsuleW - 8, capsuleY + 17);
+  ctx.fillText(`SQI ${sqiVal}% · ${sqiWord}`, capsuleX + capsuleW - 8, capsuleY + 17);
 
   // PI y RI
   ctx.textAlign = 'left';
@@ -921,6 +969,125 @@ function drawUnifiedTelemetryCapsule(
   ctx.textAlign = 'right';
   const refIdx = metricsExt?.reflectionIndex ?? 0;
   ctx.fillText(`RI ${refIdx}%`, capsuleX + capsuleW - 8, capsuleY + 36);
+}
+
+/**
+ * Guía contextual REAL de dedo/presión/luz (M1–M2). Deriva SOLO de telemetría
+ * medida: saturationRatio (sobrepresión/saturación), underexposureRatio
+ * (poca luz o dedo flojo), perfusionIndex, contactState y quality. Nunca inventa.
+ * Devuelve línea principal + secundaria para píldora de alta legibilidad.
+ */
+export function resolveFingerGuidance(state: PpgRenderState): { main: string; sub: string; tone: 'ok' | 'warn' | 'danger' } {
+  const p = state.props;
+  const sqm = (p.diagnostics?.sqm ?? {}) as { saturationRatio?: number; underexposureRatio?: number; fpsEffective?: number };
+  const sat = sqm.saturationRatio ?? 0;
+  const under = sqm.underexposureRatio ?? 0;
+  const pi = p.perfusionIndex ?? 0;
+  const cs = p.contactState ?? '';
+  const q = p.quality ?? 0;
+  const isGym = p.measurementMode === 'gym';
+  if (isGym) {
+    const face = p.faceDetected ?? p.isFingerDetected;
+    if (!face) return { main: 'COLOCA TU ROSTRO EN EL ÓVALO', sub: 'A 30–60 cm · luz frontal suave · sin moverte', tone: 'warn' };
+    if (q < 30) return { main: 'QUIETO · MIRA AL FRENTE', sub: 'Mejora la luz frontal para subir SQI', tone: 'warn' };
+    return { main: 'ROSTRO BLOQUEADO · RESPIRA NORMAL', sub: 'Mantén la posición hasta completar', tone: 'ok' };
+  }
+  if (sat > 0.15) return { main: 'AFLOJA LA PRESIÓN', sub: 'Dedo cubriendo sin apretar · señal saturada', tone: 'danger' };
+  if (under > 0.35) return { main: 'PRESIONA UN POCO MÁS', sub: 'Cubre todo el lente + flash · sin huecos de luz', tone: 'warn' };
+  if (cs === 'NO_CONTACT') return { main: 'CUBRE EL LENTE TRASERO CON LA YEMA', sub: 'Sin presionar · tapa también el flash', tone: 'warn' };
+  if (cs === 'UNSTABLE_CONTACT' || q < 30) {
+    if (pi > 0 && pi < 0.005) return { main: 'AJUSTA SIN MOVERTE', sub: `Perfusión baja (PI ${(pi * 100).toFixed(2)}%) · calienta la yema`, tone: 'warn' };
+    return { main: 'QUIETO · NO MIRES EL FLASH', sub: 'Apoya el brazo · respira suave', tone: 'warn' };
+  }
+  return { main: 'PERFUSIÓN ÓPTIMA · NO TE MUEVAS', sub: 'Lectura en curso · mantén la posición', tone: 'ok' };
+}
+
+/**
+ * Marco periférico de latido (M3): borde interno 3px cuyo alpha sigue al
+ * sweepPulse REAL del pico detectado. Visión periférica sin mirar el número
+ * (útil con el móvil apoyado y una mano ocupada). Cero shadowBlur por frame.
+ */
+export function drawBeatFrameGlow(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  if (!state.traceRevealed) return;
+  const pulse = Math.max(0, Math.min(1, state.sweepPulse));
+  if (pulse < 0.06) return;
+  const { plot } = state.layout;
+  const hasArr = (state.props.arrhythmiaCount ?? 0) > 0 && pulse > 0.5;
+  const alpha = (hasArr ? 0.65 : 0.5) * pulse;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = hasArr ? CLINICAL_PALETTE.BEAT_FRAME_ARR : CLINICAL_PALETTE.BEAT_FRAME;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(Math.round(plot.x) + 1.5, Math.round(plot.y) + 1.5, Math.round(plot.w) - 3, Math.round(plot.h) - 3);
+  ctx.restore();
+}
+
+/**
+ * Píldora de guía por fase (M1–M4) en el borde superior del plot.
+ * - M1/M2 (sin trazo revelado): héroe visual — instrucción grande + % real.
+ * - M3 (lectura): solo aparece si hay corrección real (presión/luz/movimiento).
+ * Todo deriva de `resolveFingerGuidance` (telemetría medida, cero simulación).
+ */
+export function drawPhaseGuidancePill(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  const p = state.props;
+  if (p.preserveResults) return;
+  const { plot } = state.layout;
+  const guide = resolveFingerGuidance(state);
+  const ready = state.traceRevealed;
+  // En lectura estable y sin corrección: silencio visual (no robar jerarquía al HR).
+  if (ready && guide.tone === 'ok') return;
+
+  const diag = p.diagnostics as { acquisitionStage?: string; acquisitionProgress?: number } | undefined;
+  const stage = diag?.acquisitionStage;
+  const progress = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));
+  const showProgress = !ready && (stage === 'STABILIZING' || (progress > 0 && progress < 1));
+
+  const pillW = Math.min(plot.w - 168, ready ? 250 : 280);
+  if (pillW < 110) return;
+  const pillH = showProgress ? 46 : 36;
+  const pillX = Math.round(plot.x + 8);
+  const pillY = Math.round(plot.y + 8);
+
+  const border = guide.tone === 'ok'
+    ? 'rgba(0, 255, 65, 0.55)'
+    : guide.tone === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : CLINICAL_PALETTE.ALARM_MED;
+  const dot = guide.tone === 'ok' ? CLINICAL_PALETTE.HR : guide.tone === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : CLINICAL_PALETTE.ALARM_MED;
+
+  ctx.save();
+  ctx.fillStyle = CLINICAL_PALETTE.GUIDE_PILL_BG;
+  ctx.beginPath();
+  ctx.roundRect(pillX, pillY, pillW, pillH, 9);
+  ctx.fill();
+  ctx.strokeStyle = border;
+  ctx.lineWidth = guide.tone === 'ok' ? 1 : 1.6;
+  ctx.stroke();
+
+  // Punto de estado (forma + color).
+  ctx.beginPath();
+  ctx.arc(pillX + 13, pillY + 14, 4, 0, Math.PI * 2);
+  ctx.fillStyle = dot;
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.font = `bold ${ready ? 10 : 11}px ${FONT_MONO}`;
+  ctx.fillStyle = '#ffffff';
+  const main = showProgress ? `${guide.main} · ${Math.round(progress * 100)}%` : guide.main;
+  ctx.fillText(main.slice(0, 34), pillX + 22, pillY + 17);
+
+  ctx.font = `9px ${FONT_MONO}`;
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.92)';
+  ctx.fillText(guide.sub.slice(0, 42), pillX + 22, pillY + 30);
+
+  if (showProgress) {
+    const barX = pillX + 12;
+    const barW = pillW - 24;
+    const barY = pillY + pillH - 10;
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(barX, barY, barW, 3);
+    ctx.fillStyle = dot;
+    ctx.fillRect(barX, barY, Math.round(barW * progress), 3);
+  }
+  ctx.restore();
 }
 
 /**
@@ -1200,6 +1367,10 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 
   // Cápsula HUD de Telemetría derecha (compacta, fuera del centro del trazado)
   drawUnifiedTelemetryCapsule(ctx, state, { maxDvDt: fiducials.maxDvDt, reflectionIndex: fiducials.reflectionIndex });
+
+  // Marco periférico de latido REAL + guía contextual de fase (M1–M4).
+  drawBeatFrameGlow(ctx, state);
+  drawPhaseGuidancePill(ctx, state);
 }
 
 /**
@@ -1286,12 +1457,34 @@ export function drawLiveFingerOpticalLens(
 
   ctx.restore();
 
-  // 3. Anillo clínico (verde ECG / amarillo aviso IEC)
+  // 3. Anillo clínico (verde ECG / amarillo aviso IEC) — en calibración,
+  // grosor 3px + arco de progreso grueso para lectura a distancia de brazo.
+  const calibrating = mode === 'CALIBRATION';
   ctx.strokeStyle = isDetected ? 'rgba(0, 255, 65, 0.50)' : 'rgba(253, 224, 71, 0.50)';
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = calibrating ? 3 : 1.4;
   ctx.beginPath();
   ctx.arc(cx, cy, innerRad, 0, Math.PI * 2);
   ctx.stroke();
+
+  // Arco de progreso de adquisición REAL (0–100%) sobre el anillo.
+  if (calibrating) {
+    const diagProg = p.diagnostics as { acquisitionProgress?: number } | undefined;
+    const prog = Math.max(0, Math.min(1, diagProg?.acquisitionProgress ?? 0));
+    if (prog > 0.01) {
+      ctx.strokeStyle = isDetected ? '#00FF41' : '#fde047';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerRad, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+      ctx.stroke();
+    }
+    // % grande bajo la lente: jerarquía de progreso a una mirada.
+    if (isDetected && prog > 0.01) {
+      ctx.font = `bold 20px ${FONT_MONO}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${Math.round(prog * 100)}%`, cx, cy + 7);
+    }
+  }
 
   // Indicador de modo en el borde inferior
   ctx.font = `bold 7px ${FONT_MONO}`;
@@ -1312,30 +1505,34 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
 
   const { plot } = state.layout;
 
-  // Si la señal está estabilizada (traceRevealed), la lente se sitúa como PIP superior derecha
+  // Si la señal está estabilizada (traceRevealed), la lente se sitúa como PIP
+  // bajo la cápsula de telemetría (sin solaparla) para dejar el trazo despejado.
   if (state.traceRevealed) {
-    const pipRadius = 26;
-    const pipX = plot.x + plot.w - pipRadius - 16;
-    const pipY = plot.y + 76;
+    const pipRadius = 24;
+    const pipX = plot.x + plot.w - pipRadius - 14;
+    const pipY = plot.y + 116;
 
     drawLiveFingerOpticalLens(ctx, pipX, pipY, pipRadius, state, 'LIVE_MONITORING');
     return;
   }
 
-  // Durante la calibración inicial, guía central sutil sin tapar la cuadrícula
+  // Durante la calibración inicial, guía central de alta legibilidad.
+  // La píldora de fase (superior) ya da la instrucción; aquí la lente + % grande.
   const cx = plot.x + plot.w / 2;
   const cy = plot.centerY;
-  const radius = Math.min(52, Math.floor(plot.h * 0.20));
+  const radius = Math.min(56, Math.floor(plot.h * 0.20));
 
   drawLiveFingerOpticalLens(ctx, cx, cy, radius, state, 'CALIBRATION');
 
-  // Mensaje guía de colocación
-  const diag = p.diagnostics;
-  const hint = diag?.placementHint || (p.measurementMode === 'gym' ? 'Mantener rostro encuadrado' : 'Cubrir cámara y flash con la yema');
-  ctx.font = `bold 10px ${FONT_MONO}`;
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  // Mensaje guía de colocación — héroe tipográfico (12px bold + sub 10px real).
+  const guide = resolveFingerGuidance(state);
   ctx.textAlign = 'center';
-  ctx.fillText(hint, cx, cy + radius + 22);
+  ctx.font = `bold 12px ${FONT_MONO}`;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(guide.main.slice(0, 36), cx, cy + radius + 24);
+  ctx.font = `10px ${FONT_MONO}`;
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.9)';
+  ctx.fillText(guide.sub.slice(0, 46), cx, cy + radius + 38);
 }
 
 /**
@@ -1516,7 +1713,7 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.fillStyle = ledColor;
   ctx.fill();
 
-  ctx.font = `bold 9px ${FONT_MONO}`;
+  ctx.font = `bold 10px ${FONT_MONO}`;
   ctx.fillStyle = '#94a3b8';
   ctx.textAlign = 'left';
   ctx.fillText('HRV', footer.x + 28, footer.y + 14);
@@ -1543,11 +1740,11 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       ctx.lineTo(cx + 0.5, footer.y + 38);
       ctx.stroke();
     }
-    ctx.font = `8px ${FONT_MONO}`;
+    ctx.font = `9px ${FONT_MONO}`;
     ctx.fillStyle = '#64748b';
     ctx.textAlign = 'left';
     ctx.fillText(c.label, cx + 6, footer.y + 24);
-    ctx.font = `bold 10.5px ${FONT_MONO}`;
+    ctx.font = `bold 11px ${FONT_MONO}`;
     ctx.fillStyle = i === 0 ? CLINICAL_PALETTE.SPO2 : '#e2e8f0';
     ctx.fillText(c.value, cx + 6, footer.y + 36);
   });

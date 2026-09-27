@@ -956,7 +956,9 @@ const Index = () => {
 
           {/* Lado Derecho: SQI Badge + Modo Switcher + Acciones Rápidas */}
           <div className="flex items-center gap-1.5">
-            {/* Calidad de Señal SQI */}
+            {/* Calidad de Señal SQI — palabra + % (legible a una mirada con
+                una mano ocupada). La barra fina bajo la barra superior refleja
+                el mismo SQI real en continuo. */}
             <div className={`px-2 py-0.5 rounded-full border text-[8px] font-mono font-bold tracking-wider flex items-center gap-1 ${
               (lastSignal?.quality || 0) > 60
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 glow-emerald'
@@ -967,7 +969,7 @@ const Index = () => {
               <div className={`w-1.5 h-1.5 rounded-full ${
                 (lastSignal?.quality || 0) > 60 ? 'bg-emerald-400 animate-pulse' : (lastSignal?.quality || 0) > 30 ? 'bg-amber-400' : 'bg-zinc-600'
               }`} />
-              <span>SQI {Math.round(lastSignal?.quality || 0)}%</span>
+              <span>SQI {Math.round(lastSignal?.quality || 0)}% · {(lastSignal?.quality || 0) > 60 ? 'BUENA' : (lastSignal?.quality || 0) > 30 ? 'DÉBIL' : 'SIN SEÑAL'}</span>
             </div>
 
             {/* Toggle Rápido de Modo Clínico / GYM */}

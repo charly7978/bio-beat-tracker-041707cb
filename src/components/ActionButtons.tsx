@@ -30,8 +30,9 @@ export function ActionButtons({
         paddingBottom: 'calc(10px + env(safe-area-inset-bottom, 0px))',
       }}
     >
-      {/* 1. Fila de Badges de Estado del Sistema con Brillo Holográfico */}
-      <div className="flex items-center gap-1.5 justify-center mb-2 pointer-events-auto">
+      {/* 1. Fila de Badges de Estado del Sistema — compacta para liberar
+          altura al pulgar (una mano ocupada con el dedo en la trasera). */}
+      <div className="flex items-center gap-1.5 justify-center mb-1.5 pointer-events-auto">
         <span
           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[8px] font-mono font-bold tracking-wider uppercase border transition-all duration-300 ${
             webgpuAvail === 'yes'
@@ -86,35 +87,38 @@ export function ActionButtons({
 
       {/* 2. Barra de Control Principal Glassmorphic */}
       <div className="flex items-center gap-2 max-w-sm w-full p-2 rounded-2xl glass-panel border border-white/20 shadow-2xl shadow-black/95 backdrop-blur-xl pointer-events-auto">
-        {/* Botón Principal: Iniciar / Detener Medición */}
+        {/* Botón Principal: Iniciar / Detener — héroe del pulgar (60px, 1 toque).
+            Jerarquía por momento: en reposo invita a iniciar; midiendo muestra
+            estado REC pulsante + orden de detener. */}
         <button
           onClick={onStartMeasurement}
-          className={`flex-1 flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl font-bold text-xs tracking-wider uppercase font-mono transition-all duration-300 active:scale-[0.96] shadow-xl ${
+          aria-label={isMonitoring ? 'Detener medición en curso' : 'Iniciar medición de pulso'}
+          className={`thumb-primary flex-1 flex items-center justify-center gap-2 py-4 px-4 rounded-xl font-bold text-xs tracking-wider uppercase font-mono transition-all duration-300 active:scale-[0.96] shadow-xl ${
             isMonitoring
               ? 'bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 text-white shadow-rose-950/70 glow-rose border border-rose-400/60 hover:brightness-110'
-              : 'bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 text-white shadow-emerald-950/70 glow-emerald border border-emerald-400/60 hover:brightness-110'
+              : 'bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 text-white shadow-emerald-950/70 glow-emerald border border-emerald-400/60 hover:brightness-110 animate-phase-breathe'
           }`}
         >
           {isMonitoring ? (
             <>
               <Square className="w-4 h-4 fill-current animate-pulse text-rose-100" />
-              <span className="text-glow-rose">Detener Medición</span>
+              <span className="text-glow-rose">● REC · Detener</span>
             </>
           ) : (
             <>
-              <Play className="w-4 h-4 fill-current text-emerald-100" />
-              <span className="text-glow-emerald">Iniciar Medición</span>
+              <Play className="w-5 h-5 fill-current text-emerald-100" />
+              <span className="text-glow-emerald">Iniciar medición</span>
             </>
           )}
         </button>
 
-        {/* Conmutador 3D / 2D Integrado */}
+        {/* Conmutador 3D / 2D Integrado — objetivo de pulgar 52px */}
         <button
           type="button"
           onClick={toggle3D}
           aria-pressed={is3DEnabled}
           title={is3DEnabled ? 'Modo 3D activo · pulsar para 2D' : 'Modo 2D activo · pulsar para 3D'}
-          className={`flex items-center justify-center gap-1.5 py-3.5 px-3.5 rounded-xl font-bold text-[10px] font-mono tracking-wider uppercase transition-all duration-300 active:scale-[0.95] border ${
+          className={`thumb-secondary flex items-center justify-center gap-1.5 py-4 px-3.5 rounded-xl font-bold text-[10px] font-mono tracking-wider uppercase transition-all duration-300 active:scale-[0.95] border ${
             is3DEnabled
               ? 'border-cyan-400/70 bg-cyan-950/70 text-cyan-200 shadow-lg shadow-cyan-950/50 glow-cyan animate-hologram'
               : 'border-white/15 bg-white/5 text-zinc-300 hover:text-white hover:border-white/30 hover:bg-white/10'
@@ -124,12 +128,12 @@ export function ActionButtons({
           <span>{is3DEnabled ? '3D' : '2D'}</span>
         </button>
 
-        {/* Botón Reset */}
+        {/* Botón Reset — objetivo de pulgar 52px */}
         <button
           onClick={onReset}
           aria-label="Reiniciar medición"
           title="Reiniciar buffer y estadísticas"
-          className="flex items-center justify-center gap-1 py-3.5 px-3 rounded-xl font-bold text-[10px] font-mono tracking-wider uppercase text-zinc-300 bg-white/5 hover:bg-white/10 hover:text-white active:bg-white/15 active:scale-[0.95] border border-white/15 hover:border-white/30 transition-all duration-300"
+          className="thumb-secondary flex items-center justify-center gap-1 py-4 px-3 rounded-xl font-bold text-[10px] font-mono tracking-wider uppercase text-zinc-300 bg-white/5 hover:bg-white/10 hover:text-white active:bg-white/15 active:scale-[0.95] border border-white/15 hover:border-white/30 transition-all duration-300"
         >
           <RotateCcw className="w-3.5 h-3.5 text-zinc-400 group-hover:text-white" />
           <span>Reset</span>

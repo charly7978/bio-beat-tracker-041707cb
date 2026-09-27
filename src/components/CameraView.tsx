@@ -789,35 +789,42 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             zIndex: 10,
           }}
         >
-          {/* Guía de colocación del dedo sobre la cámara trasera */}
+          {/* Guía de colocación del dedo sobre la cámara trasera — héroe
+              tipográfico para una mano: píldora grande de alto contraste con
+              respiración sutil (respeta reduced-motion por CSS global). */}
           <div
             role="status"
             aria-live="polite"
+            className="animate-phase-breathe"
             style={{
-              padding: "6px 14px",
-              borderRadius: "14px",
-              background: "rgba(0, 0, 0, 0.62)",
-              border: "1px solid rgba(255, 255, 255, 0.14)",
-              color: "#f4f4f5",
-              fontSize: "11px",
-              fontWeight: 700,
+              padding: "10px 18px",
+              borderRadius: "16px",
+              background: "rgba(2, 8, 20, 0.82)",
+              border: "1px solid rgba(0, 255, 65, 0.45)",
+              color: "#ffffff",
+              fontSize: "13px",
+              fontWeight: 800,
               letterSpacing: "0.06em",
               textTransform: "uppercase",
-              boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
+              boxShadow: "0 8px 24px rgba(0,0,0,0.6), 0 0 16px rgba(0,255,65,0.15)",
               textAlign: "center",
-              maxWidth: "86%",
+              maxWidth: "88%",
+              fontFamily: 'ui-monospace, "JetBrains Mono", Consolas, monospace',
             }}
           >
-            Cubre el lente trasero con el dedo · sin presionar
+            👆 Cubre el lente trasero con el dedo · sin presionar
           </div>
           <div
             style={{
-              marginTop: "6px",
-              fontSize: "10px",
-              color: "rgba(255,255,255,0.62)",
-              letterSpacing: "0.04em",
+              marginTop: "8px",
+              padding: "6px 12px",
+              borderRadius: "10px",
+              background: "rgba(0, 0, 0, 0.55)",
+              fontSize: "11px",
+              color: "rgba(226,232,240,0.92)",
+              letterSpacing: "0.03em",
               textAlign: "center",
-              maxWidth: "86%",
+              maxWidth: "88%",
             }}
           >
             Si el flash no está disponible, se usará luz ambiental y solo se
