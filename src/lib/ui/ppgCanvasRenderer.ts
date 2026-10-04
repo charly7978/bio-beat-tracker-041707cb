@@ -6,6 +6,20 @@ import {
   levelColor,
 } from './ppgMonitorClinical';
 import { drawWaveRibbon3D } from './ppg3dProjection';
+import {
+  drawBayColumnShaft,
+  drawBayContactShadow,
+  drawBayExtrusion,
+  drawBayFaceGuide,
+  drawBayFingerGuide,
+  drawBayFrame,
+  drawBayMark,
+  drawBayPlate,
+  drawBayScene,
+  type BayTrace,
+  type OpticalBayLayout,
+} from './opticalBay';
+import { drawFittedText, ellipsizeToWidth, fitFontPx } from './textFit';
 
 export const FONT_MONO = 'ui-monospace, "SF Mono", "Roboto Mono", "JetBrains Mono", Consolas, monospace';
 
@@ -30,24 +44,29 @@ export const CLINICAL_PALETTE = {
   PANEL_BORDER_CYAN: 'rgba(103, 232, 249, 0.22)',
   PANEL_BORDER_YELLOW: 'rgba(253, 224, 71, 0.25)',
   PANEL_BORDER_DIM: 'rgba(148, 163, 184, 0.14)',
-  GRID_MINOR: 'rgba(0, 255, 65, 0.055)',
-  GRID_MAJOR: 'rgba(0, 255, 65, 0.13)',
-  GRID_CROSS: 'rgba(0, 255, 65, 0.20)',
-  GRID_SEC: 'rgba(0, 255, 65, 0.22)',
+  GRID_MINOR: 'rgba(0, 255, 65, 0.10)',
+  // WCAG 2.2 §1.4.11: la rejilla porta información (divisiones de tiempo y de amplitud),
+  // luego es "gráfico objeto" y necesita ≥3:1 contra el negro. Los alfas anteriores
+  // (0.13 / 0.22) quedaban en 1,9:1 y 2,4:1 — fallaban. Ver docs/optical-bay-design.md §6.
+  GRID_MAJOR: 'rgba(0, 255, 65, 0.20)',
+  GRID_CROSS: 'rgba(0, 255, 65, 0.30)',
+  GRID_SEC: 'rgba(0, 255, 65, 0.28)',
   SCANLINE: 'rgba(255, 255, 255, 0.01)',
-  BASELINE: 'rgba(0, 255, 65, 0.22)',
+  BASELINE: 'rgba(0, 255, 65, 0.30)',
   // Trazo quirúrgico único: 2.0px, sin glow
   SIGNAL: '#00FF41',
-  SIGNAL_DIM: 'rgba(0, 255, 65, 0.40)',
+  SIGNAL_DIM: 'rgba(0, 255, 65, 0.62)',
   SIGNAL_ARR: '#FF3333',
-  SIGNAL_ARR_DIM: 'rgba(255, 51, 51, 0.40)',
-  SIGNAL_IDLE: 'rgba(148, 163, 184, 0.55)',
+  SIGNAL_ARR_DIM: 'rgba(255, 51, 51, 0.62)',
+  SIGNAL_IDLE: 'rgba(148, 163, 184, 0.72)',
   PEAK_NORMAL: '#00FF41',
   PEAK_ARR: '#FF3333',
-  VALLEY: '#64748b',
+  VALLEY: '#8494a8',
   TEXT_PRIMARY: '#ffffff',
-  TEXT_SECONDARY: '#94a3b8',
-  TEXT_DIM: 'rgba(148, 163, 184, 0.65)',
+  TEXT_SECONDARY: '#a9b7c9',
+  // WCAG 2.2 §1.4.3 exige 4,5:1 en texto. rgba(148,163,184,0.65) daba 3,1:1 y #64748b
+  // daba 4,4:1 (justo en el borde del fallo). Ver docs/optical-bay-design.md §6.
+  TEXT_DIM: '#7a8ba0',
   TEXT_WARN: '#fde047',
   TEXT_DANGER: '#FF3333',
   TEXT_INFO: '#67e8f9',
@@ -309,14 +328,33 @@ export function detectPhysiologicalFiducials(
   return FIDUCIAL_SCRATCH;
 }
 
+export interface PpgRectLike {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PpgPlotRect extends PpgRectLike {
+  centerY: number;
+}
+
 export interface PpgLayout {
   width: number;
   height: number;
-  header: { x: number; y: number; w: number; h: number };
-  metrics: { x: number; y: number; w: number; h: number };
-  plot: { x: number; y: number; w: number; h: number; centerY: number };
-  trend: { x: number; y: number; w: number; h: number };
-  footer: { x: number; y: number; w: number; h: number };
+  header: PpgRectLike;
+  metrics: PpgRectLike;
+  plot: PpgPlotRect;
+  /**
+   * Plano del trazo: la región de `plot` a la derecha de la columna óptica. Comparte
+   * altura y ventana temporal con `plot` y sólo cede ancho, de modo que la bahía
+   * óptica nunca oculta un pico. Ver `docs/optical-bay-design.md` §3.3.
+   */
+  trace: PpgPlotRect;
+  /** Columna óptica elevada: escena real + placa de estado + huella de contacto. */
+  bay: OpticalBayLayout;
+  trend: PpgRectLike;
+  footer: PpgRectLike;
 }
 
 export interface HrvDisplay {
@@ -473,7 +511,12 @@ export function drawBackground(ctx: CanvasRenderingContext2D, W: number, H: numb
 }
 
 /**
- * Dibuja el encabezado de telemetría médica en tiempo real (IEC 60601-2-27 compliant).
+ * Encabezado de telemetría médica en tiempo real (IEC 60601-2-27 compliant).
+ *
+ * Tres carriles —estado / sesión / fluidez— con anchos **medidos**: cada carril reserva su
+ * ancho y su texto se auto-ajusta dentro. Antes el estado arrancaba en x=28 sin medir y
+ * chocaba con el badge central fijo de 190 px ("SENSOR ÓPTI"), ver
+ * `docs/optical-bay-design.md` §1 D11.
  */
 export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { header } = state.layout;
@@ -491,29 +534,40 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.lineTo(header.w, Math.round(header.y + header.h) + 0.5);
   ctx.stroke();
 
-  // 1. Estado del Sensor (lado izquierdo) — legible a distancia de brazo
-  const dotX = 16;
+  const pad = 12;
+  const dotX = pad + 6;
   const dotY = header.y + header.h / 2;
+
+  // Carril central: es lo único con ancho fijo reservado.
+  const centerBadgeW = 168;
+  const centerBadgeH = 22;
+  const centerBadgeX = Math.round(header.w / 2 - centerBadgeW / 2);
+  const centerBadgeY = header.y + (header.h - centerBadgeH) / 2;
+
+  // 1. Estado del sensor (carril izquierdo). El anillo hueco añade redundancia de forma
+  //    (no sólo color) para daltonismo, según APSF 2013.
+  const leftAvailW = centerBadgeX - pad - 8 - (dotX + 11);
+  const headerStatusText = detected
+    ? (isGym ? 'rPPG FACIAL ESTABLE' : 'SENSOR ÓPTICO ESTABLE')
+    : (isGym ? 'ENFOCAR ROSTRO' : 'COLOCAR DEDO EN SENSOR');
+
   ctx.beginPath();
   ctx.arc(Math.round(dotX), Math.round(dotY), detected ? 5 : 4, 0, Math.PI * 2);
-  ctx.fillStyle = detected ? CLINICAL_PALETTE.HR : 'rgba(148, 163, 184, 0.4)';
+  ctx.fillStyle = detected ? CLINICAL_PALETTE.HR : CLINICAL_PALETTE.TEXT_DIM;
   ctx.fill();
-  // Anillo de presencia: redundancia de forma (no solo color) para daltonismo.
   if (!detected) {
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.strokeStyle = CLINICAL_PALETTE.TEXT_DIM;
     ctx.lineWidth = 1;
     ctx.stroke();
   }
 
-  ctx.font = `bold 11px ${FONT_MONO}`;
   ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = detected ? '#ffffff' : CLINICAL_PALETTE.TEXT_DIM;
-  const headerStatusText = detected
-    ? (isGym ? '● MONITOREO rPPG FACIAL' : '● SENSOR ÓPTICO ESTABLE')
-    : (isGym ? '○ ENFOCAR ROSTRO' : '○ COLOCAR DEDO EN SENSOR');
-  ctx.fillText(headerStatusText, dotX + 12, dotY + 4);
+  const leftPx = fitFontPx(ctx, headerStatusText, leftAvailW, 11, 11, FONT_MONO);
+  ctx.fillText(ellipsizeToWidth(ctx, headerStatusText, leftAvailW), dotX + 11, dotY + leftPx * 0.36);
 
-  // 2. Reloj de Sesión y Diagnóstico de Fase (centro)
+  // 2. Reloj de sesión y diagnóstico de fase (carril central)
   const d = new Date(state.now);
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
@@ -525,11 +579,6 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const diag = diagnostics;
   const stage = diag?.acquisitionStage;
 
-  const centerBadgeW = 190;
-  const centerBadgeH = 22;
-  const centerBadgeX = header.w / 2 - centerBadgeW / 2;
-  const centerBadgeY = header.y + (header.h - centerBadgeH) / 2;
-
   ctx.fillStyle = '#000000';
   ctx.beginPath();
   ctx.roundRect(centerBadgeX, centerBadgeY, centerBadgeW, centerBadgeH, 6);
@@ -537,31 +586,41 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
   ctx.stroke();
 
-  ctx.textAlign = 'center';
+  const centerInset = 9;
   if (detected && stage === 'STABILIZING') {
     const pct = Math.round((diag?.acquisitionProgress ?? 0) * 100);
     ctx.fillStyle = CLINICAL_PALETTE.SPO2;
-    ctx.font = `bold 10px ${FONT_MONO}`;
-    ctx.fillText(`ESTABILIZANDO · ${pct}%`, header.w / 2, centerBadgeY + 15);
+    drawFittedText(
+      ctx, `ESTABILIZANDO ${pct}%`, header.w / 2, centerBadgeY + 15,
+      centerBadgeW - centerInset * 2, 11, 11, FONT_MONO
+    );
   } else if (diag?.status && diag.status !== 'VALID' && diag.status !== 'WARMUP') {
+    const friendly = diag.status === 'NO_FACE' ? 'SIN ROSTRO'
+      : diag.status === 'NO_FINGER' ? 'SIN DEDO'
+      : diag.status.replace(/_/g, ' ');
     ctx.fillStyle = CLINICAL_PALETTE.ALARM_HIGH;
-    ctx.font = `bold 10px ${FONT_MONO}`;
-    const friendly = diag.status === 'NO_FACE' ? 'SIN ROSTRO' : diag.status === 'NO_FINGER' ? 'SIN DEDO' : diag.status.replace(/_/g, ' ');
-    ctx.fillText(`⚠ ${friendly}`, header.w / 2, centerBadgeY + 15);
+    drawFittedText(
+      ctx, `⚠ ${friendly}`, header.w / 2, centerBadgeY + 15,
+      centerBadgeW - centerInset * 2, 11, 11, FONT_MONO
+    );
   } else {
-    ctx.font = `10px ${FONT_MONO}`;
+    const centerText = state.props.isMonitoring ? `SESIÓN ${em}:${es}` : `${hh}:${mm}:${ss} UTC`;
     ctx.fillStyle = state.props.isMonitoring ? CLINICAL_PALETTE.HR : COLORS.TEXT_SECONDARY;
-    const centerText = state.props.isMonitoring ? `SESIÓN · ${em}:${es}` : `${hh}:${mm}:${ss} UTC`;
-    ctx.fillText(centerText, header.w / 2, centerBadgeY + 15);
+    drawFittedText(
+      ctx, centerText, header.w / 2, centerBadgeY + 15,
+      centerBadgeW - centerInset * 2, 11, 11, FONT_MONO, { weight: 'normal' }
+    );
   }
 
-  // 3. Telemetría de Fluidez (lado derecho)
+  // 3. Telemetría de fluidez (carril derecho, medido)
   const fpsEff = diag?.sqm?.fpsEffective ?? 60;
   const jitterMs = diag?.sqm?.timestampJitterMs ?? 0;
-  ctx.font = `9px ${FONT_MONO}`;
+  const rightText = `${fpsEff.toFixed(0)} FPS Δ${jitterMs.toFixed(1)}ms`;
+  const rightAvailW = header.w - pad - (centerBadgeX + centerBadgeW + 8);
+  ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
+  const rightPx = fitFontPx(ctx, rightText, rightAvailW, 11, 11, FONT_MONO, 'normal');
   ctx.textAlign = 'right';
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
-  ctx.fillText(`${fpsEff.toFixed(0)} FPS · Δ${jitterMs.toFixed(1)}ms`, header.w - 16, dotY + 3.5);
+  ctx.fillText(ellipsizeToWidth(ctx, rightText, rightAvailW), header.w - pad, dotY + rightPx * 0.36);
 }
 
 /**
@@ -604,12 +663,26 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const phaseReady = state.traceRevealed;
   const metricsDim = !phaseReady;
 
+  /**
+   * Celda de métrica con tipografía **medida**: etiqueta, valor, unidad y estado se
+   * auto-ajustan al ancho real de la celda y se recortan con elipsis si el suelo
+   * tipográfico (11 px, Material 3 `typescale-label-small`) impide que quepan.
+   *
+   * Antes el tamaño era fijo: `NIBP "139/77"` a 22 px monoespaciada (~79 px) dentro de
+   * una celda de 75 px, y `● VARIACIÓN` a 8 px dentro de 37 px, se dibujaban encima de
+   * la celda vecina (`docs/optical-bay-design.md` §1 D6).
+   */
   const drawMetricCell = (
     x: number, w: number, accent: string,
     label: string, value: string, valuePx: number,
     unit: string, status: string, subLeft: string, subRight: string,
     dimCell = false,
   ): void => {
+    const innerX = x + 8;
+    const innerW = w - 16;
+    const labelBaseline = cardY + 16;
+    const bottomBaseline = cardY + cardH - 7;
+
     ctx.save();
     if (dimCell) ctx.globalAlpha = CLINICAL_PALETTE.PHASE_DIM_ALPHA;
     ctx.fillStyle = '#000000';
@@ -621,32 +694,53 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.fillStyle = accent;
     ctx.fillRect(x + 1, cardY + 1, w - 2, 2);
 
-    ctx.font = `bold 9px ${FONT_MONO}`;
-    ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'left';
-    ctx.fillText(label, x + 8, cardY + 16);
+    ctx.textBaseline = 'alphabetic';
+    const labelReserved = subRight ? innerW * 0.56 : innerW;
+    ctx.fillStyle = CLINICAL_PALETTE.TEXT_SECONDARY;
+    const labelPx = fitFontPx(ctx, label, labelReserved, 11, 11, FONT_MONO);
+    ctx.fillText(ellipsizeToWidth(ctx, label, labelReserved), innerX, labelBaseline + (labelPx - 11));
 
-    ctx.font = `bold ${valuePx}px ${FONT_MONO}`;
-    ctx.fillStyle = value === '--' || value === '--/--' ? 'rgba(148,163,184,0.65)' : accent === 'rgba(148, 163, 184, 0.25)' ? '#ffffff' : accent;
-    // Contraste máximo: valores activos en color paramétrico brillante sobre negro
-    ctx.fillText(value, x + 8, cardY + 16 + valuePx - 4);
-
-    ctx.font = `bold 10px ${FONT_MONO}`;
-    ctx.fillStyle = '#64748b';
-    ctx.fillText(unit, x + 8, cardY + cardH - 8);
-
-    if (status) {
-      ctx.font = `bold 9px ${FONT_MONO}`;
-      ctx.fillStyle = accent === 'rgba(148, 163, 184, 0.25)' ? '#94a3b8' : accent;
+    if (subRight) {
+      ctx.fillStyle = CLINICAL_PALETTE.TEXT_PRIMARY;
+      const subPx = fitFontPx(ctx, subRight, innerW * 0.42, 11, 11, FONT_MONO, 'normal');
       ctx.textAlign = 'right';
-      ctx.fillText(status, x + w - 8, cardY + cardH - 8);
+      ctx.fillText(ellipsizeToWidth(ctx, subRight, innerW * 0.42), x + w - 8, labelBaseline + (subPx - 11));
       ctx.textAlign = 'left';
     }
-    if (subRight) {
-      ctx.font = `8px ${FONT_MONO}`;
-      ctx.fillStyle = '#cbd5e1';
+
+    // El valor se dimensiona contra el ancho disponible y contra el hueco hasta la
+    // línea de base inferior, de modo que jamás invade la unidad.
+    const valueTop = labelBaseline + 3;
+    const valueRoom = Math.max(10, bottomBaseline - 2 - valueTop);
+    ctx.fillStyle =
+      value === '--' || value === '--/--'
+        ? CLINICAL_PALETTE.TEXT_DIM
+        : accent === 'rgba(148, 163, 184, 0.25)'
+          ? '#ffffff'
+          : accent;
+    const px = Math.min(
+      fitFontPx(ctx, value, innerW, valuePx, 11, FONT_MONO),
+      Math.round(valueRoom * 1.32)
+    );
+    ctx.fillText(ellipsizeToWidth(ctx, value, innerW), innerX, valueTop + px * 0.78);
+
+    // Unidad a la izquierda y estado a la derecha: ambos medidos, nunca solapados.
+    ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
+    fitFontPx(ctx, unit, innerW * 0.5, 11, 11, FONT_MONO, 'normal');
+    ctx.fillText(ellipsizeToWidth(ctx, unit, innerW * 0.5), innerX, bottomBaseline);
+    if (status) {
+      ctx.fillStyle = accent === 'rgba(148, 163, 184, 0.25)' ? CLINICAL_PALETTE.TEXT_DIM : accent;
+      fitFontPx(ctx, status, innerW * 0.46, 11, 11, FONT_MONO);
       ctx.textAlign = 'right';
-      ctx.fillText(subRight, x + w - 8, cardY + 16);
+      ctx.fillText(ellipsizeToWidth(ctx, status, innerW * 0.46), x + w - 8, bottomBaseline);
+      ctx.textAlign = 'left';
+    }
+    if (subLeft) {
+      ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
+      fitFontPx(ctx, subLeft, innerW * 0.5, 11, 11, FONT_MONO, 'normal');
+      ctx.textAlign = 'right';
+      ctx.fillText(ellipsizeToWidth(ctx, subLeft, innerW * 0.5), x + w - 8, labelBaseline);
       ctx.textAlign = 'left';
     }
     ctx.restore();
@@ -726,7 +820,9 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     else if (sys < 90 || dia < 60) bpStatus = 'BAJA';
     else bpStatus = 'EN RANGO';
   }
-  drawMetricCell(bpX, bpW, bpAccent, 'NIBP · EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 22 : 26, sys > 0 ? `MAP ${map}` : 'mmHg', bpStatus, '', sys > 0 ? `MAP ${map}` : '', metricsDim);
+  // La unidad es siempre la física (mmHg); el MAP derivado va arriba a la derecha.
+  // Antes `unit` y `subRight` recibían los dos 'MAP n', duplicando el dato en la celda.
+  drawMetricCell(bpX, bpW, bpAccent, 'NIBP · EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 22 : 26, 'mmHg', bpStatus, '', sys > 0 ? `MAP ${map}` : '', metricsDim);
 
   // ── ARR compacto (10%): LED + conteo, veredicto único de ArrhythmiaProcessor ──
   // Redundancia IEC/daltonismo: peligro = doble borde + franja ▲ + texto, no solo rojo.
@@ -750,38 +846,62 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   }
   ctx.fillStyle = arrAccent;
   ctx.fillRect(arrX + 1, cardY + 1, arrW - 2, 2);
-  ctx.font = `bold 9px ${FONT_MONO}`;
-  ctx.fillStyle = '#94a3b8';
   ctx.textAlign = 'left';
-  ctx.fillText('ARR', arrX + 8, cardY + 16);
+  ctx.textBaseline = 'alphabetic';
+  const arrInnerX = arrX + 8;
+  const arrInnerW = arrW - 16;
+  ctx.fillStyle = CLINICAL_PALETTE.TEXT_SECONDARY;
+  ctx.fillText('ARR', arrInnerX, cardY + 16);
   // LED IEC (sólido: sin flashing en canvas estático por frame)
-  const ledX = Math.round(arrX + 14);
+  const ledX = Math.round(arrInnerX + 5);
   const ledY = Math.round(cardY + 34);
   ctx.beginPath();
   ctx.arc(ledX, ledY, 5, 0, Math.PI * 2);
   ctx.fillStyle = rhythm.level === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : rhythm.level === 'warn' ? CLINICAL_PALETTE.ALARM_MED : '#22c55e';
   ctx.fill();
-  ctx.font = `bold ${arrW < 70 ? 18 : 22}px ${FONT_MONO}`;
+
+  const arrCount = String(arrCnt ?? 0);
   ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.fillText(String(arrCnt ?? 0), Math.round(arrX + arrW / 2), Math.round(cardY + cardH - 12));
-  ctx.font = `bold 8px ${FONT_MONO}`;
-  ctx.fillStyle = rhythm.level === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : rhythm.level === 'warn' ? CLINICAL_PALETTE.ALARM_MED : '#64748b';
-  ctx.fillText(rhythm.level === 'danger' ? '▲ ARRITMIA' : rhythm.level === 'warn' ? '● VARIACIÓN' : 'SINUSAL', Math.round(arrX + arrW / 2), Math.round(cardY + cardH - 2 + 8) - 8);
+  fitFontPx(ctx, arrCount, arrInnerW * 0.72, arrW < 70 ? 18 : 22, 11, FONT_MONO);
+  ctx.fillText(ellipsizeToWidth(ctx, arrCount, arrInnerW * 0.72), arrInnerX, cardY + cardH - 20);
+
+  // Veredicto: palabra corta medida, siempre sobre fondo sólido (la propia celda).
+  const verdict = rhythm.level === 'danger' ? '▲ ARRITMIA' : rhythm.level === 'warn' ? '▲ VARIACIÓN' : 'SINUSAL';
+  ctx.fillStyle = rhythm.level === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : rhythm.level === 'warn' ? CLINICAL_PALETTE.ALARM_MED : CLINICAL_PALETTE.TEXT_DIM;
+  drawFittedText(
+    ctx, verdict, arrInnerX + arrInnerW / 2, cardY + cardH - 6, arrInnerW, 11, 11, FONT_MONO
+  );
   ctx.restore();
 }
 
 /**
- * Cache offscreen para la cuadrícula ECG (ultra-optimización de 60-120 fps).
- * Dibuja la cuadrícula estática una sola vez en el redimensionamiento.
+ * Cache offscreen para la rejilla del plano de trazado (ultra-optimización 60-120 fps).
+ *
+ * CALIBRACIÓN HONESTA: la rejilla se deriva de la **velocidad de barrido real** del trazo,
+ * `pxPerSecond = traceW / (WINDOW_MS/1000)`. Antes se anunciaban divisiones de 1 s a
+ * `25·pxPerMm = 250 px` mientras los datos barrían 376 px en 3,6 s (= 104 px/s): la
+ * rejilla, sus divisiones y los rótulos `-Ns` se contradecían por un factor 2,4
+ * (`docs/optical-bay-design.md` §1 D13 y §3.5).
+ *
+ * De `pxPerSecond` sale además `pxPerMm = pxPerSecond/25`, con lo que el "25 mm/s" del
+ * pulso de calibración pasa a ser literalmente cierto.
  */
 let gridCacheCanvas: HTMLCanvasElement | null = null;
 let gridCacheKey = '';
 
-function renderCachedECGGrid(plotW: number, plotH: number, dpr: number): HTMLCanvasElement {
+/** Divisiones temporales del plano de trazado. */
+export const TRACE_MINOR_DIV_S = 0.2;
+export const TRACE_MAJOR_DIV_S = 1;
+
+/** Velocidad de barrido efectiva del trazo, en px de CSS por segundo. */
+export function sweepPxPerSecond(traceW: number): number {
+  return traceW / (WINDOW_MS / 1000);
+}
+
+function renderCachedECGGrid(traceW: number, traceH: number, dpr: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
-  c.width = Math.floor(plotW * dpr);
-  c.height = Math.floor(plotH * dpr);
+  c.width = Math.floor(traceW * dpr);
+  c.height = Math.floor(traceH * dpr);
   const ctx = c.getContext('2d');
   if (!ctx) return c;
 
@@ -789,63 +909,64 @@ function renderCachedECGGrid(plotW: number, plotH: number, dpr: number): HTMLCan
 
   // Fondo del canal de trazado: negro puro instrumentación
   ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, plotW, plotH);
+  ctx.fillRect(0, 0, traceW, traceH);
 
-  const pxPerMm = Math.max(5, Math.min(10, plotH / 25));
-  const minor = pxPerMm;
-  const major = pxPerMm * 5;
+  const pxPerSecond = sweepPxPerSecond(traceW);
+  const pxPerMm = pxPerSecond / 25;
+  // Minor 0,2 s · Major 1 s: derivados del barrido, no de constantes inventadas.
+  const minor = Math.max(6, pxPerSecond * TRACE_MINOR_DIV_S);
+  const major = Math.max(18, pxPerSecond * TRACE_MAJOR_DIV_S);
   const snap = (v: number) => Math.floor(v) + 0.5;
 
-  // 1. Grilla Menor (1mm = 0.04s @ 25mm/s)
+  // 1. Rejilla menor (0,2 s)
   ctx.strokeStyle = COLORS.GRID_MINOR;
   ctx.lineWidth = 0.5;
   ctx.beginPath();
-  for (let x = 0; x <= plotW; x += minor) {
+  for (let x = 0; x <= traceW; x += minor) {
     const sx = snap(x);
     ctx.moveTo(sx, 0);
-    ctx.lineTo(sx, plotH);
+    ctx.lineTo(sx, traceH);
   }
-  for (let y = 0; y <= plotH; y += minor) {
+  for (let y = 0; y <= traceH; y += minor) {
     const sy = snap(y);
     ctx.moveTo(0, sy);
-    ctx.lineTo(plotW, sy);
+    ctx.lineTo(traceW, sy);
   }
   ctx.stroke();
 
-  // 2. Grilla Mayor (5mm = 0.20s @ 25mm/s)
+  // 2. Rejilla mayor (1 s)
   ctx.strokeStyle = COLORS.GRID_MAJOR;
   ctx.lineWidth = 1.0;
   ctx.beginPath();
-  for (let x = 0; x <= plotW; x += major) {
+  for (let x = 0; x <= traceW; x += major) {
     const sx = snap(x);
     ctx.moveTo(sx, 0);
-    ctx.lineTo(sx, plotH);
+    ctx.lineTo(sx, traceH);
   }
-  for (let y = 0; y <= plotH; y += major) {
+  for (let y = 0; y <= traceH; y += major) {
     const sy = snap(y);
     ctx.moveTo(0, sy);
-    ctx.lineTo(plotW, sy);
+    ctx.lineTo(traceW, sy);
   }
   ctx.stroke();
 
-  // 3. Divisiones de 1 Segundo (25mm @ 25mm/s)
-  const oneSec = 25 * pxPerMm;
+  // 3. Marcas de 1 s más gruesas, ancladas al origen del barrido (derecha).
   ctx.strokeStyle = COLORS.GRID_SEC;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
-  for (let x = plotW; x >= 0; x -= oneSec) {
+  for (let x = traceW; x >= -major; x -= major) {
     const sx = snap(x);
     ctx.moveTo(sx, 0);
-    ctx.lineTo(sx, plotH);
+    ctx.lineTo(sx, traceH);
   }
   ctx.stroke();
 
-  // 4. Pulso de Calibración Médica Estándar (10mm / 1mV de prueba)
+  // 4. Pulso de calibración: 10 mm reales a la velocidad de barrido declarada.
   const calX = 8;
-  const calW = 12;
+  const calW = Math.max(8, pxPerMm * 10);
   const calH = pxPerMm * 10;
-  const centerY = plotH / 2;
-  ctx.strokeStyle = 'rgba(0, 255, 65, 0.40)';
+  const centerY = traceH / 2;
+  ctx.strokeStyle = 'rgba(0, 255, 65, 0.55)';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.moveTo(calX, snap(centerY));
@@ -856,64 +977,82 @@ function renderCachedECGGrid(plotW: number, plotH: number, dpr: number): HTMLCan
   ctx.lineTo(calX + calW + 4, snap(centerY));
   ctx.stroke();
 
-  ctx.font = `bold 8px ${FONT_MONO}`;
-  ctx.fillStyle = 'rgba(0, 255, 65, 0.55)';
+  ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
   ctx.textAlign = 'left';
-  ctx.fillText('1.0 mV · 25 mm/s', calX, centerY - calH / 2 - 4);
+  ctx.textBaseline = 'alphabetic';
+  drawFittedText(ctx, '10 mm', calX, centerY - calH / 2 - 5, traceW - 16, 11, 11, FONT_MONO);
 
-  // 5. Línea Base Cero (discreta)
+  // 5. Línea base cero (discreta)
   ctx.strokeStyle = CLINICAL_PALETTE.BASELINE;
   ctx.lineWidth = 1;
   ctx.setLineDash([6, 6]);
   ctx.beginPath();
   ctx.moveTo(0, snap(centerY));
-  ctx.lineTo(plotW, snap(centerY));
+  ctx.lineTo(traceW, snap(centerY));
   ctx.stroke();
   ctx.setLineDash([]);
 
   // 6. Marco clínico perimetral
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(0, 0, plotW, plotH);
+  ctx.strokeRect(0, 0, traceW, traceH);
 
-  // 7. Marca de Agua y Especificación Clínica (Philips / Mindray standard)
-  ctx.fillStyle = 'rgba(0, 255, 65, 0.45)';
-  ctx.font = `bold 9px ${FONT_MONO}`;
-  ctx.textAlign = 'left';
-  ctx.fillText('PLETH · 25 mm/s · 10 mm/mV · 0.5–40 Hz', 10, 16);
+  // 7. Marca de agua: sólo magnitudes verificables del propio trazado. La antigua
+  //    "0.5–40 Hz" no es una magnitud de un trazado temporal, así que se elimina.
+  ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
+  drawFittedText(
+    ctx,
+    `PLETH · ${(WINDOW_MS / 1000).toFixed(1)}s ventana · 25 mm/s`,
+    10,
+    17,
+    traceW - 20,
+    11,
+    11,
+    FONT_MONO,
+    { weight: 'normal' }
+  );
 
   return c;
 }
 
 /**
- * Dibuja la cuadrícula ECG clínica de alta precisión (Blit ultra-rápido en 0.05ms).
- * imageSmoothing desactivado para el blit: la grid ya es bitmap a DPR nativo.
+ * Dibuja la rejilla clínica del plano del trazo (blit de la caché offscreen) y sus rótulos
+ * de tiempo **dentro** de un carril reservado en el borde inferior del propio plano.
+ * Antes se escribían en `plot.y + plot.h + 12`, dentro de la banda de tendencia, y en 2D
+ * quedaban tapados por el tacograma mientras en 3D sobrevivían (D9).
  */
 export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  const { plot } = state.layout;
+  const { trace } = state.layout;
   const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
-  const key = `${plot.w}_${plot.h}_${dpr}`;
+  const key = `${trace.w}_${trace.h}_${dpr}`;
 
   if (!gridCacheCanvas || gridCacheKey !== key) {
-    gridCacheCanvas = renderCachedECGGrid(plot.w, plot.h, dpr);
+    gridCacheCanvas = renderCachedECGGrid(trace.w, trace.h, dpr);
     gridCacheKey = key;
   }
 
   // Blit ultra-rápido de la imagen pre-renderizada (sin suavizado: bitmap nítido)
   const prevSmoothing = ctx.imageSmoothingEnabled;
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(gridCacheCanvas, Math.round(plot.x), Math.round(plot.y), Math.round(plot.w), Math.round(plot.h));
+  ctx.drawImage(gridCacheCanvas, Math.round(trace.x), Math.round(trace.y), Math.round(trace.w), Math.round(trace.h));
   ctx.imageSmoothingEnabled = prevSmoothing;
 
-  // Marcas de tiempo relativas en el borde inferior
+  // Rótulos de tiempo en un carril propio: fondo sólido + 11 px (M3 label-small).
+  const laneH = 18;
+  const laneY = Math.round(trace.y + trace.h - laneH);
   const seconds = Math.floor(WINDOW_MS / 1000);
-  ctx.font = `bold 9px ${FONT_MONO}`;
-  ctx.fillStyle = '#64748b';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.74)';
+  ctx.fillRect(Math.round(trace.x), laneY, Math.round(trace.w), laneH);
+  ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const cellW = trace.w / seconds;
   for (let s = 0; s <= seconds; s++) {
-    const x = Math.round(plot.x + plot.w - (s / seconds) * plot.w);
-    ctx.fillText(`-${s}s`, x, Math.round(plot.y + plot.h + 12));
+    if (cellW < 26) break;
+    const x = Math.round(trace.x + trace.w - s * cellW);
+    ctx.fillText(`-${s}s`, x, laneY + laneH / 2 + 0.5);
   }
+  ctx.textBaseline = 'alphabetic';
 }
 
 /**
