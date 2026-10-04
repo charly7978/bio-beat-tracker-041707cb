@@ -17,10 +17,16 @@ import {
   drawMetricsBar,
   drawECGGrid,
   drawSignal,
-  drawAcquisitionOverlay,
+  drawOpticalBay,
+  drawTraceStatusBand,
+  drawAcquisitionProgressBar,
+  drawVariabilityLane,
+  drawBeatFrameGlow,
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
+import { resolveMonitorLayout } from '@/lib/ui/ppgMonitorLayout';
+import type { BaySurface } from '@/lib/ui/opticalBay';
 import { createRenderPacingState, updateRenderPacing } from '@/lib/ui/renderPacing';
 import { drawGrid3D } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
@@ -195,14 +201,42 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     }
   }));
 
-  const layoutRef = useRef<PpgLayout>({
-    width: 0, height: 0,
-    header: { x: 0, y: 0, w: 0, h: 0 },
-    metrics: { x: 0, y: 0, w: 0, h: 0 },
-    plot: { x: 0, y: 0, w: 0, h: 0, centerY: 0 },
-    trend: { x: 0, y: 0, w: 0, h: 0 },
-    footer: { x: 0, y: 0, w: 0, h: 0 },
-  });
+  // Refs de entrada para el solver de geometría: mantienen su identidad estable aunque
+  // el componente padre re-renderice (ver `computeGeometry`).
+  const measurementModeRef = useRef(measurementMode);
+  const getVideoElementRef = useRef(getVideoElement);
+  const videoAspectRef = useRef('');
+
+  useEffect(() => {
+    measurementModeRef.current = measurementMode;
+    // El cambio de sensor cambia la columna óptica: hay que re-resolver aunque el
+    // contenedor no se redimensione.
+    const canvas = canvasRef.current;
+    const layout = layoutRef.current;
+    const video = getVideoElementRef.current?.() ?? null;
+    videoAspectRef.current = `${video instanceof HTMLVideoElement ? video.videoWidth : 0}x${
+      video instanceof HTMLVideoElement ? video.videoHeight : 0
+    }`;
+    if (canvas && layout.width > 0) recomputeLayoutRef.current?.();
+  }, [measurementMode]);
+
+  useEffect(() => {
+    getVideoElementRef.current = getVideoElement;
+  }, [getVideoElement]);
+
+  // Semilla de layout a viewport mínimo: `recomputeLayout` la sustituye en cuanto el
+  // contenedor tiene tamaño. Se usa el solver real con 360×640 para que `trace` y `bay`
+  // existan desde el primer frame en lugar de ser indefinidos.
+  const layoutRef = useRef<PpgLayout>(
+    resolveMonitorLayout({
+      cssW: 360,
+      cssH: 640,
+      safeAreaBottom: 0,
+      surface: measurementMode === 'gym' ? 'gym' : 'finger',
+      videoWidth: 0,
+      videoHeight: 0,
+    })
+  );
 
   useEffect(() => {
     propsRef.current = {
@@ -301,6 +335,51 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     }
   }, [preserveResults, isFingerDetected, faceDetected, measurementMode]);
 
+  /**
+     * Geometría del monitor: presupuesto vertical + apertura de la columna óptica.
+     *
+     * El solver vive en `ppgMonitorLayout` para poder testearlo sin DOM: decide cuánto
+     * le toca a cada banda y abre la columna de la bahía **en horizontal**, de modo que
+     * el plano del trazo conserva altura y ventana temporal completas. Antes este cálculo
+     * estaba en línea y no existía `trace` ni `bay`.
+     *
+     * Se apoya en refs, no en props: `getVideoElement` llega como función en línea desde
+     * `Index`, así que su identidad cambia en cada render. Depender de ella hacia que
+     * `recomputeLayout` se recreara, el `useLayoutEffect` de abajo volviera a dispararse
+     * y `canvas.width = …` **borrara el canvas después de cada frame**: el monitor se
+     * quedaba en negro sin ningún error en consola. Por eso el bucle llama a
+     * `syncLayoutToVideo()`, que recalcula sólo la geometría cuando cambia el aspecto
+     * real del vídeo.
+     */
+const computeGeometry = useCallback((cssW: number, cssH: number) => {
+    const surface: BaySurface =
+      measurementModeRef.current === 'gym' ? 'gym' : 'finger';
+    const video = getVideoElementRef.current?.() ?? null;
+    const vw = video instanceof HTMLVideoElement ? video.videoWidth : 0;
+    const vh = video instanceof HTMLVideoElement ? video.videoHeight : 0;
+    videoAspectRef.current = `${vw}x${vh}`;
+    layoutRef.current = resolveMonitorLayout({
+      cssW,
+      cssH,
+      safeAreaBottom: getSafeAreaBottom(),
+      surface,
+      videoWidth: vw,
+      videoHeight: vh,
+    });
+  }, []);
+
+  /** Re-resuelve la geometría si el vídeo ya decodificó o cambió de aspecto. */
+  const syncLayoutToVideo = useCallback(() => {
+    const layout = layoutRef.current;
+    if (!layout || layout.width <= 0) return;
+    const video = getVideoElementRef.current?.() ?? null;
+    const vw = video instanceof HTMLVideoElement ? video.videoWidth : 0;
+    const vh = video instanceof HTMLVideoElement ? video.videoHeight : 0;
+    const key = `${vw}x${vh}`;
+    if (key === videoAspectRef.current) return;
+    computeGeometry(layout.width, layout.height);
+  }, [computeGeometry]);
+
   const recomputeLayout = useCallback(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -326,33 +405,15 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ctx2dRef.current = null;
     }
 
-    const topBarH = 44; // Altura de la barra unificada superior de Index.tsx
-    const header = { x: 0, y: topBarH, w: cssW, h: 32 };
-    // Métricas ICU: altura para números ≥48-52px en HR (jerarquía por criticidad)
-    const metricsH = Math.max(96, Math.min(116, Math.round(cssH * 0.13)));
-    const metrics = { x: 0, y: topBarH + header.h, w: cssW, h: metricsH };
+    computeGeometry(cssW, cssH);
+  }, [computeGeometry]);
 
-    const lowerH = Math.max(64, Math.min(80, Math.round(cssH * 0.09)));
-    const footerH = 44;
-    const safeAreaBottom = getSafeAreaBottom();
-    // Deck inferior clínico: badges compactos + botón pulgar 60px + panel.
-    // 124px reserva el alcance del pulgar sin solapar el pie HRV.
-    const buttonsH = 124 + safeAreaBottom; // Bottom clinical deck unificado
-    const plotY = topBarH + header.h + metricsH;
-    const plotH = cssH - plotY - lowerH - footerH - buttonsH;
-
-    const plotX = 12;
-    const plotW = cssW - plotX * 2;
-    const plot = { x: plotX, y: plotY + 4, w: plotW, h: Math.max(160, plotH - 4), centerY: 0 };
-    plot.centerY = plot.y + plot.h / 2;
-
-    const lowerY = plot.y + plot.h + 4;
-    const trend = { x: plotX, y: lowerY, w: plotW, h: Math.max(56, lowerH - 4) };
-
-    const footer = { x: 0, y: cssH - buttonsH - footerH, w: cssW, h: footerH };
-
-    layoutRef.current = { width: cssW, height: cssH, header, metrics, plot, trend, footer };
-  }, []);
+  // El bucle de render consulta estos refs: re-resolver la geometría sin tocar
+  // `canvas.width` es lo que permite seguir el aspecto real del vídeo sin borrar el frame.
+  const recomputeLayoutRef = useRef<(() => void) | null>(null);
+  recomputeLayoutRef.current = recomputeLayout;
+  const syncLayoutToVideoRef = useRef<(() => void) | null>(null);
+  syncLayoutToVideoRef.current = syncLayoutToVideo;
 
   useLayoutEffect(() => {
     const handleOrientation = () => {
@@ -480,18 +541,48 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         threeD: { enabled: threeDState.enabled, intensity: threeDState.intensity },
       };
 
-      drawBackground(ctx, layoutRef.current.width, layoutRef.current.height);
+      // La escena óptica depende del aspecto real del vídeo, que sólo se conoce cuando el
+    // primer frame decodifica. Re-resolver aquí (geometría pura, sin tocar
+    // `canvas.width`) mantiene la bahía fiel al encuadre sin borrar el frame ya pintado.
+    syncLayoutToVideoRef.current?.();
+    drawBackground(ctx, layoutRef.current.width, layoutRef.current.height);
       drawHeader(ctx, renderState);
       drawMetricsBar(ctx, renderState);
+
+      // Bahía óptica: se dibuja en 2D y en 3D, antes que el plano del trazo, de modo
+      // que el cristal queda por detrás de la rejilla y la onda. Es el ancla física de
+      // la medición: lo que el sensor está mirando, a tamaño real. Antes el overlay
+      // hacía early-return en 3D y la cámara desaparecía por completo.
+      drawOpticalBay(ctx, renderState);
+
+      const trace = layoutRef.current.trace;
       if (threeDState.enabled) {
+        // La rejilla 3D se recorta al plano del trazo. Antes ocupaba todo `plot`, que
+        // ahora incluye la columna óptica, así que en 3D la rejilla borraba la imagen de
+        // cámara que en 2D sí se veía: el mismo instrumento se comportaba distinto según
+        // el modo (`docs/optical-bay-design.md` §7).
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(trace.x, trace.y, trace.w, trace.h);
+        ctx.clip();
         drawGrid3D(ctx, renderState);
+        ctx.restore();
       } else {
         drawECGGrid(ctx, renderState);
       }
-      // Dibuja la lente óptica transparente del dedo en el fondo del monitor cardíaco
-      drawAcquisitionOverlay(ctx, renderState);
-      // Dibuja las ondas cardíacas en primer plano por encima de la lente
+
+      // Trazo y marcas de latido sobre el plano del trazo.
       drawSignal(ctx, renderState);
+
+      // HUD desacoplado del número de muestras: telemetría, marco de latido, carril de
+      // variabilidad y progreso de adquisición. Antes vivían al final de `drawSignal`,
+      // tras sus guardas de "sin muestras", así que desaparecían justo cuando el usuario
+      // más necesita la guía (`docs/optical-bay-design.md` §1 D5).
+      drawTraceStatusBand(ctx, renderState);
+      drawAcquisitionProgressBar(ctx, renderState);
+      drawVariabilityLane(ctx, renderState);
+      drawBeatFrameGlow(ctx, renderState);
+
       drawTrendStrip(ctx, renderState);
       drawFooter(ctx, renderState);
 

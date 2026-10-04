@@ -936,9 +936,12 @@ const Index = () => {
 
         {/* BARRA SUPERIOR UNIFICADA (Glassmorphism, non-overlapping) */}
         <div className="absolute top-0 left-0 right-0 z-30 flex items-center justify-between px-3.5 h-11 glass-panel border-b border-white/10 shadow-lg">
-          {/* Lado Izquierdo: Branding & Estado de Monitorización */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex items-center justify-center">
+          {/* Lado Izquierdo: Branding & Estado de Monitorización.
+              `min-w-0 shrink` + `whitespace-nowrap`: al copiar el badge de SQI a 11 px el
+              grupo derecho pasó a ocupar ~266 px y el logotipo se partía en dos líneas
+              ("BIO-BEAT / EN ESPERA"). Ahora el bloque cede espacio en vez de envolver. */}
+          <div className="flex items-center gap-2 min-w-0 shrink">
+            <div className="relative flex items-center justify-center shrink-0">
               {session.isMonitoring && (
                 <div className="absolute w-5 h-5 rounded-full bg-rose-500/30 animate-ping pointer-events-none duration-700" />
               )}
@@ -946,27 +949,31 @@ const Index = () => {
                 <Heart className={`w-3.5 h-3.5 ${session.isMonitoring ? 'animate-cardiac fill-current' : ''}`} />
               </div>
             </div>
-            <div className="flex flex-col">
-              <span className="text-[11px] font-bold tracking-wider font-heading text-white leading-none">BIO-BEAT</span>
-              <span className={`text-[8px] font-mono font-semibold tracking-wider uppercase leading-none mt-0.5 ${session.isMonitoring ? 'text-emerald-400 animate-pulse' : 'text-zinc-500'}`}>
+            <div className="flex flex-col min-w-0">
+              <span className="text-[11px] font-bold tracking-wider font-heading text-white leading-none whitespace-nowrap">BIO-BEAT</span>
+              <span className={`text-[8px] font-mono font-semibold tracking-wider uppercase leading-none mt-0.5 whitespace-nowrap ${session.isMonitoring ? 'text-emerald-400 animate-pulse' : 'text-zinc-500'}`}>
                 {session.isMonitoring ? 'MONITOREANDO' : 'EN ESPERA'}
               </span>
             </div>
           </div>
 
           {/* Lado Derecho: SQI Badge + Modo Switcher + Acciones Rápidas */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Calidad de Señal SQI — palabra + % (legible a una mirada con
                 una mano ocupada). La barra fina bajo la barra superior refleja
-                el mismo SQI real en continuo. */}
-            <div className={`px-2 py-0.5 rounded-full border text-[8px] font-mono font-bold tracking-wider flex items-center gap-1 ${
+                el mismo SQI real en continuo.
+                `shrink-0 whitespace-nowrap`: antes el contenedor derecho encogía y el texto
+                se salía de su propia píldora. 11 px es el mínimo de etiqueta de Material 3;
+                los 8 px anteriores quedaban por debajo de todo umbral de legibilidad
+                (`docs/optical-bay-design.md` §6). */}
+            <div className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full border text-[11px] font-mono font-bold tracking-wider flex items-center gap-1 ${
               (lastSignal?.quality || 0) > 60
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 glow-emerald'
                 : (lastSignal?.quality || 0) > 30
                 ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                : 'bg-zinc-900/60 text-zinc-500 border-zinc-800/60'
+                : 'bg-zinc-900/60 text-zinc-400 border-zinc-800/60'
             }`}>
-              <div className={`w-1.5 h-1.5 rounded-full ${
+              <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                 (lastSignal?.quality || 0) > 60 ? 'bg-emerald-400 animate-pulse' : (lastSignal?.quality || 0) > 30 ? 'bg-amber-400' : 'bg-zinc-600'
               }`} />
               <span>SQI {Math.round(lastSignal?.quality || 0)}% · {(lastSignal?.quality || 0) > 60 ? 'BUENA' : (lastSignal?.quality || 0) > 30 ? 'DÉBIL' : 'SIN SEÑAL'}</span>

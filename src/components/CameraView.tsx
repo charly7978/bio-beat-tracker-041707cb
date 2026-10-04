@@ -679,11 +679,14 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
   return (
     <>
-      {/* Video de cámara (trasera directa o frontal espejada para rPPG).
-          El canvas de instrumentación lo ocluye por completo: se mantiene a
-          2×2 px para eliminar el composite fullscreen de la GPU (los frames
-          intrínsecos para captura/RVFC y la lente previsualizadora no dependen
-          del tamaño CSS). La previsualización visible es la lente óptica. */}
+      {/* Vídeo de cámara: trasera directa o frontal para rPPG.
+          Se mantiene a 2×2 px a propósito. `drawImage` consume el frame **intrínseco**,
+          no el tamaño CSS, así que un elemento diminuto sigue siendo una fuente válida y
+          se evita el coste del composite fullscreen de la GPU. Los frames intrínsecos
+          alimentan tanto la captura/RVFC como la bahía óptica del monitor
+          (`src/lib/ui/opticalBay.ts`), que es ahora la previsualización visible.
+          El espejo `scaleX(-1)` de `gym` es sólo DOM: el canvas lo aplica por su cuenta
+          en `drawBayScene`, de modo que ambos coinciden. */}
       <video
         ref={videoRef}
         playsInline
@@ -701,137 +704,49 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           transform: measurementMode === 'gym' ? "scaleX(-1)" : "none",
         }}
       />
-      {measurementMode === 'gym' && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            pointerEvents: "none",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 10,
-          }}
-        >
-          {/* Facial Reticle / Face framing guide */}
-          <div
-            style={{
-              width: "220px",
-              height: "280px",
-              borderRadius: "110px",
-              border: `2px dashed ${faceDetected ? "rgba(16, 185, 129, 0.85)" : "rgba(239, 68, 68, 0.7)"}`,
-              boxShadow: faceDetected
-                ? "0 0 24px rgba(16, 185, 129, 0.35), inset 0 0 20px rgba(16, 185, 129, 0.15)"
-                : "0 0 24px rgba(239, 68, 68, 0.25)",
-              transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-              position: "relative",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "flex-start",
-              paddingTop: "24px",
-            }}
-          >
-            {/* Forehead Target Area Indicator */}
-            <div
-              style={{
-                width: "96px",
-                height: "36px",
-                borderRadius: "8px",
-                border: `1.5px solid ${faceDetected ? "rgba(59, 130, 246, 0.85)" : "rgba(148, 163, 184, 0.4)"}`,
-                background: faceDetected ? "rgba(59, 130, 246, 0.2)" : "rgba(15, 23, 42, 0.4)",
-                backdropFilter: "blur(4px)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "10px",
-                fontWeight: 700,
-                letterSpacing: "0.08em",
-                color: faceDetected ? "#93c5fd" : "#94a3b8",
-                textTransform: "uppercase",
-              }}
-            >
-              ROI rPPG
-            </div>
-            {/* Status Pill at Bottom of Reticle */}
-            <div
-              style={{
-                position: "absolute",
-                bottom: "-32px",
-                padding: "4px 12px",
-                borderRadius: "12px",
-                background: faceDetected ? "rgba(16, 185, 129, 0.9)" : "rgba(239, 68, 68, 0.9)",
-                color: "#ffffff",
-                fontSize: "10px",
-                fontWeight: 700,
-                letterSpacing: "0.05em",
-                boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
-                textTransform: "uppercase",
-              }}
-            >
-              {faceDetected ? "ROSTRO BLOQUEADO" : "COLOCA TU ROSTRO EN EL ENCUADRE"}
-            </div>
-          </div>
-        </div>
-      )}
-      {measurementMode !== 'gym' && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            pointerEvents: "none",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "flex-end",
-            paddingBottom: "18px",
-            zIndex: 10,
-          }}
-        >
-          {/* Guía de colocación del dedo sobre la cámara trasera — héroe
-              tipográfico para una mano: píldora grande de alto contraste con
-              respiración sutil (respeta reduced-motion por CSS global). */}
-          <div
-            role="status"
-            aria-live="polite"
-            className="animate-phase-breathe"
-            style={{
-              padding: "10px 18px",
-              borderRadius: "16px",
-              background: "rgba(2, 8, 20, 0.82)",
-              border: "1px solid rgba(0, 255, 65, 0.45)",
-              color: "#ffffff",
-              fontSize: "13px",
-              fontWeight: 800,
-              letterSpacing: "0.06em",
-              textTransform: "uppercase",
-              boxShadow: "0 8px 24px rgba(0,0,0,0.6), 0 0 16px rgba(0,255,65,0.15)",
-              textAlign: "center",
-              maxWidth: "88%",
-              fontFamily: 'ui-monospace, "JetBrains Mono", Consolas, monospace',
-            }}
-          >
-            👆 Cubre el lente trasero con el dedo · sin presionar
-          </div>
-          <div
-            style={{
-              marginTop: "8px",
-              padding: "6px 12px",
-              borderRadius: "10px",
-              background: "rgba(0, 0, 0, 0.55)",
-              fontSize: "11px",
-              color: "rgba(226,232,240,0.92)",
-              letterSpacing: "0.03em",
-              textAlign: "center",
-              maxWidth: "88%",
-            }}
-          >
-            Si el flash no está disponible, se usará luz ambiental y solo se
-            aceptará señal que pase los controles de calidad
-          </div>
-        </div>
-      )}
+/**
+ * Sustituye los overlays DOM de `CameraView` por una única región `aria-live`.
+ *
+ * MOTIVO (verificado): `PPGSignalMeter` monta un `fixed inset-0 bg-black` opaco con
+ * `z-index: 10`, y el contenedor de `CameraView` entra en el mismo contexto de apilado
+ * sin `z-index` propio. El canvas se pinta por encima, así que la retícula de rostro
+ * (220×280), el rótulo "ROI rPPG", la píldora "ROSTRO BLOQUEADO" y la guía de dedo
+ * —con su texto explicativo de 3 líneas— eran **completamente invisibles** en ejecución,
+ * y aun así seguían ahí: dos canales muertos que competían con la nueva bahía óptica y
+ * obligaban a buscar el mismo dato en dos sitios (`docs/optical-bay-design.md` §4).
+ *
+ * Ahora la misma información vive en una sola superficie visible —la bahía, que dibuja
+ * el óvalo de rostro, las bandas de ROIs de POS y la placa de estado— y aquí queda sólo
+ * la capa accesible, visualmente oculta pero leída por lectores de pantalla.
+ */
+      {/*
+       * Región viva para tecnología asistiva: reproduce el estado de encuadre y la guía
+       * de colocación, que antes sólo existían como texto dentro de overlays invisibles.
+       */}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        style={{
+          position: "absolute",
+          width: 1,
+          height: 1,
+          padding: 0,
+          margin: -1,
+          overflow: "hidden",
+          clip: "rect(0, 0, 0, 0)",
+          whiteSpace: "nowrap",
+          border: 0,
+        }}
+      >
+        {measurementMode === 'gym'
+          ? faceDetected
+            ? 'Rostro encuadrado. Midiendo.'
+            : 'Coloca tu rostro en el óvalo, a 30 o 60 centímetros, con luz frontal.'
+          : isMonitoring
+            ? 'Dedo sobre el lente. Midiendo.'
+            : 'Cubre el lente trasero con la yema del dedo y el flash, sin apretar.'}
+      </div>
     </>
   );
 });

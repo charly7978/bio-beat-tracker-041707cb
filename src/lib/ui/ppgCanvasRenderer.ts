@@ -169,7 +169,6 @@ export const BEAT_HISTORY_MAX = 30;
 export const VISUAL_DELAY_MS = CARDIAC_WAVE_CONFIG.VISUAL_DELAY_MS;
 export const AMP_ATTACK = CARDIAC_WAVE_CONFIG.AMP_ATTACK;
 export const AMP_RELEASE = CARDIAC_WAVE_CONFIG.AMP_RELEASE;
-export const RR_TACHO_H = 36;
 
 export interface WaveCoord {
   x: number;
@@ -453,6 +452,13 @@ export interface PpgRenderState {
   traceRevealed: boolean;
   signalStrength: number;
   threeD?: { enabled: boolean; intensity?: number };
+  /**
+   * Fídulos calculados por `drawSignal` a partir de las muestras reales del buffer.
+   * Los escribe `drawSignal` y los lee `drawTraceStatusBand` en el mismo frame, para no
+   * recalcularlos y para no inventar el índice de reflexión cuando el trazo aún no tiene
+   * muestras suficientes (en ese caso queda `undefined` y la banda omite el RI).
+   */
+  fiducials?: { maxDvDt?: number; reflectionIndex?: number };
 }
 
 /**
@@ -538,8 +544,10 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const dotX = pad + 6;
   const dotY = header.y + header.h / 2;
 
-  // Carril central: es lo único con ancho fijo reservado.
-  const centerBadgeW = 168;
+  // Carril central: es lo único con ancho fijo reservado. 140 px (antes 168) deja al
+  // carril izquierdo ~87 px, suficientes para "SENSOR LISTO" a 11 px (~73 px) sin
+  // recortar, y al derecho ~116 px para "30 FPS Δ0.0ms".
+  const centerBadgeW = 140;
   const centerBadgeH = 22;
   const centerBadgeX = Math.round(header.w / 2 - centerBadgeW / 2);
   const centerBadgeY = header.y + (header.h - centerBadgeH) / 2;
@@ -547,9 +555,12 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   // 1. Estado del sensor (carril izquierdo). El anillo hueco añade redundancia de forma
   //    (no sólo color) para daltonismo, según APSF 2013.
   const leftAvailW = centerBadgeX - pad - 8 - (dotX + 11);
+  // Rótulo corto: el carril izquierdo medía ~73 px, así que
+  // "SENSOR ÓPTICO ESTABLE" se recortaba a "SENSOR ÓPT…". El detalle largo
+  // (escena, encuadre, ritmo) ya viven en la bahía y en la placa de estado.
   const headerStatusText = detected
-    ? (isGym ? 'rPPG FACIAL ESTABLE' : 'SENSOR ÓPTICO ESTABLE')
-    : (isGym ? 'ENFOCAR ROSTRO' : 'COLOCAR DEDO EN SENSOR');
+    ? (isGym ? 'rPPG LISTO' : 'SENSOR LISTO')
+    : (isGym ? 'ENFOCAR ROSTRO' : 'COLOCAR DEDO');
 
   ctx.beginPath();
   ctx.arc(Math.round(dotX), Math.round(dotY), detected ? 5 : 4, 0, Math.PI * 2);
@@ -630,7 +641,7 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
  */
 export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { metrics } = state.layout;
-  const { pressure, perfusionIndex: pi, arrhythmiaStatus: arr, arrhythmiaCount: arrCnt } = state.props;
+  const { pressure, arrhythmiaStatus: arr, arrhythmiaCount: arrCnt } = state.props;
 
   ctx.fillStyle = '#000000';
   ctx.fillRect(metrics.x, metrics.y, metrics.w, metrics.h);
@@ -645,9 +656,11 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const padX = 8;
   const gap = 6;
   const totalW = metrics.w - padX * 2 - gap * 3;
-  const hrW = Math.floor(totalW * 0.45);
-  const spo2W = Math.floor(totalW * 0.25);
-  const bpW = Math.floor(totalW * 0.20);
+  // Reparto con espacio para los valores más largos: `139/77` a 11 px monoespaciada
+  // ocupa ~40 px, así que NIBP necesita más que el 20% clásico.
+  const hrW = Math.floor(totalW * 0.44);
+  const spo2W = Math.floor(totalW * 0.22);
+  const bpW = Math.floor(totalW * 0.21);
   const arrW = totalW - hrW - spo2W - bpW;
   const cardH = metrics.h - 8;
   const cardY = metrics.y + 4;
@@ -726,14 +739,16 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.fillText(ellipsizeToWidth(ctx, value, innerW), innerX, valueTop + px * 0.78);
 
     // Unidad a la izquierda y estado a la derecha: ambos medidos, nunca solapados.
+    // El reparto 0,34/0,62 deja sitio a los descriptores clínicos largos
+    // ("BRADICARDIA" son 11 caracteres, ~73 px a 11 px monoespaciada).
     ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
-    fitFontPx(ctx, unit, innerW * 0.5, 11, 11, FONT_MONO, 'normal');
-    ctx.fillText(ellipsizeToWidth(ctx, unit, innerW * 0.5), innerX, bottomBaseline);
+    fitFontPx(ctx, unit, innerW * 0.34, 11, 11, FONT_MONO, 'normal');
+    ctx.fillText(ellipsizeToWidth(ctx, unit, innerW * 0.34), innerX, bottomBaseline);
     if (status) {
       ctx.fillStyle = accent === 'rgba(148, 163, 184, 0.25)' ? CLINICAL_PALETTE.TEXT_DIM : accent;
-      fitFontPx(ctx, status, innerW * 0.46, 11, 11, FONT_MONO);
+      fitFontPx(ctx, status, innerW * 0.62, 11, 11, FONT_MONO);
       ctx.textAlign = 'right';
-      ctx.fillText(ellipsizeToWidth(ctx, status, innerW * 0.46), x + w - 8, bottomBaseline);
+      ctx.fillText(ellipsizeToWidth(ctx, status, innerW * 0.62), x + w - 8, bottomBaseline);
       ctx.textAlign = 'left';
     }
     if (subLeft) {
@@ -762,13 +777,15 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     else if (dispBpm <= 120) hrStatus = 'TAQUICARDIA';
     else hrStatus = 'TAQUI. SEVERA';
   }
-  const s = state.bpmStats;
   const hrX = padX;
   // Pop de latido REAL: en el instante del pico (sweepPulse) el número crece
   // +3px y el corazón escala por curva fisiológica. Sin señal estable: atenuado.
   const beatPop = phaseReady && dispBpm > 0 ? Math.max(0, Math.min(1, state.sweepPulse)) : 0;
   const hrValuePxBeat = hrValuePx + Math.round(beatPop * 3);
-  drawMetricCell(hrX, hrW, hrAccent, '♥ HR', dispBpm > 0 ? String(dispBpm) : '--', hrValuePxBeat, 'BPM', hrStatus, '', s.n > 0 ? `${s.min}–${s.max}` : '', metricsDim);
+  // El rango min–max de la sesión ya lo publica el carril de estadísticas de la tira de
+  // tendencia ("min · max · media"); aquí sólo iba a duplicarlo y a pisar el valor
+  // grande, así que la celda HR queda limpia (regla de un-hecho-un-lugar).
+  drawMetricCell(hrX, hrW, hrAccent, '♥ HR', dispBpm > 0 ? String(dispBpm) : '--', hrValuePxBeat, 'BPM', hrStatus, '', '', metricsDim);
   const pulseScale = getCardiacPulseScale(state.now, dispBpm);
   if (dispBpm > 0 && phaseReady) {
     drawHeartGlyph(ctx, hrX + hrW - 16, cardY + 14, 11 + beatPop * 3, pulseScale, hrAccent);
@@ -782,25 +799,27 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     }
   }
 
-  // ── SpO2 (25%) ──
+  // ── SpO2 ──
   const spo2Accent = dispSpo2 <= 0 ? 'rgba(148, 163, 184, 0.25)'
     : dispSpo2 >= 95 ? CLINICAL_PALETTE.SPO2
     : dispSpo2 >= 90 ? CLINICAL_PALETTE.ALARM_MED
     : CLINICAL_PALETTE.ALARM_HIGH;
   const spo2X = hrX + hrW + gap;
   const spo2Px = spo2W < 110 ? 40 : 48;
+  // Vocabulario de zona corto: la celda da ~41 px para el descriptor, y
+  // "FUERA RANGO" (11 caracteres) se recortaba a "FUERA…".
   let spo2Status = '';
   if (dispSpo2 > 0) {
-    if (dispSpo2 >= 95) spo2Status = 'EN RANGO';
-    else if (dispSpo2 >= 90) spo2Status = 'BAJA (EXP)';
-    else spo2Status = 'FUERA RANGO';
+    if (dispSpo2 >= 95) spo2Status = 'RANGO';
+    else if (dispSpo2 >= 90) spo2Status = 'BAJA';
+    else spo2Status = 'FUERA';
   }
-  drawMetricCell(spo2X, spo2W, spo2Accent, 'SpO2 · EXP', dispSpo2 > 0 ? `${dispSpo2}%` : '--', spo2Px, pi > 0 ? `PI ${(pi * 100).toFixed(2)}%` : '%', spo2Status, '', '', metricsDim);
+  // El PI ya vive en la banda de estado del plano del trazo; aquí sólo se duplicaba.
+  drawMetricCell(spo2X, spo2W, spo2Accent, 'SpO2·EXP', dispSpo2 > 0 ? `${dispSpo2}%` : '--', spo2Px, '%', spo2Status, '', '', metricsDim);
 
   // ── NIBP (20%) ──
   const sys = dispSys > 0 ? dispSys : pressure?.systolic || 0;
   const dia = dispDia > 0 ? dispDia : pressure?.diastolic || 0;
-  const map = sys > 0 && dia > 0 ? Math.round(dia + (sys - dia) / 3) : 0;
   const bpAccent = sys <= 0 ? 'rgba(148, 163, 184, 0.25)'
     : sys >= 140 || dia >= 90 ? CLINICAL_PALETTE.ALARM_HIGH
     : sys >= 130 || dia >= 80 ? CLINICAL_PALETTE.ALARM_MED
@@ -816,13 +835,14 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   let bpStatus = '';
   if (sys > 0) {
     if (sys >= 140 || dia >= 90) bpStatus = 'ALTA';
-    else if (sys >= 130 || dia >= 80) bpStatus = 'LIMÍTROFE';
+    else if (sys >= 130 || dia >= 80) bpStatus = 'LÍMITE';
     else if (sys < 90 || dia < 60) bpStatus = 'BAJA';
-    else bpStatus = 'EN RANGO';
+    else bpStatus = 'RANGO';
   }
-  // La unidad es siempre la física (mmHg); el MAP derivado va arriba a la derecha.
-  // Antes `unit` y `subRight` recibían los dos 'MAP n', duplicando el dato en la celda.
-  drawMetricCell(bpX, bpW, bpAccent, 'NIBP · EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 22 : 26, 'mmHg', bpStatus, '', sys > 0 ? `MAP ${map}` : '', metricsDim);
+  // La unidad es siempre la física (mmHg). El MAP derivado no se muestra: es
+  // `dia + (sys−dia)/3`, es decir una función de los dos números que ya están en la celda
+  // (`sys/dia`), y caberlo hacía que la etiqueta se solapara con el valor ("NIBP·MAP").
+  drawMetricCell(bpX, bpW, bpAccent, 'NIBP·EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 22 : 26, 'mmHg', bpStatus, '', '', metricsDim);
 
   // ── ARR compacto (10%): LED + conteo, veredicto único de ArrhythmiaProcessor ──
   // Redundancia IEC/daltonismo: peligro = doble borde + franja ▲ + texto, no solo rojo.
@@ -865,8 +885,9 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   fitFontPx(ctx, arrCount, arrInnerW * 0.72, arrW < 70 ? 18 : 22, 11, FONT_MONO);
   ctx.fillText(ellipsizeToWidth(ctx, arrCount, arrInnerW * 0.72), arrInnerX, cardY + cardH - 20);
 
-  // Veredicto: palabra corta medida, siempre sobre fondo sólido (la propia celda).
-  const verdict = rhythm.level === 'danger' ? '▲ ARRITMIA' : rhythm.level === 'warn' ? '▲ VARIACIÓN' : 'SINUSAL';
+  // Veredicto corto: la celda de arritmia mide ~33 px útiles, así que "▲ ARRITMIA" y
+  // "▲ VARIACIÓN" se recortaban. Se usa el vocabulario de zona del resto de celdas.
+  const verdict = rhythm.level === 'danger' ? '▲ ALTA' : rhythm.level === 'warn' ? '▲ VAR' : 'OK';
   ctx.fillStyle = rhythm.level === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : rhythm.level === 'warn' ? CLINICAL_PALETTE.ALARM_MED : CLINICAL_PALETTE.TEXT_DIM;
   drawFittedText(
     ctx, verdict, arrInnerX + arrInnerW / 2, cardY + cardH - 6, arrInnerW, 11, 11, FONT_MONO
@@ -980,7 +1001,9 @@ function renderCachedECGGrid(traceW: number, traceH: number, dpr: number): HTMLC
   ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  drawFittedText(ctx, '10 mm', calX, centerY - calH / 2 - 5, traceW - 16, 11, 11, FONT_MONO);
+  drawFittedText(ctx, '10 mm', calX, centerY - calH / 2 - 5, traceW - 16, 11, 11, FONT_MONO, {
+    align: 'left',
+  });
 
   // 5. Línea base cero (discreta)
   ctx.strokeStyle = CLINICAL_PALETTE.BASELINE;
@@ -997,20 +1020,9 @@ function renderCachedECGGrid(traceW: number, traceH: number, dpr: number): HTMLC
   ctx.lineWidth = 1;
   ctx.strokeRect(0, 0, traceW, traceH);
 
-  // 7. Marca de agua: sólo magnitudes verificables del propio trazado. La antigua
-  //    "0.5–40 Hz" no es una magnitud de un trazado temporal, así que se elimina.
-  ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
-  drawFittedText(
-    ctx,
-    `PLETH · ${(WINDOW_MS / 1000).toFixed(1)}s ventana · 25 mm/s`,
-    10,
-    17,
-    traceW - 20,
-    11,
-    11,
-    FONT_MONO,
-    { weight: 'normal' }
-  );
+  // 7. Marco clínico perimetral. La marca de agua NO se hornea aquí: se dibuja en el
+  //    carril inferior de `drawECGGrid`, porque arriba comparte fila con la banda de
+  //    estado y la cubría.
 
   return c;
 }
@@ -1031,90 +1043,120 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
     gridCacheKey = key;
   }
 
-  // Blit ultra-rápido de la imagen pre-renderizada (sin suavizado: bitmap nítido)
+  // Blit ultra-rápido de la imagen pre-renderizada (sin suavizado: bitmap nítido).
+  // Sin señal revelada la rejilla baja al 45%: una retícula de 25 líneas verdes a plena
+  // intensidad sobre un plano vacío era el ruido dominante de la pantalla, y la jerarquía
+  // visual exige que el héroe sea la bahía óptica mientras no hay datos
+  // (`docs/optical-bay-design.md` §4).
   const prevSmoothing = ctx.imageSmoothingEnabled;
+  const prevAlpha = ctx.globalAlpha;
+  if (!state.traceRevealed) ctx.globalAlpha = 0.45;
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(gridCacheCanvas, Math.round(trace.x), Math.round(trace.y), Math.round(trace.w), Math.round(trace.h));
   ctx.imageSmoothingEnabled = prevSmoothing;
+  ctx.globalAlpha = prevAlpha;
 
   // Rótulos de tiempo en un carril propio: fondo sólido + 11 px (M3 label-small).
+  // El carril lleva dos mitades: tiempo a la izquierda, marca de agua a la derecha. La
+  // antigua "0.5–40 Hz" no era una magnitud de un trazado temporal, así que se sustituyó
+  // por magnitudes verificables del propio trazado.
   const laneH = 18;
   const laneY = Math.round(trace.y + trace.h - laneH);
   const seconds = Math.floor(WINDOW_MS / 1000);
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.74)';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
   ctx.fillRect(Math.round(trace.x), laneY, Math.round(trace.w), laneH);
+
+  const markText = `PLETH ${(WINDOW_MS / 1000).toFixed(1)}s · 25 mm/s`;
   ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
-  ctx.textAlign = 'center';
+  ctx.font = `11px ${FONT_MONO}`;
+  // La marca reserva su ancho MEDIDO y los rótulos de tiempo ocupan sólo lo que queda a su
+  // izquierda: al repartir la fila al 50/50 el "-0s" caía encima de "PLETH" (visibles
+  // superpuestos en `gym`, donde el plano del trazo mide ~198 px).
+  const markMaxW = Math.min(trace.w * 0.46, 132);
+  const markW = Math.min(ctx.measureText(markText).width, markMaxW);
+  ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
+  ctx.fillText(ellipsizeToWidth(ctx, markText, markMaxW), Math.round(trace.x + trace.w - 6), laneY + laneH / 2 + 0.5);
+
+  ctx.textAlign = 'center';
   const cellW = trace.w / seconds;
+  const timeRight = trace.x + trace.w - markW - 12;
   for (let s = 0; s <= seconds; s++) {
     if (cellW < 26) break;
-    const x = Math.round(trace.x + trace.w - s * cellW);
+    const x = Math.round(timeRight - s * cellW);
+    if (x < trace.x + 12) break;
     ctx.fillText(`-${s}s`, x, laneY + laneH / 2 + 0.5);
   }
   ctx.textBaseline = 'alphabetic';
 }
 
 /**
- * Cápsula HUD de telemetría compacta en la esquina superior derecha (no invasiva).
- * Fondo negro puro, sin save/restore (sin clip interno), coordenadas enteras.
+ * Banda de estado del trazo, pegada al borde superior derecho del **plano del trazo**
+ * (no del plot): queda fuera de la columna óptica y no compite con la placa de la bahía.
+ *
+ * Antes esta cápsula repetía el SQI, que ya vive en el badge superior del DOM. Aplicando
+ * la regla de un-hecho-un-lugar (`docs/optical-bay-design.md` §4) queda sólo lo que no
+ * existe en ninguna otra superficie: estado de sesión, perfusión (PI) y reflexión (RI).
  */
-function drawUnifiedTelemetryCapsule(
+export function drawTraceStatusBand(
   ctx: CanvasRenderingContext2D,
-  state: PpgRenderState,
-  metricsExt?: { maxDvDt?: number; reflectionIndex?: number }
+  state: PpgRenderState
 ): void {
-  const { plot } = state.layout;
+  const { trace } = state.layout;
   const p = state.props;
+  const laneH = 20;
+  const laneW = Math.min(trace.w - 8, 178);
+  if (laneW < 110) return;
+  const laneX = Math.round(trace.x + trace.w - laneW - 4);
+  const laneY = Math.round(trace.y + 4);
 
-  const capsuleW = 152;
-  const capsuleH = 50;
-  const capsuleX = Math.round(plot.x + plot.w - capsuleW - 8);
-  const capsuleY = Math.round(plot.y + 8);
+  const isRec = p.isMonitoring;
+  const pi = p.perfusionIndex || 0;
+  // El RI sólo aparece si `drawSignal` publicó fídulos reales en este frame; si no,
+  // se omite en lugar de mostrar un 0 inventado (política de honestidad clínica).
+  const ri = state.fiducials?.reflectionIndex;
+  const text =
+    isRec
+      ? ri == null
+        ? `EN VIVO · PI ${(pi * 100).toFixed(2)}%`
+        : `EN VIVO · PI ${(pi * 100).toFixed(2)}% · RI ${ri.toFixed(0)}%`
+      : ri == null
+        ? `PAUSA · PI ${(pi * 100).toFixed(2)}%`
+        : `PAUSA · PI ${(pi * 100).toFixed(2)}% · RI ${ri.toFixed(0)}%`;
+  const textW = laneW - 30;
 
-  ctx.fillStyle = '#000000';
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
   ctx.beginPath();
-  ctx.roundRect(capsuleX, capsuleY, capsuleW, capsuleH, 5);
+  ctx.roundRect(laneX, laneY, laneW, laneH, 5);
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Estado Monitor / SQI
-  const isRec = p.isMonitoring;
   ctx.beginPath();
-  ctx.arc(capsuleX + 10, capsuleY + 14, 3, 0, Math.PI * 2);
-  ctx.fillStyle = isRec ? CLINICAL_PALETTE.ALARM_HIGH : '#64748b';
+  ctx.arc(laneX + 10, laneY + laneH / 2, 3, 0, Math.PI * 2);
+  ctx.fillStyle = isRec ? CLINICAL_PALETTE.ALARM_HIGH : CLINICAL_PALETTE.TEXT_DIM;
   ctx.fill();
 
-  ctx.font = `bold 8.5px ${FONT_MONO}`;
   ctx.textAlign = 'left';
-  ctx.fillStyle = isRec ? '#fca5a5' : '#94a3b8';
-  ctx.fillText(isRec ? 'EN VIVO' : 'PAUSA', capsuleX + 18, capsuleY + 17);
-
-  ctx.textAlign = 'right';
-  const sqiVal = Math.round(p.quality);
-  const sqiWord = sqiVal >= 70 ? 'BUENA' : sqiVal >= 40 ? 'DÉBIL' : 'SIN SEÑAL';
-  ctx.fillStyle = sqiVal >= 70 ? CLINICAL_PALETTE.HR : sqiVal >= 40 ? CLINICAL_PALETTE.ALARM_MED : CLINICAL_PALETTE.ALARM_HIGH;
-  ctx.fillText(`SQI ${sqiVal}% · ${sqiWord}`, capsuleX + capsuleW - 8, capsuleY + 17);
-
-  // PI y RI
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = isRec ? '#fca5a5' : CLINICAL_PALETTE.TEXT_SECONDARY;
+  fitFontPx(ctx, text, textW, 11, 11, FONT_MONO, 'normal');
   ctx.textAlign = 'left';
-  const pi = p.perfusionIndex || 0;
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = `8px ${FONT_MONO}`;
-  ctx.fillText(`PI ${(pi * 100).toFixed(2)}%`, capsuleX + 8, capsuleY + 36);
-
-  ctx.textAlign = 'right';
-  const refIdx = metricsExt?.reflectionIndex ?? 0;
-  ctx.fillText(`RI ${refIdx}%`, capsuleX + capsuleW - 8, capsuleY + 36);
+  ctx.fillText(ellipsizeToWidth(ctx, text, textW), laneX + 18, laneY + laneH / 2 + 0.5);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
 }
 
 /**
- * Guía contextual REAL de dedo/presión/luz (M1–M2). Deriva SOLO de telemetría
- * medida: saturationRatio (sobrepresión/saturación), underexposureRatio
- * (poca luz o dedo flojo), perfusionIndex, contactState y quality. Nunca inventa.
- * Devuelve línea principal + secundaria para píldora de alta legibilidad.
+ * Guía contextual REAL de dedo/presión/luz. Deriva SOLO de telemetría medida:
+ * saturationRatio (sobrepresión/saturación), underexposureRatio (poca luz o dedo flojo),
+ * perfusionIndex, contactState y quality. Nunca inventa.
+ *
+ * Devuelve titular + detalle para la placa sólida de la bahía. Los rótulos son cortos a
+ * propósito: la placa mide ~135 px de ancho y todo texto pasa por `fitFontPx`; antes se
+ * imprimían sin medir a 12/10 px y además chocaban con el rótulo de modo (D12).
  */
 export function resolveFingerGuidance(state: PpgRenderState): { main: string; sub: string; tone: 'ok' | 'warn' | 'danger' } {
   const p = state.props;
@@ -1127,105 +1169,77 @@ export function resolveFingerGuidance(state: PpgRenderState): { main: string; su
   const isGym = p.measurementMode === 'gym';
   if (isGym) {
     const face = p.faceDetected ?? p.isFingerDetected;
-    if (!face) return { main: 'COLOCA TU ROSTRO EN EL ÓVALO', sub: 'A 30–60 cm · luz frontal suave · sin moverte', tone: 'warn' };
-    if (q < 30) return { main: 'QUIETO · MIRA AL FRENTE', sub: 'Mejora la luz frontal para subir SQI', tone: 'warn' };
-    return { main: 'ROSTRO BLOQUEADO · RESPIRA NORMAL', sub: 'Mantén la posición hasta completar', tone: 'ok' };
+    if (!face) return { main: 'COLOCA TU ROSTRO', sub: '30–60 cm · luz frontal', tone: 'warn' };
+    if (q < 30) return { main: 'QUIETO · MIRA AL FRENTE', sub: 'Mejora la luz frontal', tone: 'warn' };
+    return { main: 'LECTURA EN CURSO', sub: 'Mantén la posición', tone: 'ok' };
   }
-  if (sat > 0.15) return { main: 'AFLOJA LA PRESIÓN', sub: 'Dedo cubriendo sin apretar · señal saturada', tone: 'danger' };
-  if (under > 0.35) return { main: 'PRESIONA UN POCO MÁS', sub: 'Cubre todo el lente + flash · sin huecos de luz', tone: 'warn' };
-  if (cs === 'NO_CONTACT') return { main: 'CUBRE EL LENTE TRASERO CON LA YEMA', sub: 'Sin presionar · tapa también el flash', tone: 'warn' };
+  if (sat > 0.15) return { main: 'AFLOJA LA PRESIÓN', sub: 'Sin apretar más el dedo', tone: 'danger' };
+  if (under > 0.35) return { main: 'PRESIONA UN POCO MÁS', sub: 'Cubre lente y flash', tone: 'warn' };
+  if (cs === 'NO_CONTACT') return { main: 'CUBRE EL LENTE', sub: 'Yema + flash, sin apretar', tone: 'warn' };
   if (cs === 'UNSTABLE_CONTACT' || q < 30) {
-    if (pi > 0 && pi < 0.005) return { main: 'AJUSTA SIN MOVERTE', sub: `Perfusión baja (PI ${(pi * 100).toFixed(2)}%) · calienta la yema`, tone: 'warn' };
-    return { main: 'QUIETO · NO MIRES EL FLASH', sub: 'Apoya el brazo · respira suave', tone: 'warn' };
+    if (pi > 0 && pi < 0.005) return { main: 'AJUSTA SIN MOVERTE', sub: 'Perfusión baja · calienta la yema', tone: 'warn' };
+    return { main: 'QUIETO · NO MIRES EL FLASH', sub: 'Apoya el brazo y respira', tone: 'warn' };
   }
-  return { main: 'PERFUSIÓN ÓPTIMA · NO TE MUEVAS', sub: 'Lectura en curso · mantén la posición', tone: 'ok' };
+  return { main: 'PERFUSIÓN ÓPTIMA', sub: 'Lectura en curso', tone: 'ok' };
 }
 
 /**
- * Marco periférico de latido (M3): borde interno 3px cuyo alpha sigue al
- * sweepPulse REAL del pico detectado. Visión periférica sin mirar el número
- * (útil con el móvil apoyado y una mano ocupada). Cero shadowBlur por frame.
+ * Marco periférico de latido (M3): borde interno 3px cuyo alpha sigue al sweepPulse REAL
+ * del pico detectado. Visión periférica sin mirar el número (útil con el móvil apoyado y
+ * una mano ocupada). Cero shadowBlur por frame.
+ *
+ * Se dibuja sobre el **plano del trazo**: antes enmarcaba el plot entero, que ahora
+ * incluye la columna óptica, de modo que el latido "encendía" también la cámara.
  */
 export function drawBeatFrameGlow(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   if (!state.traceRevealed) return;
   const pulse = Math.max(0, Math.min(1, state.sweepPulse));
   if (pulse < 0.06) return;
-  const { plot } = state.layout;
+  const { trace } = state.layout;
   const hasArr = (state.props.arrhythmiaCount ?? 0) > 0 && pulse > 0.5;
   const alpha = (hasArr ? 0.65 : 0.5) * pulse;
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.strokeStyle = hasArr ? CLINICAL_PALETTE.BEAT_FRAME_ARR : CLINICAL_PALETTE.BEAT_FRAME;
   ctx.lineWidth = 3;
-  ctx.strokeRect(Math.round(plot.x) + 1.5, Math.round(plot.y) + 1.5, Math.round(plot.w) - 3, Math.round(plot.h) - 3);
+  ctx.strokeRect(Math.round(trace.x) + 1.5, Math.round(trace.y) + 1.5, Math.round(trace.w) - 3, Math.round(trace.h) - 3);
   ctx.restore();
 }
 
 /**
- * Píldora de guía por fase (M1–M4) en el borde superior del plot.
- * - M1/M2 (sin trazo revelado): héroe visual — instrucción grande + % real.
- * - M3 (lectura): solo aparece si hay corrección real (presión/luz/movimiento).
- * Todo deriva de `resolveFingerGuidance` (telemetría medida, cero simulación).
+ * Barra de progreso de adquisición en el borde superior del plano del trazo.
+ *
+ * Sustituye a la antigua píldora de fase: la instrucción vive ahora en la placa de la
+ * bahía, anclada a la acción física, y aquí queda sólo la magnitud real de
+ * `diagnostics.acquisitionProgress`. Un hecho, un lugar.
+ *
+ * Se invoca desde el pase principal del render, NO desde `drawSignal`: antes se dibujaba
+ * al final de esa función, tras `if (pointsCount < 2) return`, de modo que sin señal no
+ * había ni telemetría ni guía (`docs/optical-bay-design.md` §1 D5).
  */
-export function drawPhaseGuidancePill(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  const p = state.props;
-  if (p.preserveResults) return;
-  const { plot } = state.layout;
-  const guide = resolveFingerGuidance(state);
-  const ready = state.traceRevealed;
-  // En lectura estable y sin corrección: silencio visual (no robar jerarquía al HR).
-  if (ready && guide.tone === 'ok') return;
-
-  const diag = p.diagnostics as { acquisitionStage?: string; acquisitionProgress?: number } | undefined;
+export function drawAcquisitionProgressBar(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  if (state.props.preserveResults || state.traceRevealed) return;
+  const diag = state.props.diagnostics as
+    | { acquisitionStage?: string; acquisitionProgress?: number }
+    | undefined;
   const stage = diag?.acquisitionStage;
   const progress = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));
-  const showProgress = !ready && (stage === 'STABILIZING' || (progress > 0 && progress < 1));
+  if (stage !== 'STABILIZING' && !(progress > 0 && progress < 1)) return;
 
-  const pillW = Math.min(plot.w - 168, ready ? 250 : 280);
-  if (pillW < 110) return;
-  const pillH = showProgress ? 46 : 36;
-  const pillX = Math.round(plot.x + 8);
-  const pillY = Math.round(plot.y + 8);
-
-  const border = guide.tone === 'ok'
-    ? 'rgba(0, 255, 65, 0.55)'
-    : guide.tone === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : CLINICAL_PALETTE.ALARM_MED;
-  const dot = guide.tone === 'ok' ? CLINICAL_PALETTE.HR : guide.tone === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : CLINICAL_PALETTE.ALARM_MED;
-
+  const { trace } = state.layout;
+  const h = 4;
+  const y = Math.round(trace.y + 2);
+  const x = Math.round(trace.x + 4);
+  const w = Math.round(trace.w - 8);
   ctx.save();
-  ctx.fillStyle = CLINICAL_PALETTE.GUIDE_PILL_BG;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
   ctx.beginPath();
-  ctx.roundRect(pillX, pillY, pillW, pillH, 9);
+  ctx.roundRect(x, y, w, h, 2);
   ctx.fill();
-  ctx.strokeStyle = border;
-  ctx.lineWidth = guide.tone === 'ok' ? 1 : 1.6;
-  ctx.stroke();
-
-  // Punto de estado (forma + color).
+  ctx.fillStyle = CLINICAL_PALETTE.SPO2;
   ctx.beginPath();
-  ctx.arc(pillX + 13, pillY + 14, 4, 0, Math.PI * 2);
-  ctx.fillStyle = dot;
+  ctx.roundRect(x, y, Math.max(2, Math.round(w * progress)), h, 2);
   ctx.fill();
-
-  ctx.textAlign = 'left';
-  ctx.font = `bold ${ready ? 10 : 11}px ${FONT_MONO}`;
-  ctx.fillStyle = '#ffffff';
-  const main = showProgress ? `${guide.main} · ${Math.round(progress * 100)}%` : guide.main;
-  ctx.fillText(main.slice(0, 34), pillX + 22, pillY + 17);
-
-  ctx.font = `9px ${FONT_MONO}`;
-  ctx.fillStyle = 'rgba(203, 213, 225, 0.92)';
-  ctx.fillText(guide.sub.slice(0, 42), pillX + 22, pillY + 30);
-
-  if (showProgress) {
-    const barX = pillX + 12;
-    const barW = pillW - 24;
-    const barY = pillY + pillH - 10;
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(barX, barY, barW, 3);
-    ctx.fillStyle = dot;
-    ctx.fillRect(barX, barY, Math.round(barW * progress), 3);
-  }
   ctx.restore();
 }
 
@@ -1235,7 +1249,12 @@ export function drawPhaseGuidancePill(ctx: CanvasRenderingContext2D, state: PpgR
 export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const buffer = state.buffer;
   if (!buffer) return;
-  const { plot } = state.layout;
+  /**
+   * El trazo vive en el **plano del trazo** (`trace`), no en `plot`: es la región del
+   * plot a la derecha de la columna óptica. Comparte altura y ventana temporal con `plot`
+   * y sólo cede ancho, de modo que la bahía óptica nunca oculta un pico.
+   */
+  const trace = state.layout.trace;
   const p = state.props;
 
   if (p.preserveResults && !p.isFingerDetected) return;
@@ -1285,8 +1304,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const safeRange = stats.range > 1 ? stats.range : 1;
   const wavePadTop = CARDIAC_WAVE_CONFIG.WAVE_PAD_TOP;
   const wavePadBot = CARDIAC_WAVE_CONFIG.WAVE_PAD_BOTTOM;
-  const waveH = Math.max(40, plot.h - wavePadTop - wavePadBot);
-  const waveBaseY = plot.y + wavePadTop + waveH;
+  const waveH = Math.max(40, trace.h - wavePadTop - wavePadBot);
+  const waveBaseY = trace.y + wavePadTop + waveH;
 
   const strength = state.traceRevealed
     ? (state.signalStrength < 0 ? 0 : state.signalStrength > 1 ? 1 : state.signalStrength)
@@ -1294,15 +1313,15 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const midValue = (stats.max + stats.min) / 2;
 
   let coordCount = 0;
-  const plotXMin = plot.x;
-  const plotXMax = plot.x + plot.w;
-  const yTop = plot.y + wavePadTop;
-  const yBot = plot.y + wavePadTop + waveH;
+  const plotXMin = trace.x;
+  const plotXMax = trace.x + trace.w;
+  const yTop = trace.y + wavePadTop;
+  const yBot = trace.y + wavePadTop + waveH;
   buffer.forEachChronologicalInWindow(state.now, WINDOW_MS + VISUAL_DELAY_MS, (pt) => {
     if (coordCount >= COORD_POOL_CAPACITY) return;
     const age = state.now - pt.time - VISUAL_DELAY_MS;
     if (age < 0 || age > WINDOW_MS) return;
-    const x = plot.x + plot.w - (age * plot.w / WINDOW_MS);
+    const x = trace.x + trace.w - (age * trace.w / WINDOW_MS);
     // Clamping manual (reemplaza clip()): evita state change costoso por frame
     if (x < plotXMin || x > plotXMax) return;
     const honestValue = midValue + (pt.value - midValue) * strength;
@@ -1331,13 +1350,13 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   // Sin save/restore externo en modo 2D: cero state changes innecesarios.
   state.sweepPulse *= CARDIAC_WAVE_CONFIG.SWEEP_PULSE_DECAY;
   const headCoord = coords[coordCount - 1];
-  const plotX0 = Math.round(plot.x);
-  const plotX1 = Math.round(plot.x + plot.w);
+  const plotX0 = Math.round(trace.x);
+  const plotX1 = Math.round(trace.x + trace.w);
 
   if (state.threeD?.enabled) {
     ctx.save();
     ctx.beginPath();
-    ctx.rect(plot.x, plot.y, plot.w, plot.h);
+    ctx.rect(trace.x, trace.y, trace.w, trace.h);
     ctx.clip();
     drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue }, coordCount);
     ctx.restore();
@@ -1395,13 +1414,13 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       const gx1 = Math.max(plotX0, Math.min(plotX1, hx + 1 + gapW));
       if (gx1 > gx0) {
         ctx.fillStyle = '#000000';
-        ctx.fillRect(gx0, Math.round(plot.y), gx1 - gx0, Math.round(plot.h));
+        ctx.fillRect(gx0, Math.round(trace.y), gx1 - gx0, Math.round(trace.h));
       }
       // Línea de barrido tenue 1px + punto blanco 2px (sin pulso exagerado)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(hx + 0.5, Math.round(plot.y + wavePadTop));
+      ctx.moveTo(hx + 0.5, Math.round(trace.y + wavePadTop));
       ctx.lineTo(hx + 0.5, Math.round(waveBaseY));
       ctx.stroke();
       ctx.beginPath();
@@ -1454,8 +1473,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       for (const beat of state.beatHistory) {
         const age = state.now - beat.time - VISUAL_DELAY_MS;
         if (age > WINDOW_MS || age < 0) continue;
-        const x = plot.x + plot.w - (age * plot.w / WINDOW_MS);
-        if (x < plot.x || x > plot.x + plot.w) continue;
+        const x = trace.x + trace.w - (age * trace.w / WINDOW_MS);
+        if (x < trace.x || x > trace.x + trace.w) continue;
         visiblePeaks.push({ x: Math.round(x), time: beat.time });
       }
 
@@ -1467,7 +1486,10 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
         const label = ibiSegmentLabel(ibiMs, meanIbi);
         if (label.level === 'normal' || label.level === 'dim') continue;
         const midX = Math.round((p1.x + p2.x) / 2);
-        const topY = Math.round(plot.y + 30);
+        // El corchete se ancla a la línea de base del trazo, no a un offset fijo sobre el
+        // borde superior: así no compite con la banda de estado ni con el carril de
+        // variabilidad, que ocupan los primeros ~45 px (`docs/optical-bay-design.md` §1 D10).
+        const topY = Math.round(trace.y + trace.h - 22);
         ctx.strokeStyle = label.level === 'danger' ? 'rgba(255, 51, 51, 0.70)' : 'rgba(253, 224, 71, 0.60)';
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -1477,7 +1499,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
         ctx.lineTo(p2.x + 0.5, topY + 4);
         ctx.stroke();
         ctx.fillStyle = levelColor(label.level);
-        ctx.fillText(label.text, midX, topY - 3);
+        fitFontPx(ctx, label.text, Math.abs(p2.x - p1.x) - 4, 11, 11, FONT_MONO);
+        ctx.fillText(ellipsizeToWidth(ctx, label.text, Math.abs(p2.x - p1.x) - 4), midX, topY - 3);
       }
     }
   } // ── fin MODO 2D ──
@@ -1487,191 +1510,139 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const rhythmStrip = buildRhythmPanel(p.arrhythmiaStatus, p.arrhythmiaCount ?? 0, p.rrIntervals ?? [], state.hrv);
     if (rhythmStrip.level === 'danger' || rhythmStrip.level === 'warn') {
       ctx.fillStyle = rhythmStrip.level === 'danger' ? CLINICAL_PALETTE.ALARM_HIGH : CLINICAL_PALETTE.ALARM_MED;
-      ctx.fillRect(plotX0, Math.round(plot.y), plotX1 - plotX0, 2);
+      ctx.fillRect(plotX0, Math.round(trace.y), plotX1 - plotX0, 2);
     }
   }
 
-  // Tacograma RR inferior compacto (fondo negro puro)
-  const tachoY = plot.y + plot.h - RR_TACHO_H + 4;
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(plot.x + 2, tachoY - 4, plot.w - 4, RR_TACHO_H);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(Math.round(plot.x + 2) + 0.5, Math.round(tachoY - 4) + 0.5, Math.round(plot.w - 4) - 1, RR_TACHO_H - 1);
+  state.fiducials = { maxDvDt: fiducials.maxDvDt, reflectionIndex: fiducials.reflectionIndex };
+  void fiducials;
 
-  ctx.font = `bold 8px ${FONT_MONO}`;
-  ctx.fillStyle = '#64748b';
-  ctx.textAlign = 'left';
-  ctx.fillText('TACOGRAMA INTERVALOS R-R (IBI)', plot.x + 8, Math.round(tachoY + 8));
-
-  // Cápsula HUD de Telemetría derecha (compacta, fuera del centro del trazado)
-  drawUnifiedTelemetryCapsule(ctx, state, { maxDvDt: fiducials.maxDvDt, reflectionIndex: fiducials.reflectionIndex });
-
-  // Marco periférico de latido REAL + guía contextual de fase (M1–M4).
-  drawBeatFrameGlow(ctx, state);
-  drawPhaseGuidancePill(ctx, state);
+  // El HUD (banda de estado del trazo, marco de latido y barra de progreso de
+  // adquisición) se dibuja en el pase principal del render, NO aquí: antes vivía al
+  // final de esta función, tras `if (pointsCount < 2) return`, así que sin señal
+  // desaparecía justamente la guía. Ver docs/optical-bay-design.md §1 D5.
+  //
+  // Tacograma RR eliminado: 36 px que quedaban vacíos en uso normal y duplicaban el IBI,
+  // RMSSD y pNN50 que ya viven en el pie. Ver docs/optical-bay-design.md §1 D14.
+  void fiducials;
 }
 
 /**
- * Módulo de Inspección Óptica Clínica (PIP - Picture-in-Picture).
- * En lugar de obstruir el centro del trazado, se aloja en un cuadrante
- * de telemetría de alta resolución para dejar la onda 100% visible.
+ * Bahía óptica — pase completo. Sustituye al antiguo PIP de 48 px.
+ *
+ * Por qué este cambio (verificado en `docs/optical-bay-design.md` §1):
+ * - El PIP era un círculo de radio 24 px sobre la rejilla ECG (D3).
+ * - El overlay de adquisición hacía `if (state.threeD?.enabled) return`, así que en 3D
+ *   no había imagen de cámara en absoluto (D4).
+ * - Su rótulo de modo (`cy + innerRad + 9`) caía sobre el titular de la guía (D12).
+ * - Aplicaba el espejo de selfie en DOM pero no en el `drawImage`, de modo que en `gym`
+ *   el canvas mostraba lo contrario de lo que el usuario veía (D15).
+ *
+ * Ahora la bahía se dibuja SIEMPRE, en 2D y en 3D, como pane de vidrio elevado en una
+ * columna propia: la imagen es el frame real del vídeo recortado a la región que el DSP
+ * analiza, y la huella de contacto se llena con evidencia medida.
  */
-export function drawLiveFingerOpticalLens(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  radius: number,
-  state: PpgRenderState,
-  mode: 'CALIBRATION' | 'LIVE_MONITORING'
-): void {
+export function drawOpticalBay(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  const { bay, plot } = state.layout;
   const p = state.props;
   const isGym = p.measurementMode === 'gym';
-  const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
-  const innerRad = radius * 0.90;
+  const video = p.getVideoElement?.() ?? null;
+  const videoEl = video instanceof HTMLVideoElement ? video : null;
+  const hasFrame = videoEl !== null && videoEl.videoWidth > 0 && videoEl.videoHeight > 0;
 
-  // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame)
-  if (mode === 'CALIBRATION') {
-    const pulse = Math.max(state.sweepPulse, 0.05);
-    const auraRad = radius * (1.08 + pulse * 0.12);
-    const aura = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraRad);
-    if (isDetected) {
-      aura.addColorStop(0, 'rgba(0, 255, 65, 0.15)');
-      aura.addColorStop(0.7, 'rgba(0, 255, 65, 0.05)');
-      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    } else {
-      aura.addColorStop(0, 'rgba(253, 224, 71, 0.15)');
-      aura.addColorStop(0.7, 'rgba(253, 224, 71, 0.03)');
-      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    }
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(cx, cy, auraRad, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  const diag = (p.diagnostics ?? {}) as {
+    acquisitionProgress?: number;
+    acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
+    contactState?: string;
+  };
+  const detected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
+  const contactRaw = diag.contactState ?? p.contactState ?? '';
+  const contact: BayTrace['contact'] =
+    contactRaw === 'STABLE_CONTACT'
+      ? 'STABLE_CONTACT'
+      : contactRaw === 'UNSTABLE_CONTACT'
+        ? 'UNSTABLE_CONTACT'
+        : contactRaw === 'NO_CONTACT'
+          ? 'NO_CONTACT'
+          : detected
+            ? 'UNSTABLE_CONTACT'
+            : 'UNKNOWN';
+  const stage: BayTrace['stage'] = !hasFrame
+    ? 'OFF'
+    : detected
+      ? (diag.acquisitionStage ?? 'SEARCHING')
+      : 'SEARCHING';
 
-  // 2. Video en vivo con recorte circular
-  const source = typeof p.getVideoElement === 'function' ? p.getVideoElement() : null;
-  let hasValidFrame = false;
-  let sw = 0;
-  let sh = 0;
+  const bayTrace: BayTrace = {
+    progress: diag.acquisitionProgress ?? 0,
+    // Perfusion Index normalizado a 0–1 contra su techo clínico configurado.
+    perfusion: clamp01(p.perfusionIndex / 0.05),
+    contact,
+    stage,
+    hasFrame,
+  };
+  const tone = bayTone(bayTrace);
+  const guide = resolveFingerGuidance(state);
 
-  if (source instanceof HTMLVideoElement) {
-    if (source.videoWidth > 0 && source.videoHeight > 0) {
-      hasValidFrame = true;
-      sw = source.videoWidth;
-      sh = source.videoHeight;
-    }
-  } else if (source instanceof HTMLCanvasElement) {
-    if (source.width > 0 && source.height > 0) {
-      hasValidFrame = true;
-      sw = source.width;
-      sh = source.height;
-    }
-  }
+  // Sombra de contacto en el suelo: el objeto se apoya en el instrumento.
+  drawBayContactShadow(ctx, bay, bayTrace.hasFrame ? 0.35 + 0.65 * bayTrace.progress : 0);
+  // Columna óptica: convierte el hueco inferior de la columna en recorrido de la pila.
+  drawBayColumnShaft(ctx, bay, Math.round(plot.y + plot.h), tone);
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, innerRad, 0, Math.PI * 2);
-  ctx.clip();
+  // Cristal: sombra proyectada + paredes laterales + marco frontal.
+  drawBayExtrusion(ctx, bay, tone);
+  drawBayScene(ctx, bay.scene, bay.radius, videoEl, isGym ? 'gym' : 'finger', hasFrame);
 
-  if (hasValidFrame && source) {
-    const size = Math.min(sw, sw > 0 ? sh : sw);
-    const sx = (sw - size) / 2;
-    const sy = (sh - size) / 2;
-
-    ctx.drawImage(source, sx, sy, size, size, cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
+  // Guía de encuadre dentro de la escena, coherente con las ROIs que analiza POS.
+  if (isGym) {
+    drawBayFaceGuide(ctx, bay.scene, detected);
   } else {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
+    drawBayFingerGuide(ctx, bay.scene, tone, contact === 'STABLE_CONTACT');
   }
 
-  // Capa translúcida antirreflectante
-  const lensGrad = ctx.createRadialGradient(cx, cy, innerRad * 0.2, cx, cy, innerRad);
-  lensGrad.addColorStop(0, 'rgba(2, 6, 18, 0.10)');
-  lensGrad.addColorStop(0.8, 'rgba(2, 6, 18, 0.35)');
-  lensGrad.addColorStop(1, 'rgba(1, 4, 12, 0.60)');
-  ctx.fillStyle = lensGrad;
-  ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
+  drawBayMark(ctx, bayTrace, bay.mark.cx, bay.mark.cy, bay.mark.r);
+  drawBayPlate(ctx, bay, guide, tone);
+  drawBayFrame(ctx, bay, tone);
+}
 
-  ctx.restore();
+/** Percepción del tono de la bahía; espejo de `toneFor` en `opticalBay.ts`. */
+function bayTone(t: BayTrace): string {
+  if (!t.hasFrame) return '#8b9aaf';
+  if (t.contact === 'NO_CONTACT') return '#8b9aaf';
+  if (t.contact === 'UNKNOWN') return t.stage === 'READY' ? '#00ff41' : '#8b9aaf';
+  return t.stage === 'READY' ? '#00ff41' : '#fde047';
+}
 
-  // 3. Anillo clínico (verde ECG / amarillo aviso IEC) — en calibración,
-  // grosor 3px + arco de progreso grueso para lectura a distancia de brazo.
-  const calibrating = mode === 'CALIBRATION';
-  ctx.strokeStyle = isDetected ? 'rgba(0, 255, 65, 0.50)' : 'rgba(253, 224, 71, 0.50)';
-  ctx.lineWidth = calibrating ? 3 : 1.4;
-  ctx.beginPath();
-  ctx.arc(cx, cy, innerRad, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Arco de progreso de adquisición REAL (0–100%) sobre el anillo.
-  if (calibrating) {
-    const diagProg = p.diagnostics as { acquisitionProgress?: number } | undefined;
-    const prog = Math.max(0, Math.min(1, diagProg?.acquisitionProgress ?? 0));
-    if (prog > 0.01) {
-      ctx.strokeStyle = isDetected ? '#00FF41' : '#fde047';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(cx, cy, innerRad, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
-      ctx.stroke();
-    }
-    // % grande bajo la lente: jerarquía de progreso a una mirada.
-    if (isDetected && prog > 0.01) {
-      ctx.font = `bold 20px ${FONT_MONO}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.fillText(`${Math.round(prog * 100)}%`, cx, cy + 7);
-    }
-  }
-
-  // Indicador de modo en el borde inferior
-  ctx.font = `bold 7px ${FONT_MONO}`;
-  ctx.fillStyle = isDetected ? CLINICAL_PALETTE.SPO2 : '#fde047';
-  ctx.textAlign = 'center';
-  ctx.fillText(mode === 'CALIBRATION' ? 'CALIBRANDO' : 'ÓPTICO', cx, cy + innerRad + 9);
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0;
 }
 
 /**
- * Dibuja el overlay de adquisición no obstructivo.
- * Durante la calibración muestra una guía sutil centrada, y al estabilizar
- * se repliega hacia una cápsula PIP para dejar el trazado completamente despejado.
+ * Etiquetas de variabilidad sobre el plano del trazo, en un carril propio bajo la banda
+ * de onda. Antes se dibujaban en `plot.y + 30`, dentro de la banda de la píldora de guía
+ * que ya no existe (`docs/optical-bay-design.md` §1 D10).
  */
-export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  const p = state.props;
-  if (p.preserveResults) return;
-  if (state.threeD?.enabled) return;
-
-  const { plot } = state.layout;
-
-  // Si la señal está estabilizada (traceRevealed), la lente se sitúa como PIP
-  // bajo la cápsula de telemetría (sin solaparla) para dejar el trazo despejado.
-  if (state.traceRevealed) {
-    const pipRadius = 24;
-    const pipX = plot.x + plot.w - pipRadius - 14;
-    const pipY = plot.y + 116;
-
-    drawLiveFingerOpticalLens(ctx, pipX, pipY, pipRadius, state, 'LIVE_MONITORING');
-    return;
-  }
-
-  // Durante la calibración inicial, guía central de alta legibilidad.
-  // La píldora de fase (superior) ya da la instrucción; aquí la lente + % grande.
-  const cx = plot.x + plot.w / 2;
-  const cy = plot.centerY;
-  const radius = Math.min(56, Math.floor(plot.h * 0.20));
-
-  drawLiveFingerOpticalLens(ctx, cx, cy, radius, state, 'CALIBRATION');
-
-  // Mensaje guía de colocación — héroe tipográfico (12px bold + sub 10px real).
-  const guide = resolveFingerGuidance(state);
-  ctx.textAlign = 'center';
-  ctx.font = `bold 12px ${FONT_MONO}`;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(guide.main.slice(0, 36), cx, cy + radius + 24);
-  ctx.font = `10px ${FONT_MONO}`;
-  ctx.fillStyle = 'rgba(203, 213, 225, 0.9)';
-  ctx.fillText(guide.sub.slice(0, 46), cx, cy + radius + 38);
+export function drawVariabilityLane(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  if (state.props.preserveResults) return;
+  const ibi = state.ibiDisplay;
+  if (!(ibi > 0)) return;
+  const { trace } = state.layout;
+  const laneW = Math.min(trace.w - 8, 196);
+  if (laneW < 104) return;
+  const laneX = Math.round(trace.x) + 4;
+  const laneY = Math.round(trace.y) + 30;
+  const span = state.bpmStats.max - state.bpmStats.min;
+  const txt = span > 0 ? `${Math.round(ibi)} ms ±${Math.round(span / 2)}` : `${Math.round(ibi)} ms`;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.74)';
+  ctx.beginPath();
+  ctx.roundRect(laneX, laneY - 13, laneW, 18, 5);
+  ctx.fill();
+  ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
+  drawFittedText(ctx, txt, laneX + laneW / 2, laneY, laneW - 12, 11, 11, FONT_MONO, {
+    weight: 'normal',
+  });
+  ctx.restore();
 }
 
 /**
@@ -1679,11 +1650,18 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
  * Fondo negro puro, línea 1.5px verde sin relleno, refs punteadas 60/100,
  * eje Y cada 20 BPM, eje X cada 15 s.
  */
+/**
+ * Tira de tendencia de 60 s — cabecera + sparkline + carril de estadísticas.
+ *
+ * Reestructurada: antes el eje Y (7 px) y el eje X se dibujaban dentro de la banda útil y
+ * chocaban con el resumen min/max/media, que además se recortaba contra el borde inferior
+ * (`docs/optical-bay-design.md` §1 D8). Ahora el área de trazado reserva sus 30 px
+ * inferiores para el carril de estadísticas y las magnitudes se leen en él; la ventana
+ * temporal ya está en el título ("60 s"), de modo que el eje X era redundante.
+ */
 export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { trend } = state.layout;
   if (trend.w < 80 || trend.h < 36) return;
-
-  const compact = trend.h < 92;
 
   ctx.fillStyle = '#000000';
   ctx.fillRect(trend.x, trend.y, trend.w, trend.h);
@@ -1695,45 +1673,62 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const hrv = state.hrv;
   const arrCnt = state.props.arrhythmiaCount ?? 0;
 
-  ctx.font = `bold ${compact ? 9 : 10}px ${FONT_MONO}`;
-  ctx.fillStyle = CLINICAL_PALETTE.HR;
   ctx.textAlign = 'left';
-  ctx.fillText(
-    compact ? 'TENDENCIA FC · 60s' : 'TENDENCIA FRECUENCIA CARDÍACA · 60s',
-    trend.x + 10,
-    trend.y + (compact ? 12 : 14),
-  );
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = CLINICAL_PALETTE.HR;
+  drawFittedText(ctx, 'TENDENCIA FC · 60s', trend.x + 10, trend.y + 14, trend.w * 0.44, 11, 11, FONT_MONO, {
+    align: 'left',
+  });
 
-  ctx.font = `8px ${FONT_MONO}`;
-  ctx.fillStyle = '#64748b';
   const hrvBits: string[] = [];
   if (hrv.sdnn > 0) hrvBits.push(`SDNN ${hrv.sdnn}`);
   if (hrv.rmssd > 0) hrvBits.push(`RMSSD ${hrv.rmssd}`);
   if (arrCnt > 0) hrvBits.push(`${arrCnt} arr`);
-  if (hrvBits.length > 0 && !compact) {
-    ctx.fillText(hrvBits.join(' · '), trend.x + 10, trend.y + 26);
-  } else if (hrvBits.length > 0) {
-    ctx.textAlign = 'right';
-    ctx.fillText(hrvBits.join(' · '), trend.x + trend.w - 10, trend.y + 12);
-    ctx.textAlign = 'left';
+  if (hrvBits.length > 0) {
+    ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
+    drawFittedText(
+      ctx,
+      hrvBits.join(' · '),
+      trend.x + trend.w - 10,
+      trend.y + 14,
+      trend.w * 0.52,
+      11,
+      11,
+      FONT_MONO,
+      { align: 'right', weight: 'normal' }
+    );
   }
 
+  // Carril de estadísticas: reserva la franja inferior para las magnitudes reales.
+  const statsLaneH = 16;
+  const statsLaneY = Math.round(trend.y + trend.h - statsLaneH);
+
   if (data.length < 2) {
-    ctx.font = `9px ${FONT_MONO}`;
-    ctx.fillStyle = '#64748b';
-    ctx.textAlign = 'center';
-    ctx.fillText('Registrando tendencia fisiológica…', trend.x + trend.w / 2, trend.y + trend.h / 2 + 4);
+    ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
+    drawFittedText(
+      ctx,
+      'Registrando tendencia fisiológica…',
+      trend.x + trend.w / 2,
+      Math.round(trend.y + 20 + (statsLaneY - trend.y - 20) / 2),
+      trend.w - 20,
+      11,
+      11,
+      FONT_MONO,
+      { weight: 'normal' }
+    );
+    drawTrendStatsLane(ctx, trend, statsLaneY, statsLaneH, null);
     return;
   }
 
-  const padTop = compact ? 22 : 30;
-  const padBot = compact ? 10 : 16;
-  const padL = compact ? 30 : 36;
-  const padR = 8;
+  const padTop = 20;
+  const padBot = statsLaneH + 4;
+  const padL = 10;
+  const padR = 10;
   const innerX = Math.round(trend.x + padL);
   const innerY = Math.round(trend.y + padTop);
   const innerW = Math.round(trend.w - padL - padR);
   const innerH = Math.round(trend.h - padTop - padBot);
+  if (innerH < 12) return;
 
   let mn = Infinity;
   let mx = -Infinity;
@@ -1750,7 +1745,9 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
 
   const yToPx = (v: number): number => Math.round(innerY + innerH - ((v - yMin) / (yMax - yMin)) * innerH);
 
-  // Referencias punteadas sutiles 60 y 100 BPM (estilo cabecera)
+  // Referencias de 60 y 100 BPM sin rótulo numérico: el resumen del carril de abajo ya
+  // da las magnitudes reales, y un eje Y con 3 cifras dentro de 36 px de alto sólo
+  // producía colisiones.
   ctx.strokeStyle = 'rgba(0, 255, 65, 0.25)';
   ctx.lineWidth = 1;
   ctx.setLineDash([3, 4]);
@@ -1764,24 +1761,12 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   }
   ctx.setLineDash([]);
 
-  // Eje Y cada 20 BPM
-  ctx.font = `7px ${FONT_MONO}`;
-  ctx.fillStyle = '#64748b';
-  ctx.textAlign = 'right';
-  const yStart = Math.ceil(yMin / 20) * 20;
-  for (let v = yStart; v <= yMax; v += 20) {
-    ctx.fillText(String(v), innerX - 3, yToPx(v) + 2);
-  }
-
-  // Eje X cada 15 s
-  ctx.textAlign = 'center';
+  // Ventana temporal fija de 60 s anclada al ahora: el eje X ya no se rotula porque la
+  // ventana está en el título, pero el mapeo temporal de las muestras sí se conserva.
   const now = Date.now();
   const tStart = now - TREND_WINDOW_MS;
-  const xToPx = (t: number): number => Math.round(innerX + ((t - tStart) / TREND_WINDOW_MS) * innerW);
-  for (let sAgo = 0; sAgo <= 60; sAgo += 15) {
-    const tx = Math.round(innerX + innerW - (sAgo / 60) * innerW);
-    ctx.fillText(`-${sAgo}s`, tx, innerY + innerH + 9);
-  }
+  const xToPx = (t: number): number =>
+    Math.round(innerX + ((t - tStart) / TREND_WINDOW_MS) * innerW);
 
   const coords: { x: number; y: number; isArr: boolean }[] = data.map((point) => ({
     x: xToPx(point.t),
@@ -1817,14 +1802,43 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.font = `8px ${FONT_MONO}`;
-  ctx.fillStyle = '#64748b';
-  ctx.textAlign = 'left';
-  ctx.fillText(`min ${Math.round(mn)} · max ${Math.round(mx)} · media ${Math.round(avg)}`, innerX, Math.round(trend.y + trend.h - 4));
+  drawTrendStatsLane(ctx, trend, statsLaneY, statsLaneH, { mn, mx, avg });
 }
 
 /**
- * Pie compacto HRV — layout horizontal con separadores verticales y LED de estado.
+ * Carril de estadísticas de la tira de tendencia: fondo sólido + magnitudes medidas.
+ * `null` cuando aún no hay muestras, para no pintar ceros como si fueran datos.
+ */
+function drawTrendStatsLane(
+  ctx: CanvasRenderingContext2D,
+  trend: { x: number; y: number; w: number },
+  laneY: number,
+  laneH: number,
+  stats: { mn: number; mx: number; avg: number } | null
+): void {
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.82)';
+  ctx.fillRect(Math.round(trend.x), laneY, Math.round(trend.w), laneH);
+  if (!stats) return;
+  ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
+  drawFittedText(
+    ctx,
+    `min ${Math.round(stats.mn)} · max ${Math.round(stats.mx)} · media ${Math.round(stats.avg)}`,
+    Math.round(trend.x + trend.w / 2),
+    laneY + laneH - 3,
+    trend.w - 16,
+    11,
+    11,
+    FONT_MONO,
+    { weight: 'normal' }
+  );
+}
+
+/**
+ * Pie compacto HRV — celdas medidas en carriles que no se pisan entre sí.
+ *
+ * Antes `availW = w − 70 − 150` y `cellW = availW/5` daba 38,4 px a 412 px de ancho, con
+ * `"1482ms"` a 11 px monoespaciada (~40 px) desbordando la celda, y los puntos de latido
+ * (arrancando en `x + 273`) encima de la celda CV-RR (`docs/optical-bay-design.md` §1 D7).
  */
 export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { footer } = state.layout;
@@ -1840,75 +1854,93 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.stroke();
 
   const hrv = state.hrv;
-  // LED de estado + título compacto
   const alarms: string[] = [];
   if (bpm != null && bpm > 0 && (bpm < 50 || bpm > 120)) alarms.push('FC');
   if (pi > 0 && pi < 0.005) alarms.push('PERFUSIÓN');
-  const ledColor = alarms.length > 0 ? CLINICAL_PALETTE.ALARM_HIGH : bpm != null && bpm > 0 ? CLINICAL_PALETTE.HR : '#64748b';
-  const ledX = Math.round(footer.x + 18);
-  const ledY = Math.round(footer.y + 11);
+  const ledColor = alarms.length > 0 ? CLINICAL_PALETTE.ALARM_HIGH : bpm != null && bpm > 0 ? CLINICAL_PALETTE.HR : CLINICAL_PALETTE.TEXT_DIM;
+
+  // Carril izquierdo: LED + "HRV". Se mide para no invadir las celdas.
+  const leadX = Math.round(footer.x + 14);
   ctx.beginPath();
-  ctx.arc(ledX, ledY, 4, 0, Math.PI * 2);
+  ctx.arc(leadX, Math.round(footer.y + 12), 4, 0, Math.PI * 2);
   ctx.fillStyle = ledColor;
   ctx.fill();
 
-  ctx.font = `bold 10px ${FONT_MONO}`;
-  ctx.fillStyle = '#94a3b8';
-  ctx.textAlign = 'left';
-  ctx.fillText('HRV', footer.x + 28, footer.y + 14);
-
+  // Los descriptores HRV sólo se publican con señal revelada. Sin ella quedan en `--`:
+  // antes se veían cifras de la sesión anterior mientras el SQI marcaba "SIN SEÑAL",
+  // lo que contradice la política de honestidad clínica del proyecto
+  // (`docs/medical-validation.md`: sin calidad suficiente, nunca un número).
+  const hrvLive = state.traceRevealed;
   const cells = [
-    { label: 'IBI', value: state.ibiDisplay > 0 ? `${state.ibiDisplay}ms` : '--' },
-    { label: 'SDNN', value: hrv.sdnn > 0 ? `${hrv.sdnn}ms` : '--' },
-    { label: 'RMSSD', value: hrv.rmssd > 0 ? `${hrv.rmssd}ms` : '--' },
-    { label: 'pNN50', value: hrv.pnn50 > 0 ? `${hrv.pnn50}%` : '--' },
-    { label: 'CV-RR', value: hrv.cv > 0 ? hrv.cv.toFixed(2) : '--' },
+    { label: 'IBI', value: hrvLive && state.ibiDisplay > 0 ? `${Math.round(state.ibiDisplay)}ms` : '--' },
+    { label: 'SDNN', value: hrvLive && hrv.sdnn > 0 ? `${hrv.sdnn}ms` : '--' },
+    { label: 'RMSSD', value: hrvLive && hrv.rmssd > 0 ? `${hrv.rmssd}ms` : '--' },
+    { label: 'pNN50', value: hrvLive && hrv.pnn50 > 0 ? `${hrv.pnn50}%` : '--' },
+    { label: 'CV-RR', value: hrvLive && hrv.cv > 0 ? hrv.cv.toFixed(2) : '--' },
   ];
 
-  const startX = footer.x + 70;
-  const availW = footer.w - 70 - 150;
+  // Carril derecho reservado para el veredicto; su ancho se mide con el texto real.
+  const verdictText =
+    alarms.length > 0 ? `⚠ ${alarms.join(' · ')}` : bpm != null && bpm > 0 ? '● NOMINAL' : '';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  let verdictW = 0;
+  if (verdictText) {
+    ctx.font = `bold 11px ${FONT_MONO}`;
+    verdictW = ctx.measureText(verdictText).width + 14;
+    ctx.fillStyle = alarms.length > 0 ? CLINICAL_PALETTE.ALARM_HIGH : CLINICAL_PALETTE.HR;
+    ctx.fillText(verdictText, footer.x + footer.w - 12, footer.y + 15);
+  }
+
+  // Carril derecho para los puntos de latido: se mide y se aparta de las celdas.
+  // 10 puntos bastan para leer la secuencia y liberan ~30 px para las celdas.
+  const beats = state.beatHistory;
+  let beatLaneW = 0;
+  if (beats.length > 0 && hrvLive) {
+    const showN = Math.min(beats.length, 10);
+    const dotSize = 2.5;
+    const gap = 3;
+    beatLaneW = showN * (dotSize * 2 + gap) - gap + 8;
+  }
+
+  const headX = Math.round(footer.x + 24);
+  const cellsX = Math.round(footer.x + 54);
+  const cellsRight = footer.x + footer.w - 10 - Math.max(verdictW, beatLaneW);
+  const availW = Math.max(120, cellsRight - cellsX);
   const cellW = availW / cells.length;
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = CLINICAL_PALETTE.TEXT_SECONDARY;
+  ctx.font = `bold 11px ${FONT_MONO}`;
+  ctx.fillText('HRV', headX, footer.y + 16);
+
   cells.forEach((c, i) => {
-    const cx = Math.round(startX + i * cellW);
-    // Separador vertical
+    const cx = Math.round(cellsX + i * cellW);
     if (i > 0) {
       ctx.strokeStyle = 'rgba(255,255,255,0.10)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(cx + 0.5, footer.y + 20);
-      ctx.lineTo(cx + 0.5, footer.y + 38);
+      ctx.moveTo(cx + 0.5, footer.y + 5);
+      ctx.lineTo(cx + 0.5, footer.y + footer.h - 6);
       ctx.stroke();
     }
-    ctx.font = `9px ${FONT_MONO}`;
-    ctx.fillStyle = '#64748b';
-    ctx.textAlign = 'left';
-    ctx.fillText(c.label, cx + 6, footer.y + 24);
-    ctx.font = `bold 11px ${FONT_MONO}`;
+    const inner = Math.max(24, cellW - 8);
+    ctx.fillStyle = CLINICAL_PALETTE.TEXT_DIM;
+    ctx.font = `11px ${FONT_MONO}`;
+    ctx.fillText(ellipsizeToWidth(ctx, c.label, inner), cx + 4, footer.y + 14);
     ctx.fillStyle = i === 0 ? CLINICAL_PALETTE.SPO2 : '#e2e8f0';
-    ctx.fillText(c.value, cx + 6, footer.y + 36);
+    ctx.font = `bold 11px ${FONT_MONO}`;
+    ctx.fillText(ellipsizeToWidth(ctx, c.value, inner), cx + 4, footer.y + footer.h - 9);
   });
 
-  // Estado nominal / alerta a la derecha
-  ctx.textAlign = 'right';
-  if (alarms.length > 0) {
-    ctx.font = `bold 9px ${FONT_MONO}`;
-    ctx.fillStyle = CLINICAL_PALETTE.ALARM_HIGH;
-    ctx.fillText(`⚠ ${alarms.join(' · ')}`, footer.x + footer.w - 12, footer.y + 16);
-  } else if (bpm != null && bpm > 0) {
-    ctx.font = `bold 9px ${FONT_MONO}`;
-    ctx.fillStyle = CLINICAL_PALETTE.HR;
-    ctx.fillText('● NOMINAL', footer.x + footer.w - 12, footer.y + 16);
-  }
-
-  // Secuencia de latidos recientes (dots beat-to-beat refinados)
-  const beats = state.beatHistory;
-  if (beats.length > 0) {
-    const showN = Math.min(beats.length, 16);
+  // Puntos de latido, en su propio carril a la derecha de las celdas.
+  if (beats.length > 0 && hrvLive) {
+    const showN = Math.min(beats.length, 10);
     const dotSize = 2.5;
     const gap = 3;
     const totalW = showN * (dotSize * 2 + gap) - gap;
-    const startDotX = footer.x + footer.w - 12 - totalW;
-    const dy = Math.round(footer.y + 34);
+    const startDotX = footer.x + footer.w - 10 - totalW;
+    const dy = Math.round(footer.y + footer.h - 12);
     for (let i = 0; i < showN; i++) {
       const beat = beats[beats.length - showN + i];
       const cx = Math.round(startDotX + i * (dotSize * 2 + gap) + dotSize);

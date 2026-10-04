@@ -103,9 +103,12 @@ export function resolveOpticalBay(
   videoWidth: number,
   videoHeight: number
 ): OpticalBayLayout {
-  const colW = Math.round(clamp(plot.w * COLUMN_FRACTION[surface], COLUMN_MIN[surface], COLUMN_MAX[surface]));
-  const colW = Math.min(colW, Math.max(96, Math.floor(plot.w * 0.62)));
-  const gap = surface === 'gym' ? 8 : 10;
+  const colRaw = clamp(
+    plot.w * COLUMN_FRACTION[surface],
+    COLUMN_MIN[surface],
+    COLUMN_MAX[surface]
+  );
+  const colW = Math.min(Math.round(colRaw), Math.max(96, Math.floor(plot.w * 0.62)));
 
   const aspect = intrinsicVideoAspect(videoWidth, videoHeight) ?? FALLBACK_ASPECT;
   // `finger` muestra el recorte central (lo que el ROI adaptativo analiza) → 3:4 retrato.
@@ -141,28 +144,27 @@ export function resolveOpticalBay(
     radius,
     scene,
     plate,
-    mark: { cx: x + markR + 6, cy: plate.y + Math.round(PLATE_H * 0.5), r: markR },
+    /**
+     * La huella vive como Distintivo en la esquina superior izquierda de la escena, no en
+     * la placa: así el texto de estado dispone del ancho completo de la placa y el
+     * distintivo queda sobre una esquina de la imagen (oscura en el caso del dedo), nunca
+     * sobre el centro de la ROI analizada.
+     */
+    mark: {
+      cx: x + markR + 5,
+      cy: y + markR + 5,
+      r: markR,
+    },
     lift: { dx: LIFT_DX, dy: LIFT_DY },
   };
 }
 
-/** Texto máximo por línea: mantiene los rótulos dentro del ancho de la placa. */
+/** Texto de la placa de estado: una acción corta arriba, su porqué abajo. */
 export interface BayCopy {
-  /** Titular de la placa: la acción que el usuario debe ejecutar. */
+  /** Titular: la acción que el usuario debe ejecutar. */
   main: string;
-  /** Detalle: por qué o cómo. */
+  /** Detalle: cómo o por qué. */
   sub: string;
-}
-
-const MAX_MAIN_CHARS = 22;
-const MAX_SUB_CHARS = 30;
-
-function trim(s: string, max: number): string {
-  return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`;
-}
-
-function toBayCopy(main: string, sub: string): BayCopy {
-  return { main: trim(main, MAX_MAIN_CHARS), sub: trim(sub, MAX_SUB_CHARS) };
 }
 
 /**
@@ -182,7 +184,6 @@ export interface BayTrace {
 const TONE_OK = '#00ff41';
 const TONE_DIM = '#8b9aaf';
 const TONE_WARN = '#fde047';
-const TONE_DANGER = '#ff5b5b';
 
 function toneFor(trace: BayTrace): string {
   if (!trace.hasFrame) return TONE_DIM;
@@ -241,12 +242,14 @@ function coverSource(
 }
 
 /** Recorte *contain*: encaja el frame completo dentro del destino. */
-function containBox(
-  vw: number,
-  vh: number,
-  dw: number,
-  dh: number
-): { dx: number; dy: number; dw: number; dh: number } {
+interface ContainBox {
+  dx: number;
+  dy: number;
+  dw: number;
+  dh: number;
+}
+
+function containBox(vw: number, vh: number, dw: number, dh: number): ContainBox {
   const target = dw / dh;
   const src = vw / vh;
   if (src > target) {
@@ -292,18 +295,27 @@ export function drawBayScene(
   if (surface === 'gym') {
     // Frame intrínseco completo: lo que POS analiza, sin recortar las mejillas.
     const box = containBox(vw, vh, scene.w, scene.h);
+    const dest: BayRect = {
+      x: scene.x + box.dx,
+      y: scene.y + box.dy,
+      w: box.dw,
+      h: box.dh,
+    };
     ctx.save();
     if (mirrorRequired(surface)) {
-      ctx.translate(scene.x + box.dx + box.dw, scene.y + box.dy);
+      // Reflejo de selfie: `CameraView` aplica `scaleX(-1)` en `gym`, así que el canvas
+      // debe espejar para no mostrar lo contrario de lo que el usuario ve. Es sólo
+      // presentación: una reflexión horizontal conserva cada traza temporal por píxel.
+      ctx.translate(dest.x + dest.w, dest.y);
       ctx.scale(-1, 1);
-      ctx.translate(-(box.dx), -box.dy);
+      ctx.translate(-dest.x, -dest.y);
     }
-    drawVideoFrame(ctx, video, box, vw, vh, surface === 'gym');
+    drawVideoFrame(ctx, video, dest);
     ctx.restore();
   } else {
     // Recorte central: el ROI adaptativo es central, así que esto ES la región medida.
     const src = coverSource(vw, vh, scene.w, scene.h);
-    drawVideoFrame(ctx, video, { x: scene.x, y: scene.y, w: scene.w, h: scene.h }, vw, vh, true, src);
+    drawVideoFrame(ctx, video, { x: scene.x, y: scene.y, w: scene.w, h: scene.h }, src);
   }
 
   // Viñeta radial: concentra la mirada en el centro y compensa el letterbox.
@@ -337,25 +349,21 @@ function mirrorRequired(surface: BaySurface): boolean {
   return surface === 'gym';
 }
 
+/**
+ * Vuelca el frame intrínseco del vídeo en `dest`. Un frame a medio decodificar puede
+ * lanzar; el marco de "no disponible" ya está pintado debajo, así que basta con abortar
+ * este frame sin propagar la excepción al bucle de render.
+ */
 function drawVideoFrame(
   ctx: CanvasRenderingContext2D,
   video: HTMLVideoElement,
   dest: BayRect,
-  vw: number,
-  vh: number,
-  _contain: boolean,
   src?: { sx: number; sy: number; sw: number; sh: number }
 ): void {
-  try {
-    if (src) {
-      ctx.drawImage(video, src.sx, src.sy, src.sw, src.sh, dest.x, dest.y, dest.w, dest.h);
-    } else {
-      ctx.drawImage(video, dest.x, dest.y, dest.w, dest.h);
-    }
-  } catch {
-    // Un frame a medio decodificar lanza; el marco de "no disponible" ya está pintado.
-    void vw;
-    void vh;
+  if (src) {
+    ctx.drawImage(video, src.sx, src.sy, src.sw, src.sh, dest.x, dest.y, dest.w, dest.h);
+  } else {
+    ctx.drawImage(video, dest.x, dest.y, dest.w, dest.h);
   }
 }
 
@@ -396,6 +404,17 @@ export function drawBayMark(ctx: CanvasRenderingContext2D, trace: BayTrace, cx: 
 
   ctx.save();
   ctx.lineCap = 'round';
+
+  // Distintivo con fondo sólido: el glifo va sobre la imagen en directo y el texto/los
+  // contornos necesitan ≥3:1 (WCAG 2.2 §1.4.11) contra un fondo estable, no contra piel
+  // iluminada de forma variable (legibilidad sobre imagen en movimiento, IEEE TVCG 2014).
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(3, 6, 12, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = hexAlpha(tone, 0.34);
+  ctx.lineWidth = 1;
+  ctx.stroke();
 
   // Crestas: la evidencia acumulada rellena el glifo de fuera hacia dentro.
   for (let i = 0; i < ridgeCount; i++) {
@@ -527,7 +546,7 @@ export function drawBayFrame(
   ctx.restore();
 }
 
-/** Placa sólida de estado bajo la escena. Nunca se dibuja texto sobre la imagen. */
+/** Placa sólida bajo la escena: ahí va el texto, nunca directamente sobre la imagen. */
 export function drawBayPlate(
   ctx: CanvasRenderingContext2D,
   bay: OpticalBayLayout,
@@ -537,34 +556,27 @@ export function drawBayPlate(
   const { plate, radius } = bay;
   ctx.save();
   roundRectPath(ctx, plate.x, plate.y, plate.w, plate.h, Math.max(8, radius * 0.7));
-  ctx.fillStyle = 'rgba(3, 6, 12, 0.92)';
+  ctx.fillStyle = 'rgba(3, 6, 12, 0.94)';
   ctx.fill();
   ctx.strokeStyle = hexAlpha(tone, 0.32);
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
 
-  // El titular comparte el carril con la huella; el detalle ocupa el ancho completo.
-  const markRight = bay.mark.cx + bay.mark.r + 6;
-  const mainX = Math.max(markRight, plate.x + 4);
-  const mainW = plate.x + plate.w - 5 - mainX;
-  const centerX = mainX + mainW / 2;
+  // El texto ocupa todo el ancho de la placa: la huella vive en la esquina de la escena,
+  // así que el titular no compite por el mismo carril (si no, "PERFUSIÓN ÓPTIMA" se
+  // recortaba a "PERFUSIÓN Ó…" con sólo ~81 px útiles).
+  const inset = 7;
+  const centerX = plate.x + plate.w / 2;
+  const fullW = plate.w - inset * 2;
 
   ctx.save();
   ctx.fillStyle = tone;
-  drawFittedText(ctx, copy.main, centerX, plate.y + 20, mainW, 12, 11, FONT_MONO);
+  drawFittedText(ctx, copy.main, centerX, plate.y + 19, fullW, 12, 11, FONT_MONO);
   ctx.fillStyle = CLINICAL_PALETTE.TEXT_SECONDARY;
-  drawFittedText(
-    ctx,
-    copy.sub,
-    centerX,
-    plate.y + 36,
-    plate.w - 10,
-    11,
-    11,
-    FONT_MONO,
-    { weight: 'normal' }
-  );
+  drawFittedText(ctx, copy.sub, centerX, plate.y + 35, fullW, 11, 11, FONT_MONO, {
+    weight: 'normal',
+  });
   ctx.restore();
 }
 

@@ -22,6 +22,11 @@ export const FOOTER_H = 38;
 export const DECK_H = 108;
 export const PLOT_X = 12;
 
+/** Suelos de compresión del presupuesto: el plot es lo último que cede. */
+const MIN_PLOT_H = 140;
+const MIN_TREND_H = 40;
+const MIN_DECK_H = 76;
+
 export interface MonitorRect {
   x: number;
   y: number;
@@ -44,6 +49,12 @@ export interface MonitorLayout {
   bay: OpticalBayLayout;
   trend: MonitorRect;
   footer: MonitorRect;
+  /**
+   * Altura reservada al deck inferior (DOM superpuesto). Se publica porque el presupuesto
+   * puede comprimirla en viewports cortos y las pruebas necesitan verificar el cierre
+   * vertical con el valor real, no con el nominal.
+   */
+  deckH: number;
 }
 
 export interface MonitorLayoutInput {
@@ -62,17 +73,38 @@ export function resolveMonitorLayout(input: MonitorLayoutInput): MonitorLayout {
   const metricsH = Math.max(92, Math.min(108, Math.round(cssH * 0.125)));
   const metrics: MonitorRect = { x: 0, y: TOP_BAR_H + header.h, w: cssW, h: metricsH };
 
-  const trendH = Math.max(52, Math.min(68, Math.round(cssH * 0.07)));
-  const buttonsH = DECK_H + safeAreaBottom;
   const plotY = TOP_BAR_H + header.h + metrics.h;
-  const plotH = cssH - plotY - trendH - 4 - FOOTER_H - buttonsH;
+
+  // Bandas inferiores. El presupuesto se ajusta para que la suma siempre quepa en el
+  // viewport: primero se comprime la tendencia, luego la reserva del deck (que es DOM
+  // superpuesto, no una banda de datos) y sólo en último término el propio plot. Antes,
+  // un viewport de 412 px de alto (paisaje) se salía 116 px por abajo porque el suelo
+  // `Math.max(160, …)` del plot ganaba siempre.
+  let trendH = Math.max(52, Math.min(68, Math.round(cssH * 0.07)));
+  let deckH = DECK_H + safeAreaBottom;
+  const footerH = FOOTER_H;
+
+  const fixedH = plotY + 4 + footerH + deckH;
+  let plotH = cssH - fixedH - trendH;
+  if (plotH < MIN_PLOT_H) {
+    const trendCut = Math.min(MIN_PLOT_H - plotH, Math.max(0, trendH - MIN_TREND_H));
+    trendH -= trendCut;
+    plotH += trendCut;
+  }
+  if (plotH < MIN_PLOT_H) {
+    const deckCut = Math.min(MIN_PLOT_H - plotH, Math.max(0, deckH - MIN_DECK_H));
+    deckH -= deckCut;
+    plotH += deckCut;
+  }
+  // Ajuste final: el plot consume exactamente lo que queda, nunca desborda.
+  plotH = Math.max(0, cssH - plotY - 4 - trendH - footerH - deckH);
 
   const plotW = cssW - PLOT_X * 2;
   const plot: MonitorPlot = {
     x: PLOT_X,
     y: plotY + 4,
     w: plotW,
-    h: Math.max(160, plotH - 4),
+    h: plotH,
     centerY: 0,
   };
   plot.centerY = plot.y + plot.h / 2;
@@ -85,22 +117,22 @@ export function resolveMonitorLayout(input: MonitorLayoutInput): MonitorLayout {
   );
 
   // El trazo arranca en el plano frontal del pane (la misma profundidad que el cristal)
-  // y conserva la altura completa del plot: ni pierde altura, ni ventana temporal, ni datos.
+  // y conserva la altura disponible del plot: ni pierde altura, ni ventana temporal, ni datos.
   const gap = input.surface === 'gym' ? 8 : 10;
   const trace: MonitorPlot = {
     x: bay.x + bay.w + gap,
     y: plot.y + bay.lift.dy,
     w: Math.max(80, plot.x + plot.w - (bay.x + bay.w + gap)),
-    h: Math.max(120, plot.h - bay.lift.dy),
+    h: Math.max(60, plot.h - bay.lift.dy),
     centerY: 0,
   };
   trace.centerY = trace.y + trace.h / 2;
 
   const lowerY = plot.y + plot.h + 4;
   const trend: MonitorRect = { x: PLOT_X, y: lowerY, w: plotW, h: trendH };
-  const footer: MonitorRect = { x: 0, y: cssH - buttonsH - FOOTER_H, w: cssW, h: FOOTER_H };
+  const footer: MonitorRect = { x: 0, y: cssH - deckH - footerH, w: cssW, h: footerH };
 
-  return { width: cssW, height: cssH, header, metrics, plot, trace, bay, trend, footer };
+  return { width: cssW, height: cssH, header, metrics, plot, trace, bay, trend, footer, deckH };
 }
 
 /** Rectángulo del trazo, útil para recortar la rejilla 3D al plano del trazo. */
