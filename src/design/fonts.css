@@ -1,0 +1,73 @@
+/*
+ * TIPOGRAFÍA AUTOALOJADA — cierra D14.
+ *
+ * ANTES: `index.css` hacía `@import url("https://fonts.googleapis.com/...")`.
+ * Dos consecuencias, ambas graves para una app Android offline-first:
+ *   1. Sin red, la app perdía Outfit / Inter / JetBrains Mono y TODO el
+ *      ajuste tipográfico del canvas (que está calibrado sobre esas métricas).
+ *   2. `@import` de CSS es render-blocking: la pantalla no pinta hasta que el
+ *      CDN responde, o hasta que agota el timeout.
+ *
+ * AHORA: los `.woff2` se sirven desde el propio paquete, dentro del APK.
+ * Cero peticiones de red, cero dependencia de un tercero, y el texto pinta de
+ * inmediato con `font-display: swap`.
+ *
+ * ── POR QUÉ ESTAS REGLAS ESTÁN ESCRITAS A MANO Y NO SE IMPORTA EL index.css
+ * DEL PAQUETE ──
+ * `@fontsource-variable/inter` trae 42 archivos (cirílico, griego, árabe,
+ * vietnamita…): 1.830 KB de fuentes para una app cuya interfaz está íntegramente
+ * en español. Importar su `index.css` metería casi 2 MB en un bundle móvil.
+ * Aquí se declaran solo las tres familias, subconjunto latino y eje de peso:
+ *
+ *     Outfit Variable           32 KB
+ *     Inter Variable            47 KB
+ *     JetBrains Mono Variable   39 KB
+ *                          ─────────
+ *                           118 KB   (vs 2.051 KB del import completo)
+ *
+ * El eje de peso 100–900 cubre de un solo archivo todos los pesos que la app
+ * usa (incluido el 800 de las cifras héroe del canvas), así que no hace falta
+ * ningún archivo estático adicional.
+ *
+ * No se declara `font-style: italic`: la app no usa itálicas en ninguna parte
+ * (verificado con grep sobre `src/`), y el archivo de itálica añadiría 171 KB.
+ *
+ * `src/design/__tests__/fonts.test.ts` vigila que nadie reintroduzca el CDN ni
+ * un subconjunto que no le toque.
+ */
+
+/* Outfit — cifras y rótulos héroe. Geométrica y abierta, legible de lejos. */
+@font-face {
+  font-family: 'Outfit Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Inter — interfaz y cuerpo. */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* JetBrains Mono — telemetría y datos. Tabular, para alinear columnas. */
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}

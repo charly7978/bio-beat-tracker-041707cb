@@ -108,6 +108,11 @@ export class CircularBuffer {
    * Marca retroactivamente como arritmia todos los puntos
    * desde hace `durationMs` milisegundos hasta el presente.
    * Itera al revés desde la cola sin crear copia.
+   * Corrige la carrera de un frame del loop de render: el punto en curso se
+   * empujó con `isArrhythmia=false` (arrActiveUntil aún no extendido) y aquí
+   * se re-marca junto a beatHistory/pendingTrendArr — sin pérdida. O(n).
+   * Reloj de pared (Date.now): coincide con los timestamps de pushSignal en
+   * producción (deriva <1 frame frente a state.now con pacing 30fps).
    */
   markArrhythmiaBack(durationMs: number): void {
     if (this.size === 0) return;

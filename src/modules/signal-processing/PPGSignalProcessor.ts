@@ -62,6 +62,22 @@ import {
 } from '../../lib/acquisition/AcquisitionStabilizer';
 import { tilePulsatility, pulsatilityBoost } from '../../lib/signal/tileFusion';
 import {
+  createContactModelState,
+  observeContact,
+  updateContact,
+  contactQuality,
+  targetDcFor,
+  type ContactModelState,
+  type ContactVerdict,
+  type ContactEvidence,
+} from '../../lib/optics/contactModel';
+import {
+  createRoiSelection,
+  selectRoi,
+  type RoiSelection,
+  type TileReading,
+} from '../../lib/optics/roiSelector';
+import {
   createActiveStabilizer,
   stabilizeSample,
   resetActiveStabilizer,
@@ -187,6 +203,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     () => new RingF32(VITAL_THRESHOLDS.TILE_FUSION.BUFFER_SIZE),
   );
   private readonly tilePulsatilityCache = new Float32Array(this.TILE_COLUMNS * this.TILE_ROWS);
+  /**
+   * Varianza temporal por celda. Antes se calculaba y se guardaba en la
+   * caché de pulsatilidad sin usarse para nada más; ahora es la segunda
+   * mitad del criterio de selección de ROI (señal que pulsa frente a ruido
+   * que tiembla).
+   */
+  private readonly tileVarianceCache = new Float32Array(this.TILE_COLUMNS * this.TILE_ROWS);
   private tileMaxPulsatility = 0;
   private tilePulseThrottle = 0;
   private readonly frameIntervalBuffer = new RingF32(DSP_CONSTANTS.MAX_RR_INTERVALS);
@@ -313,6 +336,33 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     temporalMemoryDepth: 16,
   });
 
+  // === MOTOR ÓPTICO COPARO ===
+  // Estado del modelo de contacto (presión) y de la ROI óptima. Sin estado
+  // global: cada instancia del procesador tiene el suyo, igual que el resto
+  // de los subsistemas del hot path.
+  private readonly contactModel: ContactModelState = createContactModelState();
+  private readonly roiSelection: RoiSelection = createRoiSelection(this.TILE_ROWS * this.TILE_COLUMNS);
+  /** Lecturas por celda, reutilizadas: el bucle no puede alocar por frame. */
+  private readonly tileReadings: TileReading[] = Array.from(
+    { length: this.TILE_ROWS * this.TILE_COLUMNS },
+    (_, index) => ({
+      index,
+      red: 0,
+      green: 0,
+      blue: 0,
+      count: 0,
+      pulsatility: 0,
+      temporalVariance: 0,
+      isFinger: false,
+    }),
+  );
+  /** Último rectángulo de la ROI, para el muestreo de saturación. */
+  private lastRoiRect = { startX: 0, startY: 0, endX: 0, endY: 0 };
+  /** Veredicto de contacto actual, publicado hacia la UI. */
+  private contactVerdict: ContactVerdict = 'UNKNOWN';
+  /** Objetivo de reflectancia que el lazo de exposición debe perseguir. */
+  private targetDc = 0;
+
   // Cache: PI se calcula una sola vez por frame y se reutiliza en SQI, contact state, etc.
   private cachedPI = 0;
   private underexposureEma = 0;
@@ -351,6 +401,21 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private readonly xBuffer = new RingF32(30);
   private readonly yBuffer = new RingF32(30);
   private smoothedPosAlpha = 0.5;
+
+  /**
+   * Reflectancia medida del ROI en el último fotograma, para el lazo de
+   * exposición y el diagnóstico.
+   *
+   * POR QUÉ ES PÚBLICA Y NO UN CALLBACK. Este procesador vive en un Web
+   * Worker, que no puede tocar `MediaStreamTrack`. La medida se publica en
+   * `ProcessedSignal` y el hilo principal cierra el lazo. Un callback hacia
+   * la cámara desde aquí nunca podría ejecutarse.
+   */
+  getMeasuredDc(): number {
+    return this.lastRoiDc;
+  }
+
+  private lastRoiDc = 0;
 
   constructor(
     public onSignalReady?: (signal: ProcessedSignal) => void,
@@ -953,6 +1018,35 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.lastKnownBpm,
     );
 
+    // === MOTOR ÓPTICO COPARO: contacto, exposición y ROI ===
+    //
+    // Se alimenta de la salida REAL del pipeline, no de paralelos
+    // inventados: el AC es el que acaba de medir el splitter y el DC es la
+    // reflectancia media de la ROI. Nada se fabrica aquí.
+    //
+    // La saturación se mide como FRACCIÓN de píxeles quemados, no con el
+    // 0/1 binario que se usa más abajo para el estado: con un solo píxel
+    // quemado ambos dan 1, y con 9 de 25 quemados también. Aquí la
+    // diferencia decide si se dice "aprieta menos" o "no hay problema".
+    // Es el mismo dato, medido bien.
+    const satRatio = this.measureSaturationRatio(
+      imageData.data,
+      this.lastRoiRect.startX,
+      this.lastRoiRect.startY,
+      this.lastRoiRect.endX,
+      this.lastRoiRect.endY,
+    );
+    const roiDc = (roi.rawRed + roi.rawGreen + roi.rawBlue) / 3;
+    // La reflectancia medida queda disponible para el hilo principal, que
+    // es quien cierra el lazo de exposición (el worker no toca la cámara).
+    this.lastRoiDc = roiDc;
+    // El AC sale del banco del splitter (`spo2`), no de la raíz: ahí están
+    // los componentes AC ya filtrados en banda cardíaca. Rojo y verde se
+    // suman porque entre los dos cubren lo que el otro pierde con la
+    // melanina (ver Bierman BJA 2024 sobre el canal rojo).
+    const acAmplitude = Math.abs(splitOut.spo2.acRed) + Math.abs(splitOut.spo2.acGreen);
+    this.updateOpticsEngine(roiDc, acAmplitude, satRatio, timestamp);
+
     const endSqi = ppgPerf.start('sqi');
     this.periodicitySkip++;
     if (this.periodicitySkip >= 4 || this.filteredBuffer.length < 90) {
@@ -1120,6 +1214,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       quality: displayQuality,
       fingerDetected: fingerUi,
       contactState: this.contactState,
+      // Motor óptico: el veredicto viaja al estado de adquisición para que
+      // "aprieta de más" y "apoya más" dejen de ser el mismo "señal mala".
+      contactVerdict: this.contactVerdict,
+      contactQuality: this.getContactQuality(),
+      targetDc: this.targetDc,
+      // El worker mide; el hilo principal decide y aplica el cambio de
+      // exposición. Los dos lados hablan del MISMO número.
+      measuredDc: this.lastRoiDc,
       motionArtifact,
       roi: this.signalRoiFromMetrics(roi),
       perfusionIndex,
@@ -1548,12 +1650,99 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
   }
 
+  /**
+   * Fracción de píxeles QUEMADOS dentro de la ROI, 0..1.
+   *
+   * POR QUÉ HACE FALTA UNA MEDIDA PROPIA. Para el estado de adquisición se
+   * usaba un binario (`roi.rawRed > 250 ? 1 : 0`), que no distingue un dedo
+   * con 2 % de píxeles quemados de uno con el 80 % quemado. Aquí se cuentan
+   * los píxeles de verdad. Con `pixelStride` porque recorrer cada píxel por
+   * frame costaría más de lo que el dato aporta: la proporción se mantiene
+   * con muestreo, y menos saturación es un dato que no necesita precisión
+   * de un fotograma.
+   */
+  private measureSaturationRatio(
+    data: Uint8ClampedArray,
+    startX: number,
+    startY: number,
+    endX: number,
+    endY: number,
+  ): number {
+    const width = this.lastImageWidth;
+    if (width <= 0 || endX <= startX || endY <= startY) return 0;
+    const stride = this.pixelStride;
+    let saturated = 0;
+    let total = 0;
+    for (let y = startY; y < endY; y += stride) {
+      for (let x = startX; x < endX; x += stride) {
+        const i = (y * width + x) * 4;
+        // Quemado = el rojo pegado al techo. Con flash o con el dedo muy
+        // apretado, el canal rojo satura primero.
+        if (data[i] >= 250) saturated++;
+        total++;
+      }
+    }
+    return total > 0 ? saturated / total : 0;
+  }
+
+  /**
+   * Avanza el motor óptico con las medidas REALES de este fotograma.
+   *
+   * Solo lee del pipeline: el DC es la reflectancia medida, el AC es el que
+   * acaba de calcular el splitter. Aquí no se genera ni se suaviza nada de
+   * la señal fisiológica — solo se CLASIFICA la calidad del contacto y se
+   * decide a dónde debe ir la exposición de la cámara.
+   */
+  private updateOpticsEngine(
+    roiDc: number,
+    acAmplitude: number,
+    saturationRatio: number,
+    timestamp: number,
+  ): void {
+    const ev: ContactEvidence = observeContact(
+      this.contactModel,
+      roiDc,
+      acAmplitude,
+      saturationRatio,
+    );
+    this.contactVerdict = updateContact(this.contactModel, ev);
+    this.targetDc = targetDcFor(this.contactModel);
+    this.lastContactEvidence = ev;
+    this.lastOpticsFrameMs = timestamp;
+  }
+
+  /** Evidencia del último fotograma, para diagnóstico y tests. */
+  getContactVerdict(): ContactVerdict {
+    return this.contactVerdict;
+  }
+
+  getTargetDc(): number {
+    return this.targetDc;
+  }
+
+  getContactQuality(): number {
+    return this.lastContactEvidence ? contactQuality(this.contactModel, this.lastContactEvidence) : 0;
+  }
+
+  getRoiSelection(): RoiSelection {
+    return this.roiSelection;
+  }
+
+  private lastContactEvidence: ContactEvidence | null = null;
+  private lastOpticsFrameMs = 0;
+  private lastImageWidth = 0;
+
   private extractROI(imageData: ImageData): ROIMetrics {
     const data = imageData.data;
     const width = imageData.width;
     const height = imageData.height;
 
     const { startX, startY, endX, endY, roiW, roiH } = this.computeRoiRect(width, height);
+    // El motor de contacto necesita el rectángulo para medir la saturación
+    // sobre la MISMA región que se promedia, no sobre la imagen entera: si
+    // midiera fuera de la ROI, el dedo tapado daría saturación falsa.
+    this.lastRoiRect = { startX, startY, endX, endY };
+    this.lastImageWidth = width;
 
     // Reset reusable tile buffer (no GC churn por frame)
     const tiles = this.tileBuffer;
@@ -1663,13 +1852,41 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       for (let i = 0; i < N; i++) {
         const buf = this.tileGreenBuffers[i]!;
         let p = 0;
+        let v = 0;
         if (metrics[i]!.valid && buf.length >= TF.MIN_SAMPLES) {
           p = tilePulsatility(buf.tail(buf.length));
+          // Varianza temporal de la celda: distingue "señal que pulsa" de
+          // "ruido que tiembla". Antes esta cifra no se usaba para nada, y
+          // es la mitad de lo que hace que una celda sea una buena ROI.
+          // Se reutiliza `stdDev` de utils/stats (ya importada): no se crea
+          // una segunda función de varianza para lo mismo.
+          v = stdDev(buf.tail(buf.length)) ** 2;
         }
         this.tilePulsatilityCache[i] = p;
+        this.tileVarianceCache[i] = v;
         if (p > maxP) maxP = p;
       }
       this.tileMaxPulsatility = maxP;
+
+      // === SELECCIÓN DE ROI ÓPTIMA (COPARO) ===
+      // Con la pulsatilidad y la varianza por celda ya calculadas, el
+      // selector puntúa cada celda por su relación señal/ruido y produce los
+      // pesos de fusión. Es el salto de "ponderar por media" a "elegir por
+      // señal medida": aquí es donde el dedo deja de tener que estar
+      // perfectamente centrado.
+      for (let i = 0; i < N; i++) {
+        const m = metrics[i]!;
+        const t = this.tileReadings[i]!;
+        t.index = i;
+        t.red = m.red;
+        t.green = m.green;
+        t.blue = m.blue;
+        t.count = m.valid ? 1 : 0;
+        t.pulsatility = this.tilePulsatilityCache[i] ?? 0;
+        t.temporalVariance = this.tileVarianceCache[i] ?? 0;
+        t.isFinger = m.isFinger;
+      }
+      selectRoi(this.tileReadings, this.roiSelection);
     }
 
     let targetX = 0.5;

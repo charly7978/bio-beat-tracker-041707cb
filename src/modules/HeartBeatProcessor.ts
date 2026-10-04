@@ -4,7 +4,6 @@
  * tracking predictivo tipo Kalman y control estricto de períodos refractarios.
  */
 import { clamp } from '../utils/math';
-import { triggerHeartbeatHaptic } from '../utils/haptics';
 import { robustBounds, skewness } from '../utils/stats';
 import { PEAK_DETECTION_DEFAULTS, DSP_CONSTANTS } from '../config/signalProcessing';
 import { VITAL_THRESHOLDS } from '../config/vitalThresholds';
@@ -307,10 +306,9 @@ export class HeartBeatProcessor {
           this.updateSmoothBpmPredictive(instantBpm, wScore);
         }
 
-        if (wScore >= 0.4 && this.rrIntervals.length >= 1) {
-          this.vibrate();
-          this.playBeep();
-        }
+        // `wScore` y `rrIntervals` ya se usaron arriba para la predicción
+        // de cadencia; aquí ya no se marca nada. La retroalimentación viaja
+        // por `isPeak` y la decide `useHapticTick`, no este módulo.
       }
 
       this.lastDiagnostics = {
@@ -548,33 +546,32 @@ export class HeartBeatProcessor {
     return { bpm: (60 * sampleRate) / lag, score: clamp(score, 0, 1) };
   }
 
-  // ---- Audio y Hápticos ---- //
-  private vibrate(): void {
-    triggerHeartbeatHaptic().catch(() => undefined);
-  }
-
-  private async playBeep(): Promise<void> {
-    if (!this.audioContext || !this.audioUnlocked) return;
-    const t0 = Date.now();
-    if (t0 - this.lastBeepTime < 280) return;
-    try {
-      if (this.audioContext.state === 'suspended') await this.audioContext.resume();
-      const t = this.audioContext.currentTime;
-      const osc = this.audioContext.createOscillator();
-      const gain = this.audioContext.createGain();
-      osc.frequency.setValueAtTime(820, t);
-      osc.frequency.exponentialRampToValueAtTime(460, t + 0.08);
-      gain.gain.setValueAtTime(0.14, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
-      osc.connect(gain);
-      gain.connect(this.audioContext.destination);
-      osc.start(t);
-      osc.stop(t + 0.12);
-      this.lastBeepTime = t0;
-    } catch {
-      // Ignorar fallos de audio context
-    }
-  }
+  // ---- Retroalimentación: aquí no hay ninguna ----
+  //
+  // QUÉ SE QUITÓ Y POR QUÉ. Este módulo usaba `vibrate()` con el patrón fijo
+  // `[45]` y un beep propio. Este módulo es la SEÑAL: detecta picos, estima
+  // la cadencia, decide si un latido es real. No es la interfaz.
+  //
+  // Vibrar desde aquí costó cuatro reglas que la política central sí cumple:
+  //
+  //   - No conocía la preferencia del usuario: vibraba igual con el táctil
+  //     apagado. Un ajuste que no se respeta no es un ajuste.
+  //   - No conocía la fase: marcaba latidos en M0 y en M1, cuando la pantalla
+  //     todavía pide colocar el dedo. Se sentiría un corazón en una mano que
+  //     aún no está midiendo.
+  //   - No conocía `prefers-reduced-motion`: una vibración rítmica sostenida
+  //     durante 90 s es justo lo que ese ajuste existe para evitar.
+  //   - No limitaba la cadencia: a 200 lpm sonaba a 3.3 Hz, por encima del
+  //     tope de 2.2 Hz. Vibración continua, y por tanto solo y molestia.
+  //
+  // Lo mismo valía para el beep: la preferencia de audio vive en la app, no en
+  // el detector de picos, y un tono audible sin permiso no es una
+  // confirmación sino una sorpresa.
+  //
+  // AHORA: el pipeline publica `isPeak` y nada más. `useHapticTick`
+  // (src/feedback/) lo consume en el flanco de subida y el hub decide con la
+  // política. Separar "qué se midió" de "cómo se siente" es lo que hace
+  // auditable la política: si vibrara el detector, no habría forma de probarlo.
 
   getRRIntervals(): number[] { return [...this.rrIntervals]; }
   getLastPeakTime(): number { return this.lastPeakTime; }

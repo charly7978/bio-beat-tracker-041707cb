@@ -31,6 +31,31 @@ export interface ProcessedSignal {
   /** En modo GYM, indica si se detecta un rostro en el encuadre */
   faceDetected?: boolean;
   contactState: ContactState;
+  /**
+   * Veredicto del motor óptico de contacto (`src/lib/optics/contactModel`).
+   *
+   * Lo que hace es distinguir CAUSAS que antes se confundían en un único
+   * "señal mala": con el dedo apretado de más la señal cae, y también cae
+   * con el dedo mal apoyado. El remedio es opuesto en cada caso, así que la
+   * app necesita saber cuál es.
+   *
+   * Opcional: solo lo emite el camino `finger`. El modo GYM no lo produce y
+   * sus consumidores deben tratarlo como ausente, no como un veredicto.
+   */
+  contactVerdict?: import('@/lib/optics/contactModel').ContactVerdict;
+  /** Calidad 0..1 del contacto dentro de la ventana buena de la sesión. */
+  contactQuality?: number;
+  /**
+   * Objetivo de reflectancia al que la exposición debe llevar la señal.
+   * Lo consume el gobernador para cerrar el lazo.
+   */
+  targetDc?: number;
+  /**
+   * Reflectancia media medida del ROI (0-255). Viaja al hilo principal para
+   * que cierre el lazo de exposición: el worker mide, el hilo principal
+   * decide y aplica, porque la cámara vive ahí.
+   */
+  measuredDc?: number;
   motionArtifact?: boolean;
   measurementMode?: MeasurementMode;
   roi: {

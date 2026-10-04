@@ -8,6 +8,7 @@ import {
   levelColor,
   spo2ZoneLabel,
 } from '../ppgMonitorClinical';
+import { COLOR } from '@/design/tokens';
 
 describe('ppgMonitorClinical', () => {
   it('clasifica FC en zonas clínicas', () => {
@@ -22,9 +23,28 @@ describe('ppgMonitorClinical', () => {
     expect(bpZoneLabel(145, 92).text).toBe('ALTA (EXP.)');
   });
 
-  it('formatea contacto y colores', () => {
+  it('formatea contacto y usa un solo color por nivel clínico', () => {
     expect(formatContactState('STABLE_CONTACT')).toBe('CONTACTO ESTABLE');
-    expect(levelColor('danger')).toBe('#ef4444');
+    // Un nivel = un token. Este es el fix de D1: la etiqueta de intervalo y la
+    // onda de arritmia ya no pueden tener rojos distintos.
+    expect(levelColor('danger')).toBe(COLOR.alarmHigh.hex);
+    expect(levelColor('warn')).toBe(COLOR.alarmMedium.hex);
+    expect(levelColor('normal')).toBe(COLOR.vitalsHR.hex);
+  });
+
+  it('los niveles clínicos no colapsan en el mismo color', () => {
+    // Si dos niveles compartieran color, la etiqueta perdería su significado.
+    const colors = new Set([
+      levelColor('normal'),
+      levelColor('warn'),
+      levelColor('danger'),
+      levelColor('dim'),
+    ]);
+    expect(colors.size).toBe(4);
+  });
+
+  it('el nivel atenuado conserva opacidad en vez de usar otro color', () => {
+    expect(levelColor('dim')).toBe(`rgba(${COLOR.textDim.rgb.join(', ')}, 0.75)`);
   });
 
   it('detecta irregularidad RR y arritmia en panel', () => {

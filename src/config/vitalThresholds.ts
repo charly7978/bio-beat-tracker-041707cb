@@ -346,6 +346,96 @@ export const VITAL_THRESHOLDS = {
   },
 
   /**
+   * MOTOR ÓPTICO COPARO (src/lib/optics/). Umbrales del lazo cerrado que
+   * optimiza contacto, exposición y ROI midiendo el fotograma real.
+   *
+   * POR QUÉ LOS UMBRALES SON RELATIVOS Y NO ABSOLUTOS. La respuesta de la
+   * reflectancia al contacto depende de la piel, del dedo y del sensor del
+   * dispositivo. Un "nivel de rojo óptimo" fijo sería una constante
+   * fisiológica inventada: en otra piel o en otro teléfono daría por buena
+   * una señal mediocre. Por eso el óptimo se APRENDE por sesión
+   * (`contactModel`) y aquí solo viven: (a) los topes de seguridad que
+   * nunca deben cruzarse, (b) las ventanas de historial necesarias para
+   * afirmar algo, y (c) los topes de frecuencia del lazo.
+   *
+   * Fuentes: Chandrasekhar IEEE TBME 2020 (la presión altera marcadamente la
+   * amplitud); WF-PPG Sci Data 2025 y CP-PPG Sci Rep 2025 (degrada HRV
+   * 41-46 %); Nam & Nam Sensors 2017 (ROI por pulsatilidad de celda);
+   * CamPressID TU Delft 2022 (exposición y presión son un solo sistema).
+   */
+  OPTICS: {
+    /**
+     * Ventana del DC para el estado de trabajo. Un dedo bien apoyado da un
+     * reflectancia alta pero no quemada. Debajo de DC_MIN no hay contacto
+     * real; por encima de DC_MAX se está quemando píxeles y se pierde
+     * información, aunque la imagen "se vea bien".
+     */
+    DC_MIN: 40,
+    DC_MAX: 225,
+    /** Objetivo de reflectancia para la exposición (Beer-Lambert, sin quemado). */
+    DC_TARGET: 132,
+    /**
+     * Historia mínima ANTES de afirmar un veredicto de contacto. Por debajo
+     * el veredicto es UNKNOWN: es preferible no saber a mentir. A 30 fps,
+     * 36 frames ≈ 1,2 s.
+     */
+    MIN_EVIDENCE_FRAMES: 36,
+
+    /**
+     * Ventana de historial de AC para detectar que la pulsatilidad BAJA con
+     * el DC alto (el signo de que se está expulsando sangre arterial). A 30
+     * fps, 90 frames ≈ 3 s: dos ciclos cardíacos largos.
+     */
+    AC_WINDOW: 90,
+    /** Piso de pulsatilidad (AC/DC) por debajo del cual no hay pulso útil. */
+    PULSATILITY_FLOOR: 0.00012,
+    /** Piso del DC para que el ratio AC/DC sea interpretable. */
+    PULSATILITY_DC_FLOOR: 25,
+
+    /**
+     * Presión excesiva. Cuando el DC supera este valor la sangre arterial
+     * empieza a vaciarse y el AC/DC cae por debajo de OPTIMAL_FLOOR. Se
+     * declara TOO_FIRM solo si se cumplen AMBAS condiciones, para no
+     * confundir "apretado" con "bien iluminado".
+     */
+    TOO_FIRM_DC: 195,
+    /** Pulsatilidad mínima que se considera buena. */
+    OPTIMAL_FLOOR: 0.00042,
+    /** Fracción de saturación que fuerza TOO_FIRM (píxeles quemados). */
+    SATURATION_FORCE_FIRM: 0.35,
+
+    /**
+     * Histéresis de los umbrales. Sin esto el veredicto parpadea frame a
+     * frame cerca del borde y la guía al usuario centellea.
+     */
+    HYSTERESIS_FRAMES: 12,
+
+    /**
+     * Lazo de exposición. Tope de frecuencia: `applyConstraints` devuelve
+     * Promise y cambiar la exposición muy rápido no solo es inútil (el
+     * sensor tarda en responder), sino que induce parpadeo visible.
+     */
+    EXPOSURE: {
+      /** Periodo mínimo entre cambios de compensación (ms). */
+      MIN_INTERVAL_MS: 700,
+      /** Frames que deben pasar sin cambio antes de permitir otro. */
+      SETTLE_FRAMES: 21,
+      /** Tope del término integral del PID: evita que se acumule y reviente al recuperar. */
+      INTEGRAL_LIMIT: 100,
+      /** Tope de un solo paso (steps EV). */
+      MAX_STEP: 1,
+      /** Tope de cambios por segundo. */
+      MAX_RATE_HZ: 1.2,
+      /** Error de reflectancia por debajo del cual NO se toca nada. */
+      DEADZONE: 6,
+      /** Ganancia proporcional / integral / derivada. */
+      KP: 0.4,
+      KI: 0.015,
+      KD: 0.12,
+    },
+  },
+
+  /**
    * Arrhythmia / AF detection via weighted scoring over a multi-feature set.
    *
    * Sub-scores: clamp01((value - LO) / (HI - LO)) → [0,1].

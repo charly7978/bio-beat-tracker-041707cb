@@ -18,6 +18,22 @@ export type MeasurementStatus =
   | "TORCH_UNAVAILABLE"
   | "REQUIRES_CALIBRATION"
   | "CALIBRATION_EXPIRED"
+  /**
+   * Contacto demasiado fuerte: el usuario aprieta y el pulso se aplana.
+   *
+   * POR QUÉ UN ESTADO PROPIO Y NO `LOW_SIGNAL_QUALITY`. La señal es mala en
+   * ambos casos, pero la CAUSA y el CONSEJO son distintos: con poca presión
+   * hay que apoyar más; con demasiada, hay que soltar. Devolver el mismo
+   * estado para los dos obligaría a la app a decir "señal baja" a alguien a
+   * quien el problema se le resuelve soltando el dedo. Es el mismo patrón que
+   * el modelo de contacto: distinguir causas que antes se mezclaban.
+   */
+  | "CONTACT_TOO_FIRM"
+  /**
+   * Contacto insuficiente: hay dedo, pero la sangre arterial no entra en la
+   * ventana de medida. Mismo motivo que el anterior, en el otro extremo.
+   */
+  | "CONTACT_TOO_LIGHT"
   | "INSUFFICIENT_WINDOW"
   | "NO_VALID_SIGNAL"
   | "ERROR";

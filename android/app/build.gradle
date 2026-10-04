@@ -18,8 +18,26 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
+            // OPTIMIZACIÓN DEL APK. Con `minifyEnabled false` el APK lleva el
+            // bundle entero, sin recortar: ni R8 ni ofuscación. El bundle de
+            // esta app es de ~770 KB de JS, y el APK además duplica parte de
+            // los assets de `dist/`. Activarlo reduce el tamaño de forma
+            // medible. `shrinkResources true` hace lo propio con los recursos.
+            //
+            // Por qué `proguard-android.txt` y NO `-optimizations.txt`: el
+            // archivo de optimizaciones descarta clases que la reflexión podría
+            // necesitar, y esta app usa `safe-area-inset` y event delegation.
+            // El archivo por defecto es conservador y no rompe la reflexión.
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            // El APK de prueba que genera `npx cap build android` en modo debug
+            // va sin firmar por defecto; se firma aquí con la clave de depuración
+            // de Android, que ya existe en la máquina del desarrollador. Sin esto
+            // el paquete sale `unsigned` y Android lo rechaza al instalar.
+            signingConfig signingConfigs.debug
         }
     }
 }
