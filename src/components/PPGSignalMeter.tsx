@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useCallback, useLayoutEffect, useImperativeHandle } from 'react';
+import React, { useEffect, useRef, useCallback, useLayoutEffect, useImperativeHandle, useState } from 'react';
 import { CircularBuffer } from '../utils/CircularBuffer';
-import { isNative } from '@/lib/device/platform';
+import { cappedDevicePixelRatio } from '@/lib/device/platform';
 import { calculateHRV, isPhysiologicalRR } from '../utils/physio';
 import {
   DISPLAY_SMOOTH_ALPHAS,
@@ -17,21 +17,26 @@ import {
   drawMetricsBar,
   drawECGGrid,
   drawSignal,
-  drawOpticalBay,
-  drawTraceStatusBand,
-  drawAcquisitionProgressBar,
-  drawVariabilityLane,
-  drawBeatFrameGlow,
+  drawAcquisitionOverlay,
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
-import { resolveMonitorLayout } from '@/lib/ui/ppgMonitorLayout';
-import type { BaySurface } from '@/lib/ui/opticalBay';
 import { createRenderPacingState, updateRenderPacing } from '@/lib/ui/renderPacing';
+import { createRenderBudget, timed } from '@/lib/ui/renderBudget';
+import { detectRenderBackend } from '@/lib/ui/renderBackend';
 import { drawGrid3D } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { ActionButtons } from './ActionButtons';
+import { createLogger } from '@/utils/logger';
+import { useHapticTick } from '@/feedback/useHapticTick';
+import { createAudioEngine, type AudioEngine } from '@/feedback/audioEngine';
+import { useFeedbackSettings } from '@/store/feedbackSettings';
+import { derivePhase } from '@/design/phaseModel';
+import { toPhaseInput } from '@/design/phaseAdapter';
+import type { AcquisitionStage } from '@/lib/acquisition/AcquisitionStabilizer';
+
+const log = createLogger('PPGSignalMeter');
 
 export interface PPGSignalMeterProps {
   quality: number;
@@ -149,6 +154,15 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ctx2dRef = useRef<CanvasRenderingContext2D | null>(null);
   /** Pacing adaptativo 60⇄30fps (cero allocs, con histéresis). */
   const pacingRef = useRef(createRenderPacingState());
+  /**
+   * Presupuesto de coste por sección de dibujo. Es la fuente de verdad para
+   * saber QUÉ capa cuesta qué: sin ella, cualquier optimización es a ciegas.
+   * `useState` con inicializador perezoso: se crea UNA vez por instancia y su
+   * identidad es estable de por vida, y React lo reconoce como estable (por eso
+   * el efecto de diagnóstico no necesita depender de él). Se expone en
+   * `window.__ppgRenderBudget` para medición en dispositivo real.
+   */
+  const [budget] = useState(createRenderBudget);
 
   const propsRef = useRef({
     quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
@@ -162,6 +176,124 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const arrActiveUntilRef = useRef(0);
   /** Latch: la onda se revela solo cuando la adquisición llega a READY (señal estable). */
   const traceRevealedRef = useRef(false);
+  /** Fundido 0.42→1 para evitar el corte seco binario (confort visual 400ms). */
+  const traceFadeRef = useRef(0.42);
+  /** Instante del reveal (para fundido temporal real, no lerp por frame). */
+  const revealStartRef = useRef(0);
+  /** Instante del inicio del fundido de salida (regresión temporal real). */
+  const fadeStartRef = useRef(0);
+  /** Valor del fundido al iniciar la transición (para decaer desde ahí). */
+  const fadeFromRef = useRef(0.42);
+  /** Estado revelado del frame anterior (las transiciones arrancan el reloj). */
+  const prevRevealedRef = useRef(false);
+  /** prefers-reduced-motion también en canvas (WCAG 2.3.3): se propaga al renderer. */
+  const reducedMotionRef = useRef(false);
+  /**
+   * El MISMO valor, pero como estado.
+   *
+   * El ref solo sirve para el bucle de render, que lee sin re-renderizar (lo
+   * correcto a 60 fps). La háptica, en cambio, necesita REACT: su decisión se
+   * toma en un efecto, y un efecto no se re-ejecuta porque un ref mutó. Con
+   * solo el ref, un usuario que activa "reducir movimiento" en el sistema con
+   * la app abierta seguiría sintiendo el pulso rítmico hasta que recargara.
+   *
+   * Se mantienen los dos sincronizados a propósito: el ref para el hot path
+   * (cero renders), el estado para la reactividad de la retroalimentación.
+   */
+  const [reducedMotion, setReducedMotion] = useState(false);
+
+  // ─── RETROALIMENTACIÓN ───
+  //
+  // La fase se deriva con el MISMO modelo que usa el canvas (`toPhaseInput` +
+  // `derivePhase`). No es una segunda decisión: es la misma, leída por dos
+  // sentidos. Si aquí se dedujera la fase con otro criterio, el dedo podría
+  // marcar en M1 mientras la pantalla sigue pidiendo colocar el dedo, y la
+  // jerarquía se contradiría entre lo que se ve y lo que se siente.
+  const phaseDescriptor = derivePhase(
+    toPhaseInput({
+      isMonitoring,
+      preserveResults,
+      measurementMode,
+      isFingerDetected,
+      faceDetected,
+      contactState,
+      acquisitionStatus,
+      acquisitionStage: diagnostics?.acquisitionStage as AcquisitionStage | undefined,
+      quality,
+      perfusionIndex,
+    }),
+  );
+  const phaseRef = useRef(phaseDescriptor.phase);
+  phaseRef.current = phaseDescriptor.phase;
+
+  const hapticsEnabled = useFeedbackSettings((s) => s.hapticsEnabled);
+  const audioEnabled = useFeedbackSettings((s) => s.audioEnabled);
+  // Un solo motor de audio por host, creado de forma perezosa. `AudioContext`
+  // es un recurso del sistema: crear uno por render desperdiciaría, y crearlo
+  // al montar sin gesto de usuario lo dejaría suspendido para siempre.
+  const [audio] = useState<AudioEngine>(() => createAudioEngine());
+  const haptics = useHapticTick({
+    phase: phaseDescriptor.phase,
+    sqi: quality,
+    isPeak,
+    bpm,
+    enabled: hapticsEnabled,
+    reducedMotion,
+    mode: measurementMode,
+    audio,
+  });
+  const notifyHaptic = haptics.notify;
+
+  /**
+   * Desbloquea el audio dentro del gesto del usuario.
+   *
+   * WebAudio exige *sticky user activation*: un `AudioContext` creado sin gesto
+   * queda suspendido para siempre y no suena. Este es el ÚNICO momento válido,
+   * porque el usuario está presionando un botón. Si el motor no arranca, la
+   * razón queda en el log de arranque: eso distingue "el navegador no dejó
+   * sonar" de "el audio está apagado".
+   */
+  const unlockAudio = useCallback(() => {
+    void audio.unlock().then((ok) => {
+      if (!ok) {
+        log.warn(`audio no desbloqueado (estado=${audio.state})`);
+        return;
+      }
+      log.info(`audio desbloqueado por gesto (estado=${audio.state})`);
+    });
+  }, [audio]);
+
+  // El audio va apagado por defecto (decisión de producto: un tono audible sin
+  // permiso es una sorpresa en el bolsillo). El interruptor lo controla.
+  useEffect(() => {
+    audio.setEnabled(audioEnabled);
+  }, [audio, audioEnabled]);
+
+  /**
+   * LOG DE ARRANQUE DEL FEEDBACK — la línea que dice si el problema es código o
+   * entorno. Se lee en `chrome://inspect` con el móvil conectado por USB.
+   *
+   * Sin ella, un "no vibra / no suena" es indistinguible de un "está apagado",
+   * un "sin permisos", un "modo silencioso" o un bug. Con ella, el campo dice
+   * exactamente qué canal hay y en qué estado.
+   */
+  useEffect(() => {
+    const ch = haptics.channels();
+    log.info(
+      `canales: tactil=${ch.haptics} audio=${ch.audio} ` +
+        `tactilOn=${hapticsEnabled} audioOn=${audioEnabled}`,
+    );
+    // Se expone en `window` para poder consultarlo sin abrir el debugger.
+    if (typeof window !== 'undefined') {
+      (window as unknown as Record<string, unknown>).__ppgFeedback = {
+        channels: ch,
+        hubStats: () => haptics.hub.stats(),
+        audioStats: () => audio.stats(),
+        audioState: () => audio.state,
+        lastHapticReason: () => haptics.hub.lastReason(),
+      };
+    }
+  }, [haptics, audio, hapticsEnabled, audioEnabled]);
 
   const lastArrhythmiaCountRef = useRef(0);
   const beatHistoryRef = useRef<{ isArrhythmia: boolean; time: number; rr: number }[]>([]);
@@ -180,6 +312,43 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const displaySysRef = useRef(0);
   const displayDiaRef = useRef(0);
   const waveGainRef = useRef(4.2);
+  /** Anuncio accesible con throttle (WCAG 4.1.3): máx 1 cada 5s o cambio grande. */
+  const [announcedText, setAnnouncedText] = useState(
+    'En espera. Cubre el lente trasero con la yema sin presionar.',
+  );
+  const lastAnnounceRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+
+  React.useEffect(() => {
+    const now = Date.now();
+    const last = lastAnnounceRef.current;
+    const lastRec = last as { bpm?: number; quality?: number; contactState?: string; isMonitoring?: boolean };
+    const next = isMonitoring
+      ? `Midiendo. Pulso ${bpm != null && bpm > 0 ? `${Math.round(bpm)} por minuto` : 'aún sin valor'}. Calidad ${Math.round(quality)} por ciento. ${contactState === 'NO_CONTACT' ? 'Cubre el lente trasero con la yema.' : ''}`
+      : 'En espera. Cubre el lente trasero con la yema sin presionar.';
+    // Cambio grande = anuncio inmediato (sin esperar los 5s): aparece/desaparece
+    // el pulso, salto ≥5 BPM, cambio de contacto, cruce de umbral SQI 30/60 o
+    // toggle Iniciar/Detener (el SR debe reflejar la acción al instante).
+    const q = Math.round(quality);
+    const lastQ = typeof lastRec.quality === 'number' ? lastRec.quality : -1;
+    const crossedThreshold = (a: number, b: number): boolean =>
+      (a > 30) !== (b > 30) || (a > 60) !== (b > 60);
+    const bigChange = next !== last.text && (
+      /aún sin valor/.test(last.text) !== /aún sin valor/.test(next) ||
+      Math.abs((bpm ?? 0) - (lastRec.bpm ?? 0)) >= 5 ||
+      lastRec.contactState !== contactState ||
+      lastRec.isMonitoring !== isMonitoring ||
+      (lastQ >= 0 && crossedThreshold(q, lastQ))
+    );
+    if (next !== last.text && (now - last.at >= 5000 || last.at === 0 || bigChange)) {
+      lastAnnounceRef.current = { text: next, at: now } as { text: string; at: number };
+      const rec = lastAnnounceRef.current as { bpm?: number; quality?: number; contactState?: string; isMonitoring?: boolean };
+      rec.bpm = bpm ?? 0;
+      rec.quality = q;
+      rec.contactState = contactState;
+      rec.isMonitoring = isMonitoring;
+      setAnnouncedText(next);
+    }
+  }, [bpm, quality, contactState, isMonitoring]);
 
   useImperativeHandle(ref, () => ({
     pushSignal: (val: number, ts?: number) => {
@@ -201,42 +370,14 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     }
   }));
 
-  // Refs de entrada para el solver de geometría: mantienen su identidad estable aunque
-  // el componente padre re-renderice (ver `computeGeometry`).
-  const measurementModeRef = useRef(measurementMode);
-  const getVideoElementRef = useRef(getVideoElement);
-  const videoAspectRef = useRef('');
-
-  useEffect(() => {
-    measurementModeRef.current = measurementMode;
-    // El cambio de sensor cambia la columna óptica: hay que re-resolver aunque el
-    // contenedor no se redimensione.
-    const canvas = canvasRef.current;
-    const layout = layoutRef.current;
-    const video = getVideoElementRef.current?.() ?? null;
-    videoAspectRef.current = `${video instanceof HTMLVideoElement ? video.videoWidth : 0}x${
-      video instanceof HTMLVideoElement ? video.videoHeight : 0
-    }`;
-    if (canvas && layout.width > 0) recomputeLayoutRef.current?.();
-  }, [measurementMode]);
-
-  useEffect(() => {
-    getVideoElementRef.current = getVideoElement;
-  }, [getVideoElement]);
-
-  // Semilla de layout a viewport mínimo: `recomputeLayout` la sustituye en cuanto el
-  // contenedor tiene tamaño. Se usa el solver real con 360×640 para que `trace` y `bay`
-  // existan desde el primer frame en lugar de ser indefinidos.
-  const layoutRef = useRef<PpgLayout>(
-    resolveMonitorLayout({
-      cssW: 360,
-      cssH: 640,
-      safeAreaBottom: 0,
-      surface: measurementMode === 'gym' ? 'gym' : 'finger',
-      videoWidth: 0,
-      videoHeight: 0,
-    })
-  );
+  const layoutRef = useRef<PpgLayout>({
+    width: 0, height: 0,
+    header: { x: 0, y: 0, w: 0, h: 0 },
+    metrics: { x: 0, y: 0, w: 0, h: 0 },
+    plot: { x: 0, y: 0, w: 0, h: 0, centerY: 0 },
+    trend: { x: 0, y: 0, w: 0, h: 0 },
+    footer: { x: 0, y: 0, w: 0, h: 0 },
+  });
 
   useEffect(() => {
     propsRef.current = {
@@ -335,58 +476,12 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     }
   }, [preserveResults, isFingerDetected, faceDetected, measurementMode]);
 
-  /**
-     * Geometría del monitor: presupuesto vertical + apertura de la columna óptica.
-     *
-     * El solver vive en `ppgMonitorLayout` para poder testearlo sin DOM: decide cuánto
-     * le toca a cada banda y abre la columna de la bahía **en horizontal**, de modo que
-     * el plano del trazo conserva altura y ventana temporal completas. Antes este cálculo
-     * estaba en línea y no existía `trace` ni `bay`.
-     *
-     * Se apoya en refs, no en props: `getVideoElement` llega como función en línea desde
-     * `Index`, así que su identidad cambia en cada render. Depender de ella hacia que
-     * `recomputeLayout` se recreara, el `useLayoutEffect` de abajo volviera a dispararse
-     * y `canvas.width = …` **borrara el canvas después de cada frame**: el monitor se
-     * quedaba en negro sin ningún error en consola. Por eso el bucle llama a
-     * `syncLayoutToVideo()`, que recalcula sólo la geometría cuando cambia el aspecto
-     * real del vídeo.
-     */
-const computeGeometry = useCallback((cssW: number, cssH: number) => {
-    const surface: BaySurface =
-      measurementModeRef.current === 'gym' ? 'gym' : 'finger';
-    const video = getVideoElementRef.current?.() ?? null;
-    const vw = video instanceof HTMLVideoElement ? video.videoWidth : 0;
-    const vh = video instanceof HTMLVideoElement ? video.videoHeight : 0;
-    videoAspectRef.current = `${vw}x${vh}`;
-    layoutRef.current = resolveMonitorLayout({
-      cssW,
-      cssH,
-      safeAreaBottom: getSafeAreaBottom(),
-      surface,
-      videoWidth: vw,
-      videoHeight: vh,
-    });
-  }, []);
-
-  /** Re-resuelve la geometría si el vídeo ya decodificó o cambió de aspecto. */
-  const syncLayoutToVideo = useCallback(() => {
-    const layout = layoutRef.current;
-    if (!layout || layout.width <= 0) return;
-    const video = getVideoElementRef.current?.() ?? null;
-    const vw = video instanceof HTMLVideoElement ? video.videoWidth : 0;
-    const vh = video instanceof HTMLVideoElement ? video.videoHeight : 0;
-    const key = `${vw}x${vh}`;
-    if (key === videoAspectRef.current) return;
-    computeGeometry(layout.width, layout.height);
-  }, [computeGeometry]);
-
   const recomputeLayout = useCallback(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
     const rect = container.getBoundingClientRect();
-    const maxDpr = isNative() ? 1.5 : 2.5;
-    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const dpr = cappedDevicePixelRatio();
     const cssW = Math.max(320, Math.floor(rect.width));
     const cssH = Math.max(480, Math.floor(rect.height));
     canvas.width = Math.floor(cssW * dpr);
@@ -405,15 +500,58 @@ const computeGeometry = useCallback((cssW: number, cssH: number) => {
       ctx2dRef.current = null;
     }
 
-    computeGeometry(cssW, cssH);
-  }, [computeGeometry]);
+    const topBarH = 44; // Altura de la barra unificada superior de Index.tsx
+    // Pantallas bajas (svh 568px): modo compacto para que el plot no se
+    // aplaste bajo 150px (falla P20 de la auditoría). Solo visual.
+    const isCompact = cssH < 640;
+    const header = { x: 0, y: topBarH, w: cssW, h: 32 };
+    // Métricas ICU: altura para números ≥48-52px en HR (jerarquía por criticidad)
+    const metricsH = isCompact
+      ? Math.max(88, Math.min(100, Math.round(cssH * 0.12)))
+      : Math.max(96, Math.min(116, Math.round(cssH * 0.13)));
+    const metrics = { x: 0, y: topBarH + header.h, w: cssW, h: metricsH };
 
-  // El bucle de render consulta estos refs: re-resolver la geometría sin tocar
-  // `canvas.width` es lo que permite seguir el aspecto real del vídeo sin borrar el frame.
-  const recomputeLayoutRef = useRef<(() => void) | null>(null);
-  recomputeLayoutRef.current = recomputeLayout;
-  const syncLayoutToVideoRef = useRef<(() => void) | null>(null);
-  syncLayoutToVideoRef.current = syncLayoutToVideo;
+    // Altura de la tira de tendencia.
+    //
+    // No es un capricho de espacio: la etiqueta del eje temporal se dibuja
+    // DEBAJO de la gráfica, y con el piso tipográfico de 11 px necesita su
+    // propia banda. Antes (7 px) cabía por casualidad; al subir a 11 px se
+    // salía de la caja en pantallas compactas. La altura se deriva de lo que
+    // el texto ocupa: relleno superior + línea mínima legible + relleno
+    // inferior + banda de la etiqueta. Así el mínimo es una consecuencia de la
+    // tipografía y no una constante que hay que acertar a ojo.
+    const TREND_PAD_TOP = isCompact ? 22 : 30;
+    const TREND_PAD_BOTTOM = isCompact ? 10 : 16;
+    const TREND_MIN_INNER = 20;   // altura mínima de la línea de tendencia
+    const TREND_AXIS_BAND = 14;   // 11 px + interlínea
+    const trendMinH =
+      TREND_PAD_TOP + TREND_MIN_INNER + TREND_PAD_BOTTOM + TREND_AXIS_BAND;
+
+    const lowerH = isCompact
+      ? Math.max(trendMinH + 4, Math.min(84, Math.round(cssH * 0.1)))
+      : Math.max(trendMinH + 4, Math.min(100, Math.round(cssH * 0.11)));
+    // Pie HRV: dos filas de texto (etiqueta + valor) a 12 px necesitan más que
+    // los 24 px de separación conmutados que servían con 9 px y 11 px.
+    const footerH = isCompact ? 38 : 50;
+    const safeAreaBottom = getSafeAreaBottom();
+    // Deck inferior clínico: badges compactos + botón pulgar 60px + panel.
+    // 124px reserva el alcance del pulgar sin solapar el pie HRV.
+    const buttonsH = (isCompact ? 112 : 124) + safeAreaBottom; // Bottom clinical deck unificado
+    const plotY = topBarH + header.h + metricsH;
+    const plotH = cssH - plotY - lowerH - footerH - buttonsH;
+
+    const plotX = 12;
+    const plotW = cssW - plotX * 2;
+    const plot = { x: plotX, y: plotY + 4, w: plotW, h: Math.max(150, plotH - 4), centerY: 0 };
+    plot.centerY = plot.y + plot.h / 2;
+
+    const lowerY = plot.y + plot.h + 4;
+    const trend = { x: plotX, y: lowerY, w: plotW, h: Math.max(48, lowerH - 4) };
+
+    const footer = { x: 0, y: cssH - buttonsH - footerH, w: cssW, h: footerH };
+
+    layoutRef.current = { width: cssW, height: cssH, header, metrics, plot, trend, footer };
+  }, []);
 
   useLayoutEffect(() => {
     const handleOrientation = () => {
@@ -431,10 +569,62 @@ const computeGeometry = useCallback((cssW: number, cssH: number) => {
   }, [recomputeLayout]);
 
   useEffect(() => {
+    // Diagnóstico de plataforma (Fase 0). Se resuelve UNA vez: sondear en cada
+    // frame sería absurdo. Se publica en `window` para poder inspeccionarlo
+    // desde `chrome://inspect`, que es la única forma fiable de medir el coste
+    // de GPU real (el simulador no lo reproduce).
+    window.__ppgRenderBudget = budget;
+    let alive = true;
+    void detectRenderBackend()
+      .then((info) => {
+        if (!alive) return;
+        window.__ppgBackend = info;
+        log.debug(`Render backend: ${info.id} — ${info.reason}`);
+      })
+      .catch(() => {
+        // La detección no debería rechazar, pero si lo hace el dibujo continúa
+        // en el hilo principal: la UI nunca puede depender de un sondeo.
+      });
+    return () => {
+      alive = false;
+      window.__ppgRenderBudget = null;
+    };
+  }, [budget]);
+
+  useEffect(() => {
     if (isRunningRef.current) return;
     isRunningRef.current = true;
+    const pacingHandle = pacingRef.current;
+    // prefers-reduced-motion real también en canvas (no solo CSS).
+    // Fallback addListener para Safari<14 (obj. Safari sin addEventListener).
+    try {
+      const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      reducedMotionRef.current = mq.matches;
+      setReducedMotion(mq.matches);
+      const onChange = (e: MediaQueryListEvent): void => {
+        reducedMotionRef.current = e.matches;
+        setReducedMotion(e.matches);
+      };
+      const mqLegacy = mq as MediaQueryList & {
+        addListener?: (fn: (e: MediaQueryListEvent) => void) => void;
+        removeListener?: (fn: (e: MediaQueryListEvent) => void) => void;
+      };
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', onChange);
+        (pacingHandle as { __rmCleanup?: () => void }).__rmCleanup = () => {
+          mq.removeEventListener('change', onChange);
+        };
+      } else if (typeof mqLegacy.addListener === 'function') {
+        mqLegacy.addListener(onChange);
+        (pacingHandle as { __rmCleanup?: () => void }).__rmCleanup = () => {
+          mqLegacy.removeListener?.(onChange);
+        };
+      }
+    } catch {
+      reducedMotionRef.current = false;
+    }
 
-    const pacing = pacingRef.current;
+    const pacing = pacingHandle;
     let lastRenderTime = 0;
 
     const render = () => {
@@ -483,17 +673,48 @@ const computeGeometry = useCallback((cssW: number, cssH: number) => {
         lerpDisplayValue(displayDiaRef.current, targetDia, DISPLAY_SMOOTH_ALPHAS.bp),
       );
 
-      // La onda se muestra SIEMPRE, con altura honesta (signalStrength). El latch
-      // solo controla el indicador fino de progreso (barra), que desaparece al
-      // estabilizar (READY). No se oculta ni se limpia el trazo → onda continua.
+      // Latch con regresión: READY revela; si la señal colapsa o los
+      // diagnósticos desaparecen (stage undefined) con dedo presente, vuelve a
+      // atenuar (no deja métricas al 100% con valores rancios). El latch NO
+      // toca los relojes: solo las transiciones los arrancan (resetear
+      // fadeStart cada frame congelaría k=0 y el idle quedaría a brillo 1,
+      // obj. N10-init).
       const diagRec = p.diagnostics as
         | { acquisitionStage?: string; sqm?: { periodicity?: number } }
         | undefined;
       const acqStage = diagRec?.acquisitionStage;
       if (!fingerOn && !preserve) {
         traceRevealedRef.current = false;
-      } else if (!traceRevealedRef.current && acqStage === 'READY') {
-        traceRevealedRef.current = true;
+        revealStartRef.current = 0;
+      } else if (acqStage === 'READY') {
+        if (!traceRevealedRef.current) {
+          traceRevealedRef.current = true;
+          revealStartRef.current = now;
+        }
+      } else if (traceRevealedRef.current && fingerOn && !preserve) {
+        traceRevealedRef.current = false;
+        revealStartRef.current = 0;
+      }
+      // Fundido temporal real por reloj (entrada 400ms, salida 400ms;
+      // reduced-motion 200ms en ambas): sin lerp por frame dependiente de fps.
+      // En frío parte de 0.42; las transiciones decaen desde el valor actual.
+      const fadeDur = reducedMotionRef.current ? 200 : 400;
+      const revealedNow = traceRevealedRef.current;
+      if (revealedNow !== prevRevealedRef.current) {
+        prevRevealedRef.current = revealedNow;
+        fadeFromRef.current = traceFadeRef.current;
+        fadeStartRef.current = now;
+        if (!revealedNow) revealStartRef.current = 0;
+      }
+      if (revealedNow) {
+        const k = revealStartRef.current > 0
+          ? Math.max(0, Math.min(1, (now - revealStartRef.current) / fadeDur)) : 1;
+        traceFadeRef.current = 0.42 + 0.58 * k;
+      } else if (fadeStartRef.current <= 0) {
+        traceFadeRef.current = 0.42;
+      } else {
+        const k = Math.max(0, Math.min(1, (now - fadeStartRef.current) / fadeDur));
+        traceFadeRef.current = fadeFromRef.current + (0.42 - fadeFromRef.current) * k;
       }
       // Fuerza pulsátil real → comprime la altura de la onda (inerte → plana).
       const periodicityNow =
@@ -539,54 +760,47 @@ const computeGeometry = useCallback((cssW: number, cssH: number) => {
         traceRevealed: traceRevealedRef.current,
         signalStrength: signalStrengthNow,
         threeD: { enabled: threeDState.enabled, intensity: threeDState.intensity },
+        traceFade: traceFadeRef.current,
+        reducedMotion: reducedMotionRef.current,
       };
 
-      // La escena óptica depende del aspecto real del vídeo, que sólo se conoce cuando el
-    // primer frame decodifica. Re-resolver aquí (geometría pura, sin tocar
-    // `canvas.width`) mantiene la bahía fiel al encuadre sin borrar el frame ya pintado.
-    syncLayoutToVideoRef.current?.();
-    drawBackground(ctx, layoutRef.current.width, layoutRef.current.height);
-      drawHeader(ctx, renderState);
-      drawMetricsBar(ctx, renderState);
-
-      // Bahía óptica: se dibuja en 2D y en 3D, antes que el plano del trazo, de modo
-      // que el cristal queda por detrás de la rejilla y la onda. Es el ancla física de
-      // la medición: lo que el sensor está mirando, a tamaño real. Antes el overlay
-      // hacía early-return en 3D y la cámara desaparecía por completo.
-      drawOpticalBay(ctx, renderState);
-
-      const trace = layoutRef.current.trace;
-      if (threeDState.enabled) {
-        // La rejilla 3D se recorta al plano del trazo. Antes ocupaba todo `plot`, que
-        // ahora incluye la columna óptica, así que en 3D la rejilla borraba la imagen de
-        // cámara que en 2D sí se veía: el mismo instrumento se comportaba distinto según
-        // el modo (`docs/optical-bay-design.md` §7).
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(trace.x, trace.y, trace.w, trace.h);
-        ctx.clip();
-        drawGrid3D(ctx, renderState);
-        ctx.restore();
-      } else {
-        drawECGGrid(ctx, renderState);
+      try {
+        // Presupuesto por sección (Fase 0). No cambia el dibujo: solo mide.
+        // `traceGeometry` y `fiducials` todavía no se atribuyen por separado
+        // porque ambos viven dentro de `drawSignal`; se desglosan cuando esa
+        // función se descomponga. Reportarlos en 0 es honesto; inventar una
+        // división sería mentir sobre el coste real.
+        timed(budget, 'staticBlit', () => {
+          drawBackground(ctx, layoutRef.current.width, layoutRef.current.height);
+          if (threeDState.enabled) {
+            drawGrid3D(ctx, renderState);
+          } else {
+            drawECGGrid(ctx, renderState);
+          }
+        });
+        timed(budget, 'chromeText', () => drawHeader(ctx, renderState));
+        timed(budget, 'chromeMetrics', () => drawMetricsBar(ctx, renderState));
+        // Lente óptica transparente del dedo en el fondo del monitor cardíaco.
+        timed(budget, 'lens', () => drawAcquisitionOverlay(ctx, renderState));
+        // Ondas cardíacas en primer plano, por encima de la lente.
+        timed(budget, 'traceStroke', () => drawSignal(ctx, renderState));
+        timed(budget, 'trend', () => drawTrendStrip(ctx, renderState));
+        timed(budget, 'footer', () => drawFooter(ctx, renderState));
+      } catch (err) {
+        // El loop nunca muere: ante un fallo de dibujo se pinta fondo y se
+        // sigue al próximo frame (robustez roundRect/WebView viejos).
+        try {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, layoutRef.current.width, layoutRef.current.height);
+        } catch {
+          /* sin canvas válido: el próximo rAF lo reintenta */
+        }
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[PPGSignalMeter] draw error contenido:', err);
+        }
       }
 
-      // Trazo y marcas de latido sobre el plano del trazo.
-      drawSignal(ctx, renderState);
-
-      // HUD desacoplado del número de muestras: telemetría, marco de latido, carril de
-      // variabilidad y progreso de adquisición. Antes vivían al final de `drawSignal`,
-      // tras sus guardas de "sin muestras", así que desaparecían justo cuando el usuario
-      // más necesita la guía (`docs/optical-bay-design.md` §1 D5).
-      drawTraceStatusBand(ctx, renderState);
-      drawAcquisitionProgressBar(ctx, renderState);
-      drawVariabilityLane(ctx, renderState);
-      drawBeatFrameGlow(ctx, renderState);
-
-      drawTrendStrip(ctx, renderState);
-      drawFooter(ctx, renderState);
-
-      sweepPulseRef.current = renderState.sweepPulse;
+      sweepPulseRef.current = reducedMotionRef.current ? 0 : renderState.sweepPulse;
       lastPeakProcessedRef.current = renderState.lastPeakProcessedTime;
       arrActiveUntilRef.current = renderState.arrActiveUntil;
       lastArrhythmiaCountRef.current = renderState.lastArrhythmiaCount;
@@ -597,8 +811,12 @@ const computeGeometry = useCallback((cssW: number, cssH: number) => {
       // Pacing adaptativo: si el costo medio supera el presupuesto, el loop
       // baja solo a 30 fps estables (y remonta al recuperarse). En hardware
       // capaz siempre son 60 fps: sin degradación visual.
+      // reduced-motion: fuerza 30fps estables (menos parpadeo, menos batería).
       if (typeof performance !== 'undefined') {
         updateRenderPacing(pacing, performance.now() - costStart);
+        if (reducedMotionRef.current && pacing.intervalMs < 33) {
+          pacing.intervalMs = 33;
+        }
       }
 
       animationRef.current = requestAnimationFrame(render);
@@ -609,8 +827,10 @@ const computeGeometry = useCallback((cssW: number, cssH: number) => {
     return () => {
       isRunningRef.current = false;
       if (animationRef.current) cancelAnimationFrame(animationRef.current);
+      const cleanup = (pacingHandle as { __rmCleanup?: () => void }).__rmCleanup;
+      if (cleanup) cleanup();
     };
-  }, []);
+  }, [budget]);
 
   const handleReset = useCallback(() => {
     dataBufferRef.current?.clear();
@@ -637,7 +857,14 @@ const computeGeometry = useCallback((cssW: number, cssH: number) => {
       <canvas
         ref={canvasRef}
         className="absolute inset-0 w-full h-full"
+        role="img"
+        aria-label={isMonitoring ? 'Monitor de pulso en curso. Los valores se anuncian en texto.' : 'Monitor de pulso en espera. Cubre el lente trasero con el dedo.'}
       />
+      {/* Espejo accesible del canvas (WCAG 1.1.1 / 1.3.1): el canvas es píxeles
+          sin DOM; este live-region anuncia como máximo 1 vez cada 5s. */}
+      <div role="status" aria-live="polite" className="sr-only">
+        {announcedText}
+      </div>
       <ActionButtons
         isMonitoring={isMonitoring}
         onStartMeasurement={onStartMeasurement}
@@ -646,6 +873,9 @@ const computeGeometry = useCallback((cssW: number, cssH: number) => {
         encryptionReady={encryptionReady}
         healthAvail={healthAvail}
         riskResult={riskResult}
+        elapsedTime={elapsedTime}
+        onHaptic={notifyHaptic}
+        onUnlockAudio={unlockAudio}
       />
     </div>
   );

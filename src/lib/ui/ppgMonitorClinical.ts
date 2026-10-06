@@ -8,6 +8,8 @@
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { isPhysiologicalRR, calculateHRV } from '@/utils/physio';
+import { COLOR } from '@/design/tokens';
+import { rgba } from '@/design/color';
 
 export type ClinicalLevel = 'normal' | 'warn' | 'danger' | 'dim';
 
@@ -70,16 +72,28 @@ export function formatArrhythmiaStatus(status?: string, count = 0): string {
   return `${status.replace(/_/g, ' ')}${count > 0 ? ` · ${count}` : ''}`;
 }
 
+/**
+ * Color de un nivel clínico.
+ *
+ * Deriva de los tokens de diseño para que un mismo nivel tenga EXACTAMENTE el
+ * mismo color en el canvas y en el DOM. Antes cada capa tenía su propio hex:
+ * la onda de arritmia se pintaba con `#FF3333` mientras su etiqueta de intervalo
+ * usaba `#ef4444` — dos rojos para el mismo evento, en la misma pantalla, a
+ * inches de distancia. Ahora ambas salen del mismo token.
+ *
+ * La polaridad se mantiene: la arritmia (peligro) usa `alarmHigh` (rojo,
+ * IEC 60601-1-8) y la variación (aviso) usa `alarmMedium` (ámbar).
+ */
 export function levelColor(level: ClinicalLevel): string {
   switch (level) {
     case 'normal':
-      return '#22c55e';
+      return COLOR.vitalsHR.hex;
     case 'warn':
-      return '#f59e0b';
+      return COLOR.alarmMedium.hex;
     case 'danger':
-      return '#ef4444';
+      return COLOR.alarmHigh.hex;
     default:
-      return 'rgba(148, 163, 184, 0.75)';
+      return rgba(COLOR.textDim.hex, 0.75);
   }
 }
 

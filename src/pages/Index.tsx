@@ -213,11 +213,75 @@ const Index = () => {
     }
     if (!exposureLockedRef.current && cs === 'STABLE_CONTACT' && measurementMode !== 'gym') {
       exposureLockedRef.current = true;
-      // Acción concreta sobre el hardware: foco cercano + WB bloqueado + exposición
-      // auto-optimizada según el nivel REAL del rojo del dedo (no un valor fijo).
+      // Foco cercano + balance de blancos bloqueado + ARMADO del lazo de
+      // exposición. La exposición ya no se fija aquí: a partir de ahora la
+      // sigue el gobernador, fotograma a fotograma.
       cameraRef.current?.optimizeForFinger?.(lastRawRedRef.current);
     }
   }, [lastSignal?.contactState, measurementMode]);
+
+  // === LAZO DE EXPOSICIÓN EN VIVO ===
+  //
+  // POR QUÉ UN EFECTO APARTE Y NO DENTRO DEL ANTERIOR. El efecto anterior
+  // dispara UNA vez al estabilizarse el contacto. El lazo tiene que seguir
+  // vivo mientras mides, y eso significa que su objetivo cambia (el modelo de
+  // contacto lo afina según encuentra puntos buenos) y que hay que volverlo
+  // con la reflectancia medida.
+  //
+  // Depende de `lastSignal` a propósito: se ejecuta cuando llega una señal
+  // nueva, que es exactamente cuando hay una medida que realimenta.
+  useEffect(() => {
+    if (measurementMode === 'gym') return;
+    if (!exposureLockedRef.current) return;
+    const target = lastSignal?.targetDc;
+    if (typeof target !== 'number' || target <= 0) return;
+    cameraRef.current?.setExposureTarget?.(target);
+  }, [lastSignal?.targetDc, measurementMode, lastSignal]);
+
+  /**
+   * === POR QUÉ EL LAZO SE CIERRA AQUÍ Y NO EN EL WORKER ===
+   *
+   * El procesador de señal vive en un Web Worker, que por definición no
+   * puede tocar `MediaStreamTrack`. La reflectancia se mide en el worker y
+   * viaja al hilo principal dentro de `ProcessedSignal`; la decisión y la
+   * aplicación del cambio tienen que ocurrir donde está la cámara.
+   *
+   * La alternativa —meter la cámara en el main thread— desharía el trabajo
+   * de mover el DSP a un worker, que es lo que evita que el análisis bloquee
+   * el render. No compensa: el lazo decide ~1 vez por segundo como mucho
+   * (tope de frecuencia), no por fotograma.
+   */
+  useEffect(() => {
+    if (measurementMode === 'gym') return;
+    if (!exposureLockedRef.current) return;
+    const dc = lastSignal?.targetDc;
+    // `measuredDc` es la reflectancia media del ROI — la MISMA medida que
+    // consume el modelo de contacto. Se usa esa y no `rawRed` (canal rojo
+    // suelto) a propósito: si el lazo y el diagnóstico hablaran de números
+    // distintos, la guía apuntaría a una meta que el ajuste no persigue.
+    const measured = lastSignal?.measuredDc;
+    if (typeof measured !== 'number' || typeof dc !== 'number') return;
+    cameraRef.current?.runExposureLoop?.(measured, performance.now());
+  }, [lastSignal?.measuredDc, lastSignal?.targetDc, measurementMode, lastSignal]);
+
+  /**
+   * Diagnóstico del lazo de exposición, expuesto en `window` para poder
+   * leerlo en `chrome://inspect` con el móvil por USB.
+   *
+   * POR QUÉ EN `window` Y NO EN LA UI. La única forma honesta de juzgar si
+   * el lazo converge u oscila es observando `changes` con el dedo quieto
+   * durante una medición real. Ponerlo en pantalla ocuparía espacio para un
+   * dato que el usuario no necesita, y por eso va al diagnóstico.
+   */
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    (window as unknown as Record<string, unknown>).__ppgExposureLoop = {
+      read: () => cameraRef.current?.getExposureDiagnostics?.() ?? null,
+    };
+    return () => {
+      delete (window as unknown as Record<string, unknown>).__ppgExposureLoop;
+    };
+  }, []);
 
   // Sincronizar resultados post-medición (solo veredictos aceptados: un
   // veredicto inválido ya cereó el estado a `--` y reinyectar lastValidResults
@@ -704,6 +768,9 @@ const Index = () => {
       timestampJitterMs: sqm?.timestampJitterMs ?? 0,
       torchActive: measurementMode === 'gym' ? undefined : (cam?.torchActive as boolean | undefined),
       torchSupported: measurementMode === 'gym' ? undefined : (cam?.torchSupported as boolean | undefined),
+      // Veredicto del motor óptico. Solo tiene efecto en modo finger: el
+      // clasificador de contacto no tiene sentido para un rostro.
+      contactVerdict: measurementMode === 'gym' ? undefined : lastSignal.contactVerdict,
     });
   }, [lastSignal, measurementMode]);
 
@@ -825,12 +892,14 @@ const Index = () => {
         <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-gradient-to-b from-zinc-950 via-black to-zinc-950 animate-in fade-in duration-700">
           <div className="relative flex flex-col items-center max-w-xs text-center space-y-10 px-4">
             
-            {/* Logo Pulsante / Anillos Biomédicos */}
+            {/* Logo Pulsante / Anillos Biomédicos — glow estático (sin blur
+                animado por frame: el ripple escalado con blur-3xl era el mayor
+                costo GPU del arranque, obj. R1-splash). */}
             <div className="relative flex items-center justify-center">
-              <div className="absolute inset-0 bg-emerald-500/20 blur-3xl rounded-full animate-ripple scale-150" />
+              <div className="absolute inset-0 bg-emerald-500/20 blur-xl rounded-full scale-150" />
               <div className="absolute w-32 h-32 rounded-full border border-emerald-500/20 animate-spin duration-1000" style={{ animationDuration: '8s' }} />
               <div className="relative w-24 h-24 rounded-full glass-card border border-emerald-500/40 flex items-center justify-center shadow-2xl shadow-emerald-950/60 glow-emerald">
-                <Heart className="w-10 h-10 text-emerald-400 animate-cardiac drop-shadow-[0_0_12px_rgba(16,185,129,0.8)]" fill="currentColor" />
+                <Heart className="w-10 h-10 text-emerald-400 animate-cardiac" fill="currentColor" />
               </div>
             </div>
 
@@ -894,22 +963,25 @@ const Index = () => {
               </span>
             </button>
 
+            {/* Qué hace la app, en lenguaje llano (la jerga de ingeniería
+                RING BUFFERS/PPG-RG/RMSSD no es entendible con el móvil en la
+                mano, obj. NUEVA-1): cuatro promesas legibles. */}
             <div className="pt-6 grid grid-cols-2 gap-x-6 gap-y-4 opacity-90 animate-in slide-in-from-bottom-6 duration-700 delay-200 fill-mode-both">
               <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
-                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Pipeline</p>
-                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">RING BUFFERS<br/>TIEMPO REAL</p>
+                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Lectura</p>
+                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">PULSO EN<br/>TIEMPO REAL</p>
               </div>
               <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
-                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Engine</p>
-                <p className="text-cyan-300 text-[9px] font-mono leading-tight font-bold">PPG-RG FIDELITY<br/>PWA IMMERSIVE</p>
+                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Proceso</p>
+                <p className="text-cyan-300 text-[9px] font-mono leading-tight font-bold">EN TU MÓVIL<br/>SIN SERVIDOR</p>
               </div>
               <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
-                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Analytics</p>
-                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">HRV BIENESTAR<br/>RMSSD / PNN50</p>
+                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Resultado</p>
+                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">RITMO CLARO<br/>Y SIMPLE</p>
               </div>
               <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
-                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Security</p>
-                <p className="text-indigo-300 text-[9px] font-mono leading-tight font-bold">ANTI-SIM GUARD<br/>DATA INTEGRITY</p>
+                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Privacidad</p>
+                <p className="text-indigo-300 text-[9px] font-mono leading-tight font-bold">DATOS<br/>PROTEGIDOS</p>
               </div>
             </div>
 
@@ -931,17 +1003,15 @@ const Index = () => {
             isMonitoring={session.isCameraOn}
             measurementMode={measurementMode}
             faceDetected={lastSignal?.faceDetected}
+            hideGuide={session.isMonitoring && (lastSignal?.quality ?? 0) > 60}
           />
         </div>
 
         {/* BARRA SUPERIOR UNIFICADA (Glassmorphism, non-overlapping) */}
-        <div className="absolute top-0 left-0 right-0 z-30 flex items-center justify-between px-3.5 h-11 glass-panel border-b border-white/10 shadow-lg">
-          {/* Lado Izquierdo: Branding & Estado de Monitorización.
-              `min-w-0 shrink` + `whitespace-nowrap`: al copiar el badge de SQI a 11 px el
-              grupo derecho pasó a ocupar ~266 px y el logotipo se partía en dos líneas
-              ("BIO-BEAT / EN ESPERA"). Ahora el bloque cede espacio en vez de envolver. */}
-          <div className="flex items-center gap-2 min-w-0 shrink">
-            <div className="relative flex items-center justify-center shrink-0">
+        <div className="topbar absolute top-0 left-0 right-0 z-30 flex items-center justify-between px-3.5 h-11 glass-panel border-b border-white/10 shadow-lg">
+          {/* Lado Izquierdo: Branding & Estado de Monitorización */}
+          <div className="flex items-center gap-2">
+            <div className="relative flex items-center justify-center">
               {session.isMonitoring && (
                 <div className="absolute w-5 h-5 rounded-full bg-rose-500/30 animate-ping pointer-events-none duration-700" />
               )}
@@ -949,50 +1019,47 @@ const Index = () => {
                 <Heart className={`w-3.5 h-3.5 ${session.isMonitoring ? 'animate-cardiac fill-current' : ''}`} />
               </div>
             </div>
-            <div className="flex flex-col min-w-0">
-              <span className="text-[11px] font-bold tracking-wider font-heading text-white leading-none whitespace-nowrap">BIO-BEAT</span>
-              <span className={`text-[8px] font-mono font-semibold tracking-wider uppercase leading-none mt-0.5 whitespace-nowrap ${session.isMonitoring ? 'text-emerald-400 animate-pulse' : 'text-zinc-500'}`}>
-                {session.isMonitoring ? 'MONITOREANDO' : 'EN ESPERA'}
-              </span>
+            <div className="brand-text flex flex-col">
+              <span className="text-[11px] font-bold tracking-wider font-heading text-white leading-none">BIO-BEAT</span>
+              {(() => {
+                const q = lastSignal?.quality ?? 0;
+                const searching = session.isMonitoring && q <= 30;
+                return (
+                  <span className={`text-[8px] font-mono font-semibold tracking-wider uppercase leading-none mt-0.5 ${searching ? 'text-amber-300' : session.isMonitoring ? 'text-emerald-400 animate-pulse' : 'text-zinc-500'}`}>
+                    {session.isMonitoring ? (searching ? 'BUSCANDO SEÑAL' : 'MONITOREANDO') : 'EN ESPERA'}
+                  </span>
+                );
+              })()}
             </div>
           </div>
 
           {/* Lado Derecho: SQI Badge + Modo Switcher + Acciones Rápidas */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5">
             {/* Calidad de Señal SQI — palabra + % (legible a una mirada con
                 una mano ocupada). La barra fina bajo la barra superior refleja
-                el mismo SQI real en continuo.
-                `shrink-0 whitespace-nowrap`: antes el contenedor derecho encogía y el texto
-                se salía de su propia píldora. 11 px es el mínimo de etiqueta de Material 3;
-                los 8 px anteriores quedaban por debajo de todo umbral de legibilidad
-                (`docs/optical-bay-design.md` §6). */}
-            <div className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full border text-[11px] font-mono font-bold tracking-wider flex items-center gap-1 ${
+                el mismo SQI real en continuo. */}
+            <div className={`sqi-pill px-2 py-0.5 rounded-full border text-[8px] font-mono font-bold tracking-wider flex items-center gap-1 ${
               (lastSignal?.quality || 0) > 60
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 glow-emerald'
                 : (lastSignal?.quality || 0) > 30
                 ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                : 'bg-zinc-900/60 text-zinc-400 border-zinc-800/60'
+                : 'bg-zinc-900/60 text-zinc-500 border-zinc-800/60'
             }`}>
               <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                 (lastSignal?.quality || 0) > 60 ? 'bg-emerald-400 animate-pulse' : (lastSignal?.quality || 0) > 30 ? 'bg-amber-400' : 'bg-zinc-600'
               }`} />
-              <span>SQI {Math.round(lastSignal?.quality || 0)}% · {(lastSignal?.quality || 0) > 60 ? 'BUENA' : (lastSignal?.quality || 0) > 30 ? 'DÉBIL' : 'SIN SEÑAL'}</span>
+              <span className="sqi-pill-text">SQI {Math.round(lastSignal?.quality || 0)}% · {(lastSignal?.quality || 0) > 60 ? 'BUENA' : (lastSignal?.quality || 0) > 30 ? 'DÉBIL' : 'SIN SEÑAL'}</span>
             </div>
 
-            {/* Toggle Rápido de Modo Clínico / GYM */}
+            {/* Toggle Rápido de Modo Clínico / GYM — deshabilitado durante REC:
+                cambiar de sensor invalida la sesión; con el pulgar que sostiene
+                el móvil el toque accidental borraba la medición (obj. N3). */}
             <button
               type="button"
+              disabled={session.isMonitoring}
               onClick={() => {
                 const nextMode = measurementMode === 'gym' ? 'finger' : 'gym';
-                // Cambio de sensor (frontal↔trasera): la sesión anterior queda
-                // invalidada. Reset completo si medía; si no, reset DSP para no
-                // arrastrar baselines del otro modo. Las pistas previas las
-                // libera CameraView al remontar con el nuevo modo.
-                if (session.isMonitoring) {
-                  session.handleReset();
-                } else {
-                  resetProcessor();
-                }
+                resetProcessor();
                 setMeasurementMode(nextMode);
                 toast({
                   title: nextMode === 'gym' ? "MODO GYM ACTIVADO" : "MODO DEDO ACTIVADO",
@@ -1002,10 +1069,12 @@ const Index = () => {
                   duration: 2500,
                 });
               }}
-              aria-label="Cambiar Modo"
-              title={measurementMode === 'gym' ? "Cambiar a Modo Dedo (trasera)" : "Cambiar a Modo GYM (Facial rPPG)"}
-              className={`px-2 py-0.5 rounded-full border text-[8px] font-mono font-bold tracking-wider flex items-center gap-1 transition-all duration-200 ${
-                measurementMode === 'gym'
+              aria-label={session.isMonitoring ? 'Cambio de modo deshabilitado durante la medición' : 'Cambiar Modo'}
+              title={session.isMonitoring ? 'Detén la medición para cambiar de modo' : (measurementMode === 'gym' ? "Cambiar a Modo Dedo (trasera)" : "Cambiar a Modo GYM (Facial rPPG)")}
+              className={`px-3 py-2 min-h-[44px] min-w-[44px] rounded-full border text-[10px] font-mono font-bold tracking-wider flex items-center justify-center gap-1 transition-colors duration-200 active:scale-95 ${
+                session.isMonitoring
+                  ? 'bg-white/[0.02] text-zinc-600 border-white/5 opacity-50 cursor-not-allowed'
+                  : measurementMode === 'gym'
                   ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_8px_rgba(245,158,11,0.4)]'
                   : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25'
               }`}
@@ -1013,17 +1082,20 @@ const Index = () => {
               {measurementMode === 'gym' ? (
                 <>
                   <Activity className="w-2.5 h-2.5 text-amber-400" />
-                  <span>GYM</span>
+                  <span className="mode-text">GYM</span>
                 </>
               ) : (
                 <>
                   <Heart className="w-2.5 h-2.5 text-emerald-400" />
-                  <span>DEDO</span>
+                  <span className="mode-text">DEDO</span>
                 </>
               )}
             </button>
 
-            {/* TELEMEDICINA */}
+            {/* TELEMEDICINA — oculta durante REC: abrir un diálogo P2P con el
+                pulgar que sostiene el móvil es mis-tap y rompe la jerarquía
+                del momento (obj. NUEVA-2/N3). */}
+            {!session.isMonitoring && (
             <button
               type="button"
               onClick={() => setShowTelemedicine(true)}
@@ -1033,6 +1105,7 @@ const Index = () => {
             >
               <Activity className="h-3.5 w-3.5" />
             </button>
+            )}
 
             {/* AJUSTES */}
             <button
@@ -1046,6 +1119,24 @@ const Index = () => {
             </button>
           </div>
         </div>
+
+        {/* Banner persistente de adquisición (no solo toast efímero):
+            con una mano ocupada el toast de 4-6s se pierde. Envuelto y con
+            aire: nunca desborda a 320px (obj. banner SEI cortado). */}
+        {session.isMonitoring && (acquisitionStatusLabel === 'TORCH_UNAVAILABLE' || acquisitionStatusLabel === 'SATURATED' || acquisitionStatusLabel === 'LOW_FPS') && (
+          <div
+            role="alert"
+            className="absolute top-11 left-0 right-0 z-30 flex justify-center px-4 pt-1.5 pointer-events-none"
+          >
+            <div className="max-w-[92%] px-3 py-1 rounded-2xl text-center text-[9px] font-mono font-bold tracking-wider leading-snug break-words bg-amber-500/15 text-amber-200 border border-amber-500/40 backdrop-blur-md shadow-lg animate-comfort-fade">
+              {acquisitionStatusLabel === 'TORCH_UNAVAILABLE'
+                ? 'FLASH NO DISPONIBLE · SE USA LUZ AMBIENTAL'
+                : acquisitionStatusLabel === 'SATURATED'
+                ? 'SEÑAL SATURADA · AFLOJA LA PRESIÓN'
+                : 'FPS BAJO · MANTÉN EL MÓVIL QUIETO'}
+            </div>
+          </div>
+        )}
 
         {/* TELEMEDICINA DIALOG */}
         {showTelemedicine && (
@@ -1144,7 +1235,7 @@ const Index = () => {
             
             return (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md animate-fade-in p-4">
-                <div className="glass-panel border border-white/15 rounded-3xl max-w-sm w-full shadow-2xl flex flex-col max-h-[85vh] overflow-hidden animate-in zoom-in-95 duration-200">
+                <div className="glass-panel border border-white/15 rounded-3xl max-w-sm w-full shadow-2xl flex flex-col max-h-[85vh] overflow-hidden animate-success-pop">
                   
                   {/* Header con estado */}
                   <div className={`flex-none px-5 py-4 ${bgClass} border-b border-white/10`}>
@@ -1158,6 +1249,17 @@ const Index = () => {
                             {session.validationVerdict && !session.validationVerdict.accepted ? 'SESIÓN NO VÁLIDA' : 'MEDICIÓN COMPLETADA'}
                           </h3>
                           <p className={`${textClass} text-[10px] font-semibold tracking-wider uppercase font-mono`}>{statusText}</p>
+                          {/* Resumen humano (M3: emoción + claridad, sin jerga):
+                              una frase que se entiende con el móvil en la mano. */}
+                          <p className="text-zinc-200 text-[11px] mt-1 leading-snug">
+                            {avgBpm === '--'
+                              ? 'No se captó pulso válido. Repite cubriendo bien el lente, sin presionar.'
+                              : normalPercent >= 95
+                              ? `Pulso estable en ${avgBpm} por minuto. Buena señal.`
+                              : normalPercent >= 80
+                              ? `Pulso promedio ${avgBpm} por minuto, con alguna variación.`
+                              : `Pulso promedio ${avgBpm} por minuto, con ritmo irregular.`}
+                          </p>
                         </div>
                       </div>
                       <button 
@@ -1269,9 +1371,10 @@ const Index = () => {
                       </div>
                     )}
 
-                    {/* Porcentaje circular visual */}
-                    <div className="glass-card rounded-2xl p-3 border border-white/5 flex items-center justify-center gap-4">
-                      <div className="relative w-14 h-14">
+                    {/* Porcentaje circular visual — héroe de logro (84px, antes 56px
+                        ilegible a distancia de brazo). */}
+                    <div className="glass-card rounded-2xl p-4 border border-white/5 flex items-center justify-center gap-4">
+                      <div className="relative" style={{ width: 84, height: 84 }}>
                         <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90">
                           <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                                 fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="3" />
@@ -1328,6 +1431,22 @@ const Index = () => {
                         <p className="text-[8px] font-mono text-zinc-500 leading-tight">
                           SpO₂/PA son estimaciones experimentales de bienestar, no mediciones clínicas.
                         </p>
+                        {/* Glosario en lenguaje llano: PI/MAP/HRV aparecen en el
+                            monitor y aquí se explican (obj. N2: jerga con detalle
+                            real en el modal, legible por lector de pantalla). */}
+                        <details className="pt-1">
+                          <summary className="text-[9px] font-mono font-bold text-zinc-300 tracking-wider uppercase cursor-pointer min-h-[44px] flex items-center">
+                            ¿Qué significan estas siglas?
+                          </summary>
+                          <dl className="mt-1 space-y-1 text-[9px] font-mono leading-snug">
+                            <div className="flex gap-1.5"><dt className="text-cyan-300 font-bold shrink-0">PI</dt><dd className="text-zinc-400">Fuerza de tu pulso en el dedo. Si es muy baja, calienta la yema o ajusta el dedo.</dd></div>
+                            <div className="flex gap-1.5"><dt className="text-yellow-300 font-bold shrink-0">MAP</dt><dd className="text-zinc-400">Presión media estimada de tu circulación en esta medición.</dd></div>
+                            <div className="flex gap-1.5"><dt className="text-zinc-200 font-bold shrink-0">IBI</dt><dd className="text-zinc-400">Tiempo entre latido y latido, en milisegundos.</dd></div>
+                            <div className="flex gap-1.5"><dt className="text-zinc-200 font-bold shrink-0">SDNN · RMSSD</dt><dd className="text-zinc-400">Cuánto varía tu ritmo: variabilidad normal es señal de buena recuperación.</dd></div>
+                            <div className="flex gap-1.5"><dt className="text-zinc-200 font-bold shrink-0">pNN50 · CV</dt><dd className="text-zinc-400">Otras formas de medir esa variabilidad del ritmo.</dd></div>
+                            <div className="flex gap-1.5"><dt className="text-zinc-200 font-bold shrink-0">SQI</dt><dd className="text-zinc-400">Calidad de la señal captada, de 0 a 100%. Más de 60 es buena.</dd></div>
+                          </dl>
+                        </details>
                       </div>
                     )}
 

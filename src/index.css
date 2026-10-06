@@ -1,4 +1,9 @@
-@import url("https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap");
+/* Las tipografías se autoalojan en `src/design/fonts.css` (importado desde
+   `main.tsx`, antes que esta hoja). Aquí ya no hay ninguna petición a un CDN:
+   los `.woff2` viajan dentro del propio paquete, así que la app funciona sin
+   red y sin depender de un tercero. El `@import` de Google Fonts que ocupaba
+   esta línea era render-blocking y hacía que, sin conexión, se perdiera toda la
+   calibración tipográfica del canvas. */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -44,9 +49,22 @@
     --sidebar-border: 217 33% 18%;
     --sidebar-ring: 158 64% 52%;
 
-    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    --font-heading: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --font-mono: "JetBrains Mono", "SF Mono", Consolas, Menlo, monospace;
+    /*
+     * Stacks tipográficos. Deben coincidir EXACTAMENTE con `FONT` de
+     * `src/design/tokens.ts`, que es la fuente de verdad: ese módulo alimenta
+     * tanto las utilidades de Tailwind (`font-sans`, `font-heading`, `font-mono`)
+     * como el canvas. Aquí están las mismas familias en su forma CSS porque CSS
+     * no puede importar TypeScript.
+     *
+     * Es una duplicación en la frontera CSS/TS, verificada mecánicamente por
+     * `src/design/__tests__/fonts.test.ts`: si alguien cambia un stack en un
+     * lado y no en el otro, la suite cae. No es una promesa, es un invariante.
+     *
+     * Los nombres son los canónicos de los paquetes variables ("X Variable").
+     */
+    --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-heading: "Outfit Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Consolas, monospace;
   }
 
   .dark {
@@ -99,16 +117,16 @@
 @layer utilities {
   .glass-panel {
     background: rgba(6, 11, 22, 0.78);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.6);
   }
 
   .glass-card {
     background: linear-gradient(135deg, rgba(15, 23, 42, 0.7) 0%, rgba(6, 11, 25, 0.85) 100%);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     border: 1px solid rgba(255, 255, 255, 0.07);
     box-shadow: 0 10px 30px -8px rgba(0, 0, 0, 0.5);
   }
@@ -146,56 +164,19 @@
   }
 }
 
-/* Animations */
+/* Animations — solo las usadas en src (verificado por grep): cardiac
+   (héroes de latido), phase-breathe (guía/botón idle), success-pop y
+   comfort-fade (una sola vez). Sin ripple/hologram/scanline/shimmer muertos. */
 @keyframes cardiac-pulse {
   0% { transform: scale(1); opacity: 0.9; }
-  15% { transform: scale(1.18); opacity: 1; filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.6)); }
+  15% { transform: scale(1.18); opacity: 1; }
   30% { transform: scale(0.98); opacity: 0.95; }
   45% { transform: scale(1.08); opacity: 1; }
   100% { transform: scale(1); opacity: 0.9; }
 }
 
-@keyframes ripple-wave {
-  0% {
-    transform: scale(0.85);
-    opacity: 0.95;
-  }
-  100% {
-    transform: scale(2.6);
-    opacity: 0;
-  }
-}
-
-@keyframes laser-sweep {
-  0% { transform: translateY(-100%); opacity: 0; }
-  50% { opacity: 0.6; }
-  100% { transform: translateY(1000%); opacity: 0; }
-}
-
-@keyframes holographic-border {
-  0%, 100% { border-color: rgba(16, 185, 129, 0.5); box-shadow: 0 0 20px -3px rgba(16, 185, 129, 0.3); }
-  50% { border-color: rgba(6, 182, 212, 0.7); box-shadow: 0 0 25px -3px rgba(6, 182, 212, 0.4); }
-}
-
-@keyframes scanline-pass {
-  0% { transform: translateY(-100%); }
-  100% { transform: translateY(100%); }
-}
-
 .animate-cardiac {
   animation: cardiac-pulse 1.2s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
-}
-
-.animate-ripple {
-  animation: ripple-wave 1.6s cubic-bezier(0, 0.2, 0.8, 1) infinite;
-}
-
-.animate-hologram {
-  animation: holographic-border 3s ease-in-out infinite;
-}
-
-.animate-scanline {
-  animation: scanline-pass 8s linear infinite;
 }
 
 /* Acquisition-state tokens: color semántico único para cada estado de
@@ -256,19 +237,40 @@
   100% { opacity: 0.25; }
 }
 
-@keyframes progress-shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+/* Celebración de éxito contenida (M3 Expressive: emoción sin alarma).
+   Escala + fade 600ms una sola vez, sin loop, sin flashes >3/s (WCAG 2.3.1). */
+@keyframes success-pop {
+  0% { transform: scale(0.92); opacity: 0; }
+  55% { transform: scale(1.02); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+/* Transición cálida idle→midiendo: el héroe cambia sin corte seco. */
+@keyframes comfort-fade {
+  0% { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
 }
 
 @layer utilities {
-  /* Píldora de guía de fase: transparencia perfecta con color-mix real. */
+  /* Píldora de guía de fase: transparencia perfecta con color-mix real.
+     Fallback hex primero para navegadores sin oklch/color-mix (caniuse 92%). */
   .glass-phase {
+    background: rgba(2, 8, 20, 0.82);
     background: color-mix(in oklch, #020814 82%, transparent);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.22);
     border: 1px solid color-mix(in oklch, #ffffff 22%, transparent);
     box-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.65);
+  }
+
+  /* Celebración única de éxito + aparición cálida (una sola vez). */
+  .animate-success-pop {
+    animation: success-pop 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .animate-comfort-fade {
+    animation: comfort-fade 420ms ease-out both;
   }
 
   /* Guía respiratoria: llama la atención sin alarmar (fases M1/M2). */
@@ -287,18 +289,6 @@
     min-height: 52px;
     min-width: 52px;
   }
-
-  /* Progreso con brillo de barrido sutil (barra SQI / estabilización). */
-  .progress-shimmer {
-    background-image: linear-gradient(
-      100deg,
-      transparent 30%,
-      rgba(255, 255, 255, 0.25) 50%,
-      transparent 70%
-    );
-    background-size: 200% 100%;
-    animation: progress-shimmer 1.8s linear infinite;
-  }
 }
 
 /* Accesibilidad: foco visible y respeto a movimiento reducido. */
@@ -309,13 +299,37 @@
   }
 }
 
+/* Top-bar a 320px: la píldora SQI colapsa con elipsis, la marca textual y el
+   texto del modo se ocultan (quedan iconos) y el padding se compacta, en vez
+   de desbordar (obj. NUEVA-2). Aritmética 320px en REC: 16+38+96+44+44+24=218.
+   En idle con telemedicina: 16+38+96+44+44+44+30=312 < 320. */
+@media (max-width: 380px) {
+  .topbar {
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+  }
+  .sqi-pill {
+    max-width: 96px;
+    overflow: hidden;
+  }
+  .sqi-pill-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .brand-text {
+    display: none;
+  }
+  .mode-text {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-cardiac,
-  .animate-ripple,
-  .animate-hologram,
-  .animate-scanline,
   .animate-phase-breathe,
-  .progress-shimmer {
+  .animate-success-pop,
+  .animate-comfort-fade {
     animation: none;
   }
   /* Tailwind + resto: ningún movimiento decorativo (ping/pulse/spin incluidos). */

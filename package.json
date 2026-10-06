@@ -13,10 +13,11 @@
     "typecheck": "tsc -p tsconfig.app.json --noEmit",
     "test": "vitest run",
     "check:orphans": "node scripts/check-orphan-imports.mjs",
+    "check:feedback": "node scripts/check-feedback.mjs",
     "check:architecture": "node scripts/check-architecture.mjs",
     "check:no-sim": "node scripts/check-no-simulation.mjs",
     "check:no-sim:dist": "node scripts/check-no-simulation-dist.mjs",
-    "check:all": "npm run lint && npm run typecheck && npm run check:orphans && npm run check:architecture && npm run check:no-sim && npm run test && npm run build && npm run check:no-sim:dist",
+    "check:all": "npm run lint && npm run typecheck && npm run check:orphans && npm run check:architecture && npm run check:feedback && npm run check:no-sim && npm run test && npm run build && npm run check:no-sim:dist",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -25,6 +26,9 @@
     "@capacitor/core": "^8.3.4",
     "@capacitor/haptics": "^8.0.2",
     "@capgo/capacitor-health": "^8.6.2",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/outfit": "^5.3.0",
     "@radix-ui/react-slot": "^1.1.0",
     "@radix-ui/react-toast": "^1.2.1",
     "@supabase/supabase-js": "^2.93.3",

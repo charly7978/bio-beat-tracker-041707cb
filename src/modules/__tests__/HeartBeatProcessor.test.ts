@@ -22,10 +22,9 @@ const mockAudioCtx = new MockAudioContext();
 vi.stubGlobal('AudioContext', vi.fn(() => mockAudioCtx));
 vi.stubGlobal('webkitAudioContext', undefined);
 
-// Mock haptics
-vi.mock('../../utils/haptics', () => ({
-  triggerHeartbeatHaptic: vi.fn().mockResolvedValue(undefined),
-}));
+// Nota: ya no se mockea `@/utils/haptics`. `HeartBeatProcessor` no emite
+// retroalimentación —la decisión vive en `src/feedback/`— y este test verifica
+// precisamente que el módulo de señal no tenga efectos de interfaz.
 
 import { HeartBeatProcessor } from '../HeartBeatProcessor';
 

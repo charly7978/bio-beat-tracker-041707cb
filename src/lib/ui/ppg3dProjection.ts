@@ -13,6 +13,7 @@
  *      - Marcadores fiduciales flotantes con columnas láser y anillos de impacto en el piso.
  */
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
+import { TYPE } from '@/design/tokens';
 
 const FONT = '"SF Mono", Consolas, "Roboto Mono", "JetBrains Mono", monospace';
 
@@ -154,7 +155,7 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   // 3. Línea de horizonte brillante con resplandor láser
   ctx.strokeStyle = `rgba(${C.horizon}, 0.70)`;
   ctx.shadowColor = '#00f2ff';
-  ctx.shadowBlur = 8;
+  ctx.shadowBlur = 0;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.moveTo(plot.x, proj.horizonY);
@@ -236,7 +237,7 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.strokeStyle = `rgba(0, 242, 255, ${shockAlpha.toFixed(3)})`;
     ctx.lineWidth = 2.2 * shockCenter.scale;
     ctx.shadowColor = '#00f2ff';
-    ctx.shadowBlur = 12;
+    ctx.shadowBlur = 0;
     ctx.stroke();
 
     // Anillo armónico secundario de propagación bioeléctrica
@@ -256,7 +257,7 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       ctx.strokeStyle = `rgba(34, 197, 94, ${a2.toFixed(3)})`;
       ctx.lineWidth = 1.4 * c2.scale;
       ctx.shadowColor = '#22c55e';
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = 0;
       ctx.stroke();
     }
     ctx.restore();
@@ -268,7 +269,7 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.save();
   ctx.strokeStyle = `rgba(${C.signal}, 0.90)`;
   ctx.shadowColor = '#22c55e';
-  ctx.shadowBlur = 10;
+  ctx.shadowBlur = 0;
   ctx.lineWidth = 2.2;
   ctx.beginPath();
   ctx.moveTo(fl.x, fl.y);
@@ -302,13 +303,13 @@ function drawGridReferences3D(
     ctx.moveTo(plot.x + 2, p.y);
     ctx.lineTo(plot.x + 8, p.y);
     ctx.stroke();
-    ctx.font = `bold 10px ${FONT}`;
+    ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
     ctx.fillStyle = '#ffffff';
     ctx.fillText(val.toFixed(0), plot.x + 10, p.y + 3);
   }
 
   const seconds = Math.floor(WINDOW_MS / 1000);
-  ctx.font = `bold 10px ${FONT}`;
+  ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   for (let sBack = 0; sBack <= seconds; sBack++) {
@@ -506,7 +507,7 @@ export function drawFloorOpticalLens3D(
   // Haz láser quirúrgico principal con bloom
   ctx.strokeStyle = isDetected ? 'rgba(0, 242, 255, 0.85)' : 'rgba(245, 158, 11, 0.75)';
   ctx.shadowColor = isDetected ? '#00f2ff' : '#f59e0b';
-  ctx.shadowBlur = 5;
+  ctx.shadowBlur = 0;
   ctx.lineWidth = 1.0;
   ctx.beginPath();
   ctx.moveTo(cx - innerRx * 0.78, scanBeamY);
@@ -550,7 +551,7 @@ export function drawFloorOpticalLens3D(
       const progAngle = progress * Math.PI * 2;
       ctx.strokeStyle = '#00f2ff';
       ctx.shadowColor = '#00f2ff';
-      ctx.shadowBlur = 6;
+      ctx.shadowBlur = 0;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + progAngle);
@@ -578,14 +579,26 @@ export function drawFloorOpticalLens3D(
     ctx.stroke();
   }
 
-  // Badge clínico de guía óptica proyectado en la base del piso
+  // Badge de estado 3D: mismos textos que banner DOM + error canvas 2D
+  // (una sola fuente de verdad, obj. R5). Sin % aquí: el % vive en lente%.
+  const acq3d = (p.acquisitionStatus ?? '').toUpperCase();
   let statusText = 'POSICIONAR YEMA';
   let statusColor = '#f59e0b';
   let statusRgb = '245, 158, 11';
-  if (isDetected) {
+  if (acq3d === 'TORCH_UNAVAILABLE') {
+    statusText = 'FLASH NO DISPONIBLE · SE USA LUZ AMBIENTAL';
+    statusColor = '#fbbf24';
+    statusRgb = '251, 191, 36';
+  } else if (acq3d === 'LOW_FPS') {
+    statusText = 'FPS BAJO · MANTÉN EL MÓVIL QUIETO';
+    statusColor = '#fbbf24';
+    statusRgb = '251, 191, 36';
+  } else if (isDetected) {
     const isSaturated = (diag?.sqm as Record<string, number> | undefined)?.saturationRatio && (diag?.sqm as Record<string, number>).saturationRatio > 0.15;
-    if (isSaturated) {
-      statusText = 'ISQUEMIA / SOBREPRESIÓN';
+    if (isSaturated || acq3d === 'SATURATED') {
+      // Bienestar, no clínica: nunca "ISQUEMIA" (diagnóstico). Mensaje honesto
+      // y accionable sobre la señal medida, idéntico al banner DOM.
+      statusText = 'SEÑAL SATURADA · AFLOJA LA PRESIÓN';
       statusColor = '#ef4444';
       statusRgb = '239, 68, 68';
     } else if (p.contactState === 'UNSTABLE_CONTACT' || (p.quality ?? 0) < 30) {
@@ -593,13 +606,25 @@ export function drawFloorOpticalLens3D(
       statusColor = '#f59e0b';
       statusRgb = '245, 158, 11';
     } else {
-      statusText = `PERFUSIÓN ÓPTIMA · PI ${(pi * 100).toFixed(1)}%`;
+      statusText = 'PERFUSIÓN ÓPTIMA';
       statusColor = '#22c55e';
       statusRgb = '34, 197, 94';
     }
   }
 
-  const badgeW = isDetected ? 122 : 94;
+  ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
+  // Ancho medido con tope 200px + elipsis: los textos unificados (42 chars)
+  // no caben en el badge fijo de 122px (obj. badge 3D desborda).
+  const maxBadgeW = 200;
+  let badgeText = statusText;
+  const textW = ctx.measureText(badgeText).width;
+  if (textW > maxBadgeW - 24) {
+    while (badgeText.length > 4 && ctx.measureText(badgeText + '…').width > maxBadgeW - 24) {
+      badgeText = badgeText.slice(0, -1);
+    }
+    badgeText += '…';
+  }
+  const badgeW = Math.max(isDetected ? 122 : 94, Math.min(maxBadgeW, Math.ceil(ctx.measureText(badgeText).width + 24)));
   const badgeH = 13;
   const badgeY = cy + ry + 4;
   ctx.fillStyle = 'rgba(6, 14, 28, 0.88)';
@@ -612,17 +637,11 @@ export function drawFloorOpticalLens3D(
   ctx.beginPath();
   ctx.arc(cx - badgeW / 2 + 7, badgeY + 6.5, 2.0, 0, Math.PI * 2);
   ctx.fillStyle = statusColor;
-  if (isDetected) {
-    ctx.shadowColor = statusColor;
-    ctx.shadowBlur = 4;
-  }
   ctx.fill();
-  ctx.shadowBlur = 0;
 
-  ctx.font = `bold 7px ${FONT}`;
   ctx.fillStyle = isDetected ? '#ffffff' : '#fde68a';
   ctx.textAlign = 'center';
-  ctx.fillText(statusText, cx + 4, badgeY + 9.5);
+  ctx.fillText(badgeText, cx + 4, badgeY + 9.5);
 
   ctx.restore();
 }
@@ -730,8 +749,9 @@ export function drawWaveRibbon3D(
       traceSmoothPath(POOL_PFLOOR_X, POOL_PFLOOR_Y, s, e);
       ctx.strokeStyle = `rgba(${col}, ${isArr ? 0.38 : 0.16})`;
       ctx.lineWidth = isArr ? 8 : 6;
-      ctx.shadowColor = `rgba(${col}, ${isArr ? 0.35 : 0.08})`;
-      ctx.shadowBlur = isArr ? 12 : 4;
+      // Sin shadowBlur por frame (MDN/web.dev): la profundidad la da el alpha,
+      // no el glow (obj. jank 3D + claim Todos-shadowBlur-0).
+      ctx.shadowBlur = 0;
       ctx.stroke();
       ctx.shadowBlur = 0;
       s = e;
@@ -807,13 +827,13 @@ export function drawWaveRibbon3D(
     if (revealed) {
       ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.95)` : `rgb(${C.signalBright})`;
       ctx.shadowColor = arr ? `rgba(${C.arr}, 0.75)` : `rgba(${C.signal}, 0.75)`;
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = 0;
       ctx.lineWidth = 2.4;
       ctx.stroke();
 
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.0;
-      ctx.shadowBlur = 3;
+      ctx.shadowBlur = 0;
       ctx.shadowColor = '#ffffff';
       ctx.stroke();
     } else {
@@ -835,9 +855,15 @@ export function drawWaveRibbon3D(
   ctx.shadowBlur = 0;
 
   // 6) Marcadores fiduciales 3D y Columnas Láser con Anillos de Impacto en el Piso
+  // Máximo 3 etiquetas SYS y 3 DIA por frame, separadas ≥48px: elimina la
+  // nube solapada "SYS 301.4/364.8/68.2 + DIA -36.5/-220..." del screenshot.
   if (revealed) {
     const quality = state.props.quality ?? 0;
     ctx.textAlign = 'center';
+    let lastSysX = -1000;
+    let lastDiaX = -1000;
+    let sysDrawn = 0;
+    let diaDrawn = 0;
     for (let i = 2; i < n - 2; i++) {
       const v = coords[i].val;
       const isArr = coords[i].isArr;
@@ -851,8 +877,9 @@ export function drawWaveRibbon3D(
       const pfgX = POOL_PFLOOR_X[i];
       const pfgY = POOL_PFLOOR_Y[i];
 
-      // Pico sistólico (SYS)
+      // Pico sistólico (SYS) — solo etiqueta si hay aire (colisión ≥48px, máx 3).
       if (v > prev && v > next && v > prev2 && v > next2 && v > geom.midValue) {
+        const canLabel = sysDrawn < 3 && Math.abs(px - lastSysX) >= 48;
         ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.45)' : 'rgba(0, 242, 255, 0.40)';
         ctx.lineWidth = 1;
         ctx.setLineDash([2, 4]);
@@ -879,16 +906,22 @@ export function drawWaveRibbon3D(
         ctx.closePath();
         ctx.fillStyle = isArr ? `rgb(${C.arr})` : '#ffffff';
         ctx.shadowColor = isArr ? `rgb(${C.arr})` : `rgb(${C.cyan})`;
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = 0;
         ctx.fill();
         ctx.shadowBlur = 0;
 
-        ctx.font = `bold 9px ${FONT}`;
+        ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
         ctx.fillStyle = isArr ? `rgb(${C.arr})` : `rgb(${C.cyan})`;
-        ctx.fillText(v.toFixed(1), px, py - 11);
-        ctx.font = `bold 7px ${FONT}`;
+        if (canLabel) {
+          ctx.fillText(v.toFixed(1), px, py - 11);
+        }
+        ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
         ctx.fillStyle = isArr ? '#fecaca' : 'rgba(255, 255, 255, 0.85)';
-        ctx.fillText(isArr ? 'ARR' : 'SYS', px, py - 21);
+        if (canLabel) {
+          ctx.fillText(isArr ? 'ARR' : 'SYS', px, py - 21);
+          lastSysX = px;
+          sysDrawn++;
+        }
 
         if (isArr) {
           ctx.beginPath();
@@ -899,18 +932,23 @@ export function drawWaveRibbon3D(
         }
       }
 
-      // Valle diastólico (DIA)
+      // Valle diastólico (DIA) — igual colisión ≥48px, máx 3.
       if (v < prev && v < next && v < prev2 && v < next2 && v < geom.midValue) {
         ctx.beginPath();
         ctx.arc(px, py, 2.4, 0, Math.PI * 2);
         ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = 1.2;
         ctx.stroke();
-        ctx.font = `bold 9px ${FONT}`;
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillText(v.toFixed(1), px, py + 15);
-        ctx.font = `7px ${FONT}`;
-        ctx.fillText('DIA', px, py + 24);
+        const canDia = diaDrawn < 3 && Math.abs(px - lastDiaX) >= 48;
+        if (canDia) {
+          ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillText(v.toFixed(1), px, py + 15);
+          ctx.font = `${TYPE.MICRO}px ${FONT}`;
+          ctx.fillText('DIA', px, py + 24);
+          lastDiaX = px;
+          diaDrawn++;
+        }
       }
 
       // Onda de Reflexión / Marea (Tidal Wave - T) (Elgendi 2012)
@@ -930,11 +968,11 @@ export function drawWaveRibbon3D(
         ctx.arc(px, py, 2.2, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(52, 211, 153, 0.85)';
         ctx.shadowColor = '#10b981';
-        ctx.shadowBlur = 4;
+        ctx.shadowBlur = 0;
         ctx.fill();
         ctx.shadowBlur = 0;
 
-        ctx.font = `bold 7px ${FONT}`;
+        ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
         ctx.fillStyle = '#6ee7b7';
         ctx.fillText('T', px, py - 7);
       }
@@ -946,7 +984,7 @@ export function drawWaveRibbon3D(
         ctx.fillStyle = 'rgba(103, 232, 249, 0.75)';
         ctx.fill();
         if (quality > 70) {
-          ctx.font = `7px ${FONT}`;
+          ctx.font = `${TYPE.MICRO}px ${FONT}`;
           ctx.fillStyle = 'rgba(103, 232, 249, 0.9)';
           ctx.fillText('DIC', px, py - 7);
         }
@@ -983,7 +1021,7 @@ export function drawWaveRibbon3D(
   ctx.arc(headX, headY, 3, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
   ctx.shadowColor = headArr ? '#ef4444' : '#00f2ff';
-  ctx.shadowBlur = 8;
+  ctx.shadowBlur = 0;
   ctx.fill();
   ctx.shadowBlur = 0;
 

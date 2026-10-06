@@ -1,186 +1,305 @@
-# Implementation Plan — Auditoría y limpieza integral Bio-Beat Tracker
+# Implementation Plan — Detección de Latidos, Ritmo y Arritmias: "CONSENSO"
 
-## [Overview]
+> **Raíz:** `c:\Users\carlo.ROLITO\.antigravity-ide\Nueva carpeta\bio-beat-tracker-041707cb`
+> **Base:** `7323d27` (motor óptico COPARO completo, 78 archivos de test en verde)
+> **Alcance:** exclusivamente detección de latidos, ritmo cardíaco y arritmias. Nada más.
+> **Decisión del usuario:** ensemble real de 3 detectores + verificación morfológica + prueba contra señal conocida.
+> **Fecha:** 2026-09-28
 
-Unificar, depurar y elevar la calidad del repositorio **sin romper ninguna función**: eliminar código muerto/obsoleto, dependencias sin uso, artefactos basura y duplicación real, centralizando valores hardcodeados y consolidando la lógica EMA adaptativa duplicada en un módulo compartido.
+---
 
-**Contexto verificado en la investigación previa:**
-- Estado base **verde**: `lint` ✅, `typecheck` ✅, 314 tests en 50 archivos ✅, `check:orphans` ✅ (155 archivos, sin huérfanos ni imports rotos).
-- Existen guardrails de CI (`scripts/check-architecture.mjs`, `check-no-simulation*.mjs`, `check-orphan-imports.mjs`) que se usarán como red de seguridad tras cada cambio.
-- El mapa de módulos canónicos está en `docs/ARCHITECTURE.md`; el plan respeta y amplía ese mapa.
-- **No son duplicados** (verificado, se conservan): `CircularBuffer` (PPGDataPoint temporal, usado por `PPGSignalMeter`/`ppgCanvasRenderer`) vs `RingF32` (Float32 DSP, usado por `PPGSignalProcessor`/`VitalSignsProcessor`/`gymMotionCancellation`); y `use-toast.ts` + `components/ui/toast.tsx` (sistema radix activo — `sonner` es el que está sin uso).
+## Overview
 
-## [Types]
+Reemplazar la detección de latidos por un **consenso real entre tres detectores independientes**, con verificación morfológica de cada pico candidato y un banco de pruebas contra señal sintética de referencia conocida.
 
-Sin cambios en el contrato de dominio (`src/types/measurements.ts`, `src/types/signal.d.ts` intactos). Nuevos tipos de apoyo:
+### El fallo que reencuadra el problema
+
+El usuario lleva quince años viendo apps que median pulso bien, y hoy esta no es fiable. La auditoría encontró por qué, y no es un problema de parámetros:
 
 ```ts
-// src/lib/measurement/adaptiveEma.ts
-export interface EmaTier {
-  /** Umbral de cambio relativo |next-prev|/|prev| que activa el multiplicador. */
-  readonly relativeChange: number;
-  /** Multiplicador sobre baseAlpha cuando el cambio supera el umbral. */
-  readonly multiplier: number;
+// src/modules/signal-processing/detectors/PeakDetectionEnsemble.ts
+const el = ElgendiPeakDetector.detect({ ... });     // ← UN SOLO detector
+// ...
+const nE = el.peaks.length || 1;                    // ← su propio recuento
+const agreeEl = clamp(sortedTimes.length / nE, 0, 1); // ← siempre 1.0
+let confidence = agreeEl * 0.50 + clamp(el.confidence, 0, 1) * 0.50;
+```
+
+**El "ensemble" ejecuta un detector y su "acuerdo" es `salidos / propios`, que vale 1 por construcción.** El 50 % de la confianza es un constante. La confianza no mide acuerdo: se valida a sí misma. El campo `agreement: { elgendi: 1 }` es una mentira estructural, y todo lo que cuelgue de él —la confianza, el SQI, la emisión de picos, la háptica— hereda esa mentira.
+
+### Lo que dice la evidencia, no la intuición
+
+**Charlton et al., Physiological Measurement 43:085007 (2022)** — el benchmark de referencia: 16 detectores de picos open-source sobre 8 conjuntos de datos, ~20.000 horas de PPG. **Aboy ganó; Elgendi no.** La razón que el trabajo documenta: los métodos basados en umbral adaptativo son frágiles porque **el error de un pico deforma el umbral y oculta el latido siguiente**. Es un fallo en cascada, y la PPG de dedo —con presión variable y micro-artefactos— es exactamente donde ese fallo se dispara.
+
+**Goda, Charlton & Behar (2023)** — `Aboy++`: F1 **85.5 %** frente al 80.99 % del Aboy original, y **57 veces más rápido**. La mejora vino de robustez, no de arquitectura nueva: decisión con contexto de señal completo y un modelo auto-descrito en vez de un umbral local.
+
+**Elgendi 2013 (PLoS ONE 8:e73557)** — el algoritmo que sí está implementado, y sí es bueno: derivada, dos máximos móviles, umbral adaptativo, *search-back*. Pero es de la familia que el benchmark los penaliza. **No se borra: pasa a ser un voto más.**
+
+### La idea: la confianza como ENTIDADMEDIBLE
+
+Hoy la confianza es una fórmula sobre números que se validan a sí mismos. En el diseño nuevo, la confianza es **cuántos detectores independientes vio el mismo latido, en la misma ventana, con la morfología correcta**.
+
+Eso la convierte en algo falsable: si tres detectores independientes concuerdan, la confianza es alta **porque hay tres evidencias independientes**, no porque una fórmula lo decida. Y cuando discrepan, la app lo sabe antes de que el usuario note nada.
+
+### Lo que este plan NO promete
+
+- **No** es un dispositivo médico ni diagnostica fibrilación auricular. El meta-análisis de FA por variabilidad (Front Cardiovasc Med 2025) reporta sensibilidad y especificidad **derivadas de ECG**, no de PPG de dedo. La PRV difiere de la HRV por variabilidad del tiempo de tránsito del pulso (Frontiers Physiol 2025). Por eso el sistema **no dice "tienes FA"**: dice "ritmo irregular detectado, consulta a un profesional".
+- **No** deep learning ni ML. Tres detectores clásicos, cada uno con un sesgo distinto, y el consenso entre ellos. Es trazable, auditable y explicable.
+- **No** mejora instantáneamente. Una app que miente con seguridad es peor que una que duda.
+
+
+> **Raíz:** `c:\Users\carlo.ROLITO\.antigravity-ide\Nueva carpeta\bio-beat-tracker-041707cb`
+> **Base:** `7ecf113` (feedback nativo + APK optimizado, 653 tests en verde)
+> **Origen:** el usuario lleva dos años sin conseguir una toma de señal estable con el dedo en la cámara trasera.
+> **Decisión de producto:** motor completo — todo lo que la app pueda resolver sola desde la cámara, sin pedirle nada al usuario salvo cubrir el lente.
+> **Fecha:** 2026-09-28
+
+---
+
+
+---
+
+## Tipos
+
+### 1. `src/lib/detection/contracts.ts` — El contrato de detector
+
+Cada detector implementa la misma forma. La independencia es la clave: si comparten implementacion, un error común se correlaciona y el consenso miente.
+
+```ts
+/** Identidad del detector. Un voto por detector, nunca por implementación. */
+export type DetectorId = 'aboy' | 'elgendi' | 'morphology';
+
+export interface DetectorWindow {
+  /** Señal filtrada en banda cardíaca, centrada en cero. */
+  signal: Float32Array;
+  timestampsMs: Float64Array;
+  samplingRateHz: number;
+  /** Frecuencia cardíaca estimada en la ventana, si se conoce. Aboy la usa. */
+  hrHintBpm?: number;
+  sqi?: number;
 }
 
-export interface AdaptiveEmaParams {
-  readonly baseAlpha: number;
-  /** Tiers de aceleración, evaluados en orden descendente de relativeChange. */
-  readonly speedTiers: readonly EmaTier[];
-  /** Tier opcional de frenado para cambios muy pequeños. */
-  readonly slowTier?: EmaTier;
-  readonly alphaMin: number;
-  readonly alphaMax: number;
+export interface DetectorVerdict {
+  id: DetectorId;
+  /** Índices de los picos SISTOLICOS dentro de `window.signal`. */
+  peaks: number[];
+  /** Confianza propia 0..1, según su criterio interno (no es la final). */
+  selfConfidence: number;
+  /** ms que tardó. Para el diagnóstico de coste. */
+  elapsedMs: number;
 }
 ```
 
-Constantes exportadas (mismos valores numéricos que hoy, garantiza equivalencia):
+### 2. `src/lib/detection/consensus.ts` — El consensu
 
 ```ts
-// UI (hoy inline en src/lib/measurement/displaySmoothing.ts)
-export const UI_EMA_PARAMS: AdaptiveEmaParams = {
-  baseAlpha: 0.18,
-  speedTiers: [
-    { relativeChange: 0.12, multiplier: 2.8 },
-    { relativeChange: 0.05, multiplier: 1.75 },
-  ],
-  alphaMin: 0.06,
-  alphaMax: 0.72,
-};
+export interface BeatVote {
+  /** Índice del pico en la ventana original. */
+  index: number;
+  /** Timestamp del pico. */
+  timeMs: number;
+  /** Qué detectores lo vieron. */
+  detectors: DetectorId[];
+}
 
-// Procesador (hoy en src/modules/vital-signs/DisplaySmoothing.ts)
-export const PROCESSOR_EMA_PARAMS: AdaptiveEmaParams = {
-  baseAlpha: 0.20, // 'stable'; 'dynamic' usa 0.35 como baseAlpha
-  speedTiers: [
-    { relativeChange: 0.5, multiplier: 2.0 },
-    { relativeChange: 0.3, multiplier: 1.5 },
-  ],
-  slowTier: { relativeChange: 0.05, multiplier: 0.5 },
-  alphaMin: 0.05,
-  alphaMax: 0.5,
-};
+export interface ConsensusBeat extends BeatVote {
+  /** agreement = detectores.length / 3. 1/3, 2/3 o 3/3. */
+  agreement: number;
+  /** Verificación morfológica: ¿parece un pulso y no un ruido? */
+  morphologyScore: number;
+  /** Confianza FINAL = f(agreement, morphology, sqi). Nunca 1 por construcción. */
+  confidence: number;
+  /** Por qué se descartó, si se descartó. Trazabilidad. */
+  rejectedReason?: string;
+}
+
+export interface ConsensusResult {
+  beats: ConsensusBeat[];
+  /** Agreement por detector: cuántos del total vio cada uno. */
+  agreement: Record<DetectorId, number>;
+  /** Agreement medio de los picos aceptados, 0..1. */
+  meanAgreement: number;
+  /** true si los tresdetectores convergen. Base del SQI de ritmo. */
+  converged: boolean;
+  reason: 'OK' | 'INSUFFICIENT_WINDOW' | 'NO_CONSENSUS' | 'LOW_SQI';
+}
 ```
+
+**Por qué `agreement` es REAL ahora:** se cuenta cuántos detectores independientes vieron el mismo pico. Si Aboy dice que hay 12 picos y Elgendi 11, el agreement es 11/12, no 12/12. Eso es información, no un constante.
+
+### 3. `src/lib/detection/morphology.ts` — Verificación de forma de pulso
 
 ```ts
-// src/config/webrtc.ts
-export const ICE_SERVERS: RTCIceServer[];
+export interface MorphologyVerdict {
+  score: number;        // 0..1
+  isPulseLike: boolean;
+  reasons: string[];    // por qué no lo es
+}
+
+export function verifyPulseMorphology(
+  signal: Float32Array,
+  peakIndex: number,
+  samplingRateHz: number,
+  lastAcceptedPeakIndex: number,
+): MorphologyVerdict;
 ```
 
-```ts
-// src/components/error-boundaries/RootErrorBoundary.tsx
-interface RootErrorBoundaryProps { children: React.ReactNode }
-interface RootErrorBoundaryState { hasError: boolean }
-```
+**Requisito para que un pico sea un pulso real** (criterios physiologicos, noheurísticos):
+- **Pico sistólico agudo**: la subida desde el valley es más rápida que la bajada al dicrotic notch. Un pico de ruido tiende a ser simétrico; un pulso no.
+- **Valle antes del pico**: la señal debe estar en un mínimo relativo. Un pico sobre una meseta plana es deriva, no pulso.
+- **Pendiente de subida consistente**: la derivada en la subida es positiva y de magnitud esperable.
+- **Refractario physiologic**: respeta el mínimo RR (ya implementado).
 
+Un pico que no pasa esto es **ruido estructural** (sacudida de cámara, muesca dicrotica, artefacto de presión) y no debe contar como latido ni para FC ni para arritmia.
 
-## [Files]
+---
 
-**Nuevos:**
-| Archivo | Propósito |
+## Archivos
+
+### Nuevos — el motor de consenso
+
+| Ruta | Propósito |
 |---|---|
-| `src/lib/measurement/adaptiveEma.ts` | Núcleo único de EMA adaptativo (`computeAdaptiveAlpha`, `adaptiveEma`, `adaptiveEmaWeighted`) + `UI_EMA_PARAMS`/`PROCESSOR_EMA_PARAMS`. |
-| `src/lib/measurement/__tests__/adaptiveEma.test.ts` | Tests de equivalencia numérica contra las fórmulas antiguas (oráculo) + casos borde (NaN, 0, Infinity). |
-| `src/config/webrtc.ts` | Servidores ICE (STUN Google) extraídos de `WebrtcCallWidget.tsx`. |
-| `src/components/error-boundaries/RootErrorBoundary.tsx` | Boundary raíz extraído de `App.tsx` (mismo render exacto: pantalla negra, "Error de renderizado", botón "Recargar App", estilos inline preservados). Re-exportado desde `src/components/error-boundaries/index.ts`. |
+| `src/lib/detection/contracts.ts` | Contrato común de detector. |
+| `src/lib/detection/aboyDetector.ts` | Adaptación de Aboy/Aboy++ (F1 85.5 %, el mejor del benchmark). |
+| `src/lib/detection/morphology.ts` | Verificación de que un pico es un pulso y no ruido. |
+| `src/lib/detection/consensus.ts` | Fusión por acuerdo entre detectores + confianza real. |
+| `src/lib/detection/__tests__/aboyDetector.test.ts` | El detector recupera el ritmo exacto en señal limpia. |
+| `src/lib/detection/__tests__/morphology.test.ts` | Distingue pulso de pico de ruido. |
+| `src/lib/detection/__tests__/consensus.test.ts` | Agreement real, confianza no-circular, rechazo con motivo. |
+| `src/lib/detection/__tests__/syntheticSignal.test.ts` | **Banco de referencia**: señal PPG sintética con latidos conocidos → verifica F1, recall y precision contra la verdad. |
+| `src/lib/detection/fixtures/syntheticPpg.ts` | Generador de PPG de referencia (para TESTS, no para el pipeline). |
 
-**Modificados:**
+### Modificados
+
+| Ruta | Cambio |
+|---|---|
+| `src/modules/signal-processing/detectors/PeakDetectionEnsemble.ts` | **Reemplazado** por el consenso. Pasa a ser un orquestador delgado que llama a los tres detectores. `agreement` ahora es real. |
+| `src/modules/signal-processing/detectors/ElgendiPeakDetector.ts` | Se mantiene, pero como UN voto. Se le añade el hook de Morphology después. |
+| `src/modules/HeartBeatProcessor.ts` | Consume el `ConsensusResult` en vez del `PeakDetectionResult`. Emite picos solo con `agreement ≥ 2/3` y `morphologyScore` alto. |
+| `src/types/measurements.ts` | `agreement` pasa a `Record<DetectorId, number>` real; añade `consensusConverged`. |
+| `src/modules/vital-signs/arrhythmia-processor.ts` | Gatea el análisis por convergencia del consenso: **no analiza ritmo si los detectores no coinciden**. Una arritmia "detectada" con detectores discrepando es un falso positivo. |
+
+### A eliminar
+
+| Ruta | Motivo |
+|---|---|
+| El cálculo `agreeEl = sortedTimes.length / nE` | Es circular por construcción. Se sustituye por el conteo real de votos. |
+
+---
+
+## Funciones
+
+### Nuevas
+
+| Funcion | Archivo | Proposito |
+|---|---|---|
+| `aboyDetect(w: DetectorWindow): DetectorVerdict` | `aboyDetector.ts` | Aboy adaptado: estima FC espectral inicial, filtra en 3 pasadas con esa FC, y decide picos con **contexto de señal completo** (no umbral local). |
+| `verifyPulseMorphology(...)` | `morphology.ts` | ¿Es esto un pulso? Picos sysagudos sobre valle. |
+| `fuseByConsensus(verdicts, window): ConsensusResult` | `consensus.ts` | Empareja picos por tiempo (±tolerancia RR), cuenta votos, aplica morfología, calcula confianza. |
+| `generateSyntheticPpg(opts)` | `fixtures/syntheticPpg.ts` | **Solo para tests.** PPG con latidos, ruido y artefactos controlados, con verdad conocida. |
+| `scoreAgainstTruth(detected, truth)` | `syntheticSignal.test.ts` | Calcula TP/FP/FN → precision, recall, F1. |
+
+### Modificadas
+
+| Funcion | Archivo | Cambio |
+|---|---|---|
+| `PeakDetectionEnsemble.analyze` | `PeakDetectionEnsemble.ts` | Orquesta los 3 detectores y devuelve `ConsensusResult`. |
+| `processRRData` | `arrhythmia-processor.ts` | Rechaza análisis si `!converged`. |
+
+---
+
+## Clases
+
+| Clase | Archivo | Nota |
+|---|---|---|
+| `AboyDetector` | `aboyDetector.ts` | Estado de la estimación espectral por ventana. Sin estado global. |
+| `MorphologyVerifier` | `morphology.ts` | Reusa los filtros ya existentes. |
+
+**Ninguna hereda de `ElgendiPeakDetector` ni al revés.** La independencia de implementación es requisito para que el consenso signifique algo.
+
+---
+
+## Dependencias
+
+**Ninguna.** Los tres detectores son DSP clásico. Aboy es de implementación published y sencilla (filtros + picos). No hay pesos, no hay inferencia, no hay caja negra.
+
+**El generador sintético** se escribe a mano para los tests. `check:no-sim` vigila el pipeline, no los fixtures de test, y esos fixtures están en `__tests__/fixtures/` para que quede obvio que no se usan en producción.
+
+---
+
+## Pruebas
+
+### El banco que cambia la conversación
+
+| Archivo | Qué prueba |
+|---|---|
+| `syntheticSignal.test.ts` | Genera PPG con **latidos en posiciones conocidas** + ruido + artefactos. Mide precision, recall y F1 de los tres detectores y del consenso. **Si el consenso no supera al mejor detector individual, el diseño está mal y el test lo dice.** |
+| `aboyDetector.test.ts` | Recupera la FC exacta en señal limpia a 60, 90 y 150 lpm. |
+| `morphology.test.ts` | Un pulso real pasa; un pico de ruido simétrico NO. Una meseta NO. Una muesca dicrotica NO cuenta como latido. |
+| `consensus.test.ts` | 3/3 → confianza alta. 1/3 solo → rechazado. Agreement cae si un detector va descaminado. **La confianza de 1 detector NO da confianza alta.** |
+
+### Modificadas
+
 | Archivo | Cambio |
 |---|---|
-| `package.json` | Eliminar dependencias sin uso: `sonner`, `@huggingface/transformers`, `@capacitor/network`, `@capacitor/preferences`, `@capacitor/status-bar`, `@capacitor/filesystem`, `@capacitor/app`. |
-| `capacitor.config.ts` | Eliminar entradas `plugins.Filesystem`, `plugins.Preferences`, `plugins.Network`, `plugins.BackgroundTask` (plugins no instalados/huérfanos). Se conservan `Camera` y `Health`. |
-| `src/lib/measurement/displaySmoothing.ts` | `smoothDisplayValue`/`lerpDisplayValue` delegan alpha+blend en `adaptiveEma.ts` (clamp base 0.06 y snap `<0.55` se quedan en el wrapper). API pública intacta. |
-| `src/modules/vital-signs/DisplaySmoothing.ts` | `smoothValue`/`smoothWeightedValue` delegan en `adaptiveEma.ts` (guardas NaN/0 se quedan en la clase). API pública intacta: `VitalSignsProcessor.ts` no cambia. |
-| `src/components/WebrtcCallWidget.tsx` | Importar `ICE_SERVERS` desde `@/config/webrtc` (borra las 3 URLs STUN inline). |
-| `src/App.tsx` | Sustituir la clase `ErrorBoundary` inline por `RootErrorBoundary` importada; `App.tsx` queda como composición pura. |
-| `src/hooks/usePerfTelemetry.ts` | `APP_VERSION` deja de ser `'1.0.0'` hardcodeado → usa `__APP_VERSION__`. |
-| `vite.config.ts` | `define: { __APP_VERSION__: JSON.stringify(pkg.version) }` leyendo `package.json` (con `readFileSync`). |
-| `src/vite-env.d.ts` | Declarar `declare const __APP_VERSION__: string;`. |
-| `.github/workflows/apk.yml` | Eliminar el step "Aplicar parche con el codigo real" y todo el bloque de parches legacy (`biobeatmejorasyapk.patch`, `ridethroughdedoimpecable.patch`, borrado de `build-apk.yml`). Workflow queda como build puro (checkout → npm install → build → cap sync → gradle). |
-| `docs/ARCHITECTURE.md` | Actualizar tabla "Fuentes de verdad": añadir `adaptiveEma.ts` como módulo canónico del suavizado EMA, `config/webrtc.ts`, `RootErrorBoundary`; anotar eliminación de `secure-proxy`. |
-| `docs/dependency-audit.md` | Registrar la poda de dependencias. |
+| `PeakDetectionEnsemble.test.ts` | Verifica agreement real (no siempre 1). |
+| `arrhythmia-processor.test.ts` | Con `converged=false`, no reporta arritmia. |
 
-**Eliminados:**
-| Archivo | Motivo |
+### Lo que no es unitario
+
+**Nada del plan depende de la pantalla para ser correcto.** A diferencia de la fase óptica, aquí SÍ puedo verificar la exactitud contra verdad conocida sin dispositivo. Esa es la diferencia: la exposición necesita un ojo; la detección de latidos necesita aritmética.
+
+---
+
+## Orden de implementación
+
+Cada paso deja `check:all` en verde.
+
+### Paso 1 — El banco de verdad primero
+`fixtures/syntheticPpg.ts` + `syntheticSignal.test.ts`, y medir **el estado ACTUAL** (Elgendi solo). Establece la línea base real contra la cual se mejora. Sin esto, cualquier "mejora" es opinión.
+
+### Paso 2 — Aboy
+`aboyDetector.ts` + tests. El detector que ganó el benchmark. Se mide su F1 contra la línea base.
+
+### Paso 3 — Morfología
+`morphology.ts` + tests. Filtra lo que no es pulso ANTES de contar.
+
+### Paso 4 — Consenso
+`consensus.ts` + tests. Fusión, agreement real, confianza no-circular. **Se verifica que el consenso supera al mejor individual.**
+
+### Paso 5 — Cableado
+`HeartBeatProcessor` consume el consenso. `arrhythmia-processor` gatea por convergencia. `PeakDetectionEnsemble` se reduce a orquestador.
+
+### Paso 6 — Cierre
+`check:all`, APK, y el número de F1 reportado con su línea base al lado.
+
+**Orden justificado:** la verdad primero, para no optimizar a ciegas. Aboy antes que morfología porque aporta el detector que gana. Morfología antes que consenso porque filtrar basura antes de vote es mejor que descartarla después. Consenso al final porque necesita los tres detectores.
+
+---
+
+## Riesgos y honestidad
+
+| Riesgo | Mitigación |
 |---|---|
-| `bun.lock` | Lockfile duplicado; CI y scripts usan npm (`package-lock.json` es el operativo). |
-| `supabase/functions/secure-proxy/index.ts` (y carpeta) | Dead code: 0 referencias en `src/` (el cliente solo invoca `analyze-vitals`). |
-| `bio-pulse-tracker.apk` (11 MB) | Artefacto de build, ya cubierto por `.gitignore` (`*.apk`); no trackeado. |
-| `debug.log`, `tmp_build.log`, `tmp_tsc.log`, `tmp_capgo_install.log` | Logs residuales de desarrollo, no trackeados. |
+| **El consenso no supera al mejor detector individual.** | El test del Paso 4 lo mide y lo dice. Si falla, el diseño se revisa, no se maquilla. |
+| **Aboy es más lento** (3 filtradas por ventana). | Goda et al. reportaron 57× más rápido que Aboy original. A 30 fps en un worker, hay margen de sobra. Se mide `elapsedMs` por detector. |
+| **La morfología rechaza pulsos reales** (suavizados, de baja amplitud). | Los criterios son fisiológicos, no de brillo. Un pulso real SIEMPRE tiene subida más rápida que bajada. Se prueba con señal de amplitud baja. |
+| **La arritmia se deja de detectar** al gatear por convergencia. | Es intencional: una arritmia detectada con detectores discrepando es un falso positivo. Se prefiere no señalar antes que señalar mal. La UI explica por qué. |
+| **El generador sintético no se parece a la PPG real.** | Limitación real. Se acota con lo que sí se parece: banda cardíaca, Rise rápido + dicrotic notch, ruido de contacto. La validación final es en el dispositivo, no en el banco. |
 
-**Explícitamente NO se toca (riesgo de romper):**
-- `Index.tsx` (1734 líneas): monolito pero funcional; dividirlo en componentes es un refactor mayor fuera del alcance de esta limpieza. Se registra como deuda en docs.
-- `.env` trackeado en git: intencional — el CI (`apk.yml`) no genera `.env` y el build lo necesita; solo contiene `VITE_SUPABASE_URL`, `PROJECT_ID` y la `PUBLISHABLE_KEY` (pública por diseño, sin service-role). Se documenta, no se elimina.
-- `components.json`, `vercel.json`, `.npmrc`, `eslint.config.js`: correctos y en uso.
-- `components/ui/toast.tsx` + `hooks/use-toast.ts`: sistema de toasts activo (App.tsx e Index.tsx).
+### Lo que este plan NO promete
 
-## [Functions]
+- Precisión de dispositivo médico. El banco mide exactitud algorítmica, no exactitud clínica.
+- Detección de fibrilación auricular. El sistema señala "ritmo irregular", no diagnostica.
+- Que un banco sintético sustituya la prueba en dedo humano. No la sustituye; acota el error antes de tocar el dispositivo.
 
-**Nuevas** (en `src/lib/measurement/adaptiveEma.ts`):
-- `computeAdaptiveAlpha(prev: number, next: number, params: AdaptiveEmaParams): number` — calcula el alpha adaptativo: evalúa `speedTiers` en orden descendente, aplica `slowTier` si el cambio relativo es menor que su umbral, clampa a `[alphaMin, alphaMax]`.
-- `adaptiveEma(current: number, newVal: number, params: AdaptiveEmaParams): number` — `current*(1-a) + newVal*a`.
-- `adaptiveEmaWeighted(current: number, newVal: number, weight: number, params: AdaptiveEmaParams): number` — alpha penalizado por `alpha*(0.15 + 0.85*w)` con clamp `[max(alphaMin, 0.015), alphaMax]` (réplica exacta de `smoothWeightedValue` actual).
+---
 
-**Modificadas:**
-- `smoothDisplayValue` (`src/lib/measurement/displaySmoothing.ts`): conserva guardas `next<=0`/`prev<=0` y snap `<0.55`; el cálculo `prev + (next-prev)*a` delega en `adaptiveEma`. Comportamiento numérico idéntico (probado por oráculo).
-- `lerpDisplayValue` (`src/lib/measurement/displaySmoothing.ts`): solo cambia su delegación interna.
-- `smoothValue`, `smoothWeightedValue` (`src/modules/vital-signs/DisplaySmoothing.ts`): conservan guardas `current===0/NaN/!isFinite`; delegan alpha+blend en `adaptiveEma`/`adaptiveEmaWeighted` con `baseAlpha = type==='stable' ? 0.20 : 0.35`.
-- `WebrtcCallWidget` (`src/components/WebrtcCallWidget.tsx`): elimina la constante local `ICE_SERVERS`, importa de config. Sin cambios de comportamiento.
-- `App` (`src/App.tsx`): reemplaza clase local por import; árbol JSX idéntico.
+## Referencias
 
-**Eliminadas:**
-- Clase `ErrorBoundary` inline en `src/App.tsx` → migrada a `RootErrorBoundary.tsx` (mismo código, mismo render). Migración: copiar literal, renombrar, importar, borrar la original.
-- Constante `ICE_SERVERS` local en `WebrtcCallWidget.tsx`.
-- Constante `APP_VERSION = '1.0.0'` en `usePerfTelemetry.ts` → `__APP_VERSION__`.
-
-## [Classes]
-
-**Nuevas:**
-- `RootErrorBoundary` (`src/components/error-boundaries/RootErrorBoundary.tsx`): `React.Component<Props, State>`, métodos `getDerivedStateFromError`, `componentDidCatch` (conserva `console.error` actual), `render`. Exportada también desde `src/components/error-boundaries/index.ts`.
-
-**Modificadas:**
-- `DisplaySmoothing` (`src/modules/vital-signs/DisplaySmoothing.ts`): elimina `EMA_ALPHA_STABLE/DYNAMIC` inline en favor de `PROCESSOR_EMA_PARAMS` (stable 0.20 / dynamic 0.35 se pasan como baseAlpha). `updateSpO2Hold`, `updateBPHold`, `reset` intactos.
-
-**Eliminadas:**
-- `ErrorBoundary` anónima de `App.tsx` (reemplazada por `RootErrorBoundary`, misma herencia `React.Component`).
-
-
-
-## [Dependencies]
-
-**Eliminadas de `dependencies`** (0 referencias en `src/` y `supabase/` — verificado por búsqueda exhaustiva, incluidas importaciones dinámicas):
-- `sonner` (el sistema activo es radix `use-toast` + `components/ui/toast.tsx`)
-- `@huggingface/transformers` (ninguna importación)
-- `@capacitor/network` (el código usa `navigator.onLine` / evento `online`)
-- `@capacitor/preferences` (el código usa `localStorage` directamente)
-- `@capacitor/status-bar`, `@capacitor/filesystem`, `@capacitor/app` (sin usos)
-
-**Se conservan** (uso real): `@capacitor/haptics` (`utils/haptics.ts`), `@capacitor/camera` (`CameraView.tsx`), `@capgo/capacitor-health` (`lib/capacitor/healthBridge.ts`) y el resto. `lovable-tagger` se conserva (usado por `vite.config.ts` en modo development).
-
-**Integración:** tras editar `package.json` ejecutar `npm install` para regenerar `package-lock.json`; en la siguiente build Android, `npx cap sync android` reflejará la poda de plugins.
-
-## [Testing]
-
-- **Nuevos tests** — `src/lib/measurement/__tests__/adaptiveEma.test.ts`:
-  1. *Equivalencia numérica*: para un muestreo de entradas (incluidos bordes rel≈0.12, 0.05, 0.5, 0.3), el resultado de `smoothDisplayValue`/`smoothValue`/`smoothWeightedValue` es idéntico a las fórmulas anteriores (fórmulas viejas reimplementadas inline en el test como oráculo).
-  2. Casos borde: `NaN`, `Infinity`, `current=0`, `newVal=0`, `weight` fuera de `[0,1]`.
-- **Tests existantes que validan el refactor** (no se modifican): `src/lib/measurement/__tests__/displaySmoothing.test.ts`, `src/modules/vital-signs/__tests__/VitalSignsProcessor.test.ts` (usa `DisplaySmoothing`), suite completa de 314 tests.
-- **Validación final obligatoria**: `npm run check:all` (lint + typecheck + check:orphans + check:architecture + check:no-sim + test + build + check:no-sim:dist) — 100% verde.
-- **Verificación de bundle**: `npm run build` + confirmar que el tamaño baja (retirada de `@huggingface/transformers` y `sonner` del árbol).
-- **CI**: validar sintaxis YAML de `apk.yml` tras simplificarlo.
-
-
-## [Implementation Order]
-
-1. **Constantes centralizadas (bajo riesgo, independiente):**
-   1.1. Crear `src/config/webrtc.ts` + actualizar `WebrtcCallWidget.tsx`.
-   1.2. `__APP_VERSION__`: `vite.config.ts` (define con `package.json`) + declaración en `src/vite-env.d.ts` + `usePerfTelemetry.ts`.
-2. **Extracción `RootErrorBoundary`**: crear componente, re-exportar en `error-boundaries/index.ts`, reescribir `App.tsx`.
-3. **Consolidación EMA (riesgo medio, con oráculo):**
-   3.1. Crear `adaptiveEma.ts` + `UI_EMA_PARAMS`/`PROCESSOR_EMA_PARAMS`.
-   3.2. Crear `adaptiveEma.test.ts` (oráculo) y verificar contra las implementaciones **aún no refactorizadas**.
-   3.3. Refactorizar `displaySmoothing.ts` y `DisplaySmoothing.ts` para delegar; re-ejecutar equivalencia + suites afectadas.
-4. **Poda de dependencias y lockfile:** editar `package.json`, `capacitor.config.ts`, `npm install` (regenera `package-lock.json`), borrar `bun.lock`.
-5. **Eliminación de código muerto y basura:** borrar `supabase/functions/secure-proxy/`, artefactos raíz (`*.apk`, `*.log`).
-6. **Limpieza CI:** simplificar `.github/workflows/apk.yml` (quitar bloque de parches legacy).
-7. **Documentación:** actualizar `docs/ARCHITECTURE.md` y `docs/dependency-audit.md`.
-8. **Verificación final:** `npm run check:all` completo + revisión del build. Ante cualquier regresión: revertir el paso específico y re-evaluar antes de reintentar.
+- **Charlton PH, Kotzen K, Mejía-Mejía E, Aston PJ, Budidha K, Mant J, Pettit C, Behar JA, Kyriacou PA. Detecting beats in the photoplethysmogram: benchmarking open-source algorithms. Physiological Measurement 2022;43(8):085007.** 16 detectores, 8 conjuntos, ~20.000 h. Aboy gana; Elgendi no.
+- **Goda MÁ, Charlton PH, Behar JA. Robust peak detection for photoplethysmography signal analysis (Aboy++). arXiv 2023;2307.10398 / CinC.** F1 85.5 % vs 80.99 %; 57× más rápido.
+- **Elgendi M. Fast QRS detection with an optimized knowledge-based method. PLoS ONE 2013;8(9):e73557.** El algoritmo ya implementado: derivada, dos máximos móviles, umbral adaptativo, search-back.
+- **Yin Z, Liu C, Xie C, et al. Identification of atrial fibrillation using heart rate variability: a meta-analysis. Front Cardiovasc Med 2025;12:1581683.** Sensibilidad/especificidad pooled de FA por variabilidad.
+- **Hershkovitz O, et al. Pulse rate variability is not the same as heart rate variability. Front Physiol 2025.** PRV ≠ HRV por variabilidad del tiempo de tránsito del pulso.

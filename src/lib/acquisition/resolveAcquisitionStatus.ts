@@ -1,5 +1,6 @@
 import type { MeasurementStatus } from '@/types/measurements';
 import type { ContactState } from '@/types/signal';
+import type { ContactVerdict } from '@/lib/optics/contactModel';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 
 export interface AcquisitionStatusInput {
@@ -17,6 +18,12 @@ export interface AcquisitionStatusInput {
   torchSupported?: boolean;
   mode?: 'finger' | 'gym';
   faceDetected?: boolean;
+  /**
+   * Veredicto del motor óptico de contacto. Opcional a propósito: el modo
+   * GYM no lo usa, y los tests que ya existían no lo pasan. Sin él, el
+   * comportamiento es exactamente el anterior.
+   */
+  contactVerdict?: ContactVerdict;
 }
 
 /**
@@ -40,6 +47,20 @@ export function resolveAcquisitionStatus(input: AcquisitionStatusInput): Measure
   // Sin presencia: estado honesto por modo (nunca "dedo" en frontal).
   if (!hasPresence || input.contactState === 'NO_CONTACT') {
     return isGym ? 'NO_FACE' : 'NO_FINGER';
+  }
+
+  // === MOTOR ÓPTICO: el contacto se diagnostica ANTES que la calidad ===
+  //
+  // EL ORDEN IMPORTA. Aquí la causa es SPECÍFICA y tiene un remedio
+  // concreto. Si se comprobara más abajo, estos casos caerían en
+  // LOW_SIGNAL_QUALITY y la app le diría "señal baja" a alguien cuyo
+  // problema se resuelve soltando el dedo. La causa antes que el síntoma.
+  //
+  // Solo en modo finger: el veredicto de contacto no tiene sentido para una
+  // cara a la cámara.
+  if (!isGym) {
+    if (input.contactVerdict === 'TOO_FIRM') return 'CONTACT_TOO_FIRM';
+    if (input.contactVerdict === 'TOO_LIGHT') return 'CONTACT_TOO_LIGHT';
   }
 
   if (input.saturationRatio > 0.75) return 'SATURATED';

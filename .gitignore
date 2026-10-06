@@ -41,3 +41,10 @@ android/capacitor-cordova-android-plugins/.gradle/
 *.apk
 *.aab
 *.patch
+
+# Depuración de la capa de presentación — sistema de diseño y render por capas
+#
+# Herramientas de diagnóstico de build: se ignoran para no ensuciar el
+# `git status` durante la depuración del pipeline de render.
+.tmp-*
+out.txt

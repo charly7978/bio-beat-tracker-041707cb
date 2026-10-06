@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { cappedDevicePixelRatio } from '@/lib/device/platform';
 
 interface PoincarePlotProps {
   rrIntervals: number[];
@@ -20,8 +21,8 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Ajustar resolución por DPI de pantalla
-    const dpr = window.devicePixelRatio || 1;
+    // Resolución por DPR capado único (1.5 nativo / 2.5 web, obj. N8).
+    const dpr = cappedDevicePixelRatio();
     canvas.width = width * dpr;
     canvas.height = height * dpr;
     canvas.style.width = `${width}px`;
