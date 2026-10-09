@@ -448,11 +448,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     // HR real → worker (gym): publica solo al cambiar el redondeo (O(1),
     // sin spam de mensajes). El worker lo usa solo en modo gym.
     const roundedLive = bpmLive > 0 ? Math.round(bpmLive) : 0;
-    // Re-envío periódico (2 s) aunque no cambie: re-arma la banda tras un
-    // reset del worker (cambio de cámara/sesión) sin esperar otro cambio.
+    // Re-envío periódico (1 s) aunque no cambie: re-arma la banda tras un
+    // reset del worker (cambio de cámara/sesión) y deja que el pasabanda se
+    // reajuste al ritmo real sin esperar a que cambie el latido redondeado.
     if (
       roundedLive !== lastPostedGymBpmRef.current ||
-      nowT - lastPostedGymBpmAtRef.current >= 2000
+      nowT - lastPostedGymBpmAtRef.current >= GYM_BPM_HINT_INTERVAL_MS
     ) {
       lastPostedGymBpmRef.current = roundedLive;
       lastPostedGymBpmAtRef.current = nowT;
