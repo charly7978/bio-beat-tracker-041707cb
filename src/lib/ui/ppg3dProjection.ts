@@ -1,28 +1,46 @@
 /**
- * PPG 3D PROJECTION — Capa de profundidad de alta fidelidad para el monitor cardíaco.
+ * PPG 3D PROJECTION — Monitor cardíaco profesional en perspectiva real.
  *
- * Render en CANVAS 2D PURO con proyección en perspectiva matemática (ley pinhole 1/z).
- * Elementos clave:
- *   1) GRILLA-PISO 3D fluida y ensanchada (Z-travel continuo sin tirones con smoothstep),
- *      resplandor atmosférico en el horizonte y ondas de choque elípticas en el piso.
- *   2) ONDA CARDÍACA 3D LITERALMENTE SOBRE LA GRILLA — el piso ES el plano de la onda:
- *      - Cada muestra se proyecta con la MISMA `floorPoint` 1/z que las filas y
- *        columnas de la grilla: el tiempo ocupa el eje lateral del piso y la
- *        amplitud se convierte en PROFUNDIDAD sobre ese mismo piso (h=0 ⇒ fila
- *        frontal exacta; crestas ⇒ se hunden hacia el punto de fuga). La onda
- *        es una homografía exacta del trazo 2D sobre el plano de la grilla:
- *        foreshortening, convergencia al vanishing point y encogimiento 1/z
- *        idénticos al del piso — perspectiva real y verdadera, cero trucos.
- *      - Cuerpo: relleno de área bajo la curva pintado EN el piso (la grilla se
- *        transparenta a través: la onda es parte del suelo).
- *      - Cresta suavizada (Catmull-Rom) con grosor FÍSICO por bandas de escala 1/z.
- *      - Segmentos de arritmia sobre-pintados en carmesí.
- *      - Fiduciales SYS: columnas láser PERPENDICULARES al piso (altura mundial
- *        real escalada 1/z) con anillos de impacto elípticos en el suelo.
- *      - Cursor de cabeza con anillos elípticos de piso (misma convención de
- *        foreshortening que las ondas de choque).
+ * Render en CANVAS 2D PURO con proyección pinhole 1/z (cero Three.js, cero WebGL).
+ * Lenguaje visual clínico idéntico al modo 2D premium (fósforo 3 pasadas de
+ * `CLINICAL_PALETTE` / `CARDIAC_WAVE_CONFIG`), elevado a arquitectura 3D.
+ *
+ *   1) GRILLA-PISO 3D fluida (Z-travel continuo con smoothstep), resplandor
+ *      atmosférico en el horizonte y ondas de choque elípticas en el piso.
+ *   2) MURO VOLUMÉTRICO DE LA ONDA, DE PIE SOBRE LA GRILLA:
+ *      - Su LÍNEA DE PIE vive EXACTAMENTE en el plano del piso (misma
+ *        `floorPoint` 1/z que filas y columnas): el extremo antiguo (u=0) yace
+ *        más hondo en la grilla y el extremo nuevo (u=1) en la fila frontal —
+ *        el pie es una diagonal del piso en perspectiva real, siempre dentro
+ *        del trapecio de la grilla (la profundidad lateral se acota al ancho
+ *        físico del piso en cada z).
+ *      - La amplitud es ALTURA PERPENDICULAR verdadera al piso, escalada por la
+ *        1/z de la profundidad de CADA muestra (s(u)): lectura clínica nítida
+ *        (igual que el modo 2D) con perspectiva real por muestra, sin cortina
+ *        plana y sin aplanar la amplitud en el suelo.
+ *      - Cinta volumétrica: extrusión en Z (RIBBON_Z) con cara superior visible
+ *        (la cámara mira el piso desde arriba) + reflejo EXACTO sobre el piso
+ *        (espejo del plano: y_refl = 2·groundY − y_cresta) + brillo de contacto
+ *        a lo largo del pie.
+ *      - Cresta con fósforo clínico 3 pasadas IDÉNTICO al modo 2D
+ *        (`CARDIAC_WAVE_CONFIG` + `CLINICAL_PALETTE`: bloom/glow/core + núcleo
+ *        blanco) y anchura física por bandas 1/z; arritmia en carmesí clínico.
+ *      - Fiduciales SYS/DIA/T/DIC de calibre sobre la cara del muro, tomados
+ *        de la MISMA detección canónica del modo 2D
+ *        (`detectPhysiologicalFiducials`) — mismos marcadores en ambos modos;
+ *        cursor de cabeza con anillos de pulso.
+ *   3) FLUIDEZ MÁXIMA: proyector memoizado, pools TypedArray, math escalar sin
+ *      asignaciones en el camino caliente, decimación adaptativa del camino
+ *      (≤ PATH_MAX pts), caché de gradientes, cero shadowBlur por frame.
  */
-import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
+import {
+  CARDIAC_WAVE_CONFIG,
+  CLINICAL_PALETTE,
+  WINDOW_MS,
+  detectPhysiologicalFiducials,
+  type PpgRenderState,
+  type WaveCoord as WaveCoordRT,
+} from './ppgCanvasRenderer';
 import { TYPE } from '@/design/tokens';
 
 const FONT = '"SF Mono", Consolas, "Roboto Mono", "JetBrains Mono", monospace';
@@ -55,23 +73,28 @@ export interface Projector {
   zNear: number;
   zFar: number;
   floorSpanY: number;
-  /** Profundidad Z en el piso que gana la cresta (h=1), ya escalada por intensity. */
-  waveDepthSpan: number;
+  /** Profundidad Z que gana el pie antiguo (u=0): yaw del muro sobre la grilla. */
+  waveYawZ: number;
   floorPoint: (xWorld: number, zWorld: number) => ProjPoint;
-  /** Z del piso para una altura de onda normalizada h ∈ [0,1]. */
-  waveZAt: (h: number) => number;
+  /** Z del piso bajo el muro para una posición temporal u ∈ [0,1] (u=1 ⇒ frontal). */
+  waveFootZ: (u: number) => number;
+  /** Pie del muro: punto EXACTO en el plano de la grilla (misma floorPoint 1/z). */
+  waveFootPoint: (u: number) => ProjPoint;
   /**
-   * Punto de la onda EXACTAMENTE SOBRE LA GRILLA: el lateral es el tiempo (u)
-   * y la profundidad es la amplitud (h). Sale por la MISMA `floorPoint` 1/z
-   * que las filas y columnas de la grilla — la onda yace sobre el piso.
+   * Cresta frontal del muro: altura h PERPENDICULAR al piso escalada por la
+   * 1/z de la profundidad de ESA muestra (s(u)) — perspectiva real por muestra.
    */
-  waveFloorPoint: (u: number, h: number) => ProjPoint;
+  waveCrestPoint: (u: number, h: number) => ProjPoint;
+  /** Cresta trasera: extrusión en Z de la cinta volumétrica (cara superior). */
+  waveBackPoint: (u: number, h: number) => ProjPoint;
   /**
-   * Punto con altura perpendicular al piso (columnas fiduciales): sube `rise`
-   * unidades de altura mundial desde el punto de la onda, con el mismo
-   * escalado 1/z (offset vertical × scale) que toda la escena del piso.
+   * Variantes escalares sin asignaciones (camino caliente): escriben
+   * [x, y, scale] en el array dado. Fórmulas idénticas a los métodos de
+   * objeto, implementadas UNA sola vez dentro del proyector.
    */
-  waveRisePoint: (u: number, h: number, rise: number) => ProjPoint;
+  writeFoot: (u: number, out: Float32Array | Float64Array) => void;
+  writeCrest: (u: number, h: number, out: Float32Array | Float64Array) => void;
+  writeBack: (u: number, h: number, out: Float32Array | Float64Array) => void;
 }
 
 // Calibración de cámara virtual en perspectiva
@@ -81,36 +104,64 @@ const HORIZON_FRAC = 0.08;
 const NEAR_MARGIN_PX = 32;
 const MAX_LIFT_FRAC = 0.65;
 /**
- * ONDA SOBRE EL PISO DE LA GRILLA — perspectiva real, sin plano inclinado.
+ * MURO DE LA ONDA DE PIE SOBRE LA GRILLA — perspectiva real, altura clínica.
  *
- * La línea base de la onda (h=0) vive EXACTAMENTE en la fila frontal del piso
- * (z = Z_NEAR) y la amplitud se convierte en PROFUNDIDAD sobre ese mismo piso:
- * h=1 ⇒ z = Z_NEAR + WAVE_DEPTH_SPAN × intensity. Cada muestra sale por
- * `floorPoint` (la misma 1/z de la grilla), de modo que la onda yace sobre la
- * grilla con foreshortening y punto de fuga idénticos a los del piso.
+ * El pie del muro recorre el piso en diagonal de profundidad: u=1 (cabeza de
+ * señal) en la fila frontal (z = Z_NEAR) y u=0 (extremo antiguo) `WAVE_YAW_Z`
+ * unidades más hondo, con `intensity` calibrando el yaw. La amplitud sube
+ * perpendicular al piso con la 1/z de cada u: la onda se lee como un monitor
+ * profesional real y, a la vez, está de pie sobre la grilla en perspectiva.
  */
-const WAVE_DEPTH_SPAN = 1.7; // profundidad en el piso de la cresta (h=1), × intensity
-const FIDUCIAL_RISE = 0.16; // altura perpendicular al piso de las columnas SYS
+const WAVE_YAW_Z_BASE = 0.62; // profundidad del pie antiguo (u=0), × intensity
+const RIBBON_Z = 0.1; // grosor de cinta volumétrica en Z
 const CREST_BANDS = 4; // bandas de escala para el grosor físico de la cresta
+const PATH_MAX = 512; // tope de muestras del camino (decimación adaptativa)
 
+// Geometría de la grilla ensanchada — compartida con drawGrid3D para que el
+// muro NUNCA sobresalga del trapecio del piso en ninguna profundidad.
+const GRID_TARGET_COLS = 19;
+const GRID_WIDE_FACTOR = 1.45;
+/** Ancho medio del trapecio de la grilla en profundidad: 2·halfX / plotW. */
+const WAVE_X_DEPTH_CAP =
+  (Math.ceil(GRID_TARGET_COLS / 2) * GRID_WIDE_FACTOR * 2) / GRID_TARGET_COLS;
+
+// Acentos de la escena 3D (horizonte/láseres): lenguaje de profundidad propio.
 const C = {
-  signal: '34, 197, 94',
-  signalBright: '74, 222, 128',
-  arr: '239, 68, 68',
-  arrBright: '248, 113, 113',
   cyan: '0, 242, 255',
   horizon: '103, 232, 249',
   gridMinor: '255, 255, 255',
 };
+
+/**
+ * Fósforo clínico de la onda: MISMA familia que el modo 2D
+ * (`CLINICAL_PALETTE.SIGNAL` = '#00FF41', `SIGNAL_ARR` = '#FF3333').
+ * Los triples RGB permiten construir variantes de alpha; los strings de
+ * pasada completa se leen directamente de la paleta exportada.
+ */
+const SIGNAL_RGB = '0, 255, 65';
+const ARR_RGB = '255, 51, 51';
 
 function smoothstep(min: number, max: number, value: number): number {
   const x = Math.max(0, Math.min(1, (value - min) / (max - min)));
   return x * x * (3 - 2 * x);
 }
 
+// Scratch escalar para la proyección del camino caliente (cero asignaciones).
+// Float64: son 3 números y preserva la exactitud de la API pública de objeto
+// (los pools del camino son Float32 — suficiente para píxeles).
+const PROJ_SCRATCH = new Float64Array(3);
+
+// Memoización del proyector: puro dado (layout + intensity), así que en
+// régimen estable (mismo tamaño de plot) se crea UNA sola vez por sesión y el
+// frame no paga objeto + closures.
+let PROJECTOR_CACHE_KEY = '';
+let PROJECTOR_CACHE: Projector | null = null;
+
 export function makeProjector(state: PpgRenderState): Projector {
   const { plot } = state.layout;
   const intensity = clamp(state.threeD?.intensity ?? 1, 0.6, 1.4);
+  const cacheKey = `${plot.x}|${plot.y}|${plot.w}|${plot.h}|${intensity}`;
+  if (cacheKey === PROJECTOR_CACHE_KEY && PROJECTOR_CACHE) return PROJECTOR_CACHE;
 
   const horizonY = plot.y + plot.h * HORIZON_FRAC;
   const nearY = plot.y + plot.h - NEAR_MARGIN_PX;
@@ -123,20 +174,65 @@ export function makeProjector(state: PpgRenderState): Projector {
     return { x: vpX + xWorld * s, y: horizonY + floorSpanY * s, scale: s };
   };
 
-  // ── Onda SOBRE el plano de la grilla (mismo piso, misma pinhole 1/z) ──
-  const waveDepthSpan = WAVE_DEPTH_SPAN * intensity;
+  // ── Muro de la onda DE PIE sobre la grilla (yaw temporal + pinhole 1/z) ──
+  // La profundidad lateral se acota a WAVE_X_DEPTH_CAP: el extremo antiguo del
+  // pie sigue el trapecio del piso y nunca sobresale de sus columnas.
+  const waveYawZ = WAVE_YAW_Z_BASE * intensity;
 
-  const waveZAt = (h: number): number => Z_NEAR + clamp(h, 0, 1) * waveDepthSpan;
+  const waveFootZ = (u: number): number =>
+    Z_NEAR + (1 - clamp(u, 0, 1)) * waveYawZ;
 
-  const waveFloorPoint = (u: number, h: number): ProjPoint =>
-    floorPoint((u - 0.5) * plot.w, waveZAt(h));
-
-  const waveRisePoint = (u: number, h: number, rise: number): ProjPoint => {
-    const p = waveFloorPoint(u, h);
-    return { x: p.x, y: p.y - rise * maxLift * p.scale, scale: p.scale };
+  // Escribe [x, y, scale] del pie (cero asignaciones — camino caliente).
+  const writeFoot = (u: number, out: Float32Array | Float64Array): void => {
+    const uu = clamp(u, 0, 1);
+    const z = Z_NEAR + (1 - uu) * waveYawZ;
+    const zX = z < WAVE_X_DEPTH_CAP ? z : WAVE_X_DEPTH_CAP;
+    const s = Z_NEAR / z;
+    out[0] = vpX + (uu - 0.5) * plot.w * (zX / z);
+    out[1] = horizonY + floorSpanY * s;
+    out[2] = s;
   };
 
-  return {
+  // Escribe [x, y, scale] de la cresta frontal: altura h perpendicular al piso.
+  const writeCrest = (u: number, h: number, out: Float32Array | Float64Array): void => {
+    const hh = clamp(h, 0, 1);
+    const uu = clamp(u, 0, 1);
+    const z = Z_NEAR + (1 - uu) * waveYawZ;
+    const zX = z < WAVE_X_DEPTH_CAP ? z : WAVE_X_DEPTH_CAP;
+    const s = Z_NEAR / z;
+    out[0] = vpX + (uu - 0.5) * plot.w * (zX / z);
+    out[1] = horizonY + (floorSpanY - hh * maxLift) * s;
+    out[2] = s;
+  };
+
+  // Escribe [x, y, scale] de la cresta trasera (extrusión RIBBON_Z en Z).
+  const writeBack = (u: number, h: number, out: Float32Array | Float64Array): void => {
+    const hh = clamp(h, 0, 1);
+    const uu = clamp(u, 0, 1);
+    const z = Z_NEAR + (1 - uu) * waveYawZ;
+    const zX = z < WAVE_X_DEPTH_CAP ? z : WAVE_X_DEPTH_CAP;
+    const s = Z_NEAR / (z + RIBBON_Z);
+    out[0] = vpX + (uu - 0.5) * plot.w * (zX / (z + RIBBON_Z));
+    out[1] = horizonY + (floorSpanY - hh * maxLift) * s;
+    out[2] = s;
+  };
+
+  const waveFootPoint = (u: number): ProjPoint => {
+    writeFoot(u, PROJ_SCRATCH);
+    return { x: PROJ_SCRATCH[0], y: PROJ_SCRATCH[1], scale: PROJ_SCRATCH[2] };
+  };
+
+  const waveCrestPoint = (u: number, h: number): ProjPoint => {
+    writeCrest(u, h, PROJ_SCRATCH);
+    return { x: PROJ_SCRATCH[0], y: PROJ_SCRATCH[1], scale: PROJ_SCRATCH[2] };
+  };
+
+  const waveBackPoint = (u: number, h: number): ProjPoint => {
+    writeBack(u, h, PROJ_SCRATCH);
+    return { x: PROJ_SCRATCH[0], y: PROJ_SCRATCH[1], scale: PROJ_SCRATCH[2] };
+  };
+
+  const proj: Projector = {
     horizonY,
     nearY,
     vpX,
@@ -145,12 +241,19 @@ export function makeProjector(state: PpgRenderState): Projector {
     zNear: Z_NEAR,
     zFar: Z_FAR,
     floorSpanY,
-    waveDepthSpan,
+    waveYawZ,
     floorPoint,
-    waveZAt,
-    waveFloorPoint,
-    waveRisePoint,
+    waveFootZ,
+    waveFootPoint,
+    waveCrestPoint,
+    waveBackPoint,
+    writeFoot,
+    writeCrest,
+    writeBack,
   };
+  PROJECTOR_CACHE_KEY = cacheKey;
+  PROJECTOR_CACHE = proj;
+  return proj;
 }
 
 /**
@@ -204,11 +307,9 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   // 4. Lente óptica biométrica ACOSTADA EN EL PISO EN PERSPECTIVA 3D (Detrás de las líneas de la grilla)
   drawFloorOpticalLens3D(ctx, state, proj);
 
-  // 5. Parámetros de la grilla ensanchada
-  const TARGET_COLS = 19;
-  const WIDE_FACTOR = 1.45;
-  const cellPx = (proj.plotW * WIDE_FACTOR) / TARGET_COLS;
-  const halfCols = Math.ceil(TARGET_COLS / 2);
+  // 5. Parámetros de la grilla ensanchada (compartidos con la cota del muro)
+  const cellPx = (proj.plotW * GRID_WIDE_FACTOR) / GRID_TARGET_COLS;
+  const halfCols = Math.ceil(GRID_TARGET_COLS / 2);
   const halfX = halfCols * cellPx;
   const dZ = 0.26;
 
@@ -292,21 +393,22 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       ctx.beginPath();
       ctx.ellipse(c2.x, c2.y, rad2X, rad2Y, 0, 0, Math.PI * 2);
       const a2 = (1 - p2) * 0.30;
-      ctx.strokeStyle = `rgba(34, 197, 94, ${a2.toFixed(3)})`;
+      ctx.strokeStyle = `rgba(${SIGNAL_RGB}, ${a2.toFixed(3)})`;
       ctx.lineWidth = 1.4 * c2.scale;
-      ctx.shadowColor = '#22c55e';
+      ctx.shadowColor = CLINICAL_PALETTE.SIGNAL;
       ctx.shadowBlur = 0;
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  // 8. Borde frontal (Baseline cero con resplandor)
+  // 8. Borde frontal (Baseline cero con resplandor — familia clínica: la onda
+  //    se apoya exactamente sobre esta fila, debe compartir fósforo)
   const fl = proj.floorPoint(-halfX, proj.zNear);
   const fr = proj.floorPoint(halfX, proj.zNear);
   ctx.save();
-  ctx.strokeStyle = `rgba(${C.signal}, 0.90)`;
-  ctx.shadowColor = '#22c55e';
+  ctx.strokeStyle = `rgba(${SIGNAL_RGB}, 0.90)`;
+  ctx.shadowColor = CLINICAL_PALETTE.SIGNAL;
   ctx.shadowBlur = 0;
   ctx.lineWidth = 2.2;
   ctx.beginPath();
@@ -330,14 +432,16 @@ function drawGridReferences3D(
 ): void {
   const range = stats.range > 1 ? stats.range : 1;
 
+  // Regla de amplitud: invierte EXACTAMENTE el mapeo del render
+  // (pct → h = pct^WAVE_SHARPNESS_EXPONENT) para que cada tick marque la
+  // altura real a la que el valor se dibuja en la cara del muro (u=0).
+  const sharpExp = CARDIAC_WAVE_CONFIG.WAVE_SHARPNESS_EXPONENT;
   ctx.textAlign = 'left';
   for (let i = 0; i <= 4; i++) {
-    const h = 1 - i / 4;
-    const val = stats.max - (i / 4) * range;
-    // Los niveles de amplitud son PROFUNDIDADES del piso: cada tick se coloca
-    // en la fila (z) del piso donde la onda alcanza ese nivel, proyectado con
-    // la misma floorPoint 1/z que la grilla.
-    const p = proj.floorPoint(0, proj.waveZAt(h));
+    const pct = i / 4; // 0 = mínimo (pie) … 1 = máximo (cresta)
+    const val = stats.min + pct * range;
+    const h = Math.pow(pct, sharpExp);
+    const p = proj.waveCrestPoint(0, h);
     ctx.strokeStyle = 'rgba(255,255,255,0.30)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -355,9 +459,9 @@ function drawGridReferences3D(
   ctx.textAlign = 'center';
   for (let sBack = 0; sBack <= seconds; sBack++) {
     const u = 1 - (sBack * 1000) / WINDOW_MS;
-    const xWorld = (u - 0.5) * proj.plotW;
-    const p = proj.floorPoint(xWorld, proj.zNear);
-    ctx.fillText(`-${sBack}s`, p.x, proj.nearY + 14);
+    // Etiquetas temporales colgando de la LÍNEA DE PIE del muro sobre la grilla.
+    const p = proj.waveFootPoint(u);
+    ctx.fillText(`-${sBack}s`, p.x, p.y + 14);
   }
 }
 
@@ -640,16 +744,16 @@ export function drawFloorOpticalLens3D(
       // Bienestar, no clínica: nunca "ISQUEMIA" (diagnóstico). Mensaje honesto
       // y accionable sobre la señal medida, idéntico al banner DOM.
       statusText = 'SEÑAL SATURADA · AFLOJA LA PRESIÓN';
-      statusColor = '#ef4444';
-      statusRgb = '239, 68, 68';
+      statusColor = CLINICAL_PALETTE.SIGNAL_ARR;
+      statusRgb = ARR_RGB;
     } else if (p.contactState === 'UNSTABLE_CONTACT' || (p.quality ?? 0) < 30) {
       statusText = 'CONTACTO LIGERO';
-      statusColor = '#f59e0b';
-      statusRgb = '245, 158, 11';
+      statusColor = CLINICAL_PALETTE.TEXT_WARN;
+      statusRgb = '253, 224, 71';
     } else {
       statusText = 'PERFUSIÓN ÓPTIMA';
-      statusColor = '#22c55e';
-      statusRgb = '34, 197, 94';
+      statusColor = CLINICAL_PALETTE.SIGNAL;
+      statusRgb = SIGNAL_RGB;
     }
   }
 
@@ -687,24 +791,206 @@ export function drawFloorOpticalLens3D(
   ctx.restore();
 }
 
-// Pools estáticos pre-asignados para erradicar el 100% de asignaciones GC por frame en 3D
-const POOL_CAPACITY = 2048;
-// Camino de la onda PINTADA SOBRE EL PISO (mismo plano y misma 1/z que la grilla)
-const POOL_PATH_X = new Float32Array(POOL_CAPACITY);
-const POOL_PATH_Y = new Float32Array(POOL_CAPACITY);
-const POOL_PATH_SCALE = new Float32Array(POOL_CAPACITY);
-// Línea base de la onda: fila frontal del piso (z = Z_NEAR) para cada u
-const POOL_BASE_X = new Float32Array(POOL_CAPACITY);
-const POOL_BASE_Y = new Float32Array(POOL_CAPACITY);
+// Pools estáticos pre-asignados: el camino caliente no asigna objetos
+// (proyector memoizado + math escalar writeFoot/writeCrest/writeBack).
+const POOL_CAPACITY = PATH_MAX;
+// Cresta frontal del muro (altura perpendicular, escala 1/z de su u)
+const POOL_CREST_X = new Float32Array(POOL_CAPACITY);
+const POOL_CREST_Y = new Float32Array(POOL_CAPACITY);
+const POOL_CREST_SCALE = new Float32Array(POOL_CAPACITY);
+// Pie del muro sobre el piso (línea de contacto con la grilla)
+const POOL_FOOT_X = new Float32Array(POOL_CAPACITY);
+const POOL_FOOT_Y = new Float32Array(POOL_CAPACITY);
+// Cresta trasera (extrusión Z de la cinta volumétrica)
+const POOL_BACK_X = new Float32Array(POOL_CAPACITY);
+const POOL_BACK_Y = new Float32Array(POOL_CAPACITY);
+// Reflejo exacto de la cresta sobre el plano del piso (espejo)
+const POOL_REFL_Y = new Float32Array(POOL_CAPACITY);
+// Bandera de arritmia por muestra del camino decimado
+const POOL_ISARR = new Uint8Array(POOL_CAPACITY);
+// Scratch escalar [x,y,scale] del bucle de geometría (cero asignaciones)
+const T_CREST = new Float32Array(3);
+const T_FOOT = new Float32Array(3);
+const T_BACK = new Float32Array(3);
+
+// Caché de gradiente de la cara del muro: cero createLinearGradient por frame
+// en régimen estable (se invalida solo si cambia geometría o estado revelado).
+let FACE_GRAD_KEY = '';
+let FACE_GRAD: CanvasGradient | null = null;
+
+function getFaceGradient(
+  ctx: CanvasRenderingContext2D,
+  nearY: number,
+  horizonY: number,
+  revealed: boolean,
+): CanvasGradient {
+  const key = `${nearY | 0}:${horizonY | 0}:${revealed ? 1 : 0}`;
+  if (key !== FACE_GRAD_KEY || !FACE_GRAD) {
+    const g = ctx.createLinearGradient(0, nearY, 0, horizonY);
+    if (revealed) {
+      g.addColorStop(0, `rgba(${SIGNAL_RGB}, 0.05)`);
+      g.addColorStop(0.55, `rgba(${SIGNAL_RGB}, 0.15)`);
+      g.addColorStop(1, `rgba(${SIGNAL_RGB}, 0.24)`);
+    } else {
+      g.addColorStop(0, 'rgba(148, 163, 184, 0.03)');
+      g.addColorStop(1, 'rgba(148, 163, 184, 0.09)');
+    }
+    FACE_GRAD = g;
+    FACE_GRAD_KEY = key;
+  }
+  return FACE_GRAD;
+}
+
+// Caché del degradado del REFLEJO: se desvanece a cero hacia el borde inferior
+// del plot para que la zona clampeada nunca se lea como una banda plana ni
+// tape las etiquetas temporales de la grilla.
+let REFLECT_GRAD_KEY = '';
+let REFLECT_GRAD: CanvasGradient | null = null;
+
+function getReflectGradient(
+  ctx: CanvasRenderingContext2D,
+  horizonY: number,
+  plotBottom: number,
+  revealed: boolean,
+): CanvasGradient {
+  const key = `${horizonY | 0}:${plotBottom | 0}:${revealed ? 1 : 0}`;
+  if (key !== REFLECT_GRAD_KEY || !REFLECT_GRAD) {
+    const g = ctx.createLinearGradient(0, horizonY, 0, plotBottom);
+    if (revealed) {
+      g.addColorStop(0, `rgba(${SIGNAL_RGB}, 0.16)`);
+      g.addColorStop(0.6, `rgba(${SIGNAL_RGB}, 0.06)`);
+      g.addColorStop(1, `rgba(${SIGNAL_RGB}, 0)`);
+    } else {
+      g.addColorStop(0, 'rgba(148, 163, 184, 0.06)');
+      g.addColorStop(1, 'rgba(148, 163, 184, 0)');
+    }
+    REFLECT_GRAD = g;
+    REFLECT_GRAD_KEY = key;
+  }
+  return REFLECT_GRAD;
+}
+
+/** Catmull-Rom C1 sobre arrays del pool (asignación cero). */
+function traceSmoothPath(
+  ctx: CanvasRenderingContext2D,
+  xArr: Float32Array,
+  yArr: Float32Array,
+  from: number,
+  to: number,
+): void {
+  if (to <= from) return;
+  ctx.moveTo(xArr[from], yArr[from]);
+  if (to - from + 1 === 2) {
+    ctx.lineTo(xArr[to], yArr[to]);
+    return;
+  }
+  const factor = 1 / 6;
+  for (let i = from; i < to; i++) {
+    const p0x = i > from ? xArr[i - 1] : 2 * xArr[i] - xArr[i + 1];
+    const p0y = i > from ? yArr[i - 1] : 2 * yArr[i] - yArr[i + 1];
+    const p1x = xArr[i];
+    const p1y = yArr[i];
+    const p2x = xArr[i + 1];
+    const p2y = yArr[i + 1];
+    const p3x = i + 2 <= to ? xArr[i + 2] : 2 * xArr[i + 1] - xArr[i];
+    const p3y = i + 2 <= to ? yArr[i + 2] : 2 * yArr[i + 1] - yArr[i];
+    const cp1x = p1x + (p2x - p0x) * factor;
+    const cp1y = p1y + (p2y - p0y) * factor;
+    const cp2x = p2x - (p3x - p1x) * factor;
+    const cp2y = p2y - (p3y - p1y) * factor;
+    ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2x, p2y);
+  }
+}
+
+/** Mismo Catmull-Rom recorrido al revés (bezier con control points volteados). */
+function traceSmoothPathRev(
+  ctx: CanvasRenderingContext2D,
+  xArr: Float32Array,
+  yArr: Float32Array,
+  from: number,
+  to: number,
+): void {
+  if (to <= from) return;
+  ctx.lineTo(xArr[to], yArr[to]);
+  if (to - from + 1 === 2) {
+    ctx.lineTo(xArr[from], yArr[from]);
+    return;
+  }
+  const factor = 1 / 6;
+  for (let i = to - 1; i >= from; i--) {
+    const p0x = i + 2 <= to ? xArr[i + 2] : 2 * xArr[i + 1] - xArr[i];
+    const p0y = i + 2 <= to ? yArr[i + 2] : 2 * yArr[i + 1] - yArr[i];
+    const p1x = xArr[i + 1];
+    const p1y = yArr[i + 1];
+    const p2x = xArr[i];
+    const p2y = yArr[i];
+    const p3x = i > from ? xArr[i - 1] : 2 * xArr[i] - xArr[i + 1];
+    const p3y = i > from ? yArr[i - 1] : 2 * yArr[i] - yArr[i + 1];
+    const cp1x = p1x + (p2x - p0x) * factor;
+    const cp1y = p1y + (p2y - p0y) * factor;
+    const cp2x = p2x - (p3x - p1x) * factor;
+    const cp2y = p2y - (p3y - p1y) * factor;
+    ctx.bezierCurveTo(cp2x, cp2y, cp1x, cp1y, p2x, p2y);
+  }
+}
 
 /**
- * Dibuja la ONDA CARDÍACA 3D RECOSTADA SOBRE LA GRILLA — el piso de la grilla
- * ES el plano de la onda: el tiempo ocupa el lateral del piso y la amplitud se
- * convierte en profundidad sobre ese mismo piso; cada muestra sale por la MISMA
- * `floorPoint` 1/z que filas y columnas (homografía exacta, perspectiva real).
- * Cuerpo: área bajo la curva pintada en el piso + cresta de grosor físico 1/z.
- * Fiduciales SYS con columnas perpendiculares al piso y anillos de impacto.
- * IMPLEMENTACIÓN DE ALTO RENDIMIENTO: CERO ASIGNACIONES DINÁMICAS (TypedArray Pooled).
+ * Forma mínima de los fiduciales canónicos (`detectPhysiologicalFiducials`):
+ * el modo 3D DIBUJA la misma detección clínica del modo 2D (sin reimplementar
+ * heurísticas). El renderer la calcula una sola vez y la comparte.
+ */
+export interface FiducialMarks3D {
+  systolicPeaks: Array<{ x: number; y: number; val: number; isArr: boolean }>;
+  dicroticNotches: Array<{ x: number; y: number }>;
+  tidalWaves: Array<{ x: number; y: number }>;
+  diastolicTroughs: Array<{ x: number; y: number; val: number }>;
+}
+
+/** Pasadas de fósforo de un segmento de cresta — IDÉNTICAS al modo 2D. */
+function drawCrestSeg3D(
+  ctx: CanvasRenderingContext2D,
+  from: number,
+  to: number,
+  arr: boolean,
+  bandScale: number,
+  revealed: boolean,
+): void {
+  ctx.beginPath();
+  traceSmoothPath(ctx, POOL_CREST_X, POOL_CREST_Y, from, to);
+  if (!revealed) {
+    ctx.strokeStyle = CLINICAL_PALETTE.SIGNAL_IDLE;
+    ctx.lineWidth = 1.6 * bandScale;
+    ctx.stroke();
+    return;
+  }
+  // PASS 1 — Outer bloom (widest, very low alpha)
+  ctx.strokeStyle = arr ? CLINICAL_PALETTE.SIGNAL_ARR_BLOOM : CLINICAL_PALETTE.SIGNAL_BLOOM;
+  ctx.lineWidth = CARDIAC_WAVE_CONFIG.BLOOM_WIDTH * bandScale;
+  ctx.stroke();
+  // PASS 2 — Mid glow halo
+  ctx.strokeStyle = arr ? CLINICAL_PALETTE.SIGNAL_ARR_GLOW : CLINICAL_PALETTE.SIGNAL_GLOW_PASS;
+  ctx.lineWidth = CARDIAC_WAVE_CONFIG.GLOW_WIDTH * bandScale;
+  ctx.stroke();
+  // PASS 3 — Sharp core (clinical width) + white phosphor nucleus
+  ctx.strokeStyle = arr ? CLINICAL_PALETTE.SIGNAL_ARR : CLINICAL_PALETTE.SIGNAL;
+  ctx.lineWidth = CARDIAC_WAVE_CONFIG.CORE_STROKE_WIDTH * bandScale;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(0.6, 0.9 * bandScale);
+  ctx.stroke();
+}
+
+/**
+ * Dibuja la ONDA CARDÍACA como MURO VOLUMÉTRICO DE PIE SOBRE LA GRILLA:
+ * su pie recorre el piso en perspectiva real (yaw temporal, acotado al
+ * trapecio de la grilla), la amplitud sube perpendicular al piso con la 1/z
+ * de cada muestra (lectura clínica nítida), la cinta se extruye en Z (cara
+ * superior visible) y el piso refleja la cresta con espejo exacto atenuado.
+ * Fósforo clínico 3 pasadas IDÉNTICO al modo 2D (CARDIAC_WAVE_CONFIG +
+ * CLINICAL_PALETTE) y fiduciales de la MISMA detección canónica del modo 2D.
+ * ALTO RENDIMIENTO: decimación adaptativa ≤ PATH_MAX, pools TypedArray,
+ * proyector memoizado, math escalar sin asignaciones, caché de gradientes,
+ * cero shadowBlur.
  */
 export function drawWaveRibbon3D(
   ctx: CanvasRenderingContext2D,
@@ -712,31 +998,74 @@ export function drawWaveRibbon3D(
   coords: WaveCoord[],
   geom: WaveGeom,
   count?: number,
+  fiducials?: FiducialMarks3D,
 ): void {
-  const n = Math.min(count ?? coords.length, POOL_CAPACITY);
+  const n = Math.min(count ?? coords.length, coords.length);
   if (n < 2 || geom.waveH <= 0) return;
   const proj = makeProjector(state);
   const { plot } = state.layout;
   const revealed = state.traceRevealed;
   const pulse = Math.max(state.sweepPulse, 0.04);
 
-  // ── Geometría SOBRE EL PISO, muestra por muestra ──
-  //   P = punto de la onda en el piso (amplitud ⇒ profundidad, waveFloorPoint)
-  //   B = base (h=0) sobre la MISMA grilla (fila frontal, z = Z_NEAR)
-  for (let i = 0; i < n; i++) {
+  // ── Decimación adaptativa del camino (guardrail de fluidez) ──
+  // Con ≤ PATH_MAX muestras (caso típico: ~100–250 en WINDOW_MS=3600) no se
+  // pierde nada; por encima se mantiene uniformidad temporal de la traza.
+  // El último punto SIEMPRE es la cabeza real (se sustituye el último índice
+  // decimado cuando stride no divide exacto: el cursor jamás se retrasa).
+  const stride = Math.max(1, Math.ceil((n - 1) / (PATH_MAX - 1)));
+  let m = 0;
+  for (let i = 0; i < n; i += stride) m++;
+  if (m < 2) return;
+  const lastIdx = n - 1;
+  const needLast = (m - 1) * stride !== lastIdx;
+
+  // ── Geometría del MURO, muestra por muestra (math escalar, cero objetos) ──
+  //   C = cresta frontal (altura perpendicular con 1/z de su u)
+  //   F = pie sobre el piso (misma floorPoint que la grilla)
+  //   B = cresta trasera (extrusión RIBBON_Z; cara superior visible)
+  //   R = reflejo exacto de la cresta en el piso (y_refl = 2·foot − y)
+  const plotBottom = plot.y + plot.h;
+  let k = 0;
+  for (let i = 0; i < n; i += stride, k++) {
     const c = coords[i];
     const u = clamp((c.x - plot.x) / plot.w, 0, 1);
     const h = clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1);
 
-    const path = proj.waveFloorPoint(u, h);
-    const base = proj.waveFloorPoint(u, 0);
+    proj.writeCrest(u, h, T_CREST);
+    proj.writeFoot(u, T_FOOT);
+    proj.writeBack(u, h, T_BACK);
 
-    POOL_PATH_X[i] = path.x;
-    POOL_PATH_Y[i] = path.y;
-    POOL_PATH_SCALE[i] = path.scale;
-    POOL_BASE_X[i] = base.x;
-    POOL_BASE_Y[i] = base.y;
+    POOL_CREST_X[k] = T_CREST[0];
+    POOL_CREST_Y[k] = T_CREST[1];
+    POOL_CREST_SCALE[k] = T_CREST[2];
+    POOL_FOOT_X[k] = T_FOOT[0];
+    POOL_FOOT_Y[k] = T_FOOT[1];
+    POOL_BACK_X[k] = T_BACK[0];
+    POOL_BACK_Y[k] = T_BACK[1];
+    const reflY = 2 * T_FOOT[1] - T_CREST[1];
+    POOL_REFL_Y[k] = reflY > plotBottom ? plotBottom : reflY;
+    POOL_ISARR[k] = c.isArr ? 1 : 0;
   }
+  if (needLast) {
+    k = m - 1;
+    const c = coords[lastIdx];
+    const u = clamp((c.x - plot.x) / plot.w, 0, 1);
+    const h = clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1);
+    proj.writeCrest(u, h, T_CREST);
+    proj.writeFoot(u, T_FOOT);
+    proj.writeBack(u, h, T_BACK);
+    POOL_CREST_X[k] = T_CREST[0];
+    POOL_CREST_Y[k] = T_CREST[1];
+    POOL_CREST_SCALE[k] = T_CREST[2];
+    POOL_FOOT_X[k] = T_FOOT[0];
+    POOL_FOOT_Y[k] = T_FOOT[1];
+    POOL_BACK_X[k] = T_BACK[0];
+    POOL_BACK_Y[k] = T_BACK[1];
+    const reflY = 2 * T_FOOT[1] - T_CREST[1];
+    POOL_REFL_Y[k] = reflY > plotBottom ? plotBottom : reflY;
+    POOL_ISARR[k] = c.isArr ? 1 : 0;
+  }
+  const pathN = m;
 
   ctx.save();
   ctx.beginPath();
@@ -745,310 +1074,314 @@ export function drawWaveRibbon3D(
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  const traceSmoothPath = (xArr: Float32Array, yArr: Float32Array, from = 0, to = n - 1) => {
-    if (to <= from) return;
-    const count = to - from + 1;
-    ctx.moveTo(xArr[from], yArr[from]);
-    if (count === 2) {
-      ctx.lineTo(xArr[to], yArr[to]);
-      return;
-    }
-    const factor = 1 / 6;
-    for (let i = from; i < to; i++) {
-      const p0x = i > from ? xArr[i - 1] : 2 * xArr[i] - xArr[i + 1];
-      const p0y = i > from ? yArr[i - 1] : 2 * yArr[i] - yArr[i + 1];
-      const p1x = xArr[i];
-      const p1y = yArr[i];
-      const p2x = xArr[i + 1];
-      const p2y = yArr[i + 1];
-      const p3x = i + 2 <= to ? xArr[i + 2] : 2 * xArr[i + 1] - xArr[i];
-      const p3y = i + 2 <= to ? yArr[i + 2] : 2 * yArr[i + 1] - yArr[i];
+  // ══ MURO VOLUMÉTRICO DE PIE SOBRE LA GRILLA ═══════════════════════════
+  // Orden: contacto en el piso → reflejo exacto → cinta (cara superior + cara
+  // frontal con gradiente cacheado) → arritmia → fósforo clínico → fiduciales
+  // → cursor. Cero shadowBlur en el camino caliente.
 
-      const cp1x = p1x + (p2x - p0x) * factor;
-      const cp1y = p1y + (p2y - p0y) * factor;
-      const cp2x = p2x - (p3x - p1x) * factor;
-      const cp2y = p2y - (p3y - p1y) * factor;
-
-      ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2x, p2y);
-    }
-  };
-
-  // 1) Cuerpo: RELLENO del área bajo la curva PINTADO EN EL PISO, entre la
-  //    fila frontal (base) y el camino de la onda. La grilla se transparenta
-  //    a través: la onda es parte del suelo, no una cortina frente a él.
-  //    Degradado según profundidad: lo cercano (franja frontal) más denso,
-  //    lo profundo se disuelve en la atmósfera del horizonte (ley 1/z).
-  const areaGrad = ctx.createLinearGradient(0, proj.nearY, 0, proj.horizonY);
-  areaGrad.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.34 : 0.12})`);
-  areaGrad.addColorStop(0.55, `rgba(${C.signal}, ${revealed ? 0.16 : 0.05})`);
-  areaGrad.addColorStop(1, 'rgba(6, 182, 212, 0.04)');
-
+  // 1) Brillo de CONTACTO: la línea de pie emite luz sobre la grilla.
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = revealed ? CLINICAL_PALETTE.SIGNAL_DIM : 'rgba(148, 163, 184, 0.18)';
   ctx.beginPath();
-  traceSmoothPath(POOL_PATH_X, POOL_PATH_Y, 0, n - 1);
-  ctx.lineTo(POOL_BASE_X[n - 1], POOL_BASE_Y[n - 1]);
-  for (let i = n - 2; i >= 0; i--) {
-    ctx.lineTo(POOL_BASE_X[i], POOL_BASE_Y[i]);
-  }
+  ctx.moveTo(POOL_FOOT_X[0], POOL_FOOT_Y[0]);
+  for (let i = 1; i < pathN; i++) ctx.lineTo(POOL_FOOT_X[i], POOL_FOOT_Y[i]);
+  ctx.stroke();
+
+  // 2) REFLEJO de la cresta en el piso (espejo del plano, y_refl = 2·foot −
+  //    crest, clampeado al borde inferior del plot). Bordes SUAVES (mismo
+  //    Catmull-Rom que la cresta) y degradado que se desvanece hacia el borde:
+  //    la zona clampeada nunca se lee como banda plana ni tapa la grilla.
+  ctx.beginPath();
+  traceSmoothPath(ctx, POOL_CREST_X, POOL_REFL_Y, 0, pathN - 1);
+  ctx.lineTo(POOL_FOOT_X[pathN - 1], POOL_FOOT_Y[pathN - 1]);
+  traceSmoothPathRev(ctx, POOL_FOOT_X, POOL_FOOT_Y, 0, pathN - 1);
   ctx.closePath();
-  ctx.fillStyle = areaGrad;
+  ctx.fillStyle = getReflectGradient(ctx, proj.horizonY, plotBottom, revealed);
   ctx.fill();
 
-  // 2) Tramos de arritmia sobre-pintados en carmesí intenso (área en el piso)
+  // 3) Cinta volumétrica: cara SUPERIOR (extrusión Z entre la cresta trasera y
+  //    la frontal — la cámara mira el piso desde arriba, se ve la tapa) y su
+  //    arista luminosa.
+  ctx.beginPath();
+  traceSmoothPath(ctx, POOL_BACK_X, POOL_BACK_Y, 0, pathN - 1);
+  ctx.lineTo(POOL_CREST_X[pathN - 1], POOL_CREST_Y[pathN - 1]);
+  traceSmoothPathRev(ctx, POOL_CREST_X, POOL_CREST_Y, 0, pathN - 1);
+  ctx.closePath();
+  ctx.fillStyle = revealed ? `rgba(${SIGNAL_RGB}, 0.16)` : 'rgba(148, 163, 184, 0.08)';
+  ctx.fill();
+  ctx.beginPath();
+  traceSmoothPath(ctx, POOL_BACK_X, POOL_BACK_Y, 0, pathN - 1);
+  ctx.strokeStyle = revealed ? `rgba(${SIGNAL_RGB}, 0.55)` : 'rgba(148, 163, 184, 0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // 4) Cara FRONTAL del muro: cresta → pie sobre el piso, con degradado de
+  //    fósforo por profundidad (gradiente CACHEADO: cero create por frame).
+  //    Bordes suaves: el contorno del relleno es la MISMA curva del fósforo.
+  ctx.beginPath();
+  traceSmoothPath(ctx, POOL_CREST_X, POOL_CREST_Y, 0, pathN - 1);
+  ctx.lineTo(POOL_FOOT_X[pathN - 1], POOL_FOOT_Y[pathN - 1]);
+  traceSmoothPathRev(ctx, POOL_FOOT_X, POOL_FOOT_Y, 0, pathN - 1);
+  ctx.closePath();
+  ctx.fillStyle = getFaceGradient(ctx, proj.nearY, proj.horizonY, revealed);
+  ctx.fill();
+
+  // 5) Tramos de arritmia sobre-pintados en carmesí clínico sobre la cara.
   let s = 0;
-  while (s < n) {
-    if (!coords[s].isArr) { s++; continue; }
+  while (s < pathN) {
+    if (!POOL_ISARR[s]) { s++; continue; }
     let e = s;
-    while (e < n && coords[e].isArr) e++;
+    while (e < pathN && POOL_ISARR[e]) e++;
     if (e - s >= 2) {
       ctx.beginPath();
-      traceSmoothPath(POOL_PATH_X, POOL_PATH_Y, s, e - 1);
-      ctx.lineTo(POOL_BASE_X[e - 1], POOL_BASE_Y[e - 1]);
-      for (let i = e - 2; i >= s; i--) ctx.lineTo(POOL_BASE_X[i], POOL_BASE_Y[i]);
+      ctx.moveTo(POOL_CREST_X[s], POOL_CREST_Y[s]);
+      for (let i = s + 1; i < e; i++) ctx.lineTo(POOL_CREST_X[i], POOL_CREST_Y[i]);
+      traceSmoothPathRev(ctx, POOL_FOOT_X, POOL_FOOT_Y, s, e - 1);
       ctx.closePath();
-      ctx.fillStyle = `rgba(${C.arr}, 0.50)`;
+      ctx.fillStyle = `rgba(${ARR_RGB}, 0.45)`;
       ctx.fill();
     }
     s = e;
   }
 
-  // 3) Cresta bioluminiscente con núcleo blanco de fósforo.
-  // Grosor FÍSICO por bandas de escala: la cresta se encoge con la profundidad
-  // (mismo 1/z que la grilla), así que el trazo se estrecha hacia el horizonte.
+  // 6) Cresta con fósforo clínico 3 pasadas IDÉNTICO al modo 2D premium
+  //    (CARDIAC_WAVE_CONFIG: BLOOM/GLOW/CORE + núcleo blanco, paleta
+  //    CLINICAL_PALETTE), grosor FÍSICO por bandas de escala 1/z.
   let sMin = Infinity;
   let sMax = -Infinity;
-  for (let i = 0; i < n; i++) {
-    const sc = POOL_PATH_SCALE[i];
+  for (let i = 0; i < pathN; i++) {
+    const sc = POOL_CREST_SCALE[i];
     if (sc < sMin) sMin = sc;
     if (sc > sMax) sMax = sc;
   }
   const sRange = sMax - sMin > 1e-6 ? sMax - sMin : 1e-6;
-  const bandOf = (sc: number): number =>
-    Math.max(0, Math.min(CREST_BANDS - 1, Math.floor(((sc - sMin) / sRange) * CREST_BANDS)));
-
-  const drawCrestSeg = (from: number, to: number, arr: boolean, band: number) => {
-    // Escala representativa de la banda (su centro) → grosor proporcional real.
-    const bandScale = sMin + ((band + 0.5) / CREST_BANDS) * sRange;
-    ctx.beginPath();
-    traceSmoothPath(POOL_PATH_X, POOL_PATH_Y, from, to);
-    if (revealed) {
-      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.95)` : `rgb(${C.signalBright})`;
-      ctx.shadowColor = arr ? `rgba(${C.arr}, 0.75)` : `rgba(${C.signal}, 0.75)`;
-      ctx.shadowBlur = 0;
-      ctx.lineWidth = 2.4 * bandScale;
-      ctx.stroke();
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.0 * bandScale;
-      ctx.shadowBlur = 0;
-      ctx.shadowColor = '#ffffff';
-      ctx.stroke();
-    } else {
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
-      ctx.shadowBlur = 0;
-      ctx.lineWidth = 1.6 * bandScale;
-      ctx.stroke();
-    }
-  };
 
   s = 0;
-  while (s < n - 1) {
-    const arr = coords[s].isArr;
-    const band = bandOf(POOL_PATH_SCALE[s]);
+  while (s < pathN - 1) {
+    const arr = POOL_ISARR[s] === 1;
+    const band = Math.max(
+      0,
+      Math.min(CREST_BANDS - 1, Math.floor(((POOL_CREST_SCALE[s] - sMin) / sRange) * CREST_BANDS)),
+    );
     let e = s;
-    while (e < n - 1 && coords[e].isArr === arr && bandOf(POOL_PATH_SCALE[e]) === band) e++;
-    drawCrestSeg(s, e, arr, band);
+    while (e < pathN - 1) {
+      const arrE = POOL_ISARR[e] === 1;
+      const bandE = Math.max(
+        0,
+        Math.min(CREST_BANDS - 1, Math.floor(((POOL_CREST_SCALE[e] - sMin) / sRange) * CREST_BANDS)),
+      );
+      if (arrE !== arr || bandE !== band) break;
+      e++;
+    }
+    // Escala representativa de la banda (su centro) → grosor proporcional real.
+    const bandScale = sMin + ((band + 0.5) / CREST_BANDS) * sRange;
+    drawCrestSeg3D(ctx, s, e, arr, bandScale, revealed);
     s = e;
   }
   ctx.shadowBlur = 0;
 
-  // 4) Fiduciales 3D: guía de profundidad sobre el piso, anillo de impacto
-  //    elíptico y COLUMNA LÁSER PERPENDICULAR al suelo (altura mundial real
-  //    escalada 1/z) con etiqueta en su cúspide.
-  //    Máximo 3 etiquetas SYS y 3 DIA por frame, separadas ≥48px: elimina la
-  //    nube solapada "SYS 301.4/364.8/68.2 + DIA -36.5/-220..." del screenshot.
+  // 7) Fiduciales 3D de calibre — MISMA detección clínica canónica que el modo
+  //    2D (`detectPhysiologicalFiducials`, compartida por el renderer): el
+  //    marcador clínico es idéntico en ambos modos; aquí solo se PROYECTA su
+  //    posición sobre el muro y se añade profundidad (calibre cresta→pie +
+  //    anillo de impacto en el piso). Anti-colisión: ≤3 SYS y ≤3 DIA, ≥48px de
+  //    aire, y dentro de los márgenes del plot (texto nunca partido ni pisando
+  //    el eje de amplitud).
   if (revealed) {
     const quality = state.props.quality ?? 0;
+    const marks: FiducialMarks3D =
+      fiducials ??
+      // Las coords del renderer llevan `time` (el detector normaliza dt); el
+      // tipo local del muro no lo declara para no acoplar la API de dibujo.
+      detectPhysiologicalFiducials(
+        coords as unknown as WaveCoordRT[],
+        n,
+        geom.midValue,
+        state.amplitudeStats.range > 1 ? state.amplitudeStats.range : 1,
+      );
     ctx.textAlign = 'center';
+    const labelInset = 52; // aire mínimo frente al eje de amplitud y bordes
+    const plotLeft = plot.x + labelInset;
+    const plotRight = plot.x + plot.w - labelInset;
     let lastSysX = -1000;
     let lastDiaX = -1000;
     let sysDrawn = 0;
     let diaDrawn = 0;
-    for (let i = 2; i < n - 2; i++) {
-      const v = coords[i].val;
-      const isArr = coords[i].isArr;
-      const prev = coords[i - 1].val;
-      const next = coords[i + 1].val;
-      const prev2 = coords[i - 2].val;
-      const next2 = coords[i + 2].val;
-      const px = POOL_PATH_X[i];
-      const py = POOL_PATH_Y[i];
-      const pScale = POOL_PATH_SCALE[i];
-      const bx = POOL_BASE_X[i];
-      const by = POOL_BASE_Y[i];
 
-      // Pico sistólico (SYS) — solo etiqueta si hay aire (colisión ≥48px, máx 3).
-      if (v > prev && v > next && v > prev2 && v > next2 && v > geom.midValue) {
-        const canLabel = sysDrawn < 3 && Math.abs(px - lastSysX) >= 48;
-        // Guía de profundidad sobre el piso: de la cresta a la fila frontal.
-        ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.45)' : 'rgba(0, 242, 255, 0.40)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([2, 4]);
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(bx, by);
-        ctx.stroke();
-        ctx.setLineDash([]);
+    // Picos sistólicos: calibre cresta→pie, anillo de impacto y etiqueta.
+    for (const pk of marks.systolicPeaks) {
+      const u = clamp((pk.x - plot.x) / plot.w, 0, 1);
+      const h = clamp((geom.waveBaseY - pk.y) / geom.waveH, 0, 1);
+      proj.writeCrest(u, h, T_CREST);
+      proj.writeFoot(u, T_FOOT);
+      const px = T_CREST[0];
+      const py = T_CREST[1];
+      const pScale = T_CREST[2];
+      const fx = T_FOOT[0];
+      const fy = T_FOOT[1];
+      const isArr = pk.isArr;
+      const v = pk.val;
+      const canLabel =
+        sysDrawn < 3 && Math.abs(px - lastSysX) >= 48 && px >= plotLeft && px <= plotRight;
 
-        // Anillo de impacto elíptico en el suelo (misma foreshortening que
-        // las ondas de choque: un círculo del piso visto en perspectiva).
-        const impactRadX = 6 * pScale;
-        const impactRadY = Math.max(1.5, impactRadX * 0.30);
-        ctx.beginPath();
-        ctx.ellipse(px, py, impactRadX, impactRadY, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.65)' : 'rgba(0, 242, 255, 0.65)';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
+      // Calibre cresta→pie: la altura real de ese punto sobre la grilla.
+      ctx.strokeStyle = isArr ? `rgba(${ARR_RGB}, 0.45)` : `rgba(${SIGNAL_RGB}, 0.40)`;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 4]);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(fx, fy);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-        // Columna láser PERPENDICULAR al piso: altura mundial real con el
-        // mismo escalado 1/z que la grilla (perspectiva verdadera).
-        const u = clamp((coords[i].x - plot.x) / plot.w, 0, 1);
-        const h = clamp((geom.waveBaseY - coords[i].y) / geom.waveH, 0, 1);
-        const top = proj.waveRisePoint(u, h, FIDUCIAL_RISE);
-        ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.35)' : 'rgba(0, 242, 255, 0.35)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(top.x, top.y);
-        ctx.stroke();
+      // Anillo de impacto elíptico en el suelo (círculo del piso en
+      // perspectiva, misma convención que las ondas de choque).
+      const impactRadX = 6 * pScale;
+      const impactRadY = Math.max(1.5, impactRadX * 0.30);
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, impactRadX, impactRadY, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = isArr ? `rgba(${ARR_RGB}, 0.65)` : `rgba(${SIGNAL_RGB}, 0.65)`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
 
-        const r = 3.2 + pScale * 1.8;
-        ctx.beginPath();
-        ctx.moveTo(top.x, top.y - r);
-        ctx.lineTo(top.x + r, top.y);
-        ctx.lineTo(top.x, top.y + r);
-        ctx.lineTo(top.x - r, top.y);
-        ctx.closePath();
-        ctx.fillStyle = isArr ? `rgb(${C.arr})` : '#ffffff';
-        ctx.shadowColor = isArr ? `rgb(${C.arr})` : `rgb(${C.cyan})`;
-        ctx.shadowBlur = 0;
-        ctx.fill();
-        ctx.shadowBlur = 0;
+      const r = 3.2 + pScale * 1.8;
+      ctx.beginPath();
+      ctx.moveTo(px, py - r);
+      ctx.lineTo(px + r, py);
+      ctx.lineTo(px, py + r);
+      ctx.lineTo(px - r, py);
+      ctx.closePath();
+      ctx.fillStyle = isArr ? CLINICAL_PALETTE.SIGNAL_ARR : '#ffffff';
+      ctx.shadowColor = isArr ? CLINICAL_PALETTE.SIGNAL_ARR : CLINICAL_PALETTE.SIGNAL;
+      ctx.shadowBlur = 0;
+      ctx.fill();
+      ctx.shadowBlur = 0;
 
+      if (canLabel) {
         ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
-        ctx.fillStyle = isArr ? `rgb(${C.arr})` : `rgb(${C.cyan})`;
-        if (canLabel) {
-          ctx.fillText(v.toFixed(1), top.x, top.y - 11);
-        }
+        ctx.fillStyle = isArr ? CLINICAL_PALETTE.TEXT_DANGER : CLINICAL_PALETTE.SIGNAL;
+        ctx.fillText(v.toFixed(1), px, py - 11);
         ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
-        ctx.fillStyle = isArr ? '#fecaca' : 'rgba(255, 255, 255, 0.85)';
-        if (canLabel) {
-          ctx.fillText(isArr ? 'ARR' : 'SYS', top.x, top.y - 21);
-          lastSysX = px;
-          sysDrawn++;
-        }
-
-        if (isArr) {
-          ctx.beginPath();
-          ctx.arc(top.x, top.y, r + 4, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(${C.arr}, 0.75)`;
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-        }
+        ctx.fillStyle = isArr ? CLINICAL_PALETTE.TEXT_DANGER : 'rgba(255, 255, 255, 0.85)';
+        ctx.fillText(isArr ? 'ARR' : 'SYS', px, py - 21);
+        lastSysX = px;
+        sysDrawn++;
       }
 
-      // Valle diastólico (DIA) — igual colisión ≥48px, máx 3.
-      if (v < prev && v < next && v < prev2 && v < next2 && v < geom.midValue) {
+      if (isArr) {
         ctx.beginPath();
-        ctx.arc(px, py, 2.4, 0, Math.PI * 2);
-        ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 1.2;
+        ctx.arc(px, py, r + 4, 0, Math.PI * 2);
+        ctx.strokeStyle = CLINICAL_PALETTE.SIGNAL_ARR;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
-        const canDia = diaDrawn < 3 && Math.abs(px - lastDiaX) >= 48;
-        if (canDia) {
-          ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
-          ctx.fillStyle = '#94a3b8';
-          ctx.fillText(v.toFixed(1), px, py + 15);
-          ctx.font = `${TYPE.MICRO}px ${FONT}`;
-          ctx.fillText('DIA', px, py + 24);
-          lastDiaX = px;
-          diaDrawn++;
-        }
       }
+    }
 
-      // Onda de Reflexión / Marea (Tidal Wave - T) (Elgendi 2012)
-      // Hombro o inflexión en la pendiente descendente sistólica antes de la escotadura dícrota
-      const d1Curr = v - prev;
-      const d1Next = next - v;
-      const d2Curr = d1Next - d1Curr;
-      const isTidalShoulder =
-        d1Curr < -0.12 &&
-        d2Curr > 0.28 &&
-        v > geom.midValue + 0.12 * Math.abs(geom.midValue || 1) &&
-        prev < prev2 &&
-        !(v > prev && v > next);
+    // Valles diastólicos (DIA) — colisión ≥48px, máx 3; si no cabe debajo
+    // (línea de pie/reflejo), la etiqueta sube por encima del marcador.
+    for (const tr of marks.diastolicTroughs) {
+      const u = clamp((tr.x - plot.x) / plot.w, 0, 1);
+      const h = clamp((geom.waveBaseY - tr.y) / geom.waveH, 0, 1);
+      proj.writeCrest(u, h, T_CREST);
+      proj.writeFoot(u, T_FOOT);
+      const px = T_CREST[0];
+      const py = T_CREST[1];
+      const fy = T_FOOT[1];
+      ctx.beginPath();
+      ctx.arc(px, py, 2.4, 0, Math.PI * 2);
+      ctx.strokeStyle = CLINICAL_PALETTE.VALLEY;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      const canDia =
+        diaDrawn < 3 && Math.abs(px - lastDiaX) >= 48 && px >= plotLeft && px <= plotRight;
+      if (canDia) {
+        const below = py + 24 <= fy - 2;
+        const dy1 = below ? 15 : -11;
+        const dy2 = below ? 24 : -21;
+        ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
+        ctx.fillStyle = CLINICAL_PALETTE.TEXT_SECONDARY;
+        ctx.fillText(tr.val.toFixed(1), px, py + dy1);
+        ctx.font = `${TYPE.MICRO}px ${FONT}`;
+        ctx.fillText('DIA', px, py + dy2);
+        lastDiaX = px;
+        diaDrawn++;
+      }
+    }
 
-      if (isTidalShoulder && quality > 65) {
+    // Onda de Reflexión / Marea (Tidal Wave - T) — MISMA detección canónica.
+    if (quality > 65) {
+      for (const tw of marks.tidalWaves) {
+        const u = clamp((tw.x - plot.x) / plot.w, 0, 1);
+        const h = clamp((geom.waveBaseY - tw.y) / geom.waveH, 0, 1);
+        proj.writeCrest(u, h, T_CREST);
+        const px = T_CREST[0];
+        const py = T_CREST[1];
         ctx.beginPath();
         ctx.arc(px, py, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(52, 211, 153, 0.85)';
-        ctx.shadowColor = '#10b981';
+        ctx.fillStyle = `rgba(${SIGNAL_RGB}, 0.85)`;
+        ctx.shadowColor = CLINICAL_PALETTE.SIGNAL;
         ctx.shadowBlur = 0;
         ctx.fill();
         ctx.shadowBlur = 0;
-
         ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
-        ctx.fillStyle = '#6ee7b7';
+        ctx.fillStyle = CLINICAL_PALETTE.SIGNAL;
         ctx.fillText('T', px, py - 7);
       }
+    }
 
-      // Muesca dícrota (DIC)
-      if (d1Curr < 0 && d1Next > d1Curr && d1Next < 0 && v > geom.midValue) {
-        ctx.beginPath();
-        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(103, 232, 249, 0.75)';
-        ctx.fill();
-        if (quality > 70) {
-          ctx.font = `${TYPE.MICRO}px ${FONT}`;
-          ctx.fillStyle = 'rgba(103, 232, 249, 0.9)';
-          ctx.fillText('DIC', px, py - 7);
-        }
+    // Muescas dícrotas (DIC) — MISMA detección canónica.
+    for (const dn of marks.dicroticNotches) {
+      const u = clamp((dn.x - plot.x) / plot.w, 0, 1);
+      const h = clamp((geom.waveBaseY - dn.y) / geom.waveH, 0, 1);
+      proj.writeCrest(u, h, T_CREST);
+      const px = T_CREST[0];
+      const py = T_CREST[1];
+      ctx.beginPath();
+      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${SIGNAL_RGB}, 0.75)`;
+      ctx.fill();
+      if (quality > 70 && px >= plotLeft && px <= plotRight) {
+        ctx.font = `${TYPE.MICRO}px ${FONT}`;
+        ctx.fillStyle = CLINICAL_PALETTE.TEXT_INFO;
+        ctx.fillText('DIC', px, py - 7);
       }
     }
   }
 
-  // 5) Cursor conductor en la cabeza de la señal 3D — anillos ELÍPTICOS de
-  //    piso (un círculo sobre el suelo en perspectiva, misma convención que
-  //    las ondas de choque) y núcleo de fósforo blanco.
-  const headX = POOL_PATH_X[n - 1];
-  const headY = POOL_PATH_Y[n - 1];
-  const headScale = POOL_PATH_SCALE[n - 1];
-  const headArr = coords[n - 1].isArr;
+  // 8) Cursor conductor en la cabeza de la señal: anillos de pulso y núcleo
+  //    de fósforo sobre la cresta del muro (círculos: plano vertical).
+  const headIdx = pathN - 1;
+  const headX = POOL_CREST_X[headIdx];
+  const headY = POOL_CREST_Y[headIdx];
+  const headScale = POOL_CREST_SCALE[headIdx];
+  const headArr = POOL_ISARR[headIdx] === 1;
 
   if (revealed && pulse > 0.10) {
     for (let rIdx = 1; rIdx <= 2; rIdx++) {
-      const ringRx = (8 + pulse * (16 * rIdx)) * headScale;
-      const ringRy = Math.max(1.5, ringRx * 0.30);
+      const ringR = (8 + pulse * (16 * rIdx)) * headScale;
       const ringAlpha = (1 - pulse) * (0.6 / rIdx);
       ctx.beginPath();
-      ctx.ellipse(headX, headY, ringRx, ringRy, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = headArr ? `rgba(239, 68, 68, ${ringAlpha})` : `rgba(0, 242, 255, ${ringAlpha})`;
+      ctx.arc(headX, headY, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = headArr
+        ? `rgba(${ARR_RGB}, ${ringAlpha})`
+        : `rgba(${SIGNAL_RGB}, ${ringAlpha})`;
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
   }
 
-  const headDotRx = (6 + pulse * 6) * (0.7 + 0.3 * headScale);
+  const headDotR = (6 + pulse * 6) * (0.7 + 0.3 * headScale);
   ctx.beginPath();
-  ctx.ellipse(headX, headY, headDotRx, Math.max(1.5, headDotRx * 0.30), 0, 0, Math.PI * 2);
+  ctx.arc(headX, headY, headDotR, 0, Math.PI * 2);
   ctx.fillStyle = revealed
-    ? headArr ? `rgba(${C.arr}, 0.35)` : `rgba(${C.cyan}, 0.35)`
+    ? headArr ? CLINICAL_PALETTE.SIGNAL_ARR_DIM : CLINICAL_PALETTE.SIGNAL_DIM
     : 'rgba(148, 163, 184, 0.18)';
   ctx.fill();
 
   ctx.beginPath();
   ctx.arc(headX, headY, 3, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = headArr ? '#ef4444' : '#00f2ff';
+  ctx.shadowColor = headArr ? CLINICAL_PALETTE.SIGNAL_ARR : CLINICAL_PALETTE.SIGNAL;
   ctx.shadowBlur = 0;
   ctx.fill();
   ctx.shadowBlur = 0;

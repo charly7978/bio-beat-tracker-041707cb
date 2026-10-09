@@ -1604,7 +1604,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.beginPath();
     ctx.rect(plot.x, plot.y, plot.w, plot.h);
     ctx.clip();
-    drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue }, coordCount);
+    drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue }, coordCount, fiducials);
     ctx.restore();
   } else {
     // ── MODO 2D CLÍNICO PREMIUM: MULTI-PASS PHOSPHOR GLOW ──

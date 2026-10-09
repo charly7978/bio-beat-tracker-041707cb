@@ -3,21 +3,21 @@ import {
   drawGrid3D,
   drawWaveRibbon3D,
   makeProjector,
+  type FiducialMarks3D,
   type WaveCoord,
   type WaveGeom,
 } from '../ppg3dProjection';
-import type { PpgRenderState } from '../ppgCanvasRenderer';
+import { CARDIAC_WAVE_CONFIG, type PpgRenderState } from '../ppgCanvasRenderer';
 
 /**
- * ONDA LITERALMENTE SOBRE LA GRILLA — perspectiva 3D real, verificada con aritmética.
+ * MURO VOLUMÉTRICO DE PIE SOBRE LA GRILLA — perspectiva 3D real, verificada
+ * con aritmética.
  *
- * La onda NO es una cortina frente al piso ni un plano inclinado: el piso de la
- * grilla ES el plano de la onda. Cada muestra se proyecta con la MISMA
- * `floorPoint` 1/z que las filas y columnas de la grilla (tiempo → lateral del
- * piso, amplitud → profundidad del piso). Estos tests demuestran el recostado
- * sin depender de la vista: identidad exacta con la proyección de la grilla,
- * encogimiento monótono 1/z, convergencia al punto de fuga y base sobre la
- * fila frontal.
+ * La onda NO es una cortina plana ni una lámina aplanada en el suelo: es un
+ * muro DE PIE cuyo pie recorre la grilla en perspectiva (yaw temporal con la
+ * MISMA `floorPoint` 1/z que filas y columnas, acotado al trapecio del piso)
+ * y cuya amplitud sube PERPENDICULAR al piso con la 1/z de la profundidad de
+ * cada muestra. Fósforo y fiduciales son la MISMA clínica del modo 2D.
  */
 function baseState(overrides: Partial<PpgRenderState> = {}): PpgRenderState {
   return {
@@ -71,6 +71,7 @@ function baseState(overrides: Partial<PpgRenderState> = {}): PpgRenderState {
 interface CtxRec {
   beziers: number;
   lineTos: Array<[number, number]>;
+  moveTos: Array<[number, number]>;
   ellipses: number;
   fills: number;
   strokes: number;
@@ -78,12 +79,13 @@ interface CtxRec {
 
 /** Proxy-ctx que registra geometría sin canvas real (jsdom no tiene 2D). */
 function recCtx(): { ctx: CanvasRenderingContext2D; rec: CtxRec } {
-  const rec: CtxRec = { beziers: 0, lineTos: [], ellipses: 0, fills: 0, strokes: 0 };
+  const rec: CtxRec = { beziers: 0, lineTos: [], moveTos: [], ellipses: 0, fills: 0, strokes: 0 };
   const target: Record<string, unknown> = {
     measureText: (t: string) => ({ width: t.length * 6 }),
     createLinearGradient: () => ({ addColorStop: () => undefined }),
     createRadialGradient: () => ({ addColorStop: () => undefined }),
     bezierCurveTo: () => { rec.beziers++; },
+    moveTo: (x: number, y: number) => { rec.moveTos.push([x, y]); },
     lineTo: (x: number, y: number) => { rec.lineTos.push([x, y]); },
     ellipse: () => { rec.ellipses++; },
     fill: () => { rec.fills++; },
@@ -121,114 +123,179 @@ function synthCoords(n = 120): { coords: WaveCoord[]; geom: WaveGeom } {
   return { coords, geom: { waveBaseY, waveH, midValue: 0 } };
 }
 
-describe('ppg3dProjection — onda sobre el plano de la grilla (misma pinhole 1/z)', () => {
-  it('1. la base de la onda (h=0) cae EXACTAMENTE sobre la fila frontal de la grilla', () => {
+/** Ancho medio del trapecio de la grilla (misma fórmula que drawGrid3D). */
+function gridHalfX(plotW: number): number {
+  return Math.ceil(19 / 2) * ((plotW * 1.45) / 19);
+}
+
+describe('ppg3dProjection — muro volumétrico de pie sobre la grilla', () => {
+  it('1. el pie del muro cae EXACTAMENTE sobre la grilla (floorPoint idéntica)', () => {
     const proj = makeProjector(baseState());
-    const gridFrontY = proj.horizonY + proj.floorSpanY; // floorPoint(*, Z_NEAR).y
     for (const u of [0, 0.25, 0.5, 0.75, 1]) {
-      const p = proj.waveFloorPoint(u, 0);
-      expect(Math.abs(p.y - gridFrontY)).toBeLessThan(1e-9);
-      expect(Math.abs(p.scale - 1)).toBeLessThan(1e-9);
-      expect(Math.abs(p.x - (proj.vpX + (u - 0.5) * proj.plotW))).toBeLessThan(1e-9);
+      const foot = proj.waveFootPoint(u);
+      const z = proj.waveFootZ(u);
+      expect(Math.abs(foot.y - (proj.horizonY + proj.floorSpanY / z))).toBeLessThan(1e-9);
+      expect(Math.abs(foot.scale - 1 / z)).toBeLessThan(1e-9);
+      expect(foot.y).toBeLessThanOrEqual(proj.nearY + 1e-9);
+      // El pie es un punto del piso proyectado: x = vpX + xWorld/z con
+      // xWorld = (u−0.5)·plotW·zX y zX = min(z, cota del trapecio).
+      const halfX = gridHalfX(proj.plotW);
+      const zX = Math.min(z, (2 * halfX) / proj.plotW);
+      expect(Math.abs(foot.x - (proj.vpX + (u - 0.5) * proj.plotW * (zX / z)))).toBeLessThan(1e-9);
+      // Invariante conductora: el pie NUNCA sobresale del trapecio de la grilla.
+      expect(Math.abs(foot.x - proj.vpX)).toBeLessThanOrEqual(halfX / z + 1e-9);
     }
   });
 
-  it('2. cada punto de la onda es EXACTAMENTE un punto de la grilla (floorPoint idéntica)', () => {
+  it('2. la cresta y su pie comparten la MISMA x de pantalla (muro vertical por muestra)', () => {
     const proj = makeProjector(baseState());
-    for (const u of [0.1, 0.35, 0.5, 0.72, 0.95]) {
-      for (const h of [0, 0.25, 0.5, 0.75, 1]) {
-        const wave = proj.waveFloorPoint(u, h);
-        const grid = proj.floorPoint((u - 0.5) * proj.plotW, proj.waveZAt(h));
-        expect(wave.x).toBe(grid.x);
-        expect(wave.y).toBe(grid.y);
-        expect(wave.scale).toBe(grid.scale);
+    for (const u of [0, 0.2, 0.5, 0.8, 1]) {
+      const foot = proj.waveFootPoint(u);
+      for (const h of [0, 0.33, 0.66, 1]) {
+        const crest = proj.waveCrestPoint(u, h);
+        expect(Math.abs(crest.x - foot.x)).toBeLessThan(1e-9);
+        // La cresta nunca baja del pie (altura perpendicular ≥ 0)…
+        expect(crest.y).toBeLessThanOrEqual(foot.y);
+      }
+      // …y con amplitud real (h>0) siempre queda ENCIMA del pie.
+      expect(proj.waveCrestPoint(u, 0.33).y).toBeLessThan(foot.y);
+      // Fuera de la zona acotada (u=1, z=Z_NEAR), la extensión es la lineal.
+      if (u === 1) {
+        expect(Math.abs(foot.x - (proj.vpX + (u - 0.5) * proj.plotW))).toBeLessThan(1e-9);
       }
     }
   });
 
-  it('3. la escala decrece monótonamente con la amplitud (encogimiento real 1/z)', () => {
+  it('3. la altura es PERPENDICULAR pura: la escala no depende de h y la caída es lineal en h', () => {
     const proj = makeProjector(baseState());
+    for (const u of [0.1, 0.5, 0.9]) {
+      const foot = proj.waveFootPoint(u);
+      const s = foot.scale;
+      const c1 = proj.waveCrestPoint(u, 1);
+      const c05 = proj.waveCrestPoint(u, 0.5);
+      const c0 = proj.waveCrestPoint(u, 0);
+      // Misma 1/z de su profundidad para cualquier amplitud (clave: el muro se
+      // lee como un monitor real; la amplitud NO se aplanan en el piso).
+      expect(c1.scale).toBe(s);
+      expect(c05.scale).toBe(s);
+      expect(c0.scale).toBe(s);
+      // h=0 ⇒ cresta exactamente en el pie; caída lineal con h.
+      expect(Math.abs(c0.y - foot.y)).toBeLessThan(1e-9);
+      expect(Math.abs(foot.y - c05.y - 0.5 * (foot.y - c1.y))).toBeLessThan(1e-9);
+      expect(c1.y).toBeLessThan(c05.y);
+    }
+  });
+
+  it('4. el yaw temporal es monótono: u=1 en Z_NEAR y el extremo antiguo más hondo en la grilla', () => {
+    const proj = makeProjector(baseState());
+    expect(proj.waveFootZ(1)).toBe(proj.zNear);
+    // De u=0 (extremo antiguo, más hondo) a u=1 (cabeza, fila frontal): z decrece.
     let prev = Infinity;
-    for (const h of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
-      const s = proj.waveFloorPoint(0.5, h).scale;
-      expect(s).toBeLessThan(prev);
-      prev = s;
+    for (const u of [0, 0.25, 0.5, 0.75, 1]) {
+      const z = proj.waveFootZ(u);
+      expect(z).toBeLessThan(prev);
+      prev = z;
+      expect(z).toBeGreaterThanOrEqual(proj.zNear);
+      expect(z).toBeLessThan(proj.zFar);
     }
+    // El pie se acerca al horizonte cuanto más profundo (más antiguo) es.
+    expect(proj.waveFootPoint(0).y).toBeLessThan(proj.waveFootPoint(1).y);
+    // La profundidad de la cresta (s(u)) decrece hacia el extremo antiguo.
+    expect(proj.waveCrestPoint(0, 1).scale).toBeLessThan(proj.waveCrestPoint(1, 1).scale);
   });
 
-  it('4. las crestas se elevan hacia el horizonte y convergen al punto de fuga (recostadas, no cortina)', () => {
+  it('5. la extrusión Z forma una cinta volumétrica visible (cara superior trasera)', () => {
     const proj = makeProjector(baseState());
-    for (const u of [0.2, 0.8]) {
-      const base = proj.waveFloorPoint(u, 0);
-      const crest = proj.waveFloorPoint(u, 1);
-      // Se hunden en el piso: y sube hacia el horizonte.
-      expect(crest.y).toBeLessThan(base.y);
-      // La profundidad las acerca al punto de fuga (x se comprime hacia vpX).
-      expect(Math.abs(crest.x - proj.vpX)).toBeLessThan(Math.abs(base.x - proj.vpX));
-      // Y se encogen con la misma 1/z del piso.
-      expect(crest.scale).toBeLessThan(base.scale);
+    for (const u of [0.1, 0.5, 0.9]) {
+      for (const h of [0, 0.5, 1]) {
+        const front = proj.waveCrestPoint(u, h);
+        const back = proj.waveBackPoint(u, h);
+        // Más atrás ⇒ más pequeño (perspectiva) y más arriba en pantalla.
+        expect(back.scale).toBeLessThan(front.scale);
+        expect(back.y).toBeLessThan(front.y);
+        // La tapa se estrecha hacia el eje del muro (o coincide en su centro).
+        expect(Math.abs(back.x - proj.vpX)).toBeLessThanOrEqual(
+          Math.abs(front.x - proj.vpX) + 1e-9,
+        );
+      }
     }
+    // El extrusión es finita y positiva (RIBBON_Z = 0.10).
+    expect(proj.waveBackPoint(1, 0).scale).toBeLessThan(proj.waveFootPoint(1).scale);
+    expect(proj.waveFootPoint(1).scale - proj.waveBackPoint(1, 0).scale).toBeGreaterThan(0);
   });
 
-  it('5. la onda vive SIEMPRE sobre la grilla visible: waveZAt(0)=Z_NEAR y waveZAt(1)<Z_FAR', () => {
-    const proj = makeProjector(baseState());
-    expect(proj.waveZAt(0)).toBe(proj.zNear);
-    for (const intensity of [0.6, 1, 1.4]) {
-      const p = makeProjector(baseState({ threeD: { enabled: true, intensity } }));
-      expect(p.waveZAt(1)).toBeGreaterThan(p.zNear);
-      expect(p.waveZAt(1)).toBeLessThan(p.zFar);
-    }
-  });
-
-  it('6. intensity escala la profundidad en el piso (0.6→1.02, 1.4→2.38, con clamp)', () => {
+  it('6. intensity escala el yaw y la altura del muro (0.6 / 1.4 / clamp)', () => {
     const lo = makeProjector(baseState({ threeD: { enabled: true, intensity: 0.6 } }));
     const hi = makeProjector(baseState({ threeD: { enabled: true, intensity: 1.4 } }));
     const clamped = makeProjector(baseState({ threeD: { enabled: true, intensity: 99 } }));
-    expect(lo.waveDepthSpan).toBeCloseTo(1.7 * 0.6, 9);
-    expect(hi.waveDepthSpan).toBeCloseTo(1.7 * 1.4, 9);
-    expect(clamped.waveDepthSpan).toBeCloseTo(hi.waveDepthSpan, 9);
-    // Más profundidad ⇒ la cresta se encoge más (se hunde más en el piso).
-    expect(lo.waveFloorPoint(0.5, 1).scale).toBeGreaterThan(hi.waveFloorPoint(0.5, 1).scale);
-  });
-
-  it('7. las columnas fiduciales suben PERPENDICULARES al piso (altura real escalada 1/z)', () => {
-    const proj = makeProjector(baseState());
-    for (const h of [0, 0.5, 1]) {
-      const floor = proj.waveFloorPoint(0.5, h);
-      const top = proj.waveRisePoint(0.5, h, 0.16);
-      expect(top.x).toBe(floor.x); // vertical en pantalla: solo cambia y
-      expect(top.y).toBeLessThan(floor.y); // sube hacia el horizonte
-      expect(top.scale).toBe(floor.scale); // misma 1/z que su base
+    expect(lo.waveYawZ).toBeCloseTo(0.62 * 0.6, 9);
+    expect(hi.waveYawZ).toBeCloseTo(0.62 * 1.4, 9);
+    expect(clamped.waveYawZ).toBeCloseTo(hi.waveYawZ, 9);
+    // Más intensidad ⇒ el pie antiguo se hunde más en la grilla…
+    expect(lo.waveFootZ(0)).toBeLessThan(hi.waveFootZ(0));
+    // …y la altura máxima del muro crece (más lift en todas las muestras).
+    const loLift = lo.waveFootPoint(0.5).y - lo.waveCrestPoint(0.5, 1).y;
+    const hiLift = hi.waveFootPoint(0.5).y - hi.waveCrestPoint(0.5, 1).y;
+    expect(hiLift).toBeGreaterThan(loLift);
+    // Incluso al máximo, el pie jamás sobresale del trapecio de la grilla.
+    for (const p of [lo, hi, clamped]) {
+      const halfX = gridHalfX(p.plotW);
+      for (const u of [0, 0.1, 0.3, 0.5, 0.8, 1]) {
+        const foot = p.waveFootPoint(u);
+        expect(Math.abs(foot.x - p.vpX)).toBeLessThanOrEqual(halfX / p.waveFootZ(u) + 1e-9);
+      }
     }
   });
 
-  it('8. drawWaveRibbon3D dibuja dentro del plot y no lanza (revelado y apagado)', () => {
-    const { coords, geom } = synthCoords();
+  it('7. drawWaveRibbon3D: dentro del plot, reflejo clampeado, cabeza = última muestra real', () => {
+    const { coords, geom } = synthCoords(600); // n impar → needLast (stride 2)
     const state = baseState();
     const { ctx, rec } = recCtx();
     expect(() => drawWaveRibbon3D(ctx, state, coords, geom, coords.length)).not.toThrow();
     expect(rec.beziers).toBeGreaterThan(0);
+    expect(rec.fills).toBeGreaterThan(0);
     const { plot } = state.layout;
+    const plotBottom = plot.y + plot.h;
     for (const [x, y] of rec.lineTos) {
       expect(x).toBeGreaterThanOrEqual(plot.x - 1);
       expect(x).toBeLessThanOrEqual(plot.x + plot.w + 1);
       expect(y).toBeGreaterThanOrEqual(plot.y - 1);
-      expect(y).toBeLessThanOrEqual(plot.y + plot.h + 1);
+      // El reflejo exacto se clampea al borde inferior del plot (nunca se sale).
+      expect(y).toBeLessThanOrEqual(plotBottom + 1);
     }
+    // El primer trazo es la línea de contacto: arranca en el pie de la PRIMERA
+    // muestra y termina en el pie de la ÚLTIMA muestra real (needLast preserva
+    // la cabeza aunque stride no divida exacto).
+    const proj = makeProjector(state);
+    const u0 = clamp01((coords[0].x - plot.x) / plot.w);
+    const uLast = clamp01((coords[coords.length - 1].x - plot.x) / plot.w);
+    const foot0 = proj.waveFootPoint(u0);
+    const footLast = proj.waveFootPoint(uLast);
+    expect(Math.abs(rec.moveTos[0][0] - foot0.x)).toBeLessThan(1e-3);
+    expect(Math.abs(rec.moveTos[0][1] - foot0.y)).toBeLessThan(1e-3);
+    // La línea de contacto tiene pathN−1 lineTos (pathN = ceil(n/stride)).
+    const pathN = Math.ceil(coords.length / 2);
+    const contactEnd = rec.lineTos[pathN - 2];
+    // La cabeza del contacto es el pie de la última muestra (x/y exactos).
+    expect(contactEnd[0]).toBeCloseTo(footLast.x, 2);
+    expect(contactEnd[1]).toBeCloseTo(footLast.y, 2);
 
+    // Modo apagado (pre-revelado): fantasma gris, tampoco lanza.
     const idle = recCtx();
     expect(() =>
       drawWaveRibbon3D(idle.ctx, { ...state, traceRevealed: false }, coords, geom, coords.length),
     ).not.toThrow();
+    expect(idle.rec.beziers).toBeGreaterThan(0);
   });
 
-  it('9. el eje de amplitud se coloca en las profundidades del piso de la onda', () => {
+  it('8. el eje de amplitud vive sobre la cara del muro (u=0, alturas perpendiculares)', () => {
     const { ctx, rec } = recCtx();
     const state = baseState();
     drawGrid3D(ctx, state);
     const proj = makeProjector(state);
-    const topY = proj.floorPoint(0, proj.waveZAt(1)).y; // amplitud máxima, más profunda
-    const botY = proj.floorPoint(0, proj.waveZAt(0)).y; // fila frontal
+    const exp = CARDIAC_WAVE_CONFIG.WAVE_SHARPNESS_EXPONENT;
+    const topY = proj.waveCrestPoint(0, Math.pow(1, exp)).y; // pct=1
+    const botY = proj.waveCrestPoint(0, Math.pow(0, exp)).y; // pct=0
     // Los ticks del eje son segmentos de 6px en x = plot.x+2 → plot.x+8.
     const ticks = rec.lineTos.filter(([x]) => Math.abs(x - (state.layout.plot.x + 8)) < 0.01);
     expect(ticks.length).toBeGreaterThanOrEqual(5);
@@ -236,16 +303,73 @@ describe('ppg3dProjection — onda sobre el plano de la grilla (misma pinhole 1/
       expect(y).toBeGreaterThanOrEqual(topY - 2);
       expect(y).toBeLessThanOrEqual(botY + 2);
     }
+    // Cada tick respeta el mapeo exacto del render: h = pct^exp.
+    for (let i = 0; i <= 4; i++) {
+      const expected = proj.waveCrestPoint(0, Math.pow(i / 4, exp)).y;
+      const tick = ticks.find(([, y]) => Math.abs(y - expected) < 1e-6);
+      expect(tick).toBeDefined();
+    }
   });
 
-  it('10. los proyectores son independientes (sin estado compartido)', () => {
+  it('9. los proyectores son puros y memoizados (misma key ⇒ mismo objeto)', () => {
     const a = makeProjector(baseState({ threeD: { enabled: true, intensity: 1 } }));
-    const spanA = a.waveDepthSpan;
+    const a2 = makeProjector(baseState({ threeD: { enabled: true, intensity: 1 } }));
+    expect(a2).toBe(a); // memoización: cero allocations en régimen estable
     const b = makeProjector(baseState({ threeD: { enabled: true, intensity: 1.4 } }));
-    expect(b.waveDepthSpan).toBeGreaterThan(spanA);
-    expect(a.waveDepthSpan).toBe(spanA); // b no mutó a
-    const pa = a.waveFloorPoint(0.5, 0.5);
-    const pb = b.waveFloorPoint(0.5, 0.5);
+    expect(b).not.toBe(a);
+    expect(b.waveYawZ).toBeGreaterThan(a.waveYawZ);
+    const pa = a.waveCrestPoint(0.5, 0.5);
+    const pb = b.waveCrestPoint(0.5, 0.5);
     expect(pb.y).not.toBe(pa.y);
   });
+
+  it('10. guardrails de fluidez: n>512 decima sin lanzar y n<2/waveH≤0 son no-ops', () => {
+    const big = synthCoords(2000);
+    const state = baseState();
+    const { ctx, rec } = recCtx();
+    expect(() => drawWaveRibbon3D(ctx, state, big.coords, big.geom, big.coords.length)).not.toThrow();
+    expect(rec.beziers).toBeGreaterThan(0);
+    const plot = state.layout.plot;
+    for (const [x, y] of rec.lineTos) {
+      expect(x).toBeGreaterThanOrEqual(plot.x - 1);
+      expect(x).toBeLessThanOrEqual(plot.x + plot.w + 1);
+      expect(y).toBeGreaterThanOrEqual(plot.y - 1);
+      expect(y).toBeLessThanOrEqual(plot.y + plot.h + 1);
+    }
+
+    const tiny = synthCoords(2);
+    const empty = recCtx();
+    expect(() => drawWaveRibbon3D(empty.ctx, state, tiny.coords.slice(0, 1), tiny.geom, 1)).not.toThrow();
+    expect(empty.rec.beziers).toBe(0);
+    expect(() =>
+      drawWaveRibbon3D(empty.ctx, state, tiny.coords, { ...tiny.geom, waveH: 0 }, tiny.coords.length),
+    ).not.toThrow();
+    expect(empty.rec.beziers).toBe(0);
+  });
+
+  it('11. los fiduciales 3D usan la detección canónica pasada por el renderer', () => {
+    const { coords, geom } = synthCoords();
+    const state = baseState();
+    const plot = state.layout.plot;
+    const marks: FiducialMarks3D = {
+      systolicPeaks: [
+        { x: plot.x + plot.w * 0.5, y: plot.y + 160, val: 42.5, isArr: false },
+      ],
+      dicroticNotches: [],
+      tidalWaves: [],
+      diastolicTroughs: [],
+    };
+    const { ctx, rec } = recCtx();
+    expect(() =>
+      drawWaveRibbon3D(ctx, state, coords, geom, coords.length, marks),
+    ).not.toThrow();
+    // Calibre + anillo de impacto del pico canónico.
+    expect(rec.ellipses).toBeGreaterThanOrEqual(1);
+    expect(rec.strokes).toBeGreaterThan(0);
+    expect(rec.fills).toBeGreaterThan(0);
+  });
 });
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}

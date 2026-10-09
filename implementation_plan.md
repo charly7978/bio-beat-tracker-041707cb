@@ -3,7 +3,7 @@
 > **Raíz:** `c:\Users\carlo.ROLITO\.antigravity-ide\Nueva carpeta\bio-beat-tracker-041707cb`
 > **Base:** `dc3705e` ("Ajustó frecuencia de pulso"; hay un `src/lib/ui/ppgCanvasRenderer.ts` modificado sin commitear que NO se toca en este plan).
 > **Alcance:** exclusivamente la capa de render 3D del monitor cardíaco. Nada de detección, pipeline ni UI 2D.
-> **Decisión del usuario (2026-10-08):** geometría "onda recostada" — la onda conserva el eje temporal izquierda→derecha, pero su plano se **inclina hacia atrás apoyando la base en el borde frontal del piso**, con proyección pinhole real muestra por muestra. La onda queda literalmente recostada sobre la grilla, con encogimiento y desplazamiento hacia el punto de fuga en las crestas.
+> **Decisión del usuario (2026-10-08):** geometría "onda recostada" — la onda conserva el eje temporal izquierda→derecha, pero su plano se **inclina hoacia atrás apoyando la base en el borde frontal del piso**, con proyección pinhole real muestra por muestra. La onda queda literalmente recostada sobre la grilla, con encogimiento y desplazamiento hacia el punto de fuga en las crestas.
 > *(Nota: el plan anterior de `implementation_plan.md` (consenso de detectores de latidos, base `7323d27`) fue reemplazado por este; sigue recuperable con `git show HEAD:implementation_plan.md`.)*
 
 ---
