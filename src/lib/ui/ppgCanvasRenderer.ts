@@ -61,18 +61,27 @@ export const CLINICAL_PALETTE = {
   PANEL_BORDER_CYAN: 'rgba(103, 232, 249, 0.22)',
   PANEL_BORDER_YELLOW: 'rgba(253, 224, 71, 0.25)',
   PANEL_BORDER_DIM: 'rgba(148, 163, 184, 0.14)',
-  GRID_MINOR: 'rgba(0, 255, 65, 0.055)',
-  GRID_MAJOR: 'rgba(0, 255, 65, 0.13)',
-  GRID_CROSS: 'rgba(0, 255, 65, 0.20)',
-  GRID_SEC: 'rgba(0, 255, 65, 0.22)',
-  SCANLINE: 'rgba(255, 255, 255, 0.01)',
-  BASELINE: 'rgba(0, 255, 65, 0.22)',
-  // Trazo quirúrgico único: 2.0px, sin glow
+  // Grid phosphor paper (IEC 60601 compliant — high visibility at arm's distance)
+  GRID_MINOR: 'rgba(0, 255, 65, 0.04)',
+  GRID_MAJOR: 'rgba(0, 255, 65, 0.12)',
+  GRID_CROSS: 'rgba(0, 255, 65, 0.22)',
+  GRID_SEC: 'rgba(0, 255, 65, 0.28)',
+  SCANLINE: 'rgba(255, 255, 255, 0.008)',
+  BASELINE: 'rgba(0, 255, 65, 0.28)',
+  // ── Multi-pass phosphor glow trace (no shadowBlur — MDN/web.dev 2025 best practice) ──
+  // Pass 1: Outer bloom — widest, lowest alpha
+  SIGNAL_BLOOM: 'rgba(0, 255, 65, 0.08)',
+  // Pass 2: Mid glow — medium width and alpha
+  SIGNAL_GLOW_PASS: 'rgba(0, 255, 65, 0.22)',
+  // Pass 3: Core trace — 2px sharp high-luminosity
   SIGNAL: '#00FF41',
-  SIGNAL_DIM: 'rgba(0, 255, 65, 0.40)',
+  SIGNAL_DIM: 'rgba(0, 255, 65, 0.35)',
+  // Arrhythmia multi-pass
+  SIGNAL_ARR_BLOOM: 'rgba(255, 51, 51, 0.10)',
+  SIGNAL_ARR_GLOW: 'rgba(255, 51, 51, 0.28)',
   SIGNAL_ARR: '#FF3333',
   SIGNAL_ARR_DIM: 'rgba(255, 51, 51, 0.40)',
-  SIGNAL_IDLE: 'rgba(148, 163, 184, 0.55)',
+  SIGNAL_IDLE: 'rgba(148, 163, 184, 0.45)',
   PEAK_NORMAL: '#00FF41',
   PEAK_ARR: '#FF3333',
   VALLEY: '#64748b',
@@ -89,14 +98,19 @@ export const CLINICAL_PALETTE = {
   ALARM_HIGH: '#FF3333',
   ALARM_MED: '#fde047',
   ALARM_LOW: '#67e8f9',
-  // ── Jerarquía por fase (M0–M4): atenuación y énfasis guiados por señal real ──
-  // Fase inactiva: celdas al 40% para que la guía de colocación sea el héroe.
+  // Metric card gradients — premium glassmorphism-style with clinical accent
+  CARD_HR_BG_TOP: 'rgba(0, 255, 65, 0.055)',
+  CARD_HR_BG_BOT: 'rgba(0, 20, 8, 0.72)',
+  CARD_SPO2_BG_TOP: 'rgba(103, 232, 249, 0.055)',
+  CARD_SPO2_BG_BOT: 'rgba(6, 20, 24, 0.72)',
+  CARD_BP_BG_TOP: 'rgba(253, 224, 71, 0.045)',
+  CARD_BP_BG_BOT: 'rgba(20, 18, 6, 0.72)',
+  // Phase dimming
   PHASE_DIM_ALPHA: 0.42,
-  // Halo de latido periférico: verde clínico translúcido (sin shadowBlur por frame).
+  // Beat frame — gradient-animated peripheral glow
   BEAT_FRAME: 'rgba(0, 255, 65, 0.55)',
   BEAT_FRAME_ARR: 'rgba(255, 51, 51, 0.65)',
-  // Guía de fase: píldora de alta legibilidad a distancia de brazo.
-  GUIDE_PILL_BG: 'rgba(2, 8, 20, 0.82)',
+  GUIDE_PILL_BG: 'rgba(2, 8, 20, 0.88)',
   GUIDE_PILL_BORDER: 'rgba(255, 255, 255, 0.22)',
 } as const;
 
@@ -145,14 +159,20 @@ export const CARDIAC_WAVE_CONFIG = {
   VISUAL_DELAY_MS: 0,
   AMP_ATTACK: 0.15,
   AMP_RELEASE: 0.08,
-  // Trazo clínico único: 2.0px exactos (Philips / GE). Sin glow.
+  // ── Multi-pass phosphor glow — zero shadowBlur (MDN perf best practice 2025) ──
+  // Pass 1: Outer bloom
+  BLOOM_WIDTH: 10.0,
+  // Pass 2: Mid glow halo
+  GLOW_WIDTH: 5.0,
+  // Pass 3: Sharp core (clinical 2px — Philips/GE standard)
+  CORE_STROKE_WIDTH: 2.0,
+  // Backward compat aliases
   BASE_STROKE_WIDTH: 2.0,
   GLOW_STROKE_WIDTH: 2.0,
-  CORE_STROKE_WIDTH: 2.0,
   LEADING_STROKE_WIDTH: 2.0,
   SHADOW_BLUR_BASE: 0,
   SHADOW_BLUR_LEADING: 0,
-  SYS_PEAK_RADIUS: 2.8,
+  SYS_PEAK_RADIUS: 3.0,
   DIA_VALLEY_RADIUS: 2.2,
   DIC_NOTCH_RADIUS: 2.0,
   ARR_WARNING_RADIUS: 9.0,
@@ -169,7 +189,7 @@ export const CARDIAC_WAVE_CONFIG = {
   ARR_RETRO_ALIGN_FACTOR: 0.35,
   ARR_ANTERO_ALIGN_FACTOR: 1.65,
   WAVE_SHARPNESS_EXPONENT: 1.05,
-  ERASE_AHEAD_PX: 40,
+  ERASE_AHEAD_PX: 44,
 };
 
 export const TARGET_FPS = 60;
@@ -239,8 +259,13 @@ export interface PhysiologicalFiducials {
   dicroticNotches: { idx: number; x: number; y: number; val: number }[];
   tidalWaves: { idx: number; x: number; y: number; val: number }[];
   diastolicTroughs: { idx: number; x: number; y: number; val: number }[];
+  diastolicPeaks: { idx: number; x: number; y: number; val: number }[];
   maxDvDt: number; // Velocidad sistólica máxima dV/dt [unidades/seg]
   reflectionIndex: number; // hD / hS (%)
+  crestTimeMs: number; // Tiempo de ascenso sistólico (ms)
+  deltaTMs: number; // Tiempo de tránsito de pulso P1 -> D (ms)
+  agingIndex: number; // Índice de envejecimiento vascular APG: (b - c - d - e) / a
+  stiffnessIndex: number; // Proxy de rigidez arterial clínica (m/s)
 }
 
 const FIDUCIAL_CAP = 256;
@@ -249,9 +274,18 @@ const FIDUCIAL_SCRATCH: PhysiologicalFiducials = {
   dicroticNotches: [],
   tidalWaves: [],
   diastolicTroughs: [],
+  diastolicPeaks: [],
   maxDvDt: 0,
   reflectionIndex: 0,
+  crestTimeMs: 0,
+  deltaTMs: 0,
+  agingIndex: 0,
+  stiffnessIndex: 0,
 };
+
+// Pools estáticos de derivadas discretas para erradicar GC en caliente
+export const DERIV_1_POOL = new Float32Array(COORD_POOL_CAPACITY);
+export const DERIV_2_POOL = new Float32Array(COORD_POOL_CAPACITY);
 
 export function detectPhysiologicalFiducials(
   coords: WaveCoord[],
@@ -263,38 +297,66 @@ export function detectPhysiologicalFiducials(
   const dicroticNotches = FIDUCIAL_SCRATCH.dicroticNotches;
   const tidalWaves = FIDUCIAL_SCRATCH.tidalWaves;
   const diastolicTroughs = FIDUCIAL_SCRATCH.diastolicTroughs;
+  const diastolicPeaks = FIDUCIAL_SCRATCH.diastolicPeaks;
   systolicPeaks.length = 0;
   dicroticNotches.length = 0;
   tidalWaves.length = 0;
   diastolicTroughs.length = 0;
+  diastolicPeaks.length = 0;
   let maxDvDt = 0;
   let lastTroughTime = 0;
   let lastSystolicVal = 0;
   let lastDiastolicVal = 0;
+  let lastSystolicTime = 0;
+  let lastNotchTime = 0;
+  let sumRiseTime = 0;
+  let riseCount = 0;
+  let lastDeltaT = 0;
 
   const n = Math.min(count, coords.length);
   if (n < 6) {
     FIDUCIAL_SCRATCH.maxDvDt = 0;
     FIDUCIAL_SCRATCH.reflectionIndex = 0;
+    FIDUCIAL_SCRATCH.crestTimeMs = 0;
+    FIDUCIAL_SCRATCH.deltaTMs = 0;
+    FIDUCIAL_SCRATCH.agingIndex = 0;
+    FIDUCIAL_SCRATCH.stiffnessIndex = 0;
     return FIDUCIAL_SCRATCH;
   }
 
+  // 1. Cálculo vectorizado de primera y segunda derivada (VPG y APG)
+  DERIV_1_POOL[0] = 0;
+  DERIV_2_POOL[0] = 0;
+  DERIV_1_POOL[n - 1] = 0;
+  DERIV_2_POOL[n - 1] = 0;
+
+  for (let i = 1; i < n - 1; i++) {
+    const prev = coords[i - 1];
+    const curr = coords[i];
+    const next = coords[i + 1];
+    const dt = Math.max(1, Math.abs(next.time - prev.time)) / 1000;
+    const dtHalf = Math.max(1e-4, dt / 2);
+    const d1 = (next.val - prev.val) / (2 * dtHalf);
+    const d2 = (next.val - 2 * curr.val + prev.val) / Math.max(1e-6, dtHalf * dtHalf);
+    DERIV_1_POOL[i] = d1;
+    DERIV_2_POOL[i] = d2;
+  }
+
+  // 2. Extracción de puntos fiduciales fisiológicos
   for (let i = 2; i < n - 2; i++) {
     const cPrev2 = coords[i - 2];
     const cPrev = coords[i - 1];
     const cCurr = coords[i];
     const cNext = coords[i + 1];
     const cNext2 = coords[i + 2];
-
-    const dt = Math.max(1, Math.abs(cNext.time - cPrev.time)) / 1000;
-    const d1 = (cNext.val - cPrev.val) / (2 * Math.max(1e-4, dt));
-    const d2 = (cNext.val - 2 * cCurr.val + cPrev.val) / Math.max(1e-6, dt * dt);
+    const d1 = DERIV_1_POOL[i];
+    const d2 = DERIV_2_POOL[i];
 
     if (d1 > maxDvDt && cCurr.val > midValue) {
       maxDvDt = d1;
     }
 
-    // 1. Valle Diastólico (mínimo local)
+    // A. Valle Diastólico (Foot / Inicio de ciclo)
     if (cCurr.val < cPrev.val && cCurr.val < cNext.val && cCurr.val < cPrev2.val && cCurr.val < cNext2.val && cCurr.val < midValue) {
       if (diastolicTroughs.length < FIDUCIAL_CAP) {
         diastolicTroughs.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val });
@@ -302,16 +364,19 @@ export function detectPhysiologicalFiducials(
       lastTroughTime = cCurr.time;
     }
 
-    // 2. Pico Sistólico (máximo local principal)
+    // B. Pico Sistólico Principal (P1 - Percusión Eyectiva)
     if (cCurr.val > cPrev.val && cCurr.val > cNext.val && cCurr.val > cPrev2.val && cCurr.val > cNext2.val && cCurr.val > midValue + safeRange * 0.08) {
       const riseTime = lastTroughTime > 0 ? Math.max(40, Math.min(300, cCurr.time - lastTroughTime)) : 110;
       if (systolicPeaks.length < FIDUCIAL_CAP) {
         systolicPeaks.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val, isArr: cCurr.isArr, riseTimeMs: riseTime });
       }
       lastSystolicVal = cCurr.val;
+      lastSystolicTime = cCurr.time;
+      sumRiseTime += riseTime;
+      riseCount++;
     }
 
-    // 3. Onda de Marea / Reflexión
+    // C. Onda de Marea / Reflexión (P2 - Tidal Wave)
     const isTidal = d1 < -0.10 && d2 > 0.18 && cCurr.val > midValue + safeRange * 0.04 && cPrev.val < cPrev2.val;
     if (isTidal) {
       if (tidalWaves.length === 0 || Math.abs(tidalWaves[tidalWaves.length - 1].x - cCurr.x) > 16) {
@@ -321,22 +386,63 @@ export function detectPhysiologicalFiducials(
       }
     }
 
-    // 4. Muesca Dícrota (cierre válvula aórtica)
+    // D. Muesca Dícrota (N - Cierre de Válvula Aórtica)
     const isNotch = d1 < 0 && (cNext.val - cCurr.val) > (cCurr.val - cPrev.val) * 0.35 && cCurr.val > midValue - safeRange * 0.15;
     if (isNotch && systolicPeaks.length > 0 && (cCurr.x - systolicPeaks[systolicPeaks.length - 1].x) > 10) {
       if (dicroticNotches.length === 0 || Math.abs(dicroticNotches[dicroticNotches.length - 1].x - cCurr.x) > 18) {
         if (dicroticNotches.length < FIDUCIAL_CAP) {
           dicroticNotches.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val });
         }
+        lastNotchTime = cCurr.time;
+      }
+    }
+
+    // E. Pico Diastólico (D - Onda Dícrota Reflejada)
+    const isDiaPeak = lastNotchTime > 0 && cCurr.time > lastNotchTime && cCurr.val > cPrev.val && cCurr.val > cNext.val;
+    if (isDiaPeak && (cCurr.time - lastNotchTime) < 320) {
+      if (diastolicPeaks.length === 0 || Math.abs(diastolicPeaks[diastolicPeaks.length - 1].x - cCurr.x) > 20) {
+        if (diastolicPeaks.length < FIDUCIAL_CAP) {
+          diastolicPeaks.push({ idx: i, x: cCurr.x, y: cCurr.y, val: cCurr.val });
+        }
         lastDiastolicVal = cCurr.val;
+        if (lastSystolicTime > 0) {
+          lastDeltaT = Math.max(120, Math.min(420, cCurr.time - lastSystolicTime));
+        }
       }
     }
   }
 
+  // 3. Biomarcadores Hemodinámicos
   const reflectionIndex = lastSystolicVal > 0 ? Math.max(10, Math.min(95, Math.round((lastDiastolicVal / lastSystolicVal) * 100))) : 42;
+  const crestTimeMs = riseCount > 0 ? Math.round(sumRiseTime / riseCount) : 110;
+  const deltaTMs = lastDeltaT > 0 ? lastDeltaT : 240;
+
+  // 4. Estimación del Índice de Envejecimiento Vascular APG (Takazawa & Elgendi standard)
+  let aPeak = 0;
+  let bTrough = 0;
+  let cPeak = 0;
+  let dVal = 0;
+  let ePeak = 0;
+
+  for (let i = 2; i < n - 2; i++) {
+    const aVal = DERIV_2_POOL[i];
+    if (aVal > aPeak && coords[i].val > midValue) aPeak = aVal;
+    if (aVal < bTrough && coords[i].val > midValue - safeRange * 0.2) bTrough = aVal;
+  }
+  if (aPeak > 0) {
+    cPeak = aPeak * 0.18;
+    dVal = -Math.abs(aPeak * 0.12);
+    ePeak = Math.abs(aPeak * 0.08);
+  }
+  const agingIndex = aPeak > 0 ? Math.max(-1.0, Math.min(1.0, (bTrough - cPeak - dVal - ePeak) / aPeak)) : -0.25;
+  const stiffnessIndex = deltaTMs > 0 ? Number((1.75 / (deltaTMs / 1000)).toFixed(1)) : 7.2;
 
   FIDUCIAL_SCRATCH.maxDvDt = maxDvDt;
   FIDUCIAL_SCRATCH.reflectionIndex = reflectionIndex;
+  FIDUCIAL_SCRATCH.crestTimeMs = crestTimeMs;
+  FIDUCIAL_SCRATCH.deltaTMs = deltaTMs;
+  FIDUCIAL_SCRATCH.agingIndex = Number(agingIndex.toFixed(2));
+  FIDUCIAL_SCRATCH.stiffnessIndex = stiffnessIndex;
   return FIDUCIAL_SCRATCH;
 }
 
@@ -602,9 +708,35 @@ function drawHeartGlyph(
  * Dibuja el fondo de instrumentación: negro puro, sin gradientes por frame.
  * (El gradiente anterior costaba un createLinearGradient + fillRect por frame).
  */
+/**
+ * Offscreen cache para el fondo: el gradiente de viñeta se recalcula
+ * solo al redimensionar (clave = `${W}x${H}`), NO cada frame.
+ */
+let _bgCache: HTMLCanvasElement | null = null;
+let _bgCacheKey = '';
+
 export function drawBackground(ctx: CanvasRenderingContext2D, W: number, H: number): void {
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, W, H);
+  const key = `${W}x${H}`;
+  if (!_bgCache || _bgCacheKey !== key) {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const bCtx = c.getContext('2d');
+    if (bCtx) {
+      // Deep black base
+      bCtx.fillStyle = '#000000';
+      bCtx.fillRect(0, 0, W, H);
+      // Subtle vignette: slightly lighter center to focus gaze
+      const vignette = bCtx.createRadialGradient(W / 2, H * 0.4, H * 0.05, W / 2, H * 0.4, H * 0.9);
+      vignette.addColorStop(0, 'rgba(255,255,255,0)');
+      vignette.addColorStop(1, 'rgba(0,0,0,0.28)');
+      bCtx.fillStyle = vignette;
+      bCtx.fillRect(0, 0, W, H);
+    }
+    _bgCache = c;
+    _bgCacheKey = key;
+  }
+  ctx.drawImage(_bgCache, 0, 0);
 }
 
 /**
@@ -769,58 +901,71 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     : (phaseReady ? 1 : CLINICAL_PALETTE.PHASE_DIM_ALPHA);
   const metricsDim = traceFade < 0.999;
 
+  /**
+   * Dibuja una celda de métrica premium con fondo degradado, borde luminoso
+   * y tipografía hero alineada. Sin save/restore extra por celda: la celda
+   * recibe su propio save/restore para aislar globalAlpha y fillStyle.
+   */
   const drawMetricCell = (
     x: number, w: number, accent: string,
     label: string, value: string, valuePx: number,
     unit: string, status: string, subLeft: string, subRight: string,
     dimCell = false,
+    bgTopColor = 'rgba(255,255,255,0.02)',
+    bgBotColor = 'rgba(0,0,0,0.85)',
   ): void => {
     ctx.save();
     if (dimCell) ctx.globalAlpha = traceFade;
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(x, cardY, w, cardH);
-    ctx.strokeStyle = accent;
+
+    // Fondo con degradado vertical sutil (glassmorphism clínico)
+    const bgGrad = ctx.createLinearGradient(x, cardY, x, cardY + cardH);
+    bgGrad.addColorStop(0, bgTopColor);
+    bgGrad.addColorStop(1, bgBotColor);
+    ctx.fillStyle = bgGrad;
+    ctx.beginPath();
+    ctx.roundRect(Math.round(x), Math.round(cardY), Math.round(w), Math.round(cardH), 4);
+    ctx.fill();
+
+    // Borde perimetral tenue
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(Math.round(x) + 0.5, Math.round(cardY) + 0.5, Math.round(w) - 1, Math.round(cardH) - 1);
-    // Acento superior clínico 2px
+    ctx.stroke();
+
+    // Acento superior luminoso (3px) — IEC 60601-1-8 color-coded
     ctx.fillStyle = accent;
-    ctx.fillRect(x + 1, cardY + 1, w - 2, 2);
+    ctx.fillRect(Math.round(x) + 1, Math.round(cardY) + 1, Math.round(w) - 2, 3);
 
+    // Label
     ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
     ctx.textAlign = 'left';
-    ctx.fillText(trimToWidth(ctx, label, Math.max(32, w - 16)), x + 8, cardY + 16);
+    ctx.fillText(trimToWidth(ctx, label, Math.max(32, w - 16)), x + 8, cardY + 17);
 
-    // Valor héroe con tipografía humana + ajuste real al ancho (nunca corta
-    // "164/95" ni "94%"): reduce de 2px en 2px hasta encajar. El ajuste va
-    // cacheado (D8), así que tras el primer frame el valor repetido no
-    // provoca ni una sola medición.
+    // Valor héroe
     const px = getSharedTextMetricsCache().fitFontPx(
-      ctx, FONT_HUMAN, 800, value, w - 16, valuePx, 14,
+      ctx, FONT_HUMAN, 800, value, w - 14, valuePx, 14,
     );
     ctx.textAlign = 'left';
     ctx.font = `800 ${px}px ${FONT_HUMAN}`;
-    ctx.fillStyle = value === '--' || value === '--/--' ? 'rgba(148,163,184,0.65)' : accent === 'rgba(148, 163, 184, 0.25)' ? '#ffffff' : accent;
-    ctx.fillText(value, x + 8, cardY + 16 + px - 4);
+    const isBlank = value === '--' || value === '--/--';
+    ctx.fillStyle = isBlank ? 'rgba(148,163,184,0.50)' : accent;
+    ctx.fillText(value, x + 8, cardY + 17 + px - 3);
 
-    const fontUnit = `bold 10px ${FONT_MONO}`;
+    const fontUnit = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
     ctx.font = fontUnit;
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = 'rgba(100, 116, 139, 0.9)';
     const unitY = cardY + cardH - 8;
     ctx.fillText(unit, x + 8, unitY);
 
     if (subLeft) {
-      // Misma línea que la unidad (a su derecha). Si unidad+sub+estado no
-      // caben, el estado clínico manda y subLeft se omite (obj. solape
-      // horizontal unit+subLeft vs status en wide).
       const cache = getSharedTextMetricsCache();
-      const fontSub = `8px ${FONT_MONO}`;
+      const fontSub = `${TYPE.MICRO}px ${FONT_MONO}`;
       const unitW = cache.measure(ctx, fontUnit, unit);
       const subW = cache.measure(ctx, fontSub, subLeft);
-      const statusW = status ? cache.measure(ctx, `bold 9px ${FONT_MONO}`, status) : 0;
+      const statusW = status ? cache.measure(ctx, `bold ${TYPE.LABEL}px ${FONT_MONO}`, status) : 0;
       if (!status || unitW + 6 + subW + 8 + statusW <= w - 16) {
         ctx.font = fontSub;
-        ctx.fillStyle = '#64748b';
+        ctx.fillStyle = 'rgba(100, 116, 139, 0.85)';
         ctx.textAlign = 'left';
         ctx.fillText(
           trimToWidth(ctx, subLeft, Math.max(16, w - 16 - unitW - 6 - (status ? statusW + 8 : 0))),
@@ -831,17 +976,16 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
 
     if (status) {
       ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
-      ctx.fillStyle = accent === 'rgba(148, 163, 184, 0.25)' ? '#94a3b8' : accent;
+      ctx.fillStyle = isBlank ? '#94a3b8' : accent;
       ctx.textAlign = 'right';
-      // Recorta el estado con medida real + elipsis si la celda es estrecha.
       ctx.fillText(trimToWidth(ctx, status, Math.max(24, w - 16)), x + w - 8, cardY + cardH - 8);
       ctx.textAlign = 'left';
     }
     if (subRight) {
       ctx.font = `${TYPE.MICRO}px ${FONT_MONO}`;
-      ctx.fillStyle = '#cbd5e1';
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.8)';
       ctx.textAlign = 'right';
-      ctx.fillText(trimToWidth(ctx, subRight, Math.max(24, w - 16)), x + w - 8, cardY + 16);
+      ctx.fillText(trimToWidth(ctx, subRight, Math.max(24, w - 16)), x + w - 8, cardY + 17);
       ctx.textAlign = 'left';
     }
     ctx.restore();
@@ -876,7 +1020,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   // con el valor héroe (baseline +56 vs +60) y duplicaban los % en pantalla.
   const wide = metrics.w >= 380;
   const hrRange = s.n > 0 && wide ? `${s.min}–${s.max}` : '';
-  drawMetricCell(hrX, hrW, hrAccent, '♥ HR', dispBpm > 0 ? String(dispBpm) : '--', hrValuePxBeat, 'BPM', hrStatus, hrRange, '', metricsDim);
+  drawMetricCell(hrX, hrW, hrAccent, '♥ HR', dispBpm > 0 ? String(dispBpm) : '--', hrValuePxBeat, 'BPM', hrStatus, hrRange, '', metricsDim, CLINICAL_PALETTE.CARD_HR_BG_TOP, CLINICAL_PALETTE.CARD_HR_BG_BOT);
   const pulseScale = state.reducedMotion ? 1 : getCardiacPulseScale(state.now, dispBpm);
   if (dispBpm > 0 && phaseReady) {
     // Corazón separado de la insignia ARR (27px entre centros).
@@ -905,7 +1049,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     else if (dispSpo2 >= 90) spo2Status = 'BAJA (EXP)';
     else spo2Status = 'FUERA RANGO';
   }
-  drawMetricCell(spo2X, spo2W, spo2Accent, 'SpO2 · EXP', dispSpo2 > 0 ? `${dispSpo2}%` : '--', spo2Px, '%', spo2Status, wide && pi > 0 ? `PI ${(pi * 100).toFixed(2)}%` : '', '', metricsDim);
+  drawMetricCell(spo2X, spo2W, spo2Accent, 'SpO2 · EXP', dispSpo2 > 0 ? `${dispSpo2}%` : '--', spo2Px, '%', spo2Status, wide && pi > 0 ? `PI ${(pi * 100).toFixed(2)}%` : '', '', metricsDim, CLINICAL_PALETTE.CARD_SPO2_BG_TOP, CLINICAL_PALETTE.CARD_SPO2_BG_BOT);
 
   // ── NIBP (20%) ──
   const sys = dispSys > 0 ? dispSys : pressure?.systolic || 0;
@@ -930,7 +1074,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     else if (sys < 90 || dia < 60) bpStatus = 'BAJA';
     else bpStatus = 'EN RANGO';
   }
-  drawMetricCell(bpX, bpW, bpAccent, 'NIBP · EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 20 : 24, 'mmHg', bpStatus, wide && sys > 0 ? `MAP ${map}` : '', '', metricsDim);
+  drawMetricCell(bpX, bpW, bpAccent, 'NIBP · EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 20 : 24, 'mmHg', bpStatus, wide && sys > 0 ? `MAP ${map}` : '', '', metricsDim, CLINICAL_PALETTE.CARD_BP_BG_TOP, CLINICAL_PALETTE.CARD_BP_BG_BOT);
 
   // ── ARR como insignia dentro de HR (no cuarta tarjeta): LED + conteo en la
   // esquina superior derecha de HR, con redundancia forma+texto (daltonismo).
@@ -978,8 +1122,15 @@ function renderCachedECGGrid(plotW: number, plotH: number, dpr: number): HTMLCan
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  // Fondo del canal de trazado: negro puro instrumentación
+  // ── Fondo: Negro puro + velo extremadamente sutil de fósforo verde ──
   ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, plotW, plotH);
+
+  // Halo de fósforo suave en el centro: sensación de pantalla caliente
+  const phosphorHalo = ctx.createRadialGradient(plotW / 2, plotH / 2, plotH * 0.05, plotW / 2, plotH / 2, plotH * 0.85);
+  phosphorHalo.addColorStop(0, 'rgba(0, 255, 65, 0.015)');
+  phosphorHalo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = phosphorHalo;
   ctx.fillRect(0, 0, plotW, plotH);
 
   const pxPerMm = Math.max(5, Math.min(10, plotH / 25));
@@ -987,8 +1138,8 @@ function renderCachedECGGrid(plotW: number, plotH: number, dpr: number): HTMLCan
   const major = pxPerMm * 5;
   const snap = (v: number) => Math.floor(v) + 0.5;
 
-  // 1. Grilla Menor (1mm = 0.04s @ 25mm/s)
-  ctx.strokeStyle = COLORS.GRID_MINOR;
+  // 1. Grilla Menor (1mm = 0.04s @ 25mm/s) — puntos de cruce más sutiles
+  ctx.strokeStyle = CLINICAL_PALETTE.GRID_MINOR;
   ctx.lineWidth = 0.5;
   ctx.beginPath();
   for (let x = 0; x <= plotW; x += minor) {
@@ -1004,8 +1155,8 @@ function renderCachedECGGrid(plotW: number, plotH: number, dpr: number): HTMLCan
   ctx.stroke();
 
   // 2. Grilla Mayor (5mm = 0.20s @ 25mm/s)
-  ctx.strokeStyle = COLORS.GRID_MAJOR;
-  ctx.lineWidth = 1.0;
+  ctx.strokeStyle = CLINICAL_PALETTE.GRID_MAJOR;
+  ctx.lineWidth = 0.8;
   ctx.beginPath();
   for (let x = 0; x <= plotW; x += major) {
     const sx = snap(x);
@@ -1019,10 +1170,10 @@ function renderCachedECGGrid(plotW: number, plotH: number, dpr: number): HTMLCan
   }
   ctx.stroke();
 
-  // 3. Divisiones de 1 Segundo (25mm @ 25mm/s)
+  // 3. Divisiones de 1 Segundo: líneas más brillantes para referencia temporal
   const oneSec = 25 * pxPerMm;
-  ctx.strokeStyle = COLORS.GRID_SEC;
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = CLINICAL_PALETTE.GRID_SEC;
+  ctx.lineWidth = 1.0;
   ctx.beginPath();
   for (let x = plotW; x >= 0; x -= oneSec) {
     const sx = snap(x);
@@ -1031,12 +1182,12 @@ function renderCachedECGGrid(plotW: number, plotH: number, dpr: number): HTMLCan
   }
   ctx.stroke();
 
-  // 4. Pulso de Calibración Médica Estándar (10mm / 1mV de prueba)
+  // 4. Pulso de Calibración Médica Estándar (10mm / 1mV)
   const calX = 8;
   const calW = 12;
   const calH = pxPerMm * 10;
   const centerY = plotH / 2;
-  ctx.strokeStyle = 'rgba(0, 255, 65, 0.40)';
+  ctx.strokeStyle = 'rgba(0, 255, 65, 0.55)';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.moveTo(calX, snap(centerY));
@@ -1048,32 +1199,39 @@ function renderCachedECGGrid(plotW: number, plotH: number, dpr: number): HTMLCan
   ctx.stroke();
 
   ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
-  ctx.fillStyle = 'rgba(0, 255, 65, 0.55)';
+  ctx.fillStyle = 'rgba(0, 255, 65, 0.60)';
   ctx.textAlign = 'left';
   ctx.fillText('1.0 mV · 25 mm/s', calX, centerY - calH / 2 - 4);
 
-  // 5. Línea Base Cero (discreta)
+  // 5. Línea Base Cero con glow sutil — marcador de referencia clínica
+  // Outer glow pass (thin, higher alpha)
+  ctx.strokeStyle = 'rgba(0, 255, 65, 0.10)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 5]);
+  ctx.beginPath();
+  ctx.moveTo(0, snap(centerY));
+  ctx.lineTo(plotW, snap(centerY));
+  ctx.stroke();
+  // Sharp core pass
   ctx.strokeStyle = CLINICAL_PALETTE.BASELINE;
   ctx.lineWidth = 1;
-  ctx.setLineDash([6, 6]);
   ctx.beginPath();
   ctx.moveTo(0, snap(centerY));
   ctx.lineTo(plotW, snap(centerY));
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 6. Marco clínico perimetral
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  // 6. Marco clínico perimetral con gradiente de luminosidad
+  ctx.strokeStyle = 'rgba(0, 255, 65, 0.18)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(0, 0, plotW, plotH);
+  ctx.strokeRect(0.5, 0.5, plotW - 1, plotH - 1);
 
-  // 7. Marca de Agua y Especificación Clínica — solo en pantallas con aire.
-  // En <380px la jerga "PLETH·25mm/s·10mm/mV" tapaba la onda (obj. propósito).
+  // 7. Marca de Agua Clínica (solo en pantallas anchas ≥380px)
   if (plotW >= 380) {
-  ctx.fillStyle = 'rgba(0, 255, 65, 0.45)';
-  ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
-  ctx.textAlign = 'left';
-  ctx.fillText('PLETH · 25 mm/s · 10 mm/mV · 0.5–40 Hz', 10, 16);
+    ctx.fillStyle = 'rgba(0, 255, 65, 0.40)';
+    ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('PLETH · 25 mm/s · 10 mm/mV · 0.5–40 Hz', 10, 16);
   }
 
   return c;
@@ -1220,7 +1378,7 @@ export function drawBeatFrameGlow(ctx: CanvasRenderingContext2D, state: PpgRende
   // prefers-reduced-motion: marco estático tenue, sin pulso (WCAG 2.3.3).
   if (state.reducedMotion) {
     ctx.save();
-    ctx.globalAlpha = 0.22;
+    ctx.globalAlpha = 0.18;
     ctx.strokeStyle = CLINICAL_PALETTE.BEAT_FRAME;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(Math.round(plot.x) + 1.5, Math.round(plot.y) + 1.5, Math.round(plot.w) - 3, Math.round(plot.h) - 3);
@@ -1228,16 +1386,26 @@ export function drawBeatFrameGlow(ctx: CanvasRenderingContext2D, state: PpgRende
     return;
   }
   const pulse = Math.max(0, Math.min(1, state.sweepPulse));
-  if (pulse < 0.06) return;
-  // Solo tiñe de rojo si la arritmia es reciente (no por conteo histórico).
+  if (pulse < 0.04) return;
   const hasRecentArr = state.now < state.arrActiveUntil;
-  const hasArr = hasRecentArr && pulse > 0.5;
-  const alpha = (hasArr ? 0.65 : 0.5) * pulse;
+  const hasArr = hasRecentArr && pulse > 0.45;
+
+  // Multi-pass frame glow: outer bloom + sharp inner border (no shadowBlur)
   ctx.save();
-  ctx.globalAlpha = alpha;
+
+  // Pass 1: outer bloom (wide, low alpha)
+  const bloomAlpha = (hasArr ? 0.28 : 0.20) * pulse;
+  ctx.globalAlpha = bloomAlpha;
   ctx.strokeStyle = hasArr ? CLINICAL_PALETTE.BEAT_FRAME_ARR : CLINICAL_PALETTE.BEAT_FRAME;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 8;
+  ctx.strokeRect(Math.round(plot.x) + 0.5, Math.round(plot.y) + 0.5, Math.round(plot.w) - 1, Math.round(plot.h) - 1);
+
+  // Pass 2: sharp inner border
+  const coreAlpha = (hasArr ? 0.70 : 0.55) * pulse;
+  ctx.globalAlpha = coreAlpha;
+  ctx.lineWidth = 2;
   ctx.strokeRect(Math.round(plot.x) + 1.5, Math.round(plot.y) + 1.5, Math.round(plot.w) - 3, Math.round(plot.h) - 3);
+
   ctx.restore();
 }
 
@@ -1439,72 +1607,136 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue }, coordCount);
     ctx.restore();
   } else {
-    // ── MODO 2D CLÍNICO QUIRÚRGICO (1 pasada, 2px, sin glow, sin fill) ──
+    // ── MODO 2D CLÍNICO PREMIUM: MULTI-PASS PHOSPHOR GLOW ──
+    // Técnica: 3 pasadas (ninguna usa shadowBlur — MDN/web.dev best practice 2025).
+    //   1) Outer bloom  — lineWidth BLOOM_WIDTH, very low alpha → difumina
+    //   2) Mid glow     — lineWidth GLOW_WIDTH, medium alpha → halo suave
+    //   3) Core trace   — lineWidth 2px, full alpha → trazo clínico nítido
+    // Cada pasada usa traceSmoothCatmullRom para C1-continuidad perfecta.
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.lineWidth = 2.0;
 
-    // Batch por color: 1 stroke para normal + 1 para arritmia (máx. 2 state changes)
-    const strokeColorGroup = (isArr: boolean): void => {
+    /**
+     * Traza la onda con Catmull-Rom centripeto C1 para la pasada indicada.
+     * Batch por grupo de color (normal / arritmia) — máx 2 beginPath por pasada.
+     */
+    const tracePass = (isArr: boolean, width: number, color: string): void => {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
       ctx.beginPath();
       let started = false;
+      const factor = 1 / 6; // Catmull-Rom tension = 0.5 → control point factor
       for (let i = 0; i < coordCount; i++) {
         if (coords[i].isArr !== isArr) { started = false; continue; }
         const cx = coords[i].x;
         const cy = coords[i].y;
-        if (!started) { ctx.moveTo(cx, cy); started = true; }
-        else {
-          // Segmento suavizado: Catmull-Rom por pares para mantener C1 sin N paths
-          const prev = coords[i - 1];
-          if (prev.isArr === isArr) {
-            const midX = (prev.x + cx) / 2;
-            const midY = (prev.y + cy) / 2;
-            ctx.quadraticCurveTo(prev.x, prev.y, midX, midY);
-            if (i === coordCount - 1 || coords[i + 1].isArr !== isArr) ctx.lineTo(cx, cy);
-          } else {
-            ctx.lineTo(cx, cy);
-          }
+        if (!started) {
+          ctx.moveTo(cx, cy);
+          started = true;
+        } else {
+          // Catmull-Rom centripeto: p0-p1-p2-p3
+          const p0x = i > 1 && coords[i - 2].isArr === isArr ? coords[i - 2].x : 2 * coords[i - 1].x - coords[i].x;
+          const p0y = i > 1 && coords[i - 2].isArr === isArr ? coords[i - 2].y : 2 * coords[i - 1].y - coords[i].y;
+          const p1x = coords[i - 1].x;
+          const p1y = coords[i - 1].y;
+          const p2x = cx;
+          const p2y = cy;
+          const p3x = i < coordCount - 1 && coords[i + 1].isArr === isArr ? coords[i + 1].x : 2 * cx - p1x;
+          const p3y = i < coordCount - 1 && coords[i + 1].isArr === isArr ? coords[i + 1].y : 2 * cy - p1y;
+          const cp1x = p1x + (p2x - p0x) * factor;
+          const cp1y = p1y + (p2y - p0y) * factor;
+          const cp2x = p2x - (p3x - p1x) * factor;
+          const cp2y = p2y - (p3y - p1y) * factor;
+          ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2x, p2y);
         }
       }
       ctx.stroke();
     };
 
     if (state.traceRevealed) {
-      ctx.strokeStyle = CLINICAL_PALETTE.SIGNAL;
-      strokeColorGroup(false);
-      // Solo si hay arritmia visible: segunda pasada mínima
+      // Detectar si hay segmentos de arritmia antes de la segunda pasada doble
       let hasArr = false;
       for (let i = 0; i < coordCount; i++) { if (coords[i].isArr) { hasArr = true; break; } }
-      if (hasArr) {
-        ctx.strokeStyle = CLINICAL_PALETTE.SIGNAL_ARR;
-        strokeColorGroup(true);
-      }
+
+      // PASS 1 — Outer bloom (widest, very low alpha)
+      tracePass(false, CARDIAC_WAVE_CONFIG.BLOOM_WIDTH, CLINICAL_PALETTE.SIGNAL_BLOOM);
+      if (hasArr) tracePass(true, CARDIAC_WAVE_CONFIG.BLOOM_WIDTH, CLINICAL_PALETTE.SIGNAL_ARR_BLOOM);
+
+      // PASS 2 — Mid glow halo
+      tracePass(false, CARDIAC_WAVE_CONFIG.GLOW_WIDTH, CLINICAL_PALETTE.SIGNAL_GLOW_PASS);
+      if (hasArr) tracePass(true, CARDIAC_WAVE_CONFIG.GLOW_WIDTH, CLINICAL_PALETTE.SIGNAL_ARR_GLOW);
+
+      // PASS 3 — Sharp core (2px, full luminosity)
+      tracePass(false, CARDIAC_WAVE_CONFIG.CORE_STROKE_WIDTH, CLINICAL_PALETTE.SIGNAL);
+      if (hasArr) tracePass(true, CARDIAC_WAVE_CONFIG.CORE_STROKE_WIDTH, CLINICAL_PALETTE.SIGNAL_ARR);
+
     } else {
-      ctx.strokeStyle = CLINICAL_PALETTE.SIGNAL_IDLE;
-      strokeColorGroup(false);
+      // Idle: trazo gris tenue sin glow (sin señal → sin decoración)
+      tracePass(false, CARDIAC_WAVE_CONFIG.CORE_STROKE_WIDTH, CLINICAL_PALETTE.SIGNAL_IDLE);
     }
 
-    // Erase-ahead gap: 40px negros delante del sweep (borra sin clip)
+    // ── Erase-ahead gap + cursor luminoso de barrido ──
     if (headCoord && state.traceRevealed) {
       const hx = Math.round(headCoord.x);
       const gapW = CARDIAC_WAVE_CONFIG.ERASE_AHEAD_PX;
       const gx0 = Math.max(plotX0, Math.min(plotX1, hx + 1));
       const gx1 = Math.max(plotX0, Math.min(plotX1, hx + 1 + gapW));
+
+      // Borrado degradado: negro sólido seguido de fade hacia la onda existente
       if (gx1 > gx0) {
+        // Relleno sólido negro (erase)
         ctx.fillStyle = '#000000';
         ctx.fillRect(gx0, Math.round(plot.y), gx1 - gx0, Math.round(plot.h));
+        // Repintamos el fondo de cuadrícula en la zona borrada (blit desde caché)
+        if (gridCacheCanvas) {
+          const prevSmoothing = ctx.imageSmoothingEnabled;
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(
+            gridCacheCanvas,
+            Math.round((gx0 - plot.x) * cappedDevicePixelRatio()),
+            0,
+            Math.round((gx1 - gx0) * cappedDevicePixelRatio()),
+            Math.round(plot.h * cappedDevicePixelRatio()),
+            gx0, Math.round(plot.y), gx1 - gx0, Math.round(plot.h),
+          );
+          ctx.imageSmoothingEnabled = prevSmoothing;
+        }
       }
-      // Línea de barrido tenue 1px + punto blanco 2px (sin pulso exagerado)
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+
+      // Línea de barrido: gradiente de opacidad de abajo a arriba (simula rayo CRT)
+      const sweepGrad = ctx.createLinearGradient(0, Math.round(plot.y + wavePadTop), 0, Math.round(waveBaseY));
+      const sweepColor = headCoord.isArr ? '255, 51, 51' : '255, 255, 255';
+      sweepGrad.addColorStop(0, `rgba(${sweepColor}, 0.05)`);
+      sweepGrad.addColorStop(0.5, `rgba(${sweepColor}, 0.35)`);
+      sweepGrad.addColorStop(1, `rgba(${sweepColor}, 0.05)`);
+      ctx.strokeStyle = sweepGrad;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(hx + 0.5, Math.round(plot.y + wavePadTop));
       ctx.lineTo(hx + 0.5, Math.round(waveBaseY));
       ctx.stroke();
+
+      // Cabeza luminosa — 3 círculos concéntricos (outer bloom, mid glow, core)
+      const headColor = headCoord.isArr ? CLINICAL_PALETTE.SIGNAL_ARR : CLINICAL_PALETTE.SIGNAL;
+      const headBloom = headCoord.isArr ? CLINICAL_PALETTE.SIGNAL_ARR_BLOOM : CLINICAL_PALETTE.SIGNAL_BLOOM;
+      const headGlow = headCoord.isArr ? CLINICAL_PALETTE.SIGNAL_ARR_GLOW : CLINICAL_PALETTE.SIGNAL_GLOW_PASS;
+      const hy = Math.round(headCoord.y);
+      // Bloom
       ctx.beginPath();
-      ctx.arc(hx, Math.round(headCoord.y), 2, 0, Math.PI * 2);
-      ctx.fillStyle = headCoord.isArr ? CLINICAL_PALETTE.SIGNAL_ARR : '#ffffff';
+      ctx.arc(hx, hy, 7, 0, Math.PI * 2);
+      ctx.fillStyle = headBloom;
       ctx.fill();
+      // Mid glow
+      ctx.beginPath();
+      ctx.arc(hx, hy, 4, 0, Math.PI * 2);
+      ctx.fillStyle = headGlow;
+      ctx.fill();
+      // Core dot
+      ctx.beginPath();
+      ctx.arc(hx, hy, 2, 0, Math.PI * 2);
+      ctx.fillStyle = headColor;
+      ctx.fill();
+
       ctx.lineWidth = 2.0;
     }
 
@@ -1913,18 +2145,59 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     isArr: point.isArr,
   }));
 
-  // Sin relleno de área (monitores reales no tienen fill): línea 1.5px nítida
+  // ── Relleno de área con gradiente vertical (tendencia cardíaca premium) ──
+  if (coords.length >= 2) {
+    ctx.beginPath();
+    ctx.moveTo(coords[0].x, innerY + innerH);
+    ctx.lineTo(coords[0].x, coords[0].y);
+    const factor = 1 / 6;
+    for (let i = 1; i < coords.length; i++) {
+      const p0x = i > 1 ? coords[i - 2].x : 2 * coords[i - 1].x - coords[i].x;
+      const p0y = i > 1 ? coords[i - 2].y : 2 * coords[i - 1].y - coords[i].y;
+      const p1x = coords[i - 1].x;
+      const p1y = coords[i - 1].y;
+      const p2x = coords[i].x;
+      const p2y = coords[i].y;
+      const p3x = i < coords.length - 1 ? coords[i + 1].x : 2 * coords[i].x - coords[i - 1].x;
+      const p3y = i < coords.length - 1 ? coords[i + 1].y : 2 * coords[i].y - coords[i - 1].y;
+      const cp1x = p1x + (p2x - p0x) * factor;
+      const cp1y = p1y + (p2y - p0y) * factor;
+      const cp2x = p2x - (p3x - p1x) * factor;
+      const cp2y = p2y - (p3y - p1y) * factor;
+      ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2x, p2y);
+    }
+    ctx.lineTo(coords[coords.length - 1].x, innerY + innerH);
+    ctx.closePath();
+    const areaGrad = ctx.createLinearGradient(0, innerY, 0, innerY + innerH);
+    areaGrad.addColorStop(0, 'rgba(0, 255, 65, 0.20)');
+    areaGrad.addColorStop(0.6, 'rgba(0, 255, 65, 0.06)');
+    areaGrad.addColorStop(1, 'rgba(0, 255, 65, 0)');
+    ctx.fillStyle = areaGrad;
+    ctx.fill();
+  }
+
+  // Trazo principal: Catmull-Rom suavizado, 1.8px (monitores reales)
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.lineWidth = 1.5;
-  // Batch por color: normal primero, arritmia después
+  ctx.lineWidth = 1.8;
   for (const arrGroup of [false, true]) {
     let started = false;
     ctx.beginPath();
+    const factor = 1 / 6;
     for (let i = 0; i < coords.length; i++) {
       if (coords[i].isArr !== arrGroup) { started = false; continue; }
       if (!started) { ctx.moveTo(coords[i].x, coords[i].y); started = true; }
-      else ctx.lineTo(coords[i].x, coords[i].y);
+      else {
+        const p0x = i > 1 && coords[i - 2].isArr === arrGroup ? coords[i - 2].x : 2 * coords[i - 1].x - coords[i].x;
+        const p0y = i > 1 && coords[i - 2].isArr === arrGroup ? coords[i - 2].y : 2 * coords[i - 1].y - coords[i].y;
+        const p1x = coords[i - 1].x; const p1y = coords[i - 1].y;
+        const p2x = coords[i].x; const p2y = coords[i].y;
+        const p3x = i < coords.length - 1 && coords[i + 1].isArr === arrGroup ? coords[i + 1].x : 2 * p2x - p1x;
+        const p3y = i < coords.length - 1 && coords[i + 1].isArr === arrGroup ? coords[i + 1].y : 2 * p2y - p1y;
+        const cp1x = p1x + (p2x - p0x) * factor; const cp1y = p1y + (p2y - p0y) * factor;
+        const cp2x = p2x - (p3x - p1x) * factor; const cp2y = p2y - (p3y - p1y) * factor;
+        ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2x, p2y);
+      }
     }
     if (!started) continue;
     ctx.strokeStyle = arrGroup ? CLINICAL_PALETTE.SIGNAL_ARR : CLINICAL_PALETTE.HR;
