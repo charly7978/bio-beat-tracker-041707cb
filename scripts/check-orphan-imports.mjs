@@ -22,6 +22,9 @@ const ENTRYPOINTS = new Set([
   'src/integrations/supabase/client.ts',
   'src/integrations/supabase/types.ts',
   'src/workers/ppgSignal.worker.ts',
+  // Entrada del servidor MCP: la carga mcpPlugin() desde Vite, no el grafo de
+  // imports de src/ (sin esto se reportaría como huérfano).
+  'src/lib/mcp/index.ts',
 ]);
 const TYPES_GLOB = /\.d\.ts$/;
 
