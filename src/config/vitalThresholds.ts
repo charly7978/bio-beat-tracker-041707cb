@@ -663,6 +663,12 @@ export const VITAL_THRESHOLDS = {
     DIAG_PUSH_THROTTLE_MS: 200,
     FACE_PUSH_THROTTLE_MS: 100,
     DUAL_STREAM_PUSH_THROTTLE_MS: 250,
+    /**
+     * Cadencia del re-envío del HR real medido al worker (ms). El worker lo usa
+     * para sintonizar el pasabanda adaptativo del path gym; a 1 s la banda se
+     * reajusta al ritmo real sin esperar a que cambie el latido redondeado.
+     */
+    GYM_BPM_HINT_INTERVAL_MS: 1000,
     /** Duración del marcador de latido en UI (ms) */
     BEAT_MARKER_MS: 300,
     /** Cooldown entre toasts de señal sospechosa (ms) */
