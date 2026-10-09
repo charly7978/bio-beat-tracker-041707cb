@@ -446,18 +446,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       lastBpmSeenAtRef.current = nowT;
     }
 
-    // HR real → worker (gym): publica solo al cambiar el redondeo (O(1),
-    // sin spam de mensajes). El worker lo usa solo en modo gym.
+    // HR real → worker (gym): se publica al cambiar el redondeo y, si el pulso
+    // no cambia, al menos cada GYM_BPM_HINT_INTERVAL_MS (1 s). El worker usa esa
+    // referencia para sintonizar el pasabanda y evaluar el retardo de grupo, así
+    // que un pulso estable no puede dejar la banda congelada.
     const roundedLive = bpmLive > 0 ? Math.round(bpmLive) : 0;
-    // Re-envío periódico (1 s) aunque no cambie: re-arma la banda tras un
-    // reset del worker (cambio de cámara/sesión) y deja que el pasabanda se
-    // reajuste al ritmo real sin esperar a que cambie el latido redondeado.
-    if (
-      roundedLive !== lastPostedGymBpmRef.current ||
-      nowT - lastPostedGymBpmAtRef.current >= GYM_BPM_HINT_INTERVAL_MS
-    ) {
-      lastPostedGymBpmRef.current = roundedLive;
-      lastPostedGymBpmAtRef.current = nowT;
+    if (updateGymBpmHintState(gymBpmHintRef.current, roundedLive, nowT)) {
       postGymBpmRef.current?.(roundedLive);
     }
 
