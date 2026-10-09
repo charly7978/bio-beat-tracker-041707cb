@@ -1490,6 +1490,53 @@ export function drawPhaseGuidancePill(ctx: CanvasRenderingContext2D, state: PpgR
 /**
  * Dibuja la onda cardíaca con renderizado de grado clínico y haz de barrido Erase-Ahead.
  */
+/**
+ * Corchetes de intervalo IBI irregulares sobre el plot (solo se anotan los
+ * que difieren >15% del mean; `ibiSegmentLabel` ya filtra). Compartido por los
+ * modos 2D y 3D: la anotación clínica de intervalo no depende del render.
+ */
+function drawIbiBrackets(
+  ctx: CanvasRenderingContext2D,
+  state: PpgRenderState,
+  plot: { x: number; y: number; w: number; h: number },
+): void {
+  const rrForLabels = state.props.rrIntervals ?? [];
+  const validRr = rrForLabels.filter((r) => isPhysiologicalRR(r));
+  const meanIbi = validRr.length > 0 ? validRr.reduce((a, v) => a + v, 0) / validRr.length : state.ibiDisplay;
+
+  ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
+  ctx.textAlign = 'center';
+  const visiblePeaks: { x: number; time: number }[] = [];
+  for (const beat of state.beatHistory) {
+    const age = state.now - beat.time - VISUAL_DELAY_MS;
+    if (age > WINDOW_MS || age < 0) continue;
+    const x = plot.x + plot.w - (age * plot.w / WINDOW_MS);
+    if (x < plot.x || x > plot.x + plot.w) continue;
+    visiblePeaks.push({ x: Math.round(x), time: beat.time });
+  }
+
+  for (let i = 0; i < visiblePeaks.length - 1; i++) {
+    const p1 = visiblePeaks[i];
+    const p2 = visiblePeaks[i + 1];
+    const ibiMs = Math.abs(p2.time - p1.time);
+    if (!isPhysiologicalRR(ibiMs)) continue;
+    const label = ibiSegmentLabel(ibiMs, meanIbi);
+    if (label.level === 'normal' || label.level === 'dim') continue;
+    const midX = Math.round((p1.x + p2.x) / 2);
+    const topY = Math.round(plot.y + 30);
+    ctx.strokeStyle = label.level === 'danger' ? 'rgba(255, 51, 51, 0.70)' : 'rgba(253, 224, 71, 0.60)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(p1.x + 0.5, topY + 4);
+    ctx.lineTo(p1.x + 0.5, topY);
+    ctx.lineTo(p2.x + 0.5, topY);
+    ctx.lineTo(p2.x + 0.5, topY + 4);
+    ctx.stroke();
+    ctx.fillStyle = levelColor(label.level);
+    ctx.fillText(label.text, midX, topY - 3);
+  }
+}
+
 export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const buffer = state.buffer;
   if (!buffer) return;
@@ -1497,7 +1544,9 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const p = state.props;
 
   if (p.preserveResults && !p.isFingerDetected) return;
-  if (p.isPeak) state.sweepPulse = 1;
+  // reduced-motion (WCAG 2.3.3): el pulso de barrido es decoración; el 3D lo
+  // consume además en el cursor de la onda, que se congela en su fuente.
+  if (p.isPeak && !state.reducedMotion) state.sweepPulse = 1;
 
   if (p.isPeak) {
     const peakAge = state.now - state.lastPeakProcessedTime;
@@ -1602,9 +1651,13 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   if (state.threeD?.enabled) {
     ctx.save();
     ctx.beginPath();
-    ctx.rect(plot.x, plot.y, plot.w, plot.h);
+    // +44px a la derecha: mismo margen que el clip interno del muro, para que
+    // los anillos del cursor de la cabeza no se parten en el borde.
+    ctx.rect(plot.x, plot.y, plot.w + 44, plot.h);
     ctx.clip();
     drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue }, coordCount, fiducials);
+    // Paridad clínica con el 2D: anotación de intervalos IBI irregulares.
+    if (state.traceRevealed) drawIbiBrackets(ctx, state, plot);
     ctx.restore();
   } else {
     // ── MODO 2D CLÍNICO PREMIUM: MULTI-PASS PHOSPHOR GLOW ──
@@ -1772,42 +1825,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
         ctx.stroke();
       }
 
-      // Intervalos IBI: solo si difieren >15% del mean (ibiSegmentLabel ya filtra)
-      const rrForLabels = state.props.rrIntervals ?? [];
-      const validRr = rrForLabels.filter((r) => isPhysiologicalRR(r));
-      const meanIbi = validRr.length > 0 ? validRr.reduce((a, v) => a + v, 0) / validRr.length : state.ibiDisplay;
-
-      ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
-      ctx.textAlign = 'center';
-      const visiblePeaks: { x: number; time: number }[] = [];
-      for (const beat of state.beatHistory) {
-        const age = state.now - beat.time - VISUAL_DELAY_MS;
-        if (age > WINDOW_MS || age < 0) continue;
-        const x = plot.x + plot.w - (age * plot.w / WINDOW_MS);
-        if (x < plot.x || x > plot.x + plot.w) continue;
-        visiblePeaks.push({ x: Math.round(x), time: beat.time });
-      }
-
-      for (let i = 0; i < visiblePeaks.length - 1; i++) {
-        const p1 = visiblePeaks[i];
-        const p2 = visiblePeaks[i + 1];
-        const ibiMs = Math.abs(p2.time - p1.time);
-        if (!isPhysiologicalRR(ibiMs)) continue;
-        const label = ibiSegmentLabel(ibiMs, meanIbi);
-        if (label.level === 'normal' || label.level === 'dim') continue;
-        const midX = Math.round((p1.x + p2.x) / 2);
-        const topY = Math.round(plot.y + 30);
-        ctx.strokeStyle = label.level === 'danger' ? 'rgba(255, 51, 51, 0.70)' : 'rgba(253, 224, 71, 0.60)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(p1.x + 0.5, topY + 4);
-        ctx.lineTo(p1.x + 0.5, topY);
-        ctx.lineTo(p2.x + 0.5, topY);
-        ctx.lineTo(p2.x + 0.5, topY + 4);
-        ctx.stroke();
-        ctx.fillStyle = levelColor(label.level);
-        ctx.fillText(label.text, midX, topY - 3);
-      }
+      // Intervalos IBI: solo si difieren >15% del mean (compartido con 3D).
+      drawIbiBrackets(ctx, state, plot);
     }
   } // ── fin MODO 2D ──
 
@@ -1992,7 +2011,10 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
     ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(253, 224, 71, 0.95)';
-    ctx.fillText(trimToWidth(ctx, persistentError, plot.w - 24), plot.x + plot.w / 2, plot.y + plot.h - 8);
+    // 50px sobre el borde inferior: por encima de la banda opaca del tacograma
+    // RR (RR_TACHO_H=36) Y con aire frente al "-0s" del muro 3D (baseline
+    // h−38); el ancho deja libre la caja del rótulo temporal del borde derecho.
+    ctx.fillText(trimToWidth(ctx, persistentError, plot.w - 48), plot.x + plot.w / 2, plot.y + plot.h - 50);
   };
   if (state.threeD?.enabled) {
     drawPersistentError();

@@ -9,6 +9,9 @@ import {
 } from '../ppg3dProjection';
 import { CARDIAC_WAVE_CONFIG, type PpgRenderState } from '../ppgCanvasRenderer';
 
+/** Mismo RGB de arritmia clínica que usa el muro (SIGNAL_ARR). */
+const ARR_RGB = '255, 51, 51';
+
 /**
  * MURO VOLUMÉTRICO DE PIE SOBRE LA GRILLA — perspectiva 3D real, verificada
  * con aritmética.
@@ -72,6 +75,7 @@ interface CtxRec {
   beziers: number;
   lineTos: Array<[number, number]>;
   moveTos: Array<[number, number]>;
+  fillStyles: string[];
   ellipses: number;
   fills: number;
   strokes: number;
@@ -79,7 +83,7 @@ interface CtxRec {
 
 /** Proxy-ctx que registra geometría sin canvas real (jsdom no tiene 2D). */
 function recCtx(): { ctx: CanvasRenderingContext2D; rec: CtxRec } {
-  const rec: CtxRec = { beziers: 0, lineTos: [], moveTos: [], ellipses: 0, fills: 0, strokes: 0 };
+  const rec: CtxRec = { beziers: 0, lineTos: [], moveTos: [], fillStyles: [], ellipses: 0, fills: 0, strokes: 0 };
   const target: Record<string, unknown> = {
     measureText: (t: string) => ({ width: t.length * 6 }),
     createLinearGradient: () => ({ addColorStop: () => undefined }),
@@ -88,7 +92,7 @@ function recCtx(): { ctx: CanvasRenderingContext2D; rec: CtxRec } {
     moveTo: (x: number, y: number) => { rec.moveTos.push([x, y]); },
     lineTo: (x: number, y: number) => { rec.lineTos.push([x, y]); },
     ellipse: () => { rec.ellipses++; },
-    fill: () => { rec.fills++; },
+    fill: () => { rec.fills++; rec.fillStyles.push(String(target.fillStyle ?? '')); },
     stroke: () => { rec.strokes++; },
   };
   const ctx = new Proxy(target, {
@@ -118,6 +122,7 @@ function synthCoords(n = 120): { coords: WaveCoord[]; geom: WaveGeom } {
       y: Math.round(waveBaseY - (v * 0.5 + 0.5) * waveH),
       isArr: i >= 80 && i < 92,
       val: v * 30,
+      time: i * 8, // ms — la detección canónica calcula dt con `time`
     });
   }
   return { coords, geom: { waveBaseY, waveH, midValue: 0 } };
@@ -248,7 +253,7 @@ describe('ppg3dProjection — muro volumétrico de pie sobre la grilla', () => {
   });
 
   it('7. drawWaveRibbon3D: dentro del plot, reflejo clampeado, cabeza = última muestra real', () => {
-    const { coords, geom } = synthCoords(600); // n impar → needLast (stride 2)
+    const { coords, geom } = synthCoords(600); // n par → stride 2 no divide 599 → needLast
     const state = baseState();
     const { ctx, rec } = recCtx();
     expect(() => drawWaveRibbon3D(ctx, state, coords, geom, coords.length)).not.toThrow();
@@ -273,6 +278,10 @@ describe('ppg3dProjection — muro volumétrico de pie sobre la grilla', () => {
     const footLast = proj.waveFootPoint(uLast);
     expect(Math.abs(rec.moveTos[0][0] - foot0.x)).toBeLessThan(1e-3);
     expect(Math.abs(rec.moveTos[0][1] - foot0.y)).toBeLessThan(1e-3);
+    // Con trazo revelado, el tramo de arritmia SÍ se pinta en carmesí clínico
+    // (simetría de la aserción de idle: si el guard `revealed` fallara hacia
+    // el otro lado —nunca pintar—, esta línea lo detectaría).
+    expect(rec.fillStyles.some((f) => f.includes(ARR_RGB))).toBe(true);
     // La línea de contacto tiene pathN−1 lineTos (pathN = ceil(n/stride)).
     const pathN = Math.ceil(coords.length / 2);
     const contactEnd = rec.lineTos[pathN - 2];
@@ -280,12 +289,15 @@ describe('ppg3dProjection — muro volumétrico de pie sobre la grilla', () => {
     expect(contactEnd[0]).toBeCloseTo(footLast.x, 2);
     expect(contactEnd[1]).toBeCloseTo(footLast.y, 2);
 
-    // Modo apagado (pre-revelado): fantasma gris, tampoco lanza.
+    // Modo apagado (pre-revelado): fantasma gris puro — NI carmesí de arritmia
+    // ni marcadores clínicos; tampoco lanza.
     const idle = recCtx();
     expect(() =>
       drawWaveRibbon3D(idle.ctx, { ...state, traceRevealed: false }, coords, geom, coords.length),
     ).not.toThrow();
     expect(idle.rec.beziers).toBeGreaterThan(0);
+    // Cero rellenos carmesíes (ARR_RGB) en idle: el fantasma es gris, como el 2D.
+    expect(idle.rec.fillStyles.some((f) => f.includes(ARR_RGB))).toBe(false);
   });
 
   it('8. el eje de amplitud vive sobre la cara del muro (u=0, alturas perpendiculares)', () => {
