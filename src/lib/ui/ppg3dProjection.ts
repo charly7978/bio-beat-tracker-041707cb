@@ -5,17 +5,22 @@
  * Elementos clave:
  *   1) GRILLA-PISO 3D fluida y ensanchada (Z-travel continuo sin tirones con smoothstep),
  *      resplandor atmosférico en el horizonte y ondas de choque elípticas en el piso.
- *   2) ONDA CARDÍACA 3D como CINTA CURVADA RECOSTADA SOBRE LA GRILLA:
- *      - Plano inclinado REAL: la base (h=0) se apoya en la fila frontal de la
- *        grilla y la profundidad crece con la altura (d(h) = h · TILT_Z × intensity).
- *        Cada muestra se proyecta con la MISMA pinhole 1/z que la grilla: las
- *        crestas se encogen y se acercan al punto de fuga por ley física real,
- *        no con trucos de alpha. La onda queda literalmente recostada en el suelo.
- *      - Cresta frontal suavizada mediante curvas cuadráticas continuas.
- *      - Cara superior de cinta volumétrica con grosor en profundidad (RIBBON_DEPTH_Z).
- *      - Cara frontal INCLINADA con gradiente translúcido hacia la grilla.
- *      - Sombra proyectada difusa en el plano de la grilla (se hunde con la altura).
- *      - Marcadores fiduciales con columnas láser inclinadas y anillos de impacto en el piso.
+ *   2) ONDA CARDÍACA 3D LITERALMENTE SOBRE LA GRILLA — el piso ES el plano de la onda:
+ *      - Cada muestra se proyecta con la MISMA `floorPoint` 1/z que las filas y
+ *        columnas de la grilla: el tiempo ocupa el eje lateral del piso y la
+ *        amplitud se convierte en PROFUNDIDAD sobre ese mismo piso (h=0 ⇒ fila
+ *        frontal exacta; crestas ⇒ se hunden hacia el punto de fuga). La onda
+ *        es una homografía exacta del trazo 2D sobre el plano de la grilla:
+ *        foreshortening, convergencia al vanishing point y encogimiento 1/z
+ *        idénticos al del piso — perspectiva real y verdadera, cero trucos.
+ *      - Cuerpo: relleno de área bajo la curva pintado EN el piso (la grilla se
+ *        transparenta a través: la onda es parte del suelo).
+ *      - Cresta suavizada (Catmull-Rom) con grosor FÍSICO por bandas de escala 1/z.
+ *      - Segmentos de arritmia sobre-pintados en carmesí.
+ *      - Fiduciales SYS: columnas láser PERPENDICULARES al piso (altura mundial
+ *        real escalada 1/z) con anillos de impacto elípticos en el suelo.
+ *      - Cursor de cabeza con anillos elípticos de piso (misma convención de
+ *        foreshortening que las ondas de choque).
  */
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import { TYPE } from '@/design/tokens';
@@ -50,22 +55,23 @@ export interface Projector {
   zNear: number;
   zFar: number;
   floorSpanY: number;
-  /** Profundidad-base de la onda (= fila frontal de la grilla). */
-  waveDBase: number;
-  /** Profundidad ganada por altura completa, ya escalada por intensity. */
-  waveTiltZ: number;
-  project: (u: number, d: number, h: number) => ProjPoint;
-  scaleAt: (d: number) => number;
+  /** Profundidad Z en el piso que gana la cresta (h=1), ya escalada por intensity. */
+  waveDepthSpan: number;
   floorPoint: (xWorld: number, zWorld: number) => ProjPoint;
+  /** Z del piso para una altura de onda normalizada h ∈ [0,1]. */
+  waveZAt: (h: number) => number;
   /**
-   * Punto de la onda en el plano inclinado: base sobre la grilla (h=0 ⇒ d=base)
-   * y profundidad proporcional a la altura. Único dueño de la fórmula d(h):
-   * onda, sombra y eje de amplitud DEBEN pasar por aquí.
-   * `extraDepth` desplaza en Z (grosor de cinta); no altera la altura.
+   * Punto de la onda EXACTAMENTE SOBRE LA GRILLA: el lateral es el tiempo (u)
+   * y la profundidad es la amplitud (h). Sale por la MISMA `floorPoint` 1/z
+   * que las filas y columnas de la grilla — la onda yace sobre el piso.
    */
-  wavePlanePoint: (u: number, h: number, extraDepth?: number) => ProjPoint;
-  /** Sombra en el piso del mismo punto (altura 0, misma profundidad d(h)). */
-  waveFloorShadow: (u: number, h: number) => ProjPoint;
+  waveFloorPoint: (u: number, h: number) => ProjPoint;
+  /**
+   * Punto con altura perpendicular al piso (columnas fiduciales): sube `rise`
+   * unidades de altura mundial desde el punto de la onda, con el mismo
+   * escalado 1/z (offset vertical × scale) que toda la escena del piso.
+   */
+  waveRisePoint: (u: number, h: number, rise: number) => ProjPoint;
 }
 
 // Calibración de cámara virtual en perspectiva
@@ -75,17 +81,16 @@ const HORIZON_FRAC = 0.08;
 const NEAR_MARGIN_PX = 32;
 const MAX_LIFT_FRAC = 0.65;
 /**
- * PLANO INCLINADO DE LA ONDA — "recostada sobre la grilla" (perspectiva real).
+ * ONDA SOBRE EL PISO DE LA GRILLA — perspectiva real, sin plano inclinado.
  *
- * La base de la onda (h=0) se apoya EXACTAMENTE sobre la fila frontal de la
- * grilla (d=0 ⇒ z=Z_NEAR). La profundidad crece con la altura de la muestra,
- * de modo que cada punto se proyecta con la MISMA pinhole 1/z que la grilla:
- * las crestas se encogen y se acercan al punto de fuga con ley física real.
- * El usuario calibra la inclinación con `intensity` (store ppg3dSettings).
+ * La línea base de la onda (h=0) vive EXACTAMENTE en la fila frontal del piso
+ * (z = Z_NEAR) y la amplitud se convierte en PROFUNDIDAD sobre ese mismo piso:
+ * h=1 ⇒ z = Z_NEAR + WAVE_DEPTH_SPAN × intensity. Cada muestra sale por
+ * `floorPoint` (la misma 1/z de la grilla), de modo que la onda yace sobre la
+ * grilla con foreshortening y punto de fuga idénticos a los del piso.
  */
-const WAVE_D_BASE = 0.0;
-const TILT_Z_BASE = 0.16; // profundidad ganada por altura completa
-const RIBBON_DEPTH_Z = 0.15; // grosor de la cinta en profundidad
+const WAVE_DEPTH_SPAN = 1.7; // profundidad en el piso de la cresta (h=1), × intensity
+const FIDUCIAL_RISE = 0.16; // altura perpendicular al piso de las columnas SYS
 const CREST_BANDS = 4; // bandas de escala para el grosor físico de la cresta
 
 const C = {
@@ -113,35 +118,23 @@ export function makeProjector(state: PpgRenderState): Projector {
   const floorSpanY = Math.max(40, nearY - horizonY);
   const maxLift = floorSpanY * MAX_LIFT_FRAC * intensity;
 
-  const zAt = (d: number) => Z_NEAR + clamp(d, 0, 1) * (Z_FAR - Z_NEAR);
-  const scaleAt = (d: number) => Z_NEAR / zAt(d);
-
-  const project = (u: number, d: number, h: number): ProjPoint => {
-    const s = scaleAt(d);
-    const x = vpX + (u - 0.5) * plot.w * s;
-    const groundY = horizonY + floorSpanY * s;
-    const y = groundY - h * maxLift * s;
-    return { x, y, scale: s };
-  };
-
   const floorPoint = (xWorld: number, zWorld: number): ProjPoint => {
     const s = Z_NEAR / zWorld;
     return { x: vpX + xWorld * s, y: horizonY + floorSpanY * s, scale: s };
   };
 
-  // ── Plano inclinado de la onda (recostada sobre la grilla) ──
-  const waveDBase = WAVE_D_BASE;
-  const waveTiltZ = TILT_Z_BASE * intensity;
+  // ── Onda SOBRE el plano de la grilla (mismo piso, misma pinhole 1/z) ──
+  const waveDepthSpan = WAVE_DEPTH_SPAN * intensity;
 
-  /** Profundidad de una muestra con altura h (más extraDepth para la cinta). */
-  const waveDepthAt = (h: number, extraDepth = 0): number =>
-    waveDBase + clamp(h, 0, 1) * waveTiltZ + extraDepth;
+  const waveZAt = (h: number): number => Z_NEAR + clamp(h, 0, 1) * waveDepthSpan;
 
-  const wavePlanePoint = (u: number, h: number, extraDepth = 0): ProjPoint =>
-    project(u, waveDepthAt(h, extraDepth), h);
+  const waveFloorPoint = (u: number, h: number): ProjPoint =>
+    floorPoint((u - 0.5) * plot.w, waveZAt(h));
 
-  const waveFloorShadow = (u: number, h: number): ProjPoint =>
-    floorPoint((u - 0.5) * plot.w, Z_NEAR + waveDepthAt(h) * (Z_FAR - Z_NEAR));
+  const waveRisePoint = (u: number, h: number, rise: number): ProjPoint => {
+    const p = waveFloorPoint(u, h);
+    return { x: p.x, y: p.y - rise * maxLift * p.scale, scale: p.scale };
+  };
 
   return {
     horizonY,
@@ -152,13 +145,11 @@ export function makeProjector(state: PpgRenderState): Projector {
     zNear: Z_NEAR,
     zFar: Z_FAR,
     floorSpanY,
-    waveDBase,
-    waveTiltZ,
-    project,
-    scaleAt,
+    waveDepthSpan,
     floorPoint,
-    wavePlanePoint,
-    waveFloorShadow,
+    waveZAt,
+    waveFloorPoint,
+    waveRisePoint,
   };
 }
 
@@ -343,9 +334,10 @@ function drawGridReferences3D(
   for (let i = 0; i <= 4; i++) {
     const h = 1 - i / 4;
     const val = stats.max - (i / 4) * range;
-    // Pegado al plano inclinado de la onda: la regla numérica de amplitud usa
-    // la MISMA fórmula d(h) que la onda, así que queda exactamente sobre ella.
-    const p = proj.wavePlanePoint(0, h);
+    // Los niveles de amplitud son PROFUNDIDADES del piso: cada tick se coloca
+    // en la fila (z) del piso donde la onda alcanza ese nivel, proyectado con
+    // la misma floorPoint 1/z que la grilla.
+    const p = proj.floorPoint(0, proj.waveZAt(h));
     ctx.strokeStyle = 'rgba(255,255,255,0.30)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -697,23 +689,21 @@ export function drawFloorOpticalLens3D(
 
 // Pools estáticos pre-asignados para erradicar el 100% de asignaciones GC por frame en 3D
 const POOL_CAPACITY = 2048;
-const POOL_PF_X = new Float32Array(POOL_CAPACITY);
-const POOL_PF_Y = new Float32Array(POOL_CAPACITY);
-const POOL_PF_SCALE = new Float32Array(POOL_CAPACITY);
-const POOL_PB_X = new Float32Array(POOL_CAPACITY);
-const POOL_PB_Y = new Float32Array(POOL_CAPACITY);
-const POOL_PFLOOR_X = new Float32Array(POOL_CAPACITY);
-const POOL_PFLOOR_Y = new Float32Array(POOL_CAPACITY);
-// Base de la onda sobre la fila frontal de la grilla (borde inferior de la cara inclinada)
-const POOL_PBAS_X = new Float32Array(POOL_CAPACITY);
-const POOL_PBAS_Y = new Float32Array(POOL_CAPACITY);
+// Camino de la onda PINTADA SOBRE EL PISO (mismo plano y misma 1/z que la grilla)
+const POOL_PATH_X = new Float32Array(POOL_CAPACITY);
+const POOL_PATH_Y = new Float32Array(POOL_CAPACITY);
+const POOL_PATH_SCALE = new Float32Array(POOL_CAPACITY);
+// Línea base de la onda: fila frontal del piso (z = Z_NEAR) para cada u
+const POOL_BASE_X = new Float32Array(POOL_CAPACITY);
+const POOL_BASE_Y = new Float32Array(POOL_CAPACITY);
 
 /**
- * Dibuja la ONDA CARDÍACA 3D como cinta extruida RECOSTADA SOBRE LA GRILLA:
- * curvatura suave (Splines / Quadratic Curves), cara frontal inclinada con
- * degradado, bisel brillante y marcadores fiduciales con anillos en el piso.
- * Cada muestra se proyecta con profundidad propia d(h) = h · waveTiltZ (misma
- * pinhole 1/z que la grilla): perspectiva real, no una cortina a profundidad fija.
+ * Dibuja la ONDA CARDÍACA 3D RECOSTADA SOBRE LA GRILLA — el piso de la grilla
+ * ES el plano de la onda: el tiempo ocupa el lateral del piso y la amplitud se
+ * convierte en profundidad sobre ese mismo piso; cada muestra sale por la MISMA
+ * `floorPoint` 1/z que filas y columnas (homografía exacta, perspectiva real).
+ * Cuerpo: área bajo la curva pintada en el piso + cresta de grosor físico 1/z.
+ * Fiduciales SYS con columnas perpendiculares al piso y anillos de impacto.
  * IMPLEMENTACIÓN DE ALTO RENDIMIENTO: CERO ASIGNACIONES DINÁMICAS (TypedArray Pooled).
  */
 export function drawWaveRibbon3D(
@@ -730,30 +720,22 @@ export function drawWaveRibbon3D(
   const revealed = state.traceRevealed;
   const pulse = Math.max(state.sweepPulse, 0.04);
 
-  // ── Geometría del plano inclinado, muestra por muestra ──
-  //   B  = base (h=0)      → SE APOYA en la fila frontal de la grilla
-  //   F  = cresta frontal  → wavePlanePoint(u, h): la profundidad crece con h
-  //   K  = cresta trasera  → F + RIBBON_DEPTH_Z en Z (grosor de la cinta)
-  //   S  = sombra en piso  → la cresta proyectada al suelo (se hunde con h)
+  // ── Geometría SOBRE EL PISO, muestra por muestra ──
+  //   P = punto de la onda en el piso (amplitud ⇒ profundidad, waveFloorPoint)
+  //   B = base (h=0) sobre la MISMA grilla (fila frontal, z = Z_NEAR)
   for (let i = 0; i < n; i++) {
     const c = coords[i];
     const u = clamp((c.x - plot.x) / plot.w, 0, 1);
     const h = clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1);
 
-    const base = proj.wavePlanePoint(u, 0);
-    const front = proj.wavePlanePoint(u, h);
-    const back = proj.wavePlanePoint(u, h, RIBBON_DEPTH_Z);
-    const shadow = proj.waveFloorShadow(u, h);
+    const path = proj.waveFloorPoint(u, h);
+    const base = proj.waveFloorPoint(u, 0);
 
-    POOL_PBAS_X[i] = base.x;
-    POOL_PBAS_Y[i] = base.y;
-    POOL_PF_X[i] = front.x;
-    POOL_PF_Y[i] = front.y;
-    POOL_PF_SCALE[i] = front.scale;
-    POOL_PB_X[i] = back.x;
-    POOL_PB_Y[i] = back.y;
-    POOL_PFLOOR_X[i] = shadow.x;
-    POOL_PFLOOR_Y[i] = shadow.y;
+    POOL_PATH_X[i] = path.x;
+    POOL_PATH_Y[i] = path.y;
+    POOL_PATH_SCALE[i] = path.scale;
+    POOL_BASE_X[i] = base.x;
+    POOL_BASE_Y[i] = base.y;
   }
 
   ctx.save();
@@ -791,97 +773,51 @@ export function drawWaveRibbon3D(
     }
   };
 
-  // 1) Sombra proyectada en el piso en perspectiva
-  if (revealed) {
-    let s = 0;
-    while (s < n - 1) {
-      const isArr = coords[s].isArr;
-      let e = s;
-      while (e < n - 1 && coords[e].isArr === isArr) e++;
-      const col = isArr ? C.arr : C.signal;
-      ctx.beginPath();
-      traceSmoothPath(POOL_PFLOOR_X, POOL_PFLOOR_Y, s, e);
-      ctx.strokeStyle = `rgba(${col}, ${isArr ? 0.38 : 0.16})`;
-      ctx.lineWidth = isArr ? 8 : 6;
-      // Sin shadowBlur por frame (MDN/web.dev): la profundidad la da el alpha,
-      // no el glow (obj. jank 3D + claim Todos-shadowBlur-0).
-      ctx.shadowBlur = 0;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      s = e;
-    }
-  }
-
-  // 2) Cara superior de la cinta (Grosor 3D) con bisel bioluminiscente
-  if (revealed) {
-    ctx.beginPath();
-    ctx.moveTo(POOL_PF_X[0], POOL_PF_Y[0]);
-    traceSmoothPath(POOL_PF_X, POOL_PF_Y, 0, n - 1);
-    ctx.lineTo(POOL_PB_X[n - 1], POOL_PB_Y[n - 1]);
-    for (let i = n - 2; i >= 0; i--) {
-      ctx.lineTo(POOL_PB_X[i], POOL_PB_Y[i]);
-    }
-    ctx.closePath();
-    const topGrad = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-    topGrad.addColorStop(0, `rgba(${C.signalBright}, ${0.30 + pulse * 0.20})`);
-    topGrad.addColorStop(0.6, `rgba(${C.cyan}, ${0.18 + pulse * 0.12})`);
-    topGrad.addColorStop(1, 'rgba(6, 182, 212, 0.05)');
-    ctx.fillStyle = topGrad;
-    ctx.fill();
-  }
-
-  // 3) Cara frontal INCLINADA con degradado volumétrico: el plano de la onda
-  //    va de la base (sobre la grilla) a la cresta (más profunda y pequeña).
-  const wallGrad = ctx.createLinearGradient(0, proj.horizonY, 0, proj.nearY);
-  wallGrad.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.44 : 0.15})`);
-  wallGrad.addColorStop(0.55, `rgba(${C.signal}, ${revealed ? 0.20 : 0.05})`);
-  wallGrad.addColorStop(0.92, 'rgba(6, 182, 212, 0.06)');
-  wallGrad.addColorStop(1, 'rgba(0, 0, 0, 0.25)');
+  // 1) Cuerpo: RELLENO del área bajo la curva PINTADO EN EL PISO, entre la
+  //    fila frontal (base) y el camino de la onda. La grilla se transparenta
+  //    a través: la onda es parte del suelo, no una cortina frente a él.
+  //    Degradado según profundidad: lo cercano (franja frontal) más denso,
+  //    lo profundo se disuelve en la atmósfera del horizonte (ley 1/z).
+  const areaGrad = ctx.createLinearGradient(0, proj.nearY, 0, proj.horizonY);
+  areaGrad.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.34 : 0.12})`);
+  areaGrad.addColorStop(0.55, `rgba(${C.signal}, ${revealed ? 0.16 : 0.05})`);
+  areaGrad.addColorStop(1, 'rgba(6, 182, 212, 0.04)');
 
   ctx.beginPath();
-  ctx.moveTo(POOL_PBAS_X[0], POOL_PBAS_Y[0]);
-  traceSmoothPath(POOL_PF_X, POOL_PF_Y, 0, n - 1);
-  ctx.lineTo(POOL_PBAS_X[n - 1], POOL_PBAS_Y[n - 1]);
+  traceSmoothPath(POOL_PATH_X, POOL_PATH_Y, 0, n - 1);
+  ctx.lineTo(POOL_BASE_X[n - 1], POOL_BASE_Y[n - 1]);
   for (let i = n - 2; i >= 0; i--) {
-    ctx.lineTo(POOL_PBAS_X[i], POOL_PBAS_Y[i]);
+    ctx.lineTo(POOL_BASE_X[i], POOL_BASE_Y[i]);
   }
   ctx.closePath();
-  ctx.fillStyle = wallGrad;
+  ctx.fillStyle = areaGrad;
   ctx.fill();
 
-  // 3b) Cara de arritmia sobre-pintada en carmesí intenso
+  // 2) Tramos de arritmia sobre-pintados en carmesí intenso (área en el piso)
   let s = 0;
   while (s < n) {
     if (!coords[s].isArr) { s++; continue; }
     let e = s;
     while (e < n && coords[e].isArr) e++;
-    ctx.beginPath();
-    ctx.moveTo(POOL_PBAS_X[s], POOL_PBAS_Y[s]);
-    traceSmoothPath(POOL_PF_X, POOL_PF_Y, s, e - 1);
-    ctx.lineTo(POOL_PBAS_X[e - 1], POOL_PBAS_Y[e - 1]);
-    for (let i = e - 2; i >= s; i--) ctx.lineTo(POOL_PBAS_X[i], POOL_PBAS_Y[i]);
-    ctx.closePath();
-    ctx.fillStyle = `rgba(${C.arr}, 0.58)`;
-    ctx.fill();
+    if (e - s >= 2) {
+      ctx.beginPath();
+      traceSmoothPath(POOL_PATH_X, POOL_PATH_Y, s, e - 1);
+      ctx.lineTo(POOL_BASE_X[e - 1], POOL_BASE_Y[e - 1]);
+      for (let i = e - 2; i >= s; i--) ctx.lineTo(POOL_BASE_X[i], POOL_BASE_Y[i]);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(${C.arr}, 0.50)`;
+      ctx.fill();
+    }
     s = e;
   }
 
-  // 4) Cresta trasera suave
-  if (revealed) {
-    ctx.beginPath();
-    traceSmoothPath(POOL_PB_X, POOL_PB_Y, 0, n - 1);
-    ctx.strokeStyle = `rgba(${C.signal}, 0.35)`;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-
-  // 5) Cresta frontal bioluminiscente con núcleo blanco de fósforo.
+  // 3) Cresta bioluminiscente con núcleo blanco de fósforo.
   // Grosor FÍSICO por bandas de escala: la cresta se encoge con la profundidad
   // (mismo 1/z que la grilla), así que el trazo se estrecha hacia el horizonte.
   let sMin = Infinity;
   let sMax = -Infinity;
   for (let i = 0; i < n; i++) {
-    const sc = POOL_PF_SCALE[i];
+    const sc = POOL_PATH_SCALE[i];
     if (sc < sMin) sMin = sc;
     if (sc > sMax) sMax = sc;
   }
@@ -893,7 +829,7 @@ export function drawWaveRibbon3D(
     // Escala representativa de la banda (su centro) → grosor proporcional real.
     const bandScale = sMin + ((band + 0.5) / CREST_BANDS) * sRange;
     ctx.beginPath();
-    traceSmoothPath(POOL_PF_X, POOL_PF_Y, from, to);
+    traceSmoothPath(POOL_PATH_X, POOL_PATH_Y, from, to);
     if (revealed) {
       ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.95)` : `rgb(${C.signalBright})`;
       ctx.shadowColor = arr ? `rgba(${C.arr}, 0.75)` : `rgba(${C.signal}, 0.75)`;
@@ -917,17 +853,19 @@ export function drawWaveRibbon3D(
   s = 0;
   while (s < n - 1) {
     const arr = coords[s].isArr;
-    const band = bandOf(POOL_PF_SCALE[s]);
+    const band = bandOf(POOL_PATH_SCALE[s]);
     let e = s;
-    while (e < n - 1 && coords[e].isArr === arr && bandOf(POOL_PF_SCALE[e]) === band) e++;
+    while (e < n - 1 && coords[e].isArr === arr && bandOf(POOL_PATH_SCALE[e]) === band) e++;
     drawCrestSeg(s, e, arr, band);
     s = e;
   }
   ctx.shadowBlur = 0;
 
-  // 6) Marcadores fiduciales 3D y Columnas Láser con Anillos de Impacto en el Piso
-  // Máximo 3 etiquetas SYS y 3 DIA por frame, separadas ≥48px: elimina la
-  // nube solapada "SYS 301.4/364.8/68.2 + DIA -36.5/-220..." del screenshot.
+  // 4) Fiduciales 3D: guía de profundidad sobre el piso, anillo de impacto
+  //    elíptico y COLUMNA LÁSER PERPENDICULAR al suelo (altura mundial real
+  //    escalada 1/z) con etiqueta en su cúspide.
+  //    Máximo 3 etiquetas SYS y 3 DIA por frame, separadas ≥48px: elimina la
+  //    nube solapada "SYS 301.4/364.8/68.2 + DIA -36.5/-220..." del screenshot.
   if (revealed) {
     const quality = state.props.quality ?? 0;
     ctx.textAlign = 'center';
@@ -942,38 +880,53 @@ export function drawWaveRibbon3D(
       const next = coords[i + 1].val;
       const prev2 = coords[i - 2].val;
       const next2 = coords[i + 2].val;
-      const px = POOL_PF_X[i];
-      const py = POOL_PF_Y[i];
-      const pScale = POOL_PF_SCALE[i];
-      const pfgX = POOL_PFLOOR_X[i];
-      const pfgY = POOL_PFLOOR_Y[i];
+      const px = POOL_PATH_X[i];
+      const py = POOL_PATH_Y[i];
+      const pScale = POOL_PATH_SCALE[i];
+      const bx = POOL_BASE_X[i];
+      const by = POOL_BASE_Y[i];
 
       // Pico sistólico (SYS) — solo etiqueta si hay aire (colisión ≥48px, máx 3).
       if (v > prev && v > next && v > prev2 && v > next2 && v > geom.midValue) {
         const canLabel = sysDrawn < 3 && Math.abs(px - lastSysX) >= 48;
+        // Guía de profundidad sobre el piso: de la cresta a la fila frontal.
         ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.45)' : 'rgba(0, 242, 255, 0.40)';
         ctx.lineWidth = 1;
         ctx.setLineDash([2, 4]);
         ctx.beginPath();
-        ctx.moveTo(px, py + 4);
-        ctx.lineTo(pfgX, pfgY);
+        ctx.moveTo(px, py);
+        ctx.lineTo(bx, by);
         ctx.stroke();
         ctx.setLineDash([]);
 
+        // Anillo de impacto elíptico en el suelo (misma foreshortening que
+        // las ondas de choque: un círculo del piso visto en perspectiva).
         const impactRadX = 6 * pScale;
-        const impactRadY = impactRadX * 0.35;
+        const impactRadY = Math.max(1.5, impactRadX * 0.30);
         ctx.beginPath();
-        ctx.ellipse(pfgX, pfgY, impactRadX, impactRadY, 0, 0, Math.PI * 2);
+        ctx.ellipse(px, py, impactRadX, impactRadY, 0, 0, Math.PI * 2);
         ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.65)' : 'rgba(0, 242, 255, 0.65)';
         ctx.lineWidth = 1.2;
         ctx.stroke();
 
+        // Columna láser PERPENDICULAR al piso: altura mundial real con el
+        // mismo escalado 1/z que la grilla (perspectiva verdadera).
+        const u = clamp((coords[i].x - plot.x) / plot.w, 0, 1);
+        const h = clamp((geom.waveBaseY - coords[i].y) / geom.waveH, 0, 1);
+        const top = proj.waveRisePoint(u, h, FIDUCIAL_RISE);
+        ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.35)' : 'rgba(0, 242, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(top.x, top.y);
+        ctx.stroke();
+
         const r = 3.2 + pScale * 1.8;
         ctx.beginPath();
-        ctx.moveTo(px, py - r);
-        ctx.lineTo(px + r, py);
-        ctx.lineTo(px, py + r);
-        ctx.lineTo(px - r, py);
+        ctx.moveTo(top.x, top.y - r);
+        ctx.lineTo(top.x + r, top.y);
+        ctx.lineTo(top.x, top.y + r);
+        ctx.lineTo(top.x - r, top.y);
         ctx.closePath();
         ctx.fillStyle = isArr ? `rgb(${C.arr})` : '#ffffff';
         ctx.shadowColor = isArr ? `rgb(${C.arr})` : `rgb(${C.cyan})`;
@@ -984,19 +937,19 @@ export function drawWaveRibbon3D(
         ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
         ctx.fillStyle = isArr ? `rgb(${C.arr})` : `rgb(${C.cyan})`;
         if (canLabel) {
-          ctx.fillText(v.toFixed(1), px, py - 11);
+          ctx.fillText(v.toFixed(1), top.x, top.y - 11);
         }
         ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
         ctx.fillStyle = isArr ? '#fecaca' : 'rgba(255, 255, 255, 0.85)';
         if (canLabel) {
-          ctx.fillText(isArr ? 'ARR' : 'SYS', px, py - 21);
+          ctx.fillText(isArr ? 'ARR' : 'SYS', top.x, top.y - 21);
           lastSysX = px;
           sysDrawn++;
         }
 
         if (isArr) {
           ctx.beginPath();
-          ctx.arc(px, py, r + 4, 0, Math.PI * 2);
+          ctx.arc(top.x, top.y, r + 4, 0, Math.PI * 2);
           ctx.strokeStyle = `rgba(${C.arr}, 0.75)`;
           ctx.lineWidth = 1.6;
           ctx.stroke();
@@ -1063,26 +1016,30 @@ export function drawWaveRibbon3D(
     }
   }
 
-  // 7) Cursor conductor en la cabeza de la señal 3D
-  const headX = POOL_PF_X[n - 1];
-  const headY = POOL_PF_Y[n - 1];
-  const headScale = POOL_PF_SCALE[n - 1];
+  // 5) Cursor conductor en la cabeza de la señal 3D — anillos ELÍPTICOS de
+  //    piso (un círculo sobre el suelo en perspectiva, misma convención que
+  //    las ondas de choque) y núcleo de fósforo blanco.
+  const headX = POOL_PATH_X[n - 1];
+  const headY = POOL_PATH_Y[n - 1];
+  const headScale = POOL_PATH_SCALE[n - 1];
   const headArr = coords[n - 1].isArr;
 
   if (revealed && pulse > 0.10) {
     for (let rIdx = 1; rIdx <= 2; rIdx++) {
-      const ringRad = (8 + pulse * (16 * rIdx)) * headScale;
+      const ringRx = (8 + pulse * (16 * rIdx)) * headScale;
+      const ringRy = Math.max(1.5, ringRx * 0.30);
       const ringAlpha = (1 - pulse) * (0.6 / rIdx);
       ctx.beginPath();
-      ctx.arc(headX, headY, ringRad, 0, Math.PI * 2);
+      ctx.ellipse(headX, headY, ringRx, ringRy, 0, 0, Math.PI * 2);
       ctx.strokeStyle = headArr ? `rgba(239, 68, 68, ${ringAlpha})` : `rgba(0, 242, 255, ${ringAlpha})`;
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
   }
 
+  const headDotRx = (6 + pulse * 6) * (0.7 + 0.3 * headScale);
   ctx.beginPath();
-  ctx.arc(headX, headY, (6 + pulse * 6) * (0.7 + 0.3 * headScale), 0, Math.PI * 2);
+  ctx.ellipse(headX, headY, headDotRx, Math.max(1.5, headDotRx * 0.30), 0, 0, Math.PI * 2);
   ctx.fillStyle = revealed
     ? headArr ? `rgba(${C.arr}, 0.35)` : `rgba(${C.cyan}, 0.35)`
     : 'rgba(148, 163, 184, 0.18)';

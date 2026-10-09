@@ -9,13 +9,15 @@ import {
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 
 /**
- * ONDA RECOSTADA SOBRE LA GRILLA — perspectiva 3D real, verificada con aritmética.
+ * ONDA LITERALMENTE SOBRE LA GRILLA — perspectiva 3D real, verificada con aritmética.
  *
- * La onda ya NO es una cortina a profundidad fija: su base (h=0) se apoya en la
- * fila frontal de la grilla y la profundidad crece con la altura, proyectándose
- * muestra por muestra con la MISMA pinhole 1/z que la grilla. Estos tests
- * demuestran el recostado sin depender de la vista: apoyo, encogimiento
- * monótono, acercamiento al punto de fuga y sombra coherente en el piso.
+ * La onda NO es una cortina frente al piso ni un plano inclinado: el piso de la
+ * grilla ES el plano de la onda. Cada muestra se proyecta con la MISMA
+ * `floorPoint` 1/z que las filas y columnas de la grilla (tiempo → lateral del
+ * piso, amplitud → profundidad del piso). Estos tests demuestran el recostado
+ * sin depender de la vista: identidad exacta con la proyección de la grilla,
+ * encogimiento monótono 1/z, convergencia al punto de fuga y base sobre la
+ * fila frontal.
  */
 function baseState(overrides: Partial<PpgRenderState> = {}): PpgRenderState {
   return {
@@ -119,67 +121,88 @@ function synthCoords(n = 120): { coords: WaveCoord[]; geom: WaveGeom } {
   return { coords, geom: { waveBaseY, waveH, midValue: 0 } };
 }
 
-describe('ppg3dProjection — plano inclinado (onda recostada sobre la grilla)', () => {
-  it('1. la base de la onda se apoya EXACTAMENTE en la fila frontal de la grilla', () => {
+describe('ppg3dProjection — onda sobre el plano de la grilla (misma pinhole 1/z)', () => {
+  it('1. la base de la onda (h=0) cae EXACTAMENTE sobre la fila frontal de la grilla', () => {
     const proj = makeProjector(baseState());
     const gridFrontY = proj.horizonY + proj.floorSpanY; // floorPoint(*, Z_NEAR).y
     for (const u of [0, 0.25, 0.5, 0.75, 1]) {
-      const p = proj.wavePlanePoint(u, 0);
+      const p = proj.waveFloorPoint(u, 0);
       expect(Math.abs(p.y - gridFrontY)).toBeLessThan(1e-9);
       expect(Math.abs(p.scale - 1)).toBeLessThan(1e-9);
+      expect(Math.abs(p.x - (proj.vpX + (u - 0.5) * proj.plotW))).toBeLessThan(1e-9);
     }
   });
 
-  it('2. la escala decrece monótonamente con la altura (encogimiento real 1/z)', () => {
+  it('2. cada punto de la onda es EXACTAMENTE un punto de la grilla (floorPoint idéntica)', () => {
+    const proj = makeProjector(baseState());
+    for (const u of [0.1, 0.35, 0.5, 0.72, 0.95]) {
+      for (const h of [0, 0.25, 0.5, 0.75, 1]) {
+        const wave = proj.waveFloorPoint(u, h);
+        const grid = proj.floorPoint((u - 0.5) * proj.plotW, proj.waveZAt(h));
+        expect(wave.x).toBe(grid.x);
+        expect(wave.y).toBe(grid.y);
+        expect(wave.scale).toBe(grid.scale);
+      }
+    }
+  });
+
+  it('3. la escala decrece monótonamente con la amplitud (encogimiento real 1/z)', () => {
     const proj = makeProjector(baseState());
     let prev = Infinity;
     for (const h of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
-      const s = proj.wavePlanePoint(0.5, h).scale;
+      const s = proj.waveFloorPoint(0.5, h).scale;
       expect(s).toBeLessThan(prev);
       prev = s;
     }
   });
 
-  it('3. las crestas se acercan al punto de fuga (recostado, no cortina)', () => {
+  it('4. las crestas se elevan hacia el horizonte y convergen al punto de fuga (recostadas, no cortina)', () => {
     const proj = makeProjector(baseState());
     for (const u of [0.2, 0.8]) {
-      const baseDist = Math.abs(proj.wavePlanePoint(u, 0).x - proj.vpX);
-      const crestDist = Math.abs(proj.wavePlanePoint(u, 1).x - proj.vpX);
-      expect(crestDist).toBeLessThan(baseDist);
+      const base = proj.waveFloorPoint(u, 0);
+      const crest = proj.waveFloorPoint(u, 1);
+      // Se hunden en el piso: y sube hacia el horizonte.
+      expect(crest.y).toBeLessThan(base.y);
+      // La profundidad las acerca al punto de fuga (x se comprime hacia vpX).
+      expect(Math.abs(crest.x - proj.vpX)).toBeLessThan(Math.abs(base.x - proj.vpX));
+      // Y se encogen con la misma 1/z del piso.
+      expect(crest.scale).toBeLessThan(base.scale);
     }
   });
 
-  it('4. la sombra nunca cae por delante de la base y se hunde con la altura', () => {
+  it('5. la onda vive SIEMPRE sobre la grilla visible: waveZAt(0)=Z_NEAR y waveZAt(1)<Z_FAR', () => {
     const proj = makeProjector(baseState());
-    for (const u of [0.1, 0.5, 0.9]) {
-      const baseY = proj.wavePlanePoint(u, 0).y;
-      for (const h of [0.25, 0.5, 1]) {
-        expect(proj.waveFloorShadow(u, h).y).toBeLessThanOrEqual(baseY + 1e-9);
-      }
-      expect(proj.waveFloorShadow(u, 1).y).toBeLessThan(proj.waveFloorShadow(u, 0).y);
+    expect(proj.waveZAt(0)).toBe(proj.zNear);
+    for (const intensity of [0.6, 1, 1.4]) {
+      const p = makeProjector(baseState({ threeD: { enabled: true, intensity } }));
+      expect(p.waveZAt(1)).toBeGreaterThan(p.zNear);
+      expect(p.waveZAt(1)).toBeLessThan(p.zFar);
     }
   });
 
-  it('5. intensity escala la inclinación (0.6→0.096, 1.4→0.224, con clamp)', () => {
+  it('6. intensity escala la profundidad en el piso (0.6→1.02, 1.4→2.38, con clamp)', () => {
     const lo = makeProjector(baseState({ threeD: { enabled: true, intensity: 0.6 } }));
     const hi = makeProjector(baseState({ threeD: { enabled: true, intensity: 1.4 } }));
     const clamped = makeProjector(baseState({ threeD: { enabled: true, intensity: 99 } }));
-    expect(lo.waveTiltZ).toBeCloseTo(0.16 * 0.6, 9);
-    expect(hi.waveTiltZ).toBeCloseTo(0.16 * 1.4, 9);
-    expect(clamped.waveTiltZ).toBeCloseTo(hi.waveTiltZ, 9);
-    // Menos inclinación ⇒ la cresta se encoge menos.
-    expect(lo.wavePlanePoint(0.5, 1).scale).toBeGreaterThan(hi.wavePlanePoint(0.5, 1).scale);
+    expect(lo.waveDepthSpan).toBeCloseTo(1.7 * 0.6, 9);
+    expect(hi.waveDepthSpan).toBeCloseTo(1.7 * 1.4, 9);
+    expect(clamped.waveDepthSpan).toBeCloseTo(hi.waveDepthSpan, 9);
+    // Más profundidad ⇒ la cresta se encoge más (se hunde más en el piso).
+    expect(lo.waveFloorPoint(0.5, 1).scale).toBeGreaterThan(hi.waveFloorPoint(0.5, 1).scale);
   });
 
-  it('6. la cresta trasera (grosor de cinta) nunca escala más que la frontal', () => {
+  it('7. las columnas fiduciales suben PERPENDICULARES al piso (altura real escalada 1/z)', () => {
     const proj = makeProjector(baseState());
     for (const h of [0, 0.5, 1]) {
-      expect(proj.wavePlanePoint(0.5, h, 0.15).scale)
-        .toBeLessThanOrEqual(proj.wavePlanePoint(0.5, h).scale);
+      const floor = proj.waveFloorPoint(0.5, h);
+      const top = proj.waveRisePoint(0.5, h, 0.16);
+      expect(top.x).toBe(floor.x); // vertical en pantalla: solo cambia y
+      expect(top.y).toBeLessThan(floor.y); // sube hacia el horizonte
+      expect(top.scale).toBe(floor.scale); // misma 1/z que su base
     }
   });
 
-  it('7. drawWaveRibbon3D dibuja dentro del plot y no lanza (revelado y apagado)', () => {
+  it('8. drawWaveRibbon3D dibuja dentro del plot y no lanza (revelado y apagado)', () => {
     const { coords, geom } = synthCoords();
     const state = baseState();
     const { ctx, rec } = recCtx();
@@ -199,13 +222,13 @@ describe('ppg3dProjection — plano inclinado (onda recostada sobre la grilla)',
     ).not.toThrow();
   });
 
-  it('8. el eje de amplitud queda pegado al plano inclinado de la onda', () => {
+  it('9. el eje de amplitud se coloca en las profundidades del piso de la onda', () => {
     const { ctx, rec } = recCtx();
     const state = baseState();
     drawGrid3D(ctx, state);
     const proj = makeProjector(state);
-    const topY = proj.wavePlanePoint(0, 1).y;
-    const botY = proj.wavePlanePoint(0, 0).y;
+    const topY = proj.floorPoint(0, proj.waveZAt(1)).y; // amplitud máxima, más profunda
+    const botY = proj.floorPoint(0, proj.waveZAt(0)).y; // fila frontal
     // Los ticks del eje son segmentos de 6px en x = plot.x+2 → plot.x+8.
     const ticks = rec.lineTos.filter(([x]) => Math.abs(x - (state.layout.plot.x + 8)) < 0.01);
     expect(ticks.length).toBeGreaterThanOrEqual(5);
@@ -215,16 +238,14 @@ describe('ppg3dProjection — plano inclinado (onda recostada sobre la grilla)',
     }
   });
 
-  it('9. los proyectores son independientes (sin estado compartido)', () => {
+  it('10. los proyectores son independientes (sin estado compartido)', () => {
     const a = makeProjector(baseState({ threeD: { enabled: true, intensity: 1 } }));
-    const tiltA = a.waveTiltZ;
+    const spanA = a.waveDepthSpan;
     const b = makeProjector(baseState({ threeD: { enabled: true, intensity: 1.4 } }));
-    expect(b.waveTiltZ).toBeGreaterThan(tiltA);
-    expect(a.waveTiltZ).toBe(tiltA); // b no mutó a
-    const pa = a.wavePlanePoint(0.5, 0.5);
-    const pb = b.wavePlanePoint(0.5, 0.5);
+    expect(b.waveDepthSpan).toBeGreaterThan(spanA);
+    expect(a.waveDepthSpan).toBe(spanA); // b no mutó a
+    const pa = a.waveFloorPoint(0.5, 0.5);
+    const pb = b.waveFloorPoint(0.5, 0.5);
     expect(pb.y).not.toBe(pa.y);
   });
 });
-
-

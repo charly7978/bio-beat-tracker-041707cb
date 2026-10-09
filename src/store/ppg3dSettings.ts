@@ -1,9 +1,10 @@
 /**
  * PPG 3D SETTINGS — Estado de la capa de visualización 3D del monitor cardíaco.
  *
- * La profundidad 3D (grilla en perspectiva + cinta de onda extruida RECOSTADA
- * sobre ella mediante un plano inclinado d(h)) se dibuja en
- * canvas 2D puro mediante proyección en perspectiva (ver `src/lib/ui/ppg3dProjection.ts`).
+ * La profundidad 3D (grilla en perspectiva + onda cardíaca RECOSTADA SOBRE
+ * ella: el piso ES el plano de la onda, con amplitud convertida en profundidad
+ * y la MISMA pinhole 1/z que la grilla) se dibuja en canvas 2D puro mediante
+ * proyección en perspectiva (ver `src/lib/ui/ppg3dProjection.ts`).
  * NO usa Three.js / React-Three-Fiber: es más liviano en móvil, no rompe el build y
  * reusa exactamente las mismas coordenadas honestas de la onda 2D.
  *
@@ -17,10 +18,10 @@ export interface Ppg3DSettings {
   /** Activa el render en perspectiva 3D (true) o el monitor 2D clásico (false). */
   enabled: boolean;
   /**
-   * Intensidad de la profundidad [0.6 .. 1.4]. Escala la inclinación del piso
-   * y la INCLINACIÓN del plano de la onda (TILT_Z: cuánto se recuesta hacia el
-   * horizonte, con encogimiento 1/z real por muestra) además de la altura
-   * máxima de la cinta. 1 = calibración por defecto.
+   * Intensidad de la profundidad [0.6 .. 1.4]. Escala la PROFUNDIDAD que las
+   * crestas de la onda ganan sobre el piso de la grilla (WAVE_DEPTH_SPAN:
+   * cuánto se hunden hacia el punto de fuga con encogimiento 1/z real por
+   * muestra) y la altura de las columnas fiduciales. 1 = calibración por defecto.
    */
   intensity: number;
   toggle: () => void;
