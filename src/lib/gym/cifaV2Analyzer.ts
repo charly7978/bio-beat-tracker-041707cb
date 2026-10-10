@@ -248,6 +248,15 @@ export class CifaV2Analyzer {
     if (ps.variance <= FLAT_EPS || fs.variance <= FLAT_EPS) {
       this.showingA = !this.showingA;
       if (ps.variance <= FLAT_EPS && fs.variance <= FLAT_EPS) {
+        // Ambas planas pero con distinto nivel medio (fundido/cambio de
+        // escena): sin textura no hay NCC, pero el salto de DC es evidencia
+        // de cambio abrupto. Umbral 10/255: deriva de exposición, no pulso.
+        if (Math.abs(ps.mean - fs.mean) > 10) {
+          return {
+            shiftX: 0, shiftY: 0, nccPeak: 0, nccMotion: 1,
+            localOcclusion: false, quadrantDrop: 1, coarseShiftX: 0, coarseShiftY: 0,
+          };
+        }
         return {
           shiftX: 0, shiftY: 0, nccPeak: 1, nccMotion: 0,
           localOcclusion: false, quadrantDrop: 0, coarseShiftX: 0, coarseShiftY: 0,

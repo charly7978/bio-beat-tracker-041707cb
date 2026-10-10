@@ -222,7 +222,9 @@ async function stabilizeTrack(track: MediaStreamTrack, isGym = false): Promise<v
 
   if (caps.frameRate && isConstraintSupported('frameRate')) {
     const maxFps = caps.frameRate.max ?? 30;
-    const targetFps = Math.min(30, maxFps);
+    // Frontal rPPG: mínimo 24 fps para resolución temporal del pulso
+    // (Nyquist de 4 Hz exige >8 fps; 24+ da jitter bajo y POS estable).
+    const targetFps = isGym ? Math.min(30, Math.max(24, maxFps)) : Math.min(30, maxFps);
     constraints.push({ frameRate: targetFps });
   }
 
@@ -241,7 +243,16 @@ async function stabilizeTrack(track: MediaStreamTrack, isGym = false): Promise<v
     constraints.push({ exposureMode: "continuous" });
   }
 
-  if (caps.whiteBalanceMode?.includes("continuous") && isConstraintSupported('whiteBalanceMode')) {
+  // Balance de blancos frontal (CIFA-v2/POS): CHROM y POS viven del tono
+  // cromático; un AWB cazando temperatura mete deriva en Cb/Cr que contamina
+  // la elipse de piel y la proyección POS. Se intenta 'manual' (congela el WB
+  // vigente, sin fijar kelvin a ciegas) y solo si no existe se cae a
+  // 'continuous'. Best-effort honesto con fallback registrado.
+  const wbModes = caps.whiteBalanceMode ?? [];
+  const wbSupported = isConstraintSupported('whiteBalanceMode');
+  if (wbSupported && wbModes.includes("manual") && isGym) {
+    constraints.push({ whiteBalanceMode: "manual" });
+  } else if (wbSupported && wbModes.includes("continuous")) {
     constraints.push({ whiteBalanceMode: "continuous" });
   }
 
@@ -276,7 +287,8 @@ async function stabilizeTrack(track: MediaStreamTrack, isGym = false): Promise<v
       await track.applyConstraints({ advanced: constraints });
       if (isGym) {
         const locked = constraints.some((c) => c.exposureMode === "manual");
-        log.info(`Cámara frontal estabilizada (exposición ${locked ? "FIJA/manual" : "continua/software"})`);
+        const wbLocked = constraints.some((c) => c.whiteBalanceMode === "manual");
+        log.info(`Cámara frontal estabilizada (exposición ${locked ? "FIJA/manual" : "continua/software"}, WB ${wbLocked ? "FIJO/manual" : "continuo"})`);
       }
     } catch (e) {
       log.warn("No se pudieron estabilizar parámetros de cámara", e);

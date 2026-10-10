@@ -705,9 +705,38 @@ export class GymFaceTracker {
     // región contaminada por movimiento local se descorrelaciona y pierde
     // peso automáticamente. Sin coherencia tibia se conserva el 65/35.
     const cifaCoh = this.cifa.updateRoiCoherence(subG, subValid);
+    // CIFA-v2 espectral en paralelo: detrendeo + SNR. Si v2 está tibia se
+    // promedia con v1 (0.5/0.5): dos evidencias independientes valen más que
+    // una. Si solo una está tibia, manda esa. Sin ninguna, 65/35 heredado.
+    const cifa2Coh = this.cifaV2.updateRoiCoherence(subG, subValid);
+    const fusedPerRoi = [0, 0, 0, 0, 0];
+    let fusedGlobal = 0;
+    let useCifa = false;
+    if (cifaCoh.warm && cifa2Coh.warm) {
+      for (let s = 0; s < 5; s++) fusedPerRoi[s] = (cifaCoh.perRoi[s] + cifa2Coh.perRoi[s]!) / 2;
+      fusedGlobal = (cifaCoh.global + cifa2Coh.global) / 2;
+      useCifa = true;
+    } else if (cifa2Coh.warm) {
+      for (let s = 0; s < 5; s++) fusedPerRoi[s] = cifa2Coh.perRoi[s]!;
+      fusedGlobal = cifa2Coh.global;
+      useCifa = true;
+    } else if (cifaCoh.warm) {
+      for (let s = 0; s < 5; s++) fusedPerRoi[s] = cifaCoh.perRoi[s];
+      fusedGlobal = cifaCoh.global;
+      useCifa = true;
+    }
+    // Oclusión local v2: la ROI con peor SNR pierde la mitad de su parte de
+    // coherencia ese frame (parpadeo/mano no deben arrastrar la fusión).
+    if (useCifa && this.lastOcclusion) {
+      let worst = 0;
+      for (let s = 1; s < 5; s++) {
+        if (subValid[s] && cifa2Coh.snrPerRoi[s]! < cifa2Coh.snrPerRoi[worst]!) worst = s;
+      }
+      if (subValid[worst]) fusedPerRoi[worst]! *= 0.5;
+    }
     let cifaCohSum = 0;
-    for (let s = 0; s < 5; s++) if (subValid[s]) cifaCohSum += cifaCoh.perRoi[s];
-    const useCifa = cifaCoh.warm && cifaCohSum > 1e-9;
+    for (let s = 0; s < 5; s++) if (subValid[s]) cifaCohSum += fusedPerRoi[s]!;
+    useCifa = useCifa && cifaCohSum > 1e-9;
     let validCount = 0;
     for (let s = 0; s < 5; s++) if (subValid[s]) validCount++;
     const frameW = [0, 0, 0, 0, 0];
@@ -717,7 +746,7 @@ export class GymFaceTracker {
         const bShare = baseW[s] / baseSum;
         const pShare = pulseSum > 1e-9 ? pulseRaw[s] / pulseSum : bShare;
         if (useCifa) {
-          const cShare = cifaCoh.perRoi[s] / cifaCohSum;
+          const cShare = fusedPerRoi[s]! / cifaCohSum;
           frameW[s] = 0.55 * bShare + 0.25 * pShare + 0.20 * cShare;
         } else {
           frameW[s] = 0.65 * bShare + 0.35 * pShare;
@@ -814,7 +843,7 @@ export class GymFaceTracker {
       ambientLuminance: faceLuminance > 0 ? faceLuminance : Math.round(meanY),
       illuminationStatus,
       isCalibrated: this.isSkinCalibrated,
-      globalCoherence: useCifa ? Math.round(cifaCoh.global * 1000) / 1000 : 0,
+      globalCoherence: useCifa ? Math.round(fusedGlobal * 1000) / 1000 : 0,
       cifaWarm: useCifa,
       nccPeak: Math.round(cifaNccPeak * 1000) / 1000,
       shiftPx: Math.round(cifaShiftPx * 10) / 10,

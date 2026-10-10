@@ -962,6 +962,7 @@ const Index = () => {
               quality={lastSignal?.quality ?? 0}
               beatMarker={router.beatMarker ?? 0}
               mode={measurementMode}
+              density="idle"
             />
           </div>
           <div className="absolute inset-0 bg-gradient-to-b from-zinc-950/70 via-black/55 to-zinc-950/80 pointer-events-none" aria-hidden="true" />
@@ -1079,6 +1080,7 @@ const Index = () => {
             quality={lastSignal?.quality ?? 0}
             beatMarker={router.beatMarker ?? 0}
             mode={measurementMode}
+            density={vizDensity}
           />
         </div>
 

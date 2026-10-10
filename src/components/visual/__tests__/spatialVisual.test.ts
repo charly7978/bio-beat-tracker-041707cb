@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mapSignalToUniforms } from "@/components/visual/SpatialBackdrop";
+import { mapSignalToUniforms, mapDensityToDim } from "@/components/visual/SpatialBackdrop";
 import { springStep } from "@/hooks/useSpringPress";
 
 describe("mapSignalToUniforms (límites de dominio)", () => {
@@ -12,6 +12,13 @@ describe("mapSignalToUniforms (límites de dominio)", () => {
   });
 });
 
+describe("mapDensityToDim (Calm UI adaptativa)", () => {
+  it("focus atenúa el fondo, search respira, idle pleno", () => {
+    expect(mapDensityToDim("focus")).toBeLessThan(mapDensityToDim("search"));
+    expect(mapDensityToDim("search")).toBeLessThan(mapDensityToDim("idle"));
+    expect(mapDensityToDim("idle")).toBe(1);
+  });
+});
 describe("springStep (integrador de muelle)", () => {
   it("converge al objetivo sin explotar", () => {
     let s = { x: 1, v: 0 };

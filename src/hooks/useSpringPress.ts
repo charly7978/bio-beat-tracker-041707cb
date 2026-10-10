@@ -61,7 +61,7 @@ export function useSpringPress(params: SpringParams = {}) {
     const target = targetRef.current;
     const step = (now: number, prev: number): void => {
       rafRef.current = requestAnimationFrame((t) => step(t, now));
-      const dt = (t - prev) / 1000;
+      const dt = (now - prev) / 1000;
       stateRef.current = springStep(stateRef.current, target, dt, stiffness, damping);
       const { x } = stateRef.current;
       if (reduceMotion) {
