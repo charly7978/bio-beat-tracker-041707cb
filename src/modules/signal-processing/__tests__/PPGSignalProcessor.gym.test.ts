@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Integración del path frontal (gym): POS por ventanas + adaptativo a HR +
  * retardo de grupo. FRAMES SINTÉTICOS SOLO EN TESTS (producción: cámara real).

@@ -5,7 +5,7 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "tailwind.config.ts", "**/*.config.js", "**/*.config.mjs", "**/*.config.ts", "**/__tests__/**", "**/*.test.ts", "**/*.test.tsx", "supabase/functions/**", "src/types/*.d.ts", "android/**", "src/integrations/supabase/**", ".kilo/**", ".claude/**", ".codex/**", ".qodo/**", ".opencode/**"] },
+  { ignores: ["dist", "tailwind.config.ts", "**/*.config.js", "**/*.config.mjs", "**/*.config.ts", "supabase/functions/**", "android/**", ".kilo/**", ".claude/**", ".codex/**", ".qodo/**", ".opencode/**"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

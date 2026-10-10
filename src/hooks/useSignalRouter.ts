@@ -95,7 +95,6 @@ interface VitalSignsProcessorAPI {
         dcBlue?: number;
       };
     },
-    faceBvp?: number,
     faceBpm?: number,
     faceQuality?: number,
     accelRespiration?: { rpm: number; quality: number },
@@ -784,7 +783,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
           ? kalmanFace
           : undefined;
       const faceQuality = isGymMode && presenceConfirmed ? rawSqi : undefined;
-      const faceBvp = isGymMode && presenceConfirmed ? hbInput : undefined;
 
       const vitals = vitalSignsApiRef.current.processSignal(
         lastSignal.filteredValue,
@@ -795,7 +793,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
         enrichedSqm,
         lastSignal.morphologyValue ?? lastSignal.filteredValue,
         splitterChannels,
-        faceBvp,
         faceBpm,
         faceQuality
       );

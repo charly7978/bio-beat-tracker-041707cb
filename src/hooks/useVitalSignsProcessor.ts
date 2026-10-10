@@ -68,8 +68,6 @@ export const useVitalSignsProcessor = () => {
         dcBlue?: number;
       };
     },
-    /** Pulso facial independiente (Kalman gym) para fusión ponderada. Solo gym. */
-    faceBvp?: number,
     /** BPM facial independiente (Kalman gym) para fusión ponderada. Solo gym. */
     faceBpm?: number,
     /** Calidad facial 0–100 para ponderar la fusión. Solo gym. */
@@ -86,7 +84,6 @@ export const useVitalSignsProcessor = () => {
       sqmBundle,
       morphologyValue,
       splitterChannels,
-      faceBvp,
       faceBpm,
       faceQuality,
     );

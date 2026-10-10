@@ -60,7 +60,6 @@ export class HeartBeatProcessor {
   // Sistema de Audio
   private audioContext: AudioContext | null = null;
   private audioUnlocked = false;
-  private lastBeepTime = 0;
 
   // Meta y Estado
   private frameTick = 0;

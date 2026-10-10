@@ -54,7 +54,10 @@ Medición dual: finger (trasera+flash) vs gym (frontal POS Wang 2017, rPPG)
 | Estado de adquisición | `src/lib/acquisition/resolveAcquisitionStatus.ts` + `AcquisitionStabilizer.ts` |
 | Honestidad de onda | `src/lib/ui/waveHonesty.ts` (`realSignalStrength = perf×per` AND — prioridad no-lectura) |
 | Backpressure | `src/lib/perf/backpressureConfig.ts` (stride 3↔4, checked 1 s, hysteresis) |
-| Suavizado EMA adaptativo | `src/lib/measurement/adaptiveEma.ts` (núcleo único; wrappers: `displaySmoothing.ts` capa UI y `modules/vital-signs/DisplaySmoothing.ts` capa procesador) |
+| Suavizado EMA adaptativo | `src/lib/measurement/adaptiveEma.ts` (núcleo único; wrappers: `displaySmoothing.ts` capa UI y `modules/vital-signs/DisplaySmoothing.ts` capa procesador con hold) |
+| Buffers ring | `src/utils/RingBuffer.ts` (`RingF32`, DSP numérico) vs `src/utils/CircularBuffer.ts` (objetos `PPGDataPoint` para render; dominios distintos, no fusionar) |
+| Estabilización | `src/lib/signal/activeStabilizer.ts` (trabaja la muestra DSP) vs `src/lib/acquisition/AcquisitionStabilizer.ts` (máquina SEARCHING→STABILIZING→READY; capas distintas, no fusionar) |
+| Retroalimentación | `src/feedback/` (hub+driver+policy+audioEngine: todo lo rítmico) + `src/utils/haptics.ts` (adaptador delgado al vocabulario) + `src/utils/soundUtils.ts` (ÚNICO tono de sesión terminada; exento auditado en `check-feedback.mjs`) |
 | POS frontal por ventanas + OLA | `src/lib/gym/windowedPos.ts` (Wang TBME 2017 Alg. 1 en streaming: media de ventana, α por ventana, solape L−1; solo gym) |
 | Pasa-banda adaptativo a HR + retardo de grupo | `src/lib/gym/hrAdaptiveBandpass.ts` (RBJ f0=HR/60) + `src/lib/gym/groupDelay.ts` (τg numérico + `GymTimingCorrector`; corrección a HBP vía `timingCorrectionMs` con slew ≤15 ms, finger 0). Referencia HR: `setGymReferenceBpm` (router→worker, solo gym). Fusión facial Kalman vía `faceBpm/faceQuality` (router→VitalSignsProcessor, solo gym) |
 | Servidores ICE (telemetría P2P) | `src/config/webrtc.ts` (consumido por `WebrtcCallWidget.tsx`) |

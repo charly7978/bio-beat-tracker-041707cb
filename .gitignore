@@ -48,3 +48,8 @@ android/capacitor-cordova-android-plugins/.gradle/
 # `git status` durante la depuración del pipeline de render.
 .tmp-*
 out.txt
+diag.tmp.txt
+*.tmp.txt
+_g*.txt
+diag*
+.venv-train/

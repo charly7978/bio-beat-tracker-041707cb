@@ -1,10 +1,9 @@
 {
     "recommendations": [
         "redhat.vscode-yaml",
-        "ramgopal.flutter-assets-generator",
-        "codium.codium"
+        "dbaeumer.vscode-eslint",
+        "bradlc.vscode-tailwindcss",
+        "vitest.explorer"
     ],
-    "unwantedRecommendations": [
-        "github.vscode-github-actions"
-    ]
+    "unwantedRecommendations": []
 }

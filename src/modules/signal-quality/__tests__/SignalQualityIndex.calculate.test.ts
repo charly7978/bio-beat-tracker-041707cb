@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect } from 'vitest';
 import { SignalQualityIndex } from '../SignalQualityIndex';
 import type { SignalQualityMetrics } from '../../../types/measurements';

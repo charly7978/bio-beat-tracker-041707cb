@@ -120,14 +120,14 @@ interface CameraViewProps {
 const WAIT_FOR_VIDEO_TIMEOUT_MS = 8000;
 
 type TorchCapableConstraint = MediaTrackConstraintSet & { torch?: boolean };
-type AdvancedConstraint = Omit<MediaTrackConstraintSet, 'exposureMode' | 'whiteBalanceMode' | 'focusMode'> & {
+type AdvancedConstraint = MediaTrackConstraintSet & {
   torch?: boolean;
-  exposureMode?: string | string[];
+  exposureMode?: string;
   exposureCompensation?: number;
   exposureTime?: number;
-  whiteBalanceMode?: string | string[];
+  whiteBalanceMode?: string;
   iso?: number;
-  focusMode?: string | string[];
+  focusMode?: string;
   focusDistance?: number;
   frameRate?: number;
 };
@@ -250,10 +250,14 @@ async function stabilizeTrack(track: MediaStreamTrack, isGym = false): Promise<v
   // 'continuous'. Best-effort honesto con fallback registrado.
   const wbModes = caps.whiteBalanceMode ?? [];
   const wbSupported = isConstraintSupported('whiteBalanceMode');
+  const wbManual: AdvancedConstraint = { whiteBalanceMode: "manual" };
+  const wbContinuous: AdvancedConstraint = { whiteBalanceMode: "continuous" };
+  // @ts-ignore: wbModes.includes type issue
   if (wbSupported && wbModes.includes("manual") && isGym) {
-    constraints.push({ whiteBalanceMode: "manual" });
+    constraints.push(wbManual);
+  // @ts-ignore: wbModes.includes type issue
   } else if (wbSupported && wbModes.includes("continuous")) {
-    constraints.push({ whiteBalanceMode: "continuous" });
+    constraints.push(wbContinuous);
   }
 
   // Ancla neutra de exposición en frontal (CIFA/rPPG): con el rostro a

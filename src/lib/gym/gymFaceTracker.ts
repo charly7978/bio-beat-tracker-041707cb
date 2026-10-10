@@ -113,7 +113,6 @@ export class GymFaceTracker {
   private calibratedCr = 150; // Prior poblacional para centroide Cr
   private isSkinCalibrated = false;
   private ambientLuxEma = 128;
-  private currentIllumination: GymIlluminationStatus = 'OPTIMAL';
 
   // ── AFE-PWF: congelación espacial adaptativa + fusión por pulsátilidad ──
   // Caja congelada publicada (la medición no tiembla con el centroide crudo).
@@ -170,7 +169,6 @@ export class GymFaceTracker {
     this.calibratedCr = 150;
     this.isSkinCalibrated = false;
     this.ambientLuxEma = 128;
-    this.currentIllumination = 'OPTIMAL';
     this.frozenBox = null;
     this.ringIdx = 0;
     this.ringFilled = 0;
@@ -305,7 +303,6 @@ export class GymFaceTracker {
     } else if (ambientStdY > 60) {
       illuminationStatus = 'HIGH_CONTRAST';
     }
-    this.currentIllumination = illuminationStatus;
 
     // Adaptación dinámica de rango de luminancia permitida
     const yMin = illuminationStatus === 'LOW_LIGHT'

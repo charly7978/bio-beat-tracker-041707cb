@@ -185,8 +185,6 @@ export function isFingerOnLensScene(
 
 export function updateFingerDetection(
   raw: FingerRgbSnapshot,
-  smoothed: FingerRgbSnapshot,
-  spatial: FingerRoiSpatial,
   grayPixels: Uint8ClampedArray | null,
   temporalVariance: number,
 ): { fingerDetected: boolean; ensemble: FingerEnsembleMetrics } {

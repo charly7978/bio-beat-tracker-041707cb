@@ -24,6 +24,18 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      - name: Guardarraíles (lint, tipos, arquitectura, feedback, no-sim)
+        run: |
+          npm run lint
+          npm run typecheck
+          npm run check:orphans
+          npm run check:architecture
+          npm run check:feedback
+          npm run check:no-sim
+
+      - name: Tests
+        run: npm run test -- --run
+
       - name: Build web
         run: npm run build
 

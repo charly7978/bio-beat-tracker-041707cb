@@ -85,7 +85,7 @@ import {
 import { BioTremorAbsorber } from './BioTremorAbsorber';
 import { bandLimitedDominantFreq } from './shared/dsp';
 import { RESP_SMART_FUSION, RESPIRATION_DEFAULTS } from '../../config/signalProcessing';
-import { GymFaceTracker, type GymFaceTrackingResult } from '../../lib/gym/gymFaceTracker';
+import { GymFaceTracker } from '../../lib/gym/gymFaceTracker';
 import { GymMotionCancellation } from '../../lib/gym/gymMotionCancellation';
 import { WindowedPosOla } from '../../lib/gym/windowedPos';
 import { HrAdaptiveBandpass } from '../../lib/gym/hrAdaptiveBandpass';
@@ -131,7 +131,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private measurementMode: MeasurementMode = 'finger';
   private readonly gymFaceTracker = new GymFaceTracker();
   private readonly gymMotionCancellation = new GymMotionCancellation(30);
-  private lastGymFaceResult: GymFaceTrackingResult | null = null;
   /**
    * POS por ventanas + OLA canónico (solo frontal). Reemplaza el POS
    * streaming por muestra: normalización por media de ventana (tono
@@ -227,10 +226,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   // LUTs de teselado: cachean Math.floor((px / roiSize) * cols) por píxel
   // del ROI. Se reconstruyen sólo cuando cambia el tamaño del ROI.
-  private tileXLut: Int8Array | null = null;
-  private tileYLut: Int8Array | null = null;
-  private tileLutKey = '';
-
   // AC/DC
   private redDC = 0;
   private redAC = 0;
@@ -268,8 +263,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private noContactHardStreak = 0;
   private cameraHints: CameraRuntimeHints = inferCameraRuntimeHints();
   private lastInstantFinger = false;
-  private readonly FINGER_CONFIRM_FRAMES = VITAL_THRESHOLDS.FINGER.FINGER_CONFIRM_FRAMES;
-
   // Ensemble de detección universal: gray buffer + temporal variance + ZLO
   private grayBuffer: Uint8ClampedArray | null = null;
   private lastEnsembleScore = 0;
@@ -322,8 +315,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   // Rastreo de centroide para mitigar micromovimientos del dedo
   private trackedCentroid = { x: 0.5, y: 0.5 };
-  private lastLocalCentroidX = 0.5;
-  private lastLocalCentroidY = 0.5;
   private centroidMotionEma = 0;
 
   // Acondicionador ACTIVO de señal (denoise edge-preserving + estabilización baseline).
@@ -486,7 +477,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private processGymFrame(imageData: ImageData, timestamp: number): void {
     const endRoi = ppgPerf.start('roi');
     const face = this.gymFaceTracker.processFrame(imageData, timestamp);
-    this.lastGymFaceResult = face;
     endRoi();
 
     // fs entero del frame (15–60): base común de notch, POS, adaptativo y timing.
@@ -873,8 +863,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const motionArtifact = this.motionScore > this.MOTION_THRESHOLD;
     const fingerEnsemble = updateFingerDetection(
       { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue, coverage: roi.coverageRatio, fingerScore: roi.fingerScore },
-      { red: this.smoothedRed, green: this.smoothedGreen, blue: this.smoothedBlue, coverage: this.smoothedCoverage, fingerScore: this.smoothedFingerScore },
-      { coverageRatio: roi.coverageRatio, fingerScore: roi.fingerScore, fingerTileCount: roi.fingerTileCount },
       this.grayBuffer,
       this.lastEnsembleScore,
     );
@@ -923,7 +911,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     let rejectionStatus: MeasurementStatus | null = null;
     const r = this.smoothedRed;
     const g = this.smoothedGreen;
-    const _b = this.smoothedBlue;
 
     const underInstant = r < 12 && g < 10 ? 1 : 0;
     this.underexposureEma = this.underexposureEma * 0.92 + underInstant * 0.08;
@@ -1065,7 +1052,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // suman porque entre los dos cubren lo que el otro pierde con la
     // melanina (ver Bierman BJA 2024 sobre el canal rojo).
     const acAmplitude = Math.abs(splitOut.spo2.acRed) + Math.abs(splitOut.spo2.acGreen);
-    this.updateOpticsEngine(roiDc, acAmplitude, satRatio, timestamp);
+    this.updateOpticsEngine(roiDc, acAmplitude, satRatio);
 
     const endSqi = ppgPerf.start('sqi');
     this.periodicitySkip++;
@@ -1594,7 +1581,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   private buildFingerDiagnostics(
     roi: ROIMetrics,
-    motionArtifact: boolean,
+    _motionArtifact: boolean,
     status: MeasurementStatus,
     extras?: {
       message?: string;
@@ -1717,7 +1704,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     roiDc: number,
     acAmplitude: number,
     saturationRatio: number,
-    timestamp: number,
   ): void {
     const ev: ContactEvidence = observeContact(
       this.contactModel,
@@ -1728,7 +1714,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.contactVerdict = updateContact(this.contactModel, ev);
     this.targetDc = targetDcFor(this.contactModel);
     this.lastContactEvidence = ev;
-    this.lastOpticsFrameMs = timestamp;
   }
 
   /** Evidencia del último fotograma, para diagnóstico y tests. */
@@ -1749,7 +1734,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   }
 
   private lastContactEvidence: ContactEvidence | null = null;
-  private lastOpticsFrameMs = 0;
   private lastImageWidth = 0;
 
   private extractROI(imageData: ImageData): ROIMetrics {
@@ -2087,7 +2071,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private extractMorphologySignal(
     rawRed: number,
     rawGreen: number,
-    rawBlue: number,
+    _rawBlue: number,
     placement: FingerPlacementMode,
   ): number {
     const gNorm =
@@ -2405,8 +2389,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.signalMotionScore = 0;
     this.lastRawRedForMotion = 0;
     this.trackedCentroid = { x: 0.5, y: 0.5 };
-    this.lastLocalCentroidX = 0.5;
-    this.lastLocalCentroidY = 0.5;
     this.centroidMotionEma = 0;
     for (const b of this.tileGreenBuffers) b.reset();
     this.tilePulsatilityCache.fill(0);
@@ -2415,7 +2397,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     resetActiveStabilizer(this.activeStabilizer);
     this.gymFaceTracker.reset();
     this.gymMotionCancellation.reset();
-    this.lastGymFaceResult = null;
     // Estado exclusivo frontal: ventanas POS, adaptativo a HR, timing y
     // referencia (el trasero no los usa; el cambio de modo ya pasa por aquí).
     this.windowedPos.reset();

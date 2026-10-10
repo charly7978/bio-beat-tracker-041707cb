@@ -26,6 +26,8 @@ jobs:
         run: bun run check:orphans
       - name: Architecture guardrails
         run: bun run check:architecture
+      - name: Feedback guardrail
+        run: bun run check:feedback
       - name: Anti-simulation guardrail
         run: bun run check:no-sim
       - name: Tests
