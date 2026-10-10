@@ -84,10 +84,12 @@ export const LENS_EDGE_MARGIN_MIN = 6;
 /**
  * Tope de cordura para tablets/pantallas muy grandes: por encima de esto el
  * cristal taparía la grilla y el contexto del monitor (diámetro ≤ 2·MAX).
+ * Aumentado significativamente para que la lente sea verdaderamente útil para
+ * el posicionamiento preciso del dedo.
  */
-export const CALIBRATION_MAX_RADIUS = 216;
+export const CALIBRATION_MAX_RADIUS = 280;
 /** Suelo: por debajo de esto la lente deja de ser útil para colocar el dedo. */
-export const CALIBRATION_MIN_RADIUS = 72;
+export const CALIBRATION_MIN_RADIUS = 100;
 
 /** Radio del PIP en monitorización continua: el doble del anterior. */
 export const PIP_RADIUS_SMALL = 44;
@@ -97,20 +99,19 @@ export const PIP_NARROW_PLOT_W = 380;
 /**
  * Radio de la lente en CALIBRACIÓN = el mayor que cabe en el plot.
  *
- * Antes eran dos fracciones fijas (0.50/0.42) que dejaban aire de más en
- * pantallas altas y ahogaban la lente en las anchas. Ahora el cristal ocupa
- * TODO el semiancho/semialto del plot menos un margen de aire proporcional.
- * El halo, el barrido y el arco de progreso se recortan al plot en el
- * renderer, así que el único límite real es el propio plot: la lente —y por
- * tanto el dedo— se ve lo más grande posible sin invadir métricas ni ejes.
+ * REDISEÑO: La lente ahora ocupa el 60% del plot (en lugar de 50%) para ser
+ * verdaderamente útil para el posicionamiento preciso del dedo. El usuario
+ * necesita ver claramente dónde colocar su dedo y la guía interna debe ser
+ * completamente visible y funcional.
  */
 export function calibrationLensRadius(plotW: number, plotH: number): number {
   if (!Number.isFinite(plotW) || !Number.isFinite(plotH) || plotW <= 0 || plotH <= 0) {
     return CALIBRATION_MIN_RADIUS;
   }
   const margin = Math.max(LENS_EDGE_MARGIN_MIN, plotH * LENS_EDGE_MARGIN_FRAC);
-  const fitW = plotW * 0.5 - margin;
-  const fitH = plotH * 0.5 - margin;
+  // Aumentado de 0.5 a 0.6 para que la lente sea significativamente más grande
+  const fitW = plotW * 0.6 - margin;
+  const fitH = plotH * 0.6 - margin;
   return Math.max(
     CALIBRATION_MIN_RADIUS,
     Math.min(fitW, fitH, CALIBRATION_MAX_RADIUS),
