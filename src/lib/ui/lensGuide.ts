@@ -274,10 +274,11 @@ export function mapFrameToLens(
   const size = Math.min(frameW, frameH);
   const sx = (frameW - size) / 2;
   const sy = (frameH - size) / 2;
-  return {
-    u: (fx * frameW - sx) / size,
-    v: (fy * frameH - sy) / size,
-  };
+  const u = (fx * frameW - sx) / size;
+  const v = (fy * frameH - sy) / size;
+  // Verificar que el punto esté dentro del crop cuadrado
+  if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+  return { u, v };
 }
 
 // ─── Tono clínico de la guía ────────────────────────────────────────────────

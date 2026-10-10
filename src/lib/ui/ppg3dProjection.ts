@@ -53,7 +53,6 @@ import {
 } from './ppgCanvasRenderer';
 import { TYPE } from '@/design/tokens';
 import {
-  advanceLensIntro,
   resolveLensReadout,
 } from './lensGuide';
 import {
@@ -584,9 +583,15 @@ export function drawFloorOpticalLens3D(
   const diag = p.diagnostics;
   const progress = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));
   const phase = state.traceRevealed ? 'LIVE_MONITORING' : 'CALIBRATION';
-  const intro = isFingerMode && state.lensIntro
-    ? advanceLensIntro(state.lensIntro, phase, isDetected, state.now, state.reducedMotion ?? false)
+  // El reloj se avanza en PPGSignalMeter; aquí usamos los valores ya calculados
+  const intro = isFingerMode && typeof state.lensIntroAppear === 'number'
+    ? { appear: state.lensIntroAppear, lock: state.lensIntroLock ?? 0 }
     : { appear: 1, lock: 1 };
+
+  // Tamaño dinámico de la lente en 3D según fase (igual que 2D)
+  const worldRadius = proj.plotW * (
+    isFingerMode ? (state.traceRevealed ? 0.30 : 0.40) : 0.24
+  );
   const readout = isFingerMode
     ? resolveLensReadout({
         isFingerDetected: p.isFingerDetected,
@@ -603,9 +608,6 @@ export function drawFloorOpticalLens3D(
   const cx = cPoint.x; // Punto central X en perspectiva (vpX)
   const cy = cPoint.y; // Punto central Y en el plano de suelo
 
-  const worldRadius = proj.plotW * (
-    isFingerMode ? (state.traceRevealed ? 0.30 : 0.40) : 0.24
-  );
   const rx = worldRadius * cPoint.scale; // Radio horizontal en pantalla
   const tiltRatio = 0.30; // Relación de inclinación elíptica en perspectiva de suelo
   const ry = Math.max(14, rx * tiltRatio); // Radio vertical en pantalla
