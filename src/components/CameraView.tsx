@@ -8,6 +8,11 @@ import {
   decideExposure,
   type ExposureCapability,
 } from '@/lib/optics/exposureGovernor';
+import { resolveGymGuide, type GymPreviewStatus } from '@/lib/gym/gymGuide';
+import {
+  resolveFrontPreviewGeometry,
+  type SmartPulseOutput,
+} from '@/lib/gym/frontPreview';
 
 const log = createLogger("CameraView");
 
@@ -80,6 +85,27 @@ interface CameraViewProps {
   isMonitoring: boolean;
   measurementMode?: 'finger' | 'gym';
   faceDetected?: boolean;
+  /**
+   * Telemetría facial en vivo para la guía de encuadre (modo gym). Todo lo
+   * que se muestra sale de aquí: sin datos no hay promesa, solo la guía base.
+   */
+  gymStatus?: GymPreviewStatus;
+  /**
+   * Animación inteligente de pulso frontal (precalculada en el propietario
+   * con `resolveSmartPulseAnim` a partir de latidos REALES del pipeline).
+   * Sin este dato no hay animación: nunca se inventa un pulso decorativo.
+   */
+  frontPulse?: SmartPulseOutput;
+  /**
+   * Contador monótono de latidos reales (flancos de `isPeak`). Cambia solo
+   * cuando el pipeline confirma un latido nuevo; reinicia la animación CSS.
+   */
+  beatSeq?: number;
+  /**
+   * Latencia detección→presentación del último latido (ms, mismo reloj).
+   * Solo informativa; `null`/ausente = aún sin latido medido.
+   */
+  feedbackLatencyMs?: number | null;
   /**
    * Oculta la guía DOM cuando la señal ya es estable (M3 lista): la guía se
    * retira y el héroe pasa a ser el número de pulso (un solo héroe).
@@ -222,6 +248,17 @@ async function stabilizeTrack(track: MediaStreamTrack, isGym = false): Promise<v
     constraints.push({ whiteBalanceMode: "continuous" });
   }
 
+  // Ancla neutra de exposición en frontal (CIFA/rPPG): con el rostro a
+  // distancia fija, el auto-exposure cazando luz mete escalones de DC que ni
+  // POS filtra del todo. Fijar compensación 0 no congela la exposición (sigue
+  // en continuous donde no hay 'manual'), pero le da un punto de reposo
+  // neutro; las derivas lentas las absorben los baselines + la normalización
+  // por ventana POS. Best-effort: si la plataforma no lo expone, el software
+  // lo compensa igual (se registra, nunca se promete).
+  if (isGym && caps.exposureCompensation && isConstraintSupported('exposureCompensation')) {
+    constraints.push({ exposureCompensation: 0 });
+  }
+
   // Foco:
   // En modo finger (trasera), el dedo está pegado al lente -> foco manual a mínima distancia (0).
   // En modo gym (frontal), el rostro está a 30-80 cm -> SIEMPRE foco continuo/automático (NUNCA macro 0).
@@ -313,7 +350,7 @@ async function getBestEnvironmentCameraDeviceId(): Promise<string | undefined> {
 }
 
 const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
-  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, hideGuide = false, onInterrupted },
+  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, gymStatus, frontPulse, beatSeq = 0, feedbackLatencyMs = null, hideGuide = false, onInterrupted },
   ref
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -804,11 +841,17 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       try {
         let stream: MediaStream;
         if (isGym) {
-          // Cámara Frontal para rPPG en Modo Gimnasio
+          // Cámara Frontal para rPPG en Modo Gimnasio.
+          // 1280×720 en frontal (vs 640×480 en trasera): a 30–80 cm el rostro
+          // ocupa una fracción pequeña del cuadro y las 5 sub-ROIs CIFA
+          // (frente/glabela/pómulos) necesitan píxeles de piel de sobra para
+          // promediar con SNR (la SNR del promedio espacial crece con √N).
+          // El coste no sube: el worker procesa el canvas fijo de 320×240
+          // (el downsample lo hace drawImage en GPU, no la CPU).
           const videoConstraints: MediaTrackConstraints = {
             facingMode: { ideal: "user" },
-            width: { ideal: 640, max: 1280 },
-            height: { ideal: 480, max: 720 },
+            width: { ideal: 1280, max: 1280 },
+            height: { ideal: 720, max: 720 },
             frameRate: { ideal: 30, min: 15, max: 30 },
           };
 
@@ -990,65 +1033,221 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             zIndex: 10,
           }}
         >
-          {/* Facial Reticle / Face framing guide */}
-          <div
-            style={{
-              width: "220px",
-              height: "280px",
-              borderRadius: "110px",
-              border: `2px dashed ${faceDetected ? "rgba(16, 185, 129, 0.85)" : "rgba(239, 68, 68, 0.7)"}`,
-              boxShadow: faceDetected
-                ? "0 0 24px rgba(16, 185, 129, 0.35), inset 0 0 20px rgba(16, 185, 129, 0.15)"
-                : "0 0 24px rgba(239, 68, 68, 0.25)",
-              transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-              position: "relative",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "flex-start",
-              paddingTop: "24px",
-            }}
-          >
-            {/* Forehead Target Area Indicator */}
+          {/* Retícula facial con guía viva: el óvalo encuadra; el color y el
+              texto salen de la telemetría real (resolveGymGuide). La barra de
+              coherencia CIFA es la prueba de perfusión a simple vista. */}
+          {(() => {
+            const guide = resolveGymGuide(faceDetected, gymStatus);
+            // Previsualización AMPLIADA (264×336): más píxeles de piel por ROI
+            // CIFA → la SNR del promedio espacial crece con √N y el bloqueo
+            // llega antes. En viewports <320px encoge proporcional sin recorte.
+            const geo = resolveFrontPreviewGeometry(
+              typeof window !== 'undefined' ? window.innerWidth : undefined,
+            );
+            const coh = typeof gymStatus?.coherence === 'number' ? gymStatus.coherence : 0;
+            const cohWarm = gymStatus?.coherenceWarm === true;
+            const cohPct = Math.max(0, Math.min(100, Math.round(coh * 100)));
+            const kalman = typeof gymStatus?.kalmanBpm === 'number' && gymStatus.kalmanBpm > 0
+              ? Math.round(gymStatus.kalmanBpm)
+              : 0;
+            const illum = (gymStatus?.illuminationStatus ?? 'OPTIMAL').toUpperCase();
+            const illumWord = illum === 'OPTIMAL' ? 'LUZ ÓPTIMA'
+              : illum === 'LOW_LIGHT' ? 'POCA LUZ'
+              : illum === 'OVEREXPOSED' ? 'EXCESO DE LUZ'
+              : illum === 'COOL_LIGHT' ? 'LUZ FRÍA'
+              : illum === 'WARM_LIGHT' ? 'LUZ CÁLIDA' : 'ALTO CONTRASTE';
+            const frameColor = guide.locked
+              ? "rgba(16, 185, 129, 0.9)"
+              : "rgba(245, 158, 11, 0.85)";
+            // Animación INTELIGENTE: el glow late SOLO con latidos reales
+            // (frontPulse sale de resolveSmartPulseAnim: SQI>=30, Kalman
+            // 30–220, reduced-motion → 0). Sin dato no hay promesa visual.
+            const smart = frontPulse?.shouldAnimate === true ? frontPulse : null;
+            const pulseScale = smart ? smart.scale : 1;
+            const pulseGlow = smart ? smart.glowAlpha : 0;
+            const ringExtra = smart ? smart.ringPx : 0;
+            const glowColor = guide.locked
+              ? `0 0 ${Math.round(24 + pulseGlow * 60)}px rgba(16, 185, 129, ${(0.35 + pulseGlow).toFixed(3)}), inset 0 0 20px rgba(16, 185, 129, 0.15)`
+              : "0 0 24px rgba(245, 158, 11, 0.30)";
+            const latencyTxt = typeof feedbackLatencyMs === 'number' && Number.isFinite(feedbackLatencyMs) && feedbackLatencyMs >= 0
+              ? ` · ${Math.round(feedbackLatencyMs)} ms`
+              : '';
+            return (
             <div
+              role="status"
+              aria-live="polite"
+              data-beat-seq={beatSeq}
               style={{
-                width: "96px",
-                height: "36px",
-                borderRadius: "8px",
-                border: `1.5px solid ${faceDetected ? "rgba(59, 130, 246, 0.85)" : "rgba(148, 163, 184, 0.4)"}`,
-                background: faceDetected ? "rgba(59, 130, 246, 0.2)" : "rgba(15, 23, 42, 0.4)",
-                backdropFilter: "blur(4px)",
+                width: `${geo.ovalW}px`,
+                height: `${geo.ovalH}px`,
+                borderRadius: `${Math.round(geo.ovalW / 2)}px`,
+                border: `2px solid ${frameColor}`,
+                boxShadow: glowColor,
+                transform: pulseScale !== 1 ? `scale(${pulseScale.toFixed(4)})` : undefined,
+                transition: "border-color 0.3s ease, box-shadow 0.12s linear, transform 0.12s linear",
+                position: "relative",
                 display: "flex",
+                flexDirection: "column",
                 alignItems: "center",
-                justifyContent: "center",
-                fontSize: "10px",
-                fontWeight: 700,
-                letterSpacing: "0.08em",
-                color: faceDetected ? "#93c5fd" : "#94a3b8",
-                textTransform: "uppercase",
+                justifyContent: "flex-start",
+                paddingTop: "24px",
               }}
             >
-              ROI rPPG
+              {/* Anillo de latido REAL: se expande con cada pico detectado y
+                  decae hasta el siguiente. Solo existe con dato (smart); sin
+                  latido no se pinta nada, nunca un anillo decorativo. */}
+              {smart && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    inset: `${-Math.round(4 + ringExtra)}px`,
+                    borderRadius: `${Math.round(geo.ovalW / 2) + 8}px`,
+                    border: `1.5px solid ${guide.locked ? "rgba(16, 185, 129, 0.75)" : "rgba(245, 158, 11, 0.6)"}`,
+                    opacity: Math.max(0.12, Math.min(0.85, smart.pulse)),
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+              {/* Esquinas de encuadre (lenguaje visor): el óvalo guía, las
+                  esquinas confirman el bloqueo sin tapar la cara. */}
+              {(['tl', 'tr', 'bl', 'br'] as const).map((corner) => (
+                <div
+                  key={corner}
+                  style={{
+                    position: "absolute",
+                    width: "22px",
+                    height: "22px",
+                    borderColor: frameColor,
+                    borderStyle: "solid",
+                    borderWidth: 0,
+                    ...(corner === 'tl' ? { top: "-4px", left: "-4px", borderTopWidth: "3px", borderLeftWidth: "3px", borderTopLeftRadius: "12px" } : {}),
+                    ...(corner === 'tr' ? { top: "-4px", right: "-4px", borderTopWidth: "3px", borderRightWidth: "3px", borderTopRightRadius: "12px" } : {}),
+                    ...(corner === 'bl' ? { bottom: "-4px", left: "-4px", borderBottomWidth: "3px", borderLeftWidth: "3px", borderBottomLeftRadius: "12px" } : {}),
+                    ...(corner === 'br' ? { bottom: "-4px", right: "-4px", borderBottomWidth: "3px", borderRightWidth: "3px", borderBottomRightRadius: "12px" } : {}),
+                  }}
+                />
+              ))}
+              {/* Área objetivo de frente (ROI rPPG de alta vascularización). */}
+              <div
+                style={{
+                  width: "96px",
+                  height: "36px",
+                  borderRadius: "8px",
+                  border: `1.5px solid ${guide.locked ? "rgba(59, 130, 246, 0.9)" : "rgba(148, 163, 184, 0.45)"}`,
+                  background: guide.locked ? "rgba(59, 130, 246, 0.22)" : "rgba(15, 23, 42, 0.45)",
+                  backdropFilter: "blur(4px)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  letterSpacing: "0.08em",
+                  color: guide.locked ? "#93c5fd" : "#94a3b8",
+                  textTransform: "uppercase",
+                }}
+              >
+                ROI rPPG
+              </div>
+              {/* Barra de coherencia CIFA en vivo (solo con dato tibio). */}
+              {cohWarm && (
+                <div
+                  style={{
+                    marginTop: "10px",
+                    width: "120px",
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: "3px",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: "100%",
+                      height: "5px",
+                      borderRadius: "3px",
+                      background: "rgba(0, 0, 0, 0.55)",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${cohPct}%`,
+                        height: "100%",
+                        borderRadius: "3px",
+                        background: cohPct >= 60 ? "#10b981" : cohPct >= 35 ? "#f59e0b" : "#ef4444",
+                        transition: "width 0.25s ease",
+                      }}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      fontSize: "8px",
+                      fontWeight: 700,
+                      letterSpacing: "0.1em",
+                      color: "rgba(226, 232, 240, 0.85)",
+                    }}
+                  >
+                    COHERENCIA {cohPct}%
+                  </div>
+                </div>
+              )}
+              {/* Píldora de estado + consejo accionable. */}
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: "-58px",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: "4px",
+                  width: "max-content",
+                  maxWidth: "260px",
+                }}
+              >
+                <div
+                  style={{
+                    padding: "4px 12px",
+                    borderRadius: "12px",
+                    background: guide.locked ? "rgba(16, 185, 129, 0.92)" : "rgba(245, 158, 11, 0.92)",
+                    color: "#ffffff",
+                    fontSize: "10px",
+                    fontWeight: 700,
+                    letterSpacing: "0.05em",
+                    boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
+                    textTransform: "uppercase",
+                    textAlign: "center",
+                  }}
+                >
+                  {guide.title}
+                </div>
+                <div
+                  style={{
+                    padding: "3px 10px",
+                    borderRadius: "10px",
+                    background: "rgba(0, 0, 0, 0.62)",
+                    color: "rgba(226, 232, 240, 0.95)",
+                    fontSize: "10px",
+                    lineHeight: 1.35,
+                    textAlign: "center",
+                  }}
+                >
+                  {guide.hint}
+                  {(kalman > 0 || cohWarm) && (
+                    <span style={{ color: "rgba(147, 197, 253, 0.95)", fontWeight: 700 }}>
+                      {` · ${kalman > 0 ? `${kalman} BPM` : ''}${kalman > 0 && cohWarm ? ' · ' : ''}${cohWarm ? illumWord : ''}`}
+                    </span>
+                  )}
+                  {latencyTxt && (
+                    <span style={{ color: "rgba(148, 163, 184, 0.9)", fontWeight: 400 }}>
+                      {latencyTxt}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
-            {/* Status Pill at Bottom of Reticle */}
-            <div
-              style={{
-                position: "absolute",
-                bottom: "-32px",
-                padding: "4px 12px",
-                borderRadius: "12px",
-                background: faceDetected ? "rgba(16, 185, 129, 0.9)" : "rgba(239, 68, 68, 0.9)",
-                color: "#ffffff",
-                fontSize: "10px",
-                fontWeight: 700,
-                letterSpacing: "0.05em",
-                boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
-                textTransform: "uppercase",
-              }}
-            >
-              {faceDetected ? "ROSTRO BLOQUEADO" : "COLOCA TU ROSTRO EN EL ENCUADRE"}
-            </div>
-          </div>
+            );
+          })()}
         </div>
       )}
       {measurementMode !== 'gym' && !hideGuide && (

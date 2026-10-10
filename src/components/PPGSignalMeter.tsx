@@ -43,6 +43,8 @@ export interface PPGSignalMeterProps {
   isFingerDetected: boolean;
   measurementMode?: 'finger' | 'gym';
   faceDetected?: boolean;
+  /** Coherencia cardíaca inter-ROI CIFA [0..1] (arco de la lente facial). */
+  faceCoherence?: number;
   onStartMeasurement: () => void;
   onReset: () => void;
   isMonitoring?: boolean;
@@ -121,6 +123,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   isFingerDetected,
   measurementMode = 'finger',
   faceDetected = false,
+  faceCoherence,
   onStartMeasurement,
   onReset,
   isMonitoring = false,
@@ -165,7 +168,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const [budget] = useState(createRenderBudget);
 
   const propsRef = useRef({
-    quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
+    quality, isFingerDetected, measurementMode, faceDetected, faceCoherence, isMonitoring, arrhythmiaStatus,
     arrhythmiaCount, preserveResults, isPeak, bpm, spo2, rrIntervals,
     rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
     contactState, acquisitionStatus, getVideoElement, diagnostics,
@@ -381,7 +384,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
   useEffect(() => {
     propsRef.current = {
-      quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
+      quality, isFingerDetected, measurementMode, faceDetected, faceCoherence, isMonitoring, arrhythmiaStatus,
       arrhythmiaCount, preserveResults, isPeak, bpm, spo2, rrIntervals,
       rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
       contactState, acquisitionStatus, getVideoElement, diagnostics,
@@ -455,7 +458,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       displayDiaRef.current = 0;
     }
   }, [
-    quality, isFingerDetected, measurementMode, faceDetected, arrhythmiaStatus, preserveResults,
+    quality, isFingerDetected, measurementMode, faceDetected, faceCoherence, arrhythmiaStatus, preserveResults,
     isPeak, bpm, spo2, rrIntervals, rawArrhythmiaData, elapsedTime,
     perfusionIndex, pressure, bpStatus, arrhythmiaCount, isMonitoring,
     contactState, acquisitionStatus, diagnostics, getVideoElement,
@@ -730,6 +733,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         props: {
           quality: p.quality, isFingerDetected: p.isFingerDetected,
           measurementMode: p.measurementMode, faceDetected: p.faceDetected,
+          faceCoherence: p.faceCoherence,
           isMonitoring: p.isMonitoring, isPeak: p.isPeak ?? false, preserveResults: p.preserveResults,
           bpm: p.bpm, spo2: p.spo2 ?? 0, rrIntervals: p.rrIntervals ?? [],
           elapsedTime: p.elapsedTime ?? 0, perfusionIndex: p.perfusionIndex ?? 0,

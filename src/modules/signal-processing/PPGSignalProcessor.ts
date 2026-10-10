@@ -708,7 +708,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // suelo 10 histórico enmascaraba una foto/rostro inmóvil sin pulso como
     // "usable" (19 con motion=1). Con periodicidad se conserva la fórmula.
     const periodic = this.cachedPeriodicity;
-    const baseSqi = Math.round((1 - face.motionScore * 0.45) * (periodic * 65 + 35));
+    // CIFA: la coherencia inter-ROI modula la calidad (0.82–1.18×). Rostro
+    // incoherente (movimiento local contaminando parches) ⇒ SQI menor aunque
+    // haya periodicidad; rostro coherente ⇒ confirma y eleva. Solo escala
+    // calidad: la puerta de periodicidad (0.05) sigue mandando, así que una
+    // coherencia alta jamás crea pulso donde no lo hay.
+    const cifaCoh = face.cifaWarm ? (face.globalCoherence ?? 0) : -1;
+    const cifaFactor = cifaCoh >= 0 ? 0.82 + 0.36 * Math.min(1, Math.max(0, cifaCoh)) : 1;
+    const baseSqi = Math.round((1 - face.motionScore * 0.45) * (periodic * 65 + 35) * cifaFactor);
     const rawSqi = periodic > 0.05 ? clamp(baseSqi, 10, 98) : clamp(baseSqi, 0, 12);
     this.cachedSqi = rawSqi;
     this.signalQuality = rawSqi;
@@ -738,7 +745,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       log.info(
         `[GYM-POS] Filt=${enhanced.toFixed(3)} Q=${Math.round(this.displaySqiEma)} ` +
         `Kalman=${kalmanBpm}BPM Cadence=${gymState.cadenceBpm}BPM Motion=${face.motionScore.toFixed(2)} ` +
-        `Contact=${this.contactState} Notch=${gymState.isNotchActive ? 'ON' : 'OFF'}`
+        `Contact=${this.contactState} Notch=${gymState.isNotchActive ? 'ON' : 'OFF'} ` +
+        `Coh=${(face.globalCoherence ?? 0).toFixed(2)}${face.cifaWarm ? '' : '(tibia)'} ` +
+        `NCC=${(face.nccPeak ?? 1).toFixed(3)} Fus=${face.cifaWarm ? 'CIFA-v1' : 'AFE-PWF'}`
       );
     }
 
@@ -800,6 +809,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           fusionDegraded: face.fusionDegraded ?? false,
           frozenRoi: face.frozen ?? false,
           validSubRoi: face.subRoi ? face.subRoi.filter((s) => s.valid).length : 0,
+          // CIFA: correlación de imágenes + coherencia (gobierna SQI abajo).
+          globalCoherence: face.globalCoherence ?? 0,
+          cifaWarm: face.cifaWarm ?? false,
+          nccPeak: face.nccPeak ?? 1,
+          shiftPx: face.shiftPx ?? 0,
+          fusionMethod: (face.cifaWarm ?? false) ? 'CIFA-v1' : 'AFE-PWF',
+          skinPixels: face.skinPixelCount,
         },
       },
     });

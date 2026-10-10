@@ -19,6 +19,11 @@ import { PoincarePlot } from "@/components/PoincarePlot";
 import { WebrtcCallWidget } from "@/components/WebrtcCallWidget";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
 import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
+import {
+  FrontPulseTracker,
+  measureFeedbackLatency,
+  resolveSmartPulseAnim,
+} from "@/lib/gym/frontPreview";
 import type { ContactState } from "@/types/signal";
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic } from "@/utils/haptics";
@@ -774,6 +779,114 @@ const Index = () => {
     });
   }, [lastSignal, measurementMode]);
 
+  // Telemetría facial en vivo para la previsualización del modo gym
+  // (retícula DOM + lente canvas). Todo sale del pipeline real del worker:
+  // sin señal no hay dato y la guía degrada a su estado base.
+  const gymStatus = React.useMemo(() => {
+    if (measurementMode !== 'gym') return undefined;
+    const d = lastSignal?.diagnostics as unknown as {
+      gymMetrics?: {
+        illuminationStatus?: string;
+        globalCoherence?: number;
+        cifaWarm?: boolean;
+        kalmanBpm?: number;
+        skinPixels?: number;
+      };
+      sqm?: { motionScore?: number };
+    } | undefined;
+    const gm = d?.gymMetrics;
+    if (!gm && !d?.sqm) return undefined;
+    return {
+      illuminationStatus: gm?.illuminationStatus,
+      coherence: typeof gm?.globalCoherence === 'number' ? gm.globalCoherence : undefined,
+      coherenceWarm: gm?.cifaWarm,
+      motionScore: typeof d?.sqm?.motionScore === 'number' ? d.sqm.motionScore : undefined,
+      skinPixels: typeof gm?.skinPixels === 'number' ? gm.skinPixels : undefined,
+      kalmanBpm: typeof gm?.kalmanBpm === 'number' ? gm.kalmanBpm : undefined,
+    };
+  }, [lastSignal, measurementMode]);
+
+  // ── Seguimiento de pulso + animación inteligente frontal ──
+  // El flanco de `beatMarker` (1 = pico REAL de HeartBeatProcessor) alimenta
+  // el tracker y fija `lastBeatMs` en el MISMO reloj (performance.now) que
+  // usa la animación y la latencia. Sin latido real no hay pulso visual.
+  const frontTrackerRef = useRef<FrontPulseTracker | null>(null);
+  if (!frontTrackerRef.current) frontTrackerRef.current = new FrontPulseTracker();
+  const frontLastBeatMsRef = useRef(0);
+  const frontPrevMarkerRef = useRef(0);
+  const [frontBeatSeq, setFrontBeatSeq] = useState(0);
+  const [frontLatencyMs, setFrontLatencyMs] = useState<number | null>(null);
+  const [reducedMotionFront, setReducedMotionFront] = useState(
+    () => typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReducedMotionFront(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReducedMotionFront(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const beatIsPeak = router.beatMarker === 1;
+  useEffect(() => {
+    const m = router.beatMarker ?? 0;
+    const prev = frontPrevMarkerRef.current;
+    frontPrevMarkerRef.current = m;
+    if (m === 1 && prev !== 1 && measurementMode === 'gym' && session.isMonitoring) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const bpm = typeof gymStatus?.kalmanBpm === 'number'
+        ? gymStatus.kalmanBpm
+        : (router.vitalSigns.heartRate.value ?? 0);
+      frontTrackerRef.current?.pushBeat(now, bpm);
+      frontLastBeatMsRef.current = now;
+      setFrontBeatSeq((s) => s + 1);
+    }
+    if (!session.isMonitoring && frontLastBeatMsRef.current !== 0) {
+      frontLastBeatMsRef.current = 0;
+      frontTrackerRef.current?.reset();
+      setFrontLatencyMs(null);
+    }
+  }, [router.beatMarker, measurementMode, session.isMonitoring, gymStatus?.kalmanBpm, router.vitalSigns.heartRate.value]);
+  // Muestra de latencia REAL detección→presentación: tras el commit del flanco
+  // se mide en el siguiente frame de animación (rAF, antes del pintado). Es un
+  // retardo de emisión estable por latido, NO tiempo desde el latido (que
+  // crecería en diente de sierra hasta el RR siguiente y se leería como fallo).
+  useEffect(() => {
+    if (measurementMode !== 'gym' || !session.isMonitoring || frontBeatSeq === 0) return;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
+    const detectMs = frontLastBeatMsRef.current;
+    if (!detectMs || detectMs <= 0) return;
+    let cancelled = false;
+    const id = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      const lat = measureFeedbackLatency(detectMs, performance.now());
+      setFrontLatencyMs(lat >= 0 ? Math.round(lat) : null);
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(id);
+    };
+  }, [frontBeatSeq, measurementMode, session.isMonitoring]);
+  const frontPulse = React.useMemo(() => {
+    if (measurementMode !== 'gym' || !session.isMonitoring) return undefined;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return resolveSmartPulseAnim({
+      hasRealBeat: beatIsPeak,
+      sqi: lastSignal?.quality ?? 0,
+      coherence: gymStatus?.coherence,
+      coherenceWarm: gymStatus?.coherenceWarm,
+      kalmanBpm: gymStatus?.kalmanBpm,
+      reducedMotion: reducedMotionFront,
+      nowMs: now,
+      lastBeatMs: frontLastBeatMsRef.current,
+    });
+    // frontLastBeatMsRef/beatSeq cambian sin render: se re-evalúa cuando la
+    // señal o el marcador cambian (cada frame del pipeline en medición).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measurementMode, session.isMonitoring, beatIsPeak, lastSignal?.quality, gymStatus?.coherence, gymStatus?.coherenceWarm, gymStatus?.kalmanBpm, reducedMotionFront, lastSignal?.timestamp]);
+
   // CONTROL DE CALIBRACIÓN
   useEffect(() => {
     if (!router.vitalSigns.isCalibrating) return;
@@ -1003,6 +1116,10 @@ const Index = () => {
             isMonitoring={session.isCameraOn}
             measurementMode={measurementMode}
             faceDetected={lastSignal?.faceDetected}
+            gymStatus={gymStatus}
+            frontPulse={frontPulse}
+            beatSeq={frontBeatSeq}
+            feedbackLatencyMs={frontLatencyMs}
             hideGuide={session.isMonitoring && (lastSignal?.quality ?? 0) > 60}
           />
         </div>
@@ -1182,6 +1299,7 @@ const Index = () => {
               }
               measurementMode={measurementMode}
               faceDetected={lastSignal?.faceDetected}
+              faceCoherence={gymStatus?.coherenceWarm ? gymStatus?.coherence : undefined}
               onStartMeasurement={handleToggleMonitoring}
               onReset={handleReset}
               isMonitoring={session.isMonitoring}

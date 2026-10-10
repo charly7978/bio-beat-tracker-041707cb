@@ -113,6 +113,18 @@ export interface ProcessedSignal {
       frozenRoi?: boolean;
       /** AFE-PWF: nº de sub-regiones válidas este frame (0..5). */
       validSubRoi?: number;
+      /** CIFA: coherencia cardíaca inter-ROI [0..1] (0 si tibia o sin rostro). */
+      globalCoherence?: number;
+      /** CIFA: true cuando la coherencia tiene muestras suficientes. */
+      cifaWarm?: boolean;
+      /** CIFA: pico NCC inter-frame [-1..1] (1 = escena quieta). */
+      nccPeak?: number;
+      /** CIFA: desplazamiento rígido estimado de la escena (px). */
+      shiftPx?: number;
+      /** CIFA: método de fusión activo ('CIFA-v1' o 'AFE-PWF'). */
+      fusionMethod?: string;
+      /** Píxeles de piel segmentados este frame (guía de distancia). */
+      skinPixels?: number;
     };
   };
 }

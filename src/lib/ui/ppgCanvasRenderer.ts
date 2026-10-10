@@ -12,6 +12,10 @@ import {
   levelColor,
 } from './ppgMonitorClinical';
 import { drawWaveRibbon3D } from './ppg3dProjection';
+import {
+  FRONT_PREVIEW_LENS_FRAC,
+  FRONT_PREVIEW_LENS_RADIUS,
+} from '../gym/frontPreview';
 
 export const FONT_MONO = 'ui-monospace, "SF Mono", "Roboto Mono", "JetBrains Mono", Consolas, monospace';
 /** Tipografía humana premium para números héroe (Outfit/Inter ya cargadas en index.css). */
@@ -508,6 +512,8 @@ export interface PpgRenderProps {
   contactState?: string;
   acquisitionStatus?: string;
   getVideoElement?: () => HTMLVideoElement | HTMLCanvasElement | null;
+  /** Coherencia cardíaca inter-ROI CIFA [0..1] (lente facial en modo gym). */
+  faceCoherence?: number;
   diagnostics?: {
     status?: string;
     message?: string;
@@ -1999,7 +2005,19 @@ export function drawLiveFingerOpticalLens(
     const sx = (sw - size) / 2;
     const sy = (sh - size) / 2;
 
-    ctx.drawImage(source, sx, sy, size, size, cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
+    if (isGym) {
+      // Selfie espejada: el usuario se encuadra como en un espejo (la cámara
+      // frontal entrega píxeles sin espejar; el CSS del <video> espeja, pero
+      // el canvas lee el frame crudo). Sin esto, moverse a la izquierda
+      // movería la imagen a la derecha y el encuadre se vuelve imposible.
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(-1, 1);
+      ctx.drawImage(source, sx, sy, size, size, -innerRad, -innerRad, innerRad * 2, innerRad * 2);
+      ctx.restore();
+    } else {
+      ctx.drawImage(source, sx, sy, size, size, cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
+    }
   } else {
     ctx.fillStyle = '#000000';
     ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
@@ -2045,6 +2063,38 @@ export function drawLiveFingerOpticalLens(
   ctx.arc(cx, cy, innerRad, 0, Math.PI * 2);
   ctx.stroke();
   ctx.globalAlpha = 1;
+
+  if (isGym) {
+    // ── Lente facial: marco de encuadre + arco de coherencia CIFA ──
+    // Esquinas del visor (4 trazos): confirman el bloqueo sin tapar el rostro.
+    ctx.strokeStyle = toneSolid;
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 2;
+    const tick = innerRad * 0.22;
+    const rr = innerRad * 0.96;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+      const ex = cx + sx * rr;
+      const ey = cy + sy * rr;
+      ctx.beginPath();
+      ctx.moveTo(ex - sx * tick, ey);
+      ctx.lineTo(ex, ey);
+      ctx.lineTo(ex, ey - sy * tick);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // Arco de coherencia CIFA (cian): la prueba de perfusión facial de un
+    // vistazo. Solo con dato real; sin coherencia no se dibuja nada (nunca
+    // un arco decorativo).
+    const coh = typeof p.faceCoherence === 'number' ? p.faceCoherence : -1;
+    if (coh >= 0 && isDetected) {
+      const c = Math.max(0, Math.min(1, coh));
+      ctx.strokeStyle = c >= 0.6 ? '#22d3ee' : c >= 0.35 ? '#fde047' : '#f87171';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerRad + 6, -Math.PI / 2, -Math.PI / 2 + c * Math.PI * 2);
+      ctx.stroke();
+    }
+  }
 
   if (calibrating) {
     const diag = p.diagnostics as {
@@ -2160,13 +2210,14 @@ export function drawLiveFingerOpticalLens(
   // Indicador de modo en el borde inferior (en vivo; en calibración la
   // píldora ya nombra la etapa).
   if (!calibrating) {
+    const modeWord = isGym ? 'ROSTRO' : 'ÓPTICO';
     ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-    ctx.strokeText('ÓPTICO', cx, cy + innerRad + 9);
+    ctx.strokeText(modeWord, cx, cy + innerRad + 9);
     ctx.fillStyle = isDetected ? CLINICAL_PALETTE.SPO2 : '#fde047';
     ctx.textAlign = 'center';
-    ctx.fillText('ÓPTICO', cx, cy + innerRad + 9);
+    ctx.fillText(modeWord, cx, cy + innerRad + 9);
   }
 }
 
@@ -2240,8 +2291,15 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   const cx = plot.x + plot.w / 2;
   const cy = plot.centerY;
   // Lente de calibración sutilmente mayor (64px / 24% del plot): la
-  // verificación óptica es el motivo crítico de esta ventana.
-  const radius = Math.min(64, Math.floor(plot.h * 0.24));
+  // verificación óptica es el motivo crítico de esta ventana. En gym el
+  // rostro necesita más píxeles para encuadrar (lente frontal AMPLIADA
+  // 112px / 38%: la lente ES la previsualización frontal — el <video> sigue
+  // oculto por rendimiento y el canvas dibuja el frame real espejado + marco
+  // + coherencia CIFA; la SNR del promedio espacial crece con √N).
+  const isGymCal = p.measurementMode === 'gym';
+  const radius = isGymCal
+    ? Math.min(FRONT_PREVIEW_LENS_RADIUS, Math.floor(plot.h * FRONT_PREVIEW_LENS_FRAC))
+    : Math.min(64, Math.floor(plot.h * 0.24));
 
   drawLiveFingerOpticalLens(ctx, cx, cy, radius, state, 'CALIBRATION');
 }

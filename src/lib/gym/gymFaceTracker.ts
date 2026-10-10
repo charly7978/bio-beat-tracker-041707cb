@@ -18,7 +18,13 @@
  * - Wang et al. (Algorithmic Principles of Remote PPG, IEEE TBME 2017)
  * - Verkruysse et al. (Remote plethysmographic imaging using ambient light)
  * - de Haan & Jeanne (Robust pulse rate from chrominance-based rPPG, IEEE TBME 2013)
+ * - CIFA (este módulo + FaceCorrelationAnalyzer): correlación global NCC
+ *   inter-frame (Poh 2010; Wang §IV ROI alignment; PRISM 2025) y coherencia
+ *   cardíaca inter-ROI como tercer término de fusión (variante causal del
+ *   "coherence-exploiting patch average", PatchPCA 2026; Duan 2023).
  */
+
+import { FaceCorrelationAnalyzer } from './faceCorrelationAnalyzer';
 
 export interface FaceBoundingBox {
   x: number;
@@ -71,6 +77,14 @@ export interface GymFaceTrackingResult {
   ambientLuminance?: number;
   illuminationStatus?: GymIlluminationStatus;
   isCalibrated?: boolean;
+  /** CIFA: coherencia cardíaca inter-ROI [0..1] (0 si aún tibia o sin rostro). */
+  globalCoherence?: number;
+  /** CIFA: true cuando la coherencia tiene muestras suficientes (≥12, ≥2 ROIs). */
+  cifaWarm?: boolean;
+  /** CIFA: pico de correlación normalizada inter-frame [-1..1] (1 = quieto). */
+  nccPeak?: number;
+  /** CIFA: desplazamiento rígido estimado de la escena (px del frame). */
+  shiftPx?: number;
 }
 
 export class GymFaceTracker {
@@ -117,6 +131,12 @@ export class GymFaceTracker {
   private readonly scratchSort = new Float32Array(GymFaceTracker.PULSE_RING);
   // Pesos EMA por sub-región (orden: frenteIzq, frenteDer, glabela, pomIzq, pomDer).
   private readonly smoothWeights = new Float32Array([0.2, 0.2, 0.26, 0.17, 0.17]);
+  /**
+   * CIFA: correlación global NCC + coherencia inter-ROI. Gobierna la fusión
+   * con evidencia independiente del centroide (que es ciego a traslaciones
+   * de la escena que no mueven la máscara de piel, p. ej. fondo en bordes).
+   */
+  private readonly cifa = new FaceCorrelationAnalyzer();
 
   /**
    * Resetea el estado del rastreador al cambiar de sesión o de cámara.
@@ -148,6 +168,7 @@ export class GymFaceTracker {
     this.smoothWeights[2] = 0.26;
     this.smoothWeights[3] = 0.17;
     this.smoothWeights[4] = 0.17;
+    this.cifa.reset();
   }
 
   /**
@@ -292,6 +313,19 @@ export class GymFaceTracker {
     const centerCb = this.isSkinCalibrated ? this.calibratedCb : (112 + tempShiftCb);
     const centerCr = this.isSkinCalibrated ? this.calibratedCr : (150 + tempShiftCr);
 
+    // === PASO 1b: CORRELACIÓN GLOBAL CIFA (NCC inter-frame) ===
+    // Evidencia de movimiento independiente del centroide de piel: la NCC
+    // sobre rejilla de luminancia ve traslaciones de la escena completa
+    // (fondo en bordes, micro-desplazamientos del móvil) que la máscara de
+    // piel no registra. Se evalúa en TODOS los frames con imagen, también
+    // sin rostro, para no congelar la referencia entre huecos.
+    const cifaFirst = this.cifa.trackGlobalMotion(data, width, height);
+    let cifaNccMotion = cifaFirst.nccMotion;
+    let cifaNccPeak = cifaFirst.nccPeak;
+    let cifaShiftPx = Math.sqrt(
+      cifaFirst.shiftX * cifaFirst.shiftX + cifaFirst.shiftY * cifaFirst.shiftY,
+    );
+
     // === PASO 2: SEGMENTACIÓN DINÁMICA DE PIEL Y ACUMULACIÓN ===
     const stride = 2;
     let skinCount = 0;
@@ -384,15 +418,33 @@ export class GymFaceTracker {
         rawBlue: 0,
         skinPixelCount: 0,
         headVelocity: 0,
-        motionScore: 0,
+        // Sin rostro no hay centroide: la NCC es la única evidencia de
+        // movimiento y se reporta tal cual (útil para el reenganche).
+        motionScore: cifaNccMotion,
         ambientLuminance: Math.round(meanY),
         illuminationStatus,
         isCalibrated: this.isSkinCalibrated,
+        globalCoherence: 0,
+        cifaWarm: false,
+        nccPeak: Math.round(cifaNccPeak * 1000) / 1000,
+        shiftPx: Math.round(cifaShiftPx * 10) / 10,
       };
     }
 
+    // Reenganche tras hueco sin rostro (o arranque): los anillos de
+    // coherencia retendrían verde rancio mezclado con el nuevo encuadre.
+    // Reset dirigido del analizador (el tracking Alpha-Beta se conserva).
+    const wasLost = this.consecutiveMisses > 0;
     this.consecutiveMisses = 0;
     this.consecutiveDetections++;
+    if (wasLost) {
+      this.cifa.reset();
+      // La NCC de este frame se reevalúa contra referencia limpia.
+      const fresh = this.cifa.trackGlobalMotion(data, width, height);
+      cifaNccMotion = fresh.nccMotion;
+      cifaNccPeak = fresh.nccPeak;
+      cifaShiftPx = Math.sqrt(fresh.shiftX * fresh.shiftX + fresh.shiftY * fresh.shiftY);
+    }
 
     // === PASO 4: MOMENTOS ESPACIALES Y ESTIMACIÓN DE CAJA FACIAL ===
     const rawCx = sumX / skinCount;
@@ -440,7 +492,13 @@ export class GymFaceTracker {
 
     const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
     const headVelocityNorm = Math.min(1.0, speed / (width * 0.8));
-    const motionScore = Math.min(1.0, headVelocityNorm * 1.5);
+    const centroidMotion = Math.min(1.0, headVelocityNorm * 1.5);
+    // CIFA: el movimiento efectivo es el MÁXIMO de ambas evidencias. El
+    // centroide es ciego a traslaciones que no mueven la máscara de piel; la
+    // NCC es ciega a deformaciones internas con escena global quieta. El max
+    // nunca subestima: ante duda, el frame se trata como movido (la calidad
+    // baja, el pulso jamás se inventa).
+    const motionScore = Math.min(1.0, Math.max(centroidMotion, cifaNccMotion));
 
     // Caja cruda del filtro Alpha-Beta (el tracking sigue vivo: la velocidad
     // y el motionScore aguas abajo usan el centroide CRUDO, nunca el
@@ -612,6 +670,14 @@ export class GymFaceTracker {
     }
     // Fusión 65% anatomía + 35% evidencia pulsátil (Duan 2023 en versión
     // causal y barata), EMA 0.88/0.12 para no saltar entre frames.
+    // CIFA: cuando la coherencia inter-ROI está tibia, tercer término del
+    // 20% (55/25/20). El pulso real es modo común en todo el rostro; la
+    // región contaminada por movimiento local se descorrelaciona y pierde
+    // peso automáticamente. Sin coherencia tibia se conserva el 65/35.
+    const cifaCoh = this.cifa.updateRoiCoherence(subG, subValid);
+    let cifaCohSum = 0;
+    for (let s = 0; s < 5; s++) if (subValid[s]) cifaCohSum += cifaCoh.perRoi[s];
+    const useCifa = cifaCoh.warm && cifaCohSum > 1e-9;
     let validCount = 0;
     for (let s = 0; s < 5; s++) if (subValid[s]) validCount++;
     const frameW = [0, 0, 0, 0, 0];
@@ -620,7 +686,12 @@ export class GymFaceTracker {
         if (!subValid[s]) continue;
         const bShare = baseW[s] / baseSum;
         const pShare = pulseSum > 1e-9 ? pulseRaw[s] / pulseSum : bShare;
-        frameW[s] = 0.65 * bShare + 0.35 * pShare;
+        if (useCifa) {
+          const cShare = cifaCoh.perRoi[s] / cifaCohSum;
+          frameW[s] = 0.55 * bShare + 0.25 * pShare + 0.20 * cShare;
+        } else {
+          frameW[s] = 0.65 * bShare + 0.35 * pShare;
+        }
       }
       for (let s = 0; s < 5; s++) {
         this.smoothWeights[s] = subValid[s]
@@ -713,6 +784,10 @@ export class GymFaceTracker {
       ambientLuminance: faceLuminance > 0 ? faceLuminance : Math.round(meanY),
       illuminationStatus,
       isCalibrated: this.isSkinCalibrated,
+      globalCoherence: useCifa ? Math.round(cifaCoh.global * 1000) / 1000 : 0,
+      cifaWarm: useCifa,
+      nccPeak: Math.round(cifaNccPeak * 1000) / 1000,
+      shiftPx: Math.round(cifaShiftPx * 10) / 10,
     };
   }
 }
