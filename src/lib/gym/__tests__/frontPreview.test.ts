@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FEEDBACK_LATENCY_BUDGET_MS,
   FRONT_BPM_TRACK_MIN_BEATS,
+  FRONT_PREVIEW_LENS_FRAC,
   FRONT_PREVIEW_LENS_RADIUS,
   FRONT_PREVIEW_OVAL_H,
   FRONT_PREVIEW_OVAL_W,
@@ -36,10 +37,10 @@ describe('frontPreview — previsualización ampliada frontal', () => {
     expect(g.lensRadius).toBeGreaterThanOrEqual(48);
   });
 
-  it('la lente canvas respeta la fracción ampliada 0.38 del plot', () => {
+  it('la lente canvas respeta la fracción premium del plot (FRONT_PREVIEW_LENS_FRAC)', () => {
     const g = resolveFrontPreviewGeometry(390, 336, 300);
     expect(g.lensRadius).toBeLessThanOrEqual(FRONT_PREVIEW_LENS_RADIUS);
-    expect(g.lensRadius).toBe(Math.min(FRONT_PREVIEW_LENS_RADIUS, Math.floor(300 * 0.38)));
+    expect(g.lensRadius).toBe(Math.min(FRONT_PREVIEW_LENS_RADIUS, Math.floor(300 * FRONT_PREVIEW_LENS_FRAC)));
   });
 });
 

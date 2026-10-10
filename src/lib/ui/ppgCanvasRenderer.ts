@@ -1964,16 +1964,33 @@ export function drawLiveFingerOpticalLens(
   ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
   ctx.fill();
 
-  // 1. Aura del estado óptico (gradiente cacheado; el pulso late con alpha).
-  //    En vivo también respira: es la prueba de perfusión a simple vista.
-  const auraRad = radius * 1.4;
+  // 1. Aura del estado óptico premium (doble capa, inteligente).
+  //    Gradiente cacheado; el pulso REAL late con alpha Y con radio (la aura
+  //    "respira" con la perfusión: +5% en el pico sistólico, reposo entre
+  //    latidos). Sin latido real pulse=0 → aura basal honesta, nunca un
+  //    brillo que finja perfusión. Capa exterior difusa + núcleo denso: 2
+  //    fills baratos, sin shadowBlur (MDN/web.dev: el blur por frame es el
+  //    coste GPU que más duele en gama media).
+  const auraBreathe = 1 + pulse * 0.05;
+  const auraRad = radius * 1.4 * auraBreathe;
   ctx.save();
-  ctx.globalAlpha = (isDetected ? 0.55 : 0.70) + pulse * 0.45;
+  ctx.globalAlpha = (isDetected ? 0.42 : 0.55) + pulse * 0.40;
   ctx.beginPath();
   ctx.arc(cx, cy, auraRad, 0, Math.PI * 2);
   ctx.fillStyle = lensAuraGradient(ctx, cx, cy, auraRad, toneRgb);
   ctx.fill();
   ctx.restore();
+  // Núcleo de aura: confirma el contacto con un halo ceñido que late con el
+  // mismo pulso (coherente con el anillo, sin prometer nada nuevo).
+  if (pulse > 0.04) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.5, pulse * 0.45);
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerRad * 1.12, 0, Math.PI * 2);
+    ctx.fillStyle = lensAuraGradient(ctx, cx, cy, innerRad * 1.12, toneRgb);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // 2. Video en vivo con recorte circular
   const source = typeof p.getVideoElement === 'function' ? p.getVideoElement() : null;
@@ -2039,12 +2056,23 @@ export function drawLiveFingerOpticalLens(
     ctx.stroke();
   }
 
-  // Reflejo especular de cristal (arco superior, lenguaje vidrio premium)
+  // Reflejo especular de cristal premium (arco superior, lenguaje vidrio):
+  // su brillo acompaña SUTILMENTE al latido real (+0.12 en el pico) para que
+  // el vidrio se sienta vivo sin distraer; en reposo queda en su nivel base
+  // honesto. Segundo destello inferior tenue: profundidad de lente gruesa.
+  ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, innerRad * 0.82, -Math.PI * 0.78, -Math.PI * 0.22);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.26 + pulse * 0.12).toFixed(3)})`;
+  ctx.lineWidth = 1.2 + pulse * 0.5;
+  ctx.lineCap = 'round';
   ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerRad * 0.62, Math.PI * 0.28, Math.PI * 0.72);
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.08 + pulse * 0.06).toFixed(3)})`;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
 
   ctx.restore();
 
@@ -2109,18 +2137,33 @@ export function drawLiveFingerOpticalLens(
       ctx.arc(cx, cy, innerRad, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
       ctx.stroke();
     }
-    // Barrido de búsqueda rotatorio SOLO en SEARCHING (orquestador por
-    // etapas): el sistema muestra en qué fase está. Congelado con
-    // reduced-motion; se resetea el dash para no contaminar otros trazos.
+    // Barrido de búsqueda rotatorio INTELIGENTE, solo en SEARCHING: su
+    // velocidad la dicta el progreso REAL de adquisición (rápido ~1 vuelta/s
+    // cuando está perdido al 0%, calmado ~1 vuelta/2.4s al acercarse al 90%:
+    // el sistema muestra urgencia sin alarmar). Doble órbita premium (exterior
+    // discontinua + interior sólida tenue contrarrotante): profundidad de
+    // radar clínico. Congelado con reduced-motion; se resetea el dash para no
+    // contaminar otros trazos.
     const stageCal = (diag?.acquisitionStage ?? 'SEARCHING').toUpperCase();
     if (stageCal === 'SEARCHING' && !state.reducedMotion) {
+      const urgency = 1 - prog;
+      const periodMs = 900 + (1 - urgency) * 1500;
+      const dashLen = 36;
       ctx.save();
-      ctx.strokeStyle = `rgba(${toneRgb}, 0.75)`;
+      ctx.strokeStyle = `rgba(${toneRgb}, ${(0.55 + urgency * 0.25).toFixed(3)})`;
       ctx.lineWidth = 2;
       ctx.setLineDash([10, 26]);
-      ctx.lineDashOffset = -((state.now / 30) % 36);
+      ctx.lineDashOffset = -((state.now / (periodMs / dashLen)) % dashLen);
       ctx.beginPath();
       ctx.arc(cx, cy, innerRad + 5, 0, Math.PI * 2);
+      ctx.stroke();
+      // Órbita interior contrarrotante: gira al revés a mitad de velocidad.
+      ctx.strokeStyle = `rgba(${toneRgb}, 0.30)`;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 18]);
+      ctx.lineDashOffset = (state.now / (periodMs * 2 / 22)) % 22;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerRad - 4, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -2184,21 +2227,41 @@ export function drawLiveFingerOpticalLens(
       ctx.arc(cx, cy, innerRad, -Math.PI / 2, -Math.PI / 2 + (q / 100) * Math.PI * 2);
       ctx.stroke();
     }
-    // Ping de latido: anillo que se expande con cada pico REAL detectado —
-    // prueba de perfusión continua sin mirar la onda.
+    // Ping de latido INTELIGENTE: en cada pico REAL se emite una onda
+    // expansiva principal (radio crece, alpha decae con el mismo pulso) +
+    // un eco secundario más fino, algo retardado y atenuado. La doble cresta
+    // se lee como "onda en el agua": confirma perfusión continua sin mirar
+    // la onda, y la intensidad del eco es proporcional al pulso real (eco
+    // débil con pulso débil: la animación nunca promete más de lo medido).
+    // Con reduced-motion, pulse=0 ⇒ sin trazos (WCAG 2.3.3).
     if (pulse > 0.08) {
       ctx.strokeStyle = `rgba(${toneRgb}, ${(pulse * 0.55).toFixed(3)})`;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(cx, cy, innerRad + 3 + (1 - pulse) * 14, 0, Math.PI * 2);
+      ctx.arc(cx, cy, innerRad + 3 + (1 - pulse) * 16, 0, Math.PI * 2);
       ctx.stroke();
+      const echoPulse = Math.max(0, pulse - 0.18);
+      if (echoPulse > 0.03) {
+        ctx.strokeStyle = `rgba(${toneRgb}, ${(echoPulse * 0.30).toFixed(3)})`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.arc(cx, cy, innerRad + 9 + (1 - echoPulse) * 20, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
-    // Sin contacto: respiración ámbar lenta (aviso sin fatiga de alerta).
+    // Sin contacto: respiración ámbar INTELIGENTE. La frecuencia la dicta
+    // el estado óptico real: bajoexposición = urgencia (período ~850 ms,
+    // aviso presente sin fatiga), resto = calma (~1400 ms). La modulación de
+    // alpha hace que el anillo "llame" la atención de forma periódica.
     // Congelada con reduced-motion en un nivel medio fijo.
     if (!isDetected) {
+      const warnUrgent = underexposed;
+      const period = warnUrgent ? 850 : 1400;
+      const base = warnUrgent ? 0.42 : 0.36;
+      const amp = warnUrgent ? 0.26 : 0.22;
       const breathe = state.reducedMotion
         ? 0.45
-        : 0.35 + 0.25 * Math.sin((state.now * Math.PI * 2) / 1200);
+        : base + amp * Math.sin((state.now * Math.PI * 2) / period);
       ctx.strokeStyle = `rgba(253, 224, 71, ${breathe.toFixed(3)})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -2266,9 +2329,10 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   // bajo la cápsula de telemetría (sin solaparla) para dejar el trazo despejado.
   // En pantallas estrechas la cápsula es mini (36px): el PIP baja en consecuencia.
   if (state.traceRevealed) {
-    // PIP sutilmente mayor (26/30px): el vigilante de contacto merece
-    // píxeles sin tapar el trazo (sigue <12% del ancho del plot).
-    const pipRadius = plot.w < 380 ? 26 : 30;
+    // PIP premium sutilmente mayor (30/34px, antes 26/30): el vigilante de
+    // contacto merece píxeles sin tapar el trazo (sigue <13% del ancho del
+    // plot; el trazo cardíaco conserva el protagonismo).
+    const pipRadius = plot.w < 380 ? 30 : 34;
     const capsuleH = plot.w < 380 ? 36 : 28;
     const pipX = plot.x + plot.w - pipRadius - 14;
     const pipY = plot.y + 8 + capsuleH + pipRadius + 14;
@@ -2290,16 +2354,17 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   // DOM accesible (un solo héroe verbal): el canvas no triplica palabras.
   const cx = plot.x + plot.w / 2;
   const cy = plot.centerY;
-  // Lente de calibración sutilmente mayor (64px / 24% del plot): la
+  // Lente de calibración premium (72px / 27% del plot, antes 64/24%): la
   // verificación óptica es el motivo crítico de esta ventana. En gym el
-  // rostro necesita más píxeles para encuadrar (lente frontal AMPLIADA
-  // 112px / 38%: la lente ES la previsualización frontal — el <video> sigue
-  // oculto por rendimiento y el canvas dibuja el frame real espejado + marco
-  // + coherencia CIFA; la SNR del promedio espacial crece con √N).
+  // rostro necesita más píxeles para encuadrar (lente frontal premium
+  // 120px / 41% vía FRONT_PREVIEW_*: la lente ES la previsualización
+  // frontal — el <video> sigue oculto por rendimiento y el canvas dibuja el
+  // frame real espejado + marco + coherencia CIFA; la SNR del promedio
+  // espacial crece con √N).
   const isGymCal = p.measurementMode === 'gym';
   const radius = isGymCal
     ? Math.min(FRONT_PREVIEW_LENS_RADIUS, Math.floor(plot.h * FRONT_PREVIEW_LENS_FRAC))
-    : Math.min(64, Math.floor(plot.h * 0.24));
+    : Math.min(72, Math.floor(plot.h * 0.27));
 
   drawLiveFingerOpticalLens(ctx, cx, cy, radius, state, 'CALIBRATION');
 }

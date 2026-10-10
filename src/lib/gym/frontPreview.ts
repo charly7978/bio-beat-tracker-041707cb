@@ -21,13 +21,22 @@
 import { FRONT_PULSE_BPM_MAX, FRONT_PULSE_BPM_MIN } from './frontPulseTracker';
 
 // ── Geometría ampliada del óvalo DOM y la lente canvas (datos puros) ──
-/** Geometría ampliada del óvalo DOM (px, antes 220×280). */
-export const FRONT_PREVIEW_OVAL_W = 264;
-export const FRONT_PREVIEW_OVAL_H = 336;
-/** Lente canvas frontal ampliada (px, antes 88). */
-export const FRONT_PREVIEW_LENS_RADIUS = 112;
-/** Fracción del plot para la lente frontal (antes 0.30). */
-export const FRONT_PREVIEW_LENS_FRAC = 0.38;
+/**
+ * Óvalo DOM premium (px).
+ * Historial: 220×280 → 264×336 → 280×356 (+6 % sutil: más píxeles de piel
+ * por ROI CIFA sin invadir el cromo; la SNR del promedio espacial crece con
+ * √N). En viewports <320 px encoge proporcional (ver resolver abajo).
+ */
+export const FRONT_PREVIEW_OVAL_W = 280;
+export const FRONT_PREVIEW_OVAL_H = 356;
+/**
+ * Lente canvas frontal premium (px, antes 88 → 112 → 120, +7 % sutil):
+ * la lente ES la previsualización frontal (el <video> sigue oculto a 2×2 por
+ * rendimiento); más radio = encuadre más legible a distancia de brazo.
+ */
+export const FRONT_PREVIEW_LENS_RADIUS = 120;
+/** Fracción del plot para la lente frontal (antes 0.30 → 0.38 → 0.41 sutil). */
+export const FRONT_PREVIEW_LENS_FRAC = 0.41;
 /** Ancho mínimo de viewport donde la geometría ampliada cabe sin recorte. */
 export const FRONT_PREVIEW_MIN_VIEWPORT_W = 320;
 

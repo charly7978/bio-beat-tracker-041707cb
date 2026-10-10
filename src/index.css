@@ -251,6 +251,76 @@
   100% { opacity: 1; transform: translateY(0); }
 }
 
+/* Halo ambiental de la previsualización frontal (premium).
+   Wrapper en deriva rotatoria lineal + pseudo-elemento que respira:
+   dos capas para que rotación y escala nunca compitan por `transform`.
+   La paleta la dicta el estado real (data-locked / data-searching):
+   esmeralda sereno al bloquear, cian vivo buscando con dato, zinc tenue
+   aún sin señal. Cero layout: todo vive en el compositor. */
+@keyframes front-halo-drift {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes front-halo-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.07); opacity: 0.5; }
+}
+
+@layer utilities {
+  .front-oval-halo {
+    position: absolute;
+    inset: -22%;
+    border-radius: 50%;
+    pointer-events: none;
+    animation: front-halo-drift 12s linear infinite;
+    will-change: transform;
+  }
+  .front-oval-halo::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background:
+      radial-gradient(60% 55% at 50% 42%, rgba(255, 255, 255, 0.12), transparent 70%),
+      conic-gradient(from 0deg,
+        rgba(148, 163, 184, 0.10), rgba(255, 255, 255, 0.26) 12%, rgba(148, 163, 184, 0.10) 25%,
+        rgba(56, 189, 248, 0.16) 38%, rgba(148, 163, 184, 0.10) 50%,
+        rgba(255, 255, 255, 0.20) 62%, rgba(148, 163, 184, 0.10) 75%,
+        rgba(99, 102, 241, 0.14) 88%, rgba(148, 163, 184, 0.10));
+    filter: blur(14px);
+    animation: front-halo-breathe 6s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+  /* Bloqueado: serenidad esmeralda, ciclo medio. */
+  .front-oval-halo[data-locked="true"] {
+    animation-duration: 8s;
+  }
+  .front-oval-halo[data-locked="true"]::before {
+    background:
+      radial-gradient(60% 55% at 50% 42%, rgba(16, 185, 129, 0.20), transparent 72%),
+      conic-gradient(from 0deg,
+        rgba(16, 185, 129, 0.12), rgba(255, 255, 255, 0.30) 14%, rgba(16, 185, 129, 0.12) 28%,
+        rgba(52, 211, 153, 0.22) 42%, rgba(16, 185, 129, 0.12) 56%,
+        rgba(255, 255, 255, 0.24) 70%, rgba(16, 185, 129, 0.12) 84%,
+        rgba(110, 231, 183, 0.20));
+    animation-duration: 4.5s;
+  }
+  /* Buscando con dato tibio: ciclo vivo (urgencia sin alarma). */
+  .front-oval-halo[data-locked="false"][data-searching="true"] {
+    animation-duration: 5s;
+  }
+  .front-oval-halo[data-locked="false"][data-searching="true"]::before {
+    animation-duration: 2.8s;
+  }
+  /* Aún sin dato: calma tenue, ciclo lento. */
+  .front-oval-halo[data-locked="false"][data-searching="false"] {
+    animation-duration: 13s;
+  }
+  .front-oval-halo[data-locked="false"][data-searching="false"]::before {
+    animation-duration: 6.5s;
+  }
+}
+
 @layer utilities {
   /* Píldora de guía de fase: transparencia perfecta con color-mix real.
      Fallback hex primero para navegadores sin oklch/color-mix (caniuse 92%). */

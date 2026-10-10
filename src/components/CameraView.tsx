@@ -120,14 +120,14 @@ interface CameraViewProps {
 const WAIT_FOR_VIDEO_TIMEOUT_MS = 8000;
 
 type TorchCapableConstraint = MediaTrackConstraintSet & { torch?: boolean };
-type AdvancedConstraint = MediaTrackConstraintSet & {
+type AdvancedConstraint = Omit<MediaTrackConstraintSet, 'exposureMode' | 'whiteBalanceMode' | 'focusMode'> & {
   torch?: boolean;
-  exposureMode?: string;
+  exposureMode?: string | string[];
   exposureCompensation?: number;
   exposureTime?: number;
-  whiteBalanceMode?: string;
+  whiteBalanceMode?: string | string[];
   iso?: number;
-  focusMode?: string;
+  focusMode?: string | string[];
   focusDistance?: number;
   frameRate?: number;
 };
@@ -1059,7 +1059,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
               coherencia CIFA es la prueba de perfusión a simple vista. */}
           {(() => {
             const guide = resolveGymGuide(faceDetected, gymStatus);
-            // Previsualización AMPLIADA (264×336): más píxeles de piel por ROI
+            // Previsualización PREMIUM (280×356): más píxeles de piel por ROI
             // CIFA → la SNR del promedio espacial crece con √N y el bloqueo
             // llega antes. En viewports <320px encoge proporcional sin recorte.
             const geo = resolveFrontPreviewGeometry(
@@ -1089,7 +1089,23 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
               : "0 0 24px rgba(245, 158, 11, 0.30)";
             // Chip de latencia con veredicto y color (lo resuelve el hook).
             const latencyChip = frontFeedback?.latencyChip ?? null;
+            const searching = !guide.locked && cohWarm;
             return (
+            <>
+            {/* Halo ambiental premium: capa HERMANA del óvalo (no descendiente),
+                así que la animación CSS NO compite con el transform imperativo
+                que el hook escribe por frame sobre el latido. Estados:
+                bloqueado = deriva serena esmeralda · buscando con dato tibio =
+                ciclo más vivo · aún sin dato = calma tenue. Todo en el
+                compositor (transform/opacity de wrapper + pseudo-elemento),
+                cero layout. Congelado con prefers-reduced-motion. */}
+            <div
+              aria-hidden="true"
+              className="front-oval-halo"
+              data-locked={guide.locked ? "true" : "false"}
+              data-searching={searching ? "true" : "false"}
+              style={{ zIndex: 0 }}
+            />
             <div
               ref={scaleElRef}
               role="status"
@@ -1102,6 +1118,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 border: `2px solid ${frameColor}`,
                 transition: "border-color 0.3s ease",
                 position: "relative",
+                zIndex: 1,
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
@@ -1278,6 +1295,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 </div>
               </div>
             </div>
+            </>
             );
           })()}
         </div>
