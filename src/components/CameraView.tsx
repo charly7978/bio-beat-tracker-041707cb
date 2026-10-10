@@ -252,10 +252,10 @@ async function stabilizeTrack(track: MediaStreamTrack, isGym = false): Promise<v
   const wbSupported = isConstraintSupported('whiteBalanceMode');
   const wbManual: AdvancedConstraint = { whiteBalanceMode: "manual" };
   const wbContinuous: AdvancedConstraint = { whiteBalanceMode: "continuous" };
-  // @ts-ignore: wbModes.includes type issue
+  // @ts-expect-error wbModes.includes type issue
   if (wbSupported && wbModes.includes("manual") && isGym) {
     constraints.push(wbManual);
-  // @ts-ignore: wbModes.includes type issue
+  // @ts-expect-error wbModes.includes type issue
   } else if (wbSupported && wbModes.includes("continuous")) {
     constraints.push(wbContinuous);
   }

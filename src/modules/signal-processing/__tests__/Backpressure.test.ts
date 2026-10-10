@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { PPGSignalProcessor } from '../PPGSignalProcessor';
 import { HeartBeatProcessor } from '../../HeartBeatProcessor';
