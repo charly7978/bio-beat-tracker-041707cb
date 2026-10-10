@@ -13,6 +13,11 @@ import {
 import { evaluateMeasurementReadiness } from '@/lib/measurement/measurementReadiness';
 import { bpmFromEmittedRr } from '@/lib/measurement/peakEmitPolicy';
 import {
+  createGymBpmHintState,
+  updateGymBpmHintState,
+  type GymBpmHintState,
+} from '@/lib/measurement/gymBpmHintPolicy';
+import {
   createStabilizationState,
   updateStabilization,
 } from '@/lib/measurement/signalStabilization';
@@ -133,6 +138,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const heartBeatApiRef = useRef(processHeartBeat);
   heartBeatApiRef.current = processHeartBeat;
   const postGymBpmRef = useRef(postGymReferenceBpm);
+  /** Estado del re-envío del HR real al worker (referencia gym). */
+  const gymBpmHintRef = useRef<GymBpmHintState>(createGymBpmHintState());
   postGymBpmRef.current = postGymReferenceBpm;
   const vitalSignsApiRef = useRef(processVitalSigns);
   vitalSignsApiRef.current = processVitalSigns;
@@ -185,9 +192,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const lastRrPushRef = useRef(0);
   const lastDiagPushRef = useRef(0);
   const beatMarkerTimerRef = useRef<number | null>(null);
-  /** Último BPM publicado al worker como referencia gym (evita spam). */
-  const lastPostedGymBpmRef = useRef(0);
-
   // Sanity checker
   const [sanityProfileId, setSanityProfileId] = useState<string>(() => getActiveProfileId());
   const [customJSON, setCustomJSON] = useState<string>(() => {
@@ -274,7 +278,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     displayBpRef.current = { systolic: 0, diastolic: 0 };
     // Forzar repost de la referencia gym al reenganchar (si el redondeo no
     // cambió, el worker seguiría en 0/nominal tras el reset de sesión).
-    lastPostedGymBpmRef.current = 0;
+    gymBpmHintRef.current = createGymBpmHintState();
     lastHrPushRef.current = 0;
     lastVitalsPushRef.current = 0;
     lastRrPushRef.current = 0;
@@ -297,7 +301,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     noContactSessionFramesRef.current = 0;
     lastRrSnapshotRef.current = null;
     // Reforzar repost de referencia gym tras reset de sesión (ver arriba).
-    lastPostedGymBpmRef.current = 0;
+    gymBpmHintRef.current = createGymBpmHintState();
     motionArtifactFramesRef.current = 0;
     saturationFramesRef.current = 0;
     underexposedFramesRef.current = 0;
@@ -444,11 +448,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       lastBpmSeenAtRef.current = nowT;
     }
 
-    // HR real → worker (gym): publica solo al cambiar el redondeo (O(1),
-    // sin spam de mensajes). El worker lo usa solo en modo gym.
+    // HR real → worker (gym): se publica al cambiar el redondeo y, si el pulso
+    // no cambia, al menos cada GYM_BPM_HINT_INTERVAL_MS (1 s). El worker usa esa
+    // referencia para sintonizar el pasabanda y evaluar el retardo de grupo, así
+    // que un pulso estable no puede dejar la banda congelada.
     const roundedLive = bpmLive > 0 ? Math.round(bpmLive) : 0;
-    if (roundedLive !== lastPostedGymBpmRef.current) {
-      lastPostedGymBpmRef.current = roundedLive;
+    if (updateGymBpmHintState(gymBpmHintRef.current, roundedLive, nowT)) {
       postGymBpmRef.current?.(roundedLive);
     }
 

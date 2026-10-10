@@ -1,280 +1,230 @@
-# Implementation Plan — Detección de Latidos, Ritmo y Arritmias: "CONSENSO"
+# Implementation Plan — Onda cardíaca RECOSTADA sobre la grilla 3D (perspectiva real, punto a punto)
 
 > **Raíz:** `c:\Users\carlo.ROLITO\.antigravity-ide\Nueva carpeta\bio-beat-tracker-041707cb`
-> **Base:** `7323d27` (motor óptico COPARO completo, 78 archivos de test en verde)
-> **Alcance:** exclusivamente detección de latidos, ritmo cardíaco y arritmias. Nada más.
-> **Decisión del usuario:** ensemble real de 3 detectores + verificación morfológica + prueba contra señal conocida.
-> **Fecha:** 2026-09-28
+> **Base:** `dc3705e` ("Ajustó frecuencia de pulso"; hay un `src/lib/ui/ppgCanvasRenderer.ts` modificado sin commitear que NO se toca en este plan).
+> **Alcance:** exclusivamente la capa de render 3D del monitor cardíaco. Nada de detección, pipeline ni UI 2D.
+> **Decisión del usuario (2026-10-08):** geometría "onda recostada" — la onda conserva el eje temporal izquierda→derecha, pero su plano se **inclina hoacia atrás apoyando la base en el borde frontal del piso**, con proyección pinhole real muestra por muestra. La onda queda literalmente recostada sobre la grilla, con encogimiento y desplazamiento hacia el punto de fuga en las crestas.
+> *(Nota: el plan anterior de `implementation_plan.md` (consenso de detectores de latidos, base `7323d27`) fue reemplazado por este; sigue recuperable con `git show HEAD:implementation_plan.md`.)*
 
 ---
 
 ## Overview
 
-Reemplazar la detección de latidos por un **consenso real entre tres detectores independientes**, con verificación morfológica de cada pico candidato y un banco de pruebas contra señal sintética de referencia conocida.
+Hoy el modo 3D del monitor (`src/lib/ui/ppg3dProjection.ts`) dibuja la grilla con proyección pinhole **real** (ley 1/z, punto de fuga, `floorPoint(xWorld, zWorld)`), pero la onda cardíaca se dibuja como una **cortina vertical a profundidad FIJA** (`WAVE_D_FRONT = 0.05` y `WAVE_D_BACK = 0.20` para TODAS las muestras). Todas las muestras comparten la misma escala: la onda es un cartel 2D paralelo a la pantalla, pegado delante de un suelo 3D. Por eso no se ve "recostada sobre la grilla": no comparte su geometría.
 
-### El fallo que reencuadra el problema
+El cambio consiste en dar **profundidad real por muestra** a la onda: cada muestra `(u, h)` —posición horizontal normalizada y altura normalizada— se proyecta sobre un **plano inclinado** cuya base (h=0) yace EXACTAMENTE sobre la fila frontal de la grilla (z = Z_NEAR) y cuya profundidad crece con la altura:
 
-El usuario lleva quince años viendo apps que median pulso bien, y hoy esta no es fiable. La auditoría encontró por qué, y no es un problema de parámetros:
-
-```ts
-// src/modules/signal-processing/detectors/PeakDetectionEnsemble.ts
-const el = ElgendiPeakDetector.detect({ ... });     // ← UN SOLO detector
-// ...
-const nE = el.peaks.length || 1;                    // ← su propio recuento
-const agreeEl = clamp(sortedTimes.length / nE, 0, 1); // ← siempre 1.0
-let confidence = agreeEl * 0.50 + clamp(el.confidence, 0, 1) * 0.50;
+```
+d(h) = h · TILT_Z × intensity        (0 ≤ h ≤ 1, TILT_Z ≈ 0.16)
+punto = project(u, d(h), h)          ← MISMA función pinhole que la grilla
 ```
 
-**El "ensemble" ejecuta un detector y su "acuerdo" es `salidos / propios`, que vale 1 por construcción.** El 50 % de la confianza es un constante. La confianza no mide acuerdo: se valida a sí misma. El campo `agreement: { elgendi: 1 }` es una mentira estructural, y todo lo que cuelgue de él —la confianza, el SQI, la emisión de picos, la háptica— hereda esa mentira.
+Consecuencias geométricas (todas deseadas y verificables):
+- **Base apoyada en la grilla:** h=0 ⇒ d=0 ⇒ `y = horizonY + floorSpanY`, idéntico a la fila frontal luminosa que ya dibuja `drawGrid3D` (sección 8). La onda nace del borde de la grilla, no flota.
+- **Crestas que se alejan y encogen:** h=1 ⇒ d=TILT_Z ⇒ escala `s = Z_NEAR / z(d)` ≈ 0.55–0.7 según intensidad. La cresta se acerca al punto de fuga en X y en Y con el mismo factor 1/z que las filas de la grilla. Es encogimiento real, no un truco de alpha.
+- **Sombra en el piso con profundidad coherente:** la sombra de cada muestra cae en `floorPoint(u, d(h))`; la sombra de una cresta se hunde más en la grilla que la sombra del valle. Físicamente correcto con luz cenital.
+- **Columnas láser inclinadas:** los fiduciales SYS/DIA/DIC conectan cresta→sombra por una línea que se inclina con el plano; los anillos de impacto quedan *dentro* de la grilla.
 
-### Lo que dice la evidencia, no la intuición
+Se conserva TODO lo demás: eje temporal izquierda→derecha, amplitud honesta (`waveHonesty`, `amplitudeStats`), fiduciales fisiológicos, lente óptica del dedo (z=2.45, queda por detrás del máximo alcance de la onda ≈ z 2.0), control de intensidad, pools sin asignaciones GC, `shadowBlur = 0`, y el modo 2D clínico intacto (toggle existente en `ActionButtons` → `usePpg3dSettings`).
 
-**Charlton et al., Physiological Measurement 43:085007 (2022)** — el benchmark de referencia: 16 detectores de picos open-source sobre 8 conjuntos de datos, ~20.000 horas de PPG. **Aboy ganó; Elgendi no.** La razón que el trabajo documenta: los métodos basados en umbral adaptativo son frágiles porque **el error de un pico deforma el umbral y oculta el latido siguiente**. Es un fallo en cascada, y la PPG de dedo —con presión variable y micro-artefactos— es exactamente donde ese fallo se dispara.
-
-**Goda, Charlton & Behar (2023)** — `Aboy++`: F1 **85.5 %** frente al 80.99 % del Aboy original, y **57 veces más rápido**. La mejora vino de robustez, no de arquitectura nueva: decisión con contexto de señal completo y un modelo auto-descrito en vez de un umbral local.
-
-**Elgendi 2013 (PLoS ONE 8:e73557)** — el algoritmo que sí está implementado, y sí es bueno: derivada, dos máximos móviles, umbral adaptativo, *search-back*. Pero es de la familia que el benchmark los penaliza. **No se borra: pasa a ser un voto más.**
-
-### La idea: la confianza como ENTIDADMEDIBLE
-
-Hoy la confianza es una fórmula sobre números que se validan a sí mismos. En el diseño nuevo, la confianza es **cuántos detectores independientes vio el mismo latido, en la misma ventana, con la morfología correcta**.
-
-Eso la convierte en algo falsable: si tres detectores independientes concuerdan, la confianza es alta **porque hay tres evidencias independientes**, no porque una fórmula lo decida. Y cuando discrepan, la app lo sabe antes de que el usuario note nada.
-
-### Lo que este plan NO promete
-
-- **No** es un dispositivo médico ni diagnostica fibrilación auricular. El meta-análisis de FA por variabilidad (Front Cardiovasc Med 2025) reporta sensibilidad y especificidad **derivadas de ECG**, no de PPG de dedo. La PRV difiere de la HRV por variabilidad del tiempo de tránsito del pulso (Frontiers Physiol 2025). Por eso el sistema **no dice "tienes FA"**: dice "ritmo irregular detectado, consulta a un profesional".
-- **No** deep learning ni ML. Tres detectores clásicos, cada uno con un sesgo distinto, y el consenso entre ellos. Es trazable, auditable y explicable.
-- **No** mejora instantáneamente. Una app que miente con seguridad es peor que una que duda.
-
-
-> **Raíz:** `c:\Users\carlo.ROLITO\.antigravity-ide\Nueva carpeta\bio-beat-tracker-041707cb`
-> **Base:** `7ecf113` (feedback nativo + APK optimizado, 653 tests en verde)
-> **Origen:** el usuario lleva dos años sin conseguir una toma de señal estable con el dedo en la cámara trasera.
-> **Decisión de producto:** motor completo — todo lo que la app pueda resolver sola desde la cámara, sin pedirle nada al usuario salvo cubrir el lente.
-> **Fecha:** 2026-09-28
+**Lo que NO hace este plan:** no cambia la detección de latidos, ni el buffer, ni el barrido erase-ahead del modo 2D, ni añade Three.js (se mantiene Canvas 2D puro con matemática de proyección propia, según la decisión arquitectónica ya documentada en `src/store/ppg3dSettings.ts`).
 
 ---
 
+## Types
+
+### 1. `Projector` (extendido) — `src/lib/ui/ppg3dProjection.ts`
+
+```ts
+export interface Projector {
+  horizonY: number;
+  nearY: number;
+  vpX: number;
+  plotX: number;
+  plotW: number;
+  zNear: number;
+  zFar: number;
+  floorSpanY: number;
+  /** Profundidad-base de la onda (= borde frontal de la grilla). */
+  waveDBase: number;          // = 0
+  /** Alcance en profundidad por altura completa (ya clampado × intensity). */
+  waveTiltZ: number;          // TILT_Z_BASE × intensity
+  project: (u: number, d: number, h: number) => ProjPoint;
+  scaleAt: (d: number) => number;
+  floorPoint: (xWorld: number, zWorld: number) => ProjPoint;
+  /**
+   * Punto de la onda en el plano inclinado: base en el borde frontal de la
+   * grilla, profundidad proporcional a la altura. Único dueño de la fórmula
+   * d(h); la onda, la sombra y el eje de amplitud DEBEN usar esta función.
+   */
+  wavePlanePoint: (u: number, h: number) => ProjPoint;
+  /** Sombra en el piso del mismo punto (h=0, misma profundidad d(h)). */
+  waveFloorShadow: (u: number, h: number) => ProjPoint;
+}
+```
+
+### 2. `WaveGeom` (sin cambios de forma) — `src/lib/ui/ppg3dProjection.ts`
+
+```ts
+export interface WaveGeom {
+  waveBaseY: number;  // y 2D de la línea base (sigue calculándose en drawSignal)
+  waveH: number;      // altura 2D disponible
+  midValue: number;   // valor medio de amplitud
+}
+```
+No se añaden campos: `drawSignal` de `ppgCanvasRenderer.ts` no cambia de contrato.
+
+### 3. Constantes nuevas de calibración — `src/lib/ui/ppg3dProjection.ts`
+
+```ts
+const WAVE_D_BASE = 0.0;      // la onda se apoya en la fila frontal de la grilla (z = Z_NEAR)
+const TILT_Z_BASE = 0.16;     // profundidad ganada por altura completa (unidades z-normalizadas)
+const RIBBON_DEPTH_Z = 0.15;  // grosor de la cinta en profundidad (antes WAVE_D_BACK - WAVE_D_FRONT)
+const CREST_BANDS = 4;        // bandas de escala para stroke variable de la cresta
+```
+Se **retiran** `WAVE_D_FRONT` y `WAVE_D_BACK` (sus únicos consumidores son las funciones que se reescriben).
 
 ---
 
-## Tipos
-
-### 1. `src/lib/detection/contracts.ts` — El contrato de detector
-
-Cada detector implementa la misma forma. La independencia es la clave: si comparten implementacion, un error común se correlaciona y el consenso miente.
-
-```ts
-/** Identidad del detector. Un voto por detector, nunca por implementación. */
-export type DetectorId = 'aboy' | 'elgendi' | 'morphology';
-
-export interface DetectorWindow {
-  /** Señal filtrada en banda cardíaca, centrada en cero. */
-  signal: Float32Array;
-  timestampsMs: Float64Array;
-  samplingRateHz: number;
-  /** Frecuencia cardíaca estimada en la ventana, si se conoce. Aboy la usa. */
-  hrHintBpm?: number;
-  sqi?: number;
-}
-
-export interface DetectorVerdict {
-  id: DetectorId;
-  /** Índices de los picos SISTOLICOS dentro de `window.signal`. */
-  peaks: number[];
-  /** Confianza propia 0..1, según su criterio interno (no es la final). */
-  selfConfidence: number;
-  /** ms que tardó. Para el diagnóstico de coste. */
-  elapsedMs: number;
-}
-```
-
-### 2. `src/lib/detection/consensus.ts` — El consensu
-
-```ts
-export interface BeatVote {
-  /** Índice del pico en la ventana original. */
-  index: number;
-  /** Timestamp del pico. */
-  timeMs: number;
-  /** Qué detectores lo vieron. */
-  detectors: DetectorId[];
-}
-
-export interface ConsensusBeat extends BeatVote {
-  /** agreement = detectores.length / 3. 1/3, 2/3 o 3/3. */
-  agreement: number;
-  /** Verificación morfológica: ¿parece un pulso y no un ruido? */
-  morphologyScore: number;
-  /** Confianza FINAL = f(agreement, morphology, sqi). Nunca 1 por construcción. */
-  confidence: number;
-  /** Por qué se descartó, si se descartó. Trazabilidad. */
-  rejectedReason?: string;
-}
-
-export interface ConsensusResult {
-  beats: ConsensusBeat[];
-  /** Agreement por detector: cuántos del total vio cada uno. */
-  agreement: Record<DetectorId, number>;
-  /** Agreement medio de los picos aceptados, 0..1. */
-  meanAgreement: number;
-  /** true si los tresdetectores convergen. Base del SQI de ritmo. */
-  converged: boolean;
-  reason: 'OK' | 'INSUFFICIENT_WINDOW' | 'NO_CONSENSUS' | 'LOW_SQI';
-}
-```
-
-**Por qué `agreement` es REAL ahora:** se cuenta cuántos detectores independientes vieron el mismo pico. Si Aboy dice que hay 12 picos y Elgendi 11, el agreement es 11/12, no 12/12. Eso es información, no un constante.
-
-### 3. `src/lib/detection/morphology.ts` — Verificación de forma de pulso
-
-```ts
-export interface MorphologyVerdict {
-  score: number;        // 0..1
-  isPulseLike: boolean;
-  reasons: string[];    // por qué no lo es
-}
-
-export function verifyPulseMorphology(
-  signal: Float32Array,
-  peakIndex: number,
-  samplingRateHz: number,
-  lastAcceptedPeakIndex: number,
-): MorphologyVerdict;
-```
-
-**Requisito para que un pico sea un pulso real** (criterios physiologicos, noheurísticos):
-- **Pico sistólico agudo**: la subida desde el valley es más rápida que la bajada al dicrotic notch. Un pico de ruido tiende a ser simétrico; un pulso no.
-- **Valle antes del pico**: la señal debe estar en un mínimo relativo. Un pico sobre una meseta plana es deriva, no pulso.
-- **Pendiente de subida consistente**: la derivada en la subida es positiva y de magnitud esperable.
-- **Refractario physiologic**: respeta el mínimo RR (ya implementado).
-
-Un pico que no pasa esto es **ruido estructural** (sacudida de cámara, muesca dicrotica, artefacto de presión) y no debe contar como latido ni para FC ni para arritmia.
-
----
-
-## Archivos
-
-### Nuevos — el motor de consenso
-
-| Ruta | Propósito |
-|---|---|
-| `src/lib/detection/contracts.ts` | Contrato común de detector. |
-| `src/lib/detection/aboyDetector.ts` | Adaptación de Aboy/Aboy++ (F1 85.5 %, el mejor del benchmark). |
-| `src/lib/detection/morphology.ts` | Verificación de que un pico es un pulso y no ruido. |
-| `src/lib/detection/consensus.ts` | Fusión por acuerdo entre detectores + confianza real. |
-| `src/lib/detection/__tests__/aboyDetector.test.ts` | El detector recupera el ritmo exacto en señal limpia. |
-| `src/lib/detection/__tests__/morphology.test.ts` | Distingue pulso de pico de ruido. |
-| `src/lib/detection/__tests__/consensus.test.ts` | Agreement real, confianza no-circular, rechazo con motivo. |
-| `src/lib/detection/__tests__/syntheticSignal.test.ts` | **Banco de referencia**: señal PPG sintética con latidos conocidos → verifica F1, recall y precision contra la verdad. |
-| `src/lib/detection/fixtures/syntheticPpg.ts` | Generador de PPG de referencia (para TESTS, no para el pipeline). |
+## Files
 
 ### Modificados
 
 | Ruta | Cambio |
 |---|---|
-| `src/modules/signal-processing/detectors/PeakDetectionEnsemble.ts` | **Reemplazado** por el consenso. Pasa a ser un orquestador delgado que llama a los tres detectores. `agreement` ahora es real. |
-| `src/modules/signal-processing/detectors/ElgendiPeakDetector.ts` | Se mantiene, pero como UN voto. Se le añade el hook de Morphology después. |
-| `src/modules/HeartBeatProcessor.ts` | Consume el `ConsensusResult` en vez del `PeakDetectionResult`. Emite picos solo con `agreement ≥ 2/3` y `morphologyScore` alto. |
-| `src/types/measurements.ts` | `agreement` pasa a `Record<DetectorId, number>` real; añade `consensusConverged`. |
-| `src/modules/vital-signs/arrhythmia-processor.ts` | Gatea el análisis por convergencia del consenso: **no analiza ritmo si los detectores no coinciden**. Una arritmia "detectada" con detectores discrepando es un falso positivo. |
+| `src/lib/ui/ppg3dProjection.ts` | (1) `makeProjector` expone `waveDBase`, `waveTiltZ`, `wavePlanePoint`, `waveFloorShadow`. (2) `drawWaveRibbon3D` reescrito sobre el plano inclinado (detalle en Functions). (3) `drawGridReferences3D` se muda al plano inclinado para que la escala de amplitud quede pegada a la onda. (4) Cabecera del archivo actualizada para describir la geometría real. |
+| `src/store/ppg3dSettings.ts` | Solo el comentario del header: documentar que `intensity` escala ahora la **inclinación** (TILT_Z) además del lift. Sin cambios de API ni de persistencia (mismos campos, misma versión). |
 
-### A eliminar
+### Nuevos
 
-| Ruta | Motivo |
+| Ruta | Propósito |
 |---|---|
-| El cálculo `agreeEl = sortedTimes.length / nE` | Es circular por construcción. Se sustituye por el conteo real de votos. |
+| `src/lib/ui/__tests__/ppg3dProjection.test.ts` | Tests de la matemática del plano inclinado + smoke de dibujo con ctx stub (ver Testing). |
+
+### NO se modifican (verificado por import-graph)
+
+| Ruta | Razón |
+|---|---|
+| `src/lib/ui/ppgCanvasRenderer.ts` | `drawSignal` ya delega en 3D vía `drawWaveRibbon3D(ctx, state, coords, geom, count)` y en 2D vía su rama propia. La firma no cambia. (Hay cambios sin commitear en este archivo por otra tarea: se respeta su estado actual.) |
+| `src/components/PPGSignalMeter.tsx` | El cableado (`drawGrid3D` antes de `drawSignal`, `state.threeD = { enabled, intensity }`) ya es correcto. |
+| `src/components/ActionButtons.tsx` | El toggle 3D existe y persiste. |
+| Modo 2D (`drawECGGrid`, erase-ahead, phosphor passes) | Intacto por diseño. |
 
 ---
 
-## Funciones
+## Functions
+
+### Modificadas en `src/lib/ui/ppg3dProjection.ts`
+
+#### `makeProjector(state: PpgRenderState): Projector`
+- Añade `waveDBase = WAVE_D_BASE` y `waveTiltZ = TILT_Z_BASE × intensity` (intensity ya viene clampado 0.6–1.4 como hoy).
+- `wavePlanePoint(u, h)`: `d = waveDBase + clamp(h,0,1) · waveTiltZ; return project(u, d, h)`.
+- `waveFloorShadow(u, h)`: `d = waveDBase + clamp(h,0,1) · waveTiltZ; return floorPoint((u-0.5) · plot.w, Z_NEAR + d · (Z_FAR - Z_NEAR))`.
+- Todo lo demás (horizon, nearY, vpX, floorSpanY, project, scaleAt, floorPoint) queda idéntico: la grilla NO cambia.
+
+#### `drawGridReferences3D(ctx, proj, plot, stats)`
+- Los 5 ticks de amplitud pasan de `proj.project(0, WAVE_D_FRONT, h)` a `proj.wavePlanePoint(0, h)`, de modo que la regla numérica de amplitud queda dibujada SOBRE el plano inclinado, coincidente con el borde izquierdo de la onda.
+- Las etiquetas se alinean a la escala del punto (`p.scale` solo para opacidad; el tamaño de fuente sigue saliendo de `TYPE` — el test D2 de `textMetricsCache.test.ts` exige ≥11 px y `TYPE` importado).
+
+#### `drawWaveRibbon3D(ctx, state, coords, geom, count?)`
+Reescritura interna; firma idéntica. Geometría por muestra i (con `u_i` de `coords[i].x` y `h_i` de `coords[i].y`, ya normalizados como hoy):
+
+| Curva | Fórmula | Uso |
+|---|---|---|
+| Base `B(i)` | `wavePlanePoint(u_i, 0)` | pie de la onda, apoyado en la fila frontal |
+| Cresta frontal `F(i)` | `wavePlanePoint(u_i, h_i)` | trazo brillante + cara frontal |
+| Cresta trasera `K(i)` | `wavePlanePoint(u_i, h_i)` desplazada `+RIBBON_DEPTH_Z` en d | cara superior de la cinta (bisel) |
+| Sombra `S(i)` | `waveFloorShadow(u_i, h_i)` | sombra proyectada en la grilla |
+
+Capas de dibujo (en orden, dentro del clip del plot ya existente):
+1. **Sombra en el piso** `S(i)`: mismo trazo suavizado por segmentos normal/arritmia de hoy, pero con la curva profunda. Alpha 0.16/0.38 como hoy.
+2. **Cara frontal inclinada** `B → F` (cierre por `F` inverso): relleno con gradiente vertical atado a `horizonY..nearY` (el `wallGrad` actual). Es la "pared" que ahora está inclinada: es literalmente el plano de la onda recostado sobre la grilla.
+3. **Cara superior** `F → K`: mismo `topGrad` actual.
+4. **Cresta** sobre `F(i)`: se trocea en `CREST_BANDS` bandas de escala cuantizada (como ya se trocea por color normal/arritmia) para que el `lineWidth` se acerque al grosor físico en cada profundidad. Sin `shadowBlur`, como el resto.
+5. **Fiduciales** SYS/DIA/DIC/T: columna `F(i) → S(i)` (línea inclinada punteada), anillo de impacto elíptico en `S(i)` con radio `× scale de S(i)`, etiquetas sobre `F(i)` con las mismas reglas de colisión ≥48 px y máx 3 por tipo que hoy (esas reglas miden px de pantalla, siguen válidas).
+6. **Cursor de cabeza** en `F(n-1)`: anillos concéntricos con la escala de la muestra (ya no `sFront` constante).
+
+Pools (`POOL_PF_*`, `POOL_PB_*`, `POOL_PFLOOR_*`) se reutilizan con el mismo propósito: `PF` = crestas frontales, `PB` = crestas traseras, `PFLOOR` = sombras; se añade `POOL_PF_SCALE[i]` = escala **por muestra** (antes constante `sFront`), que alimenta bandas y radios. Cero asignaciones nuevas por frame.
+
+#### `drawGrid3D(ctx, state)`
+- Solo la sección 8 (borde frontal) se referencia como la MISMA línea que `wavePlanePoint(u, 0)` por construcción (misma fórmula, mismos operands). Sin cambio visual de la grilla.
 
 ### Nuevas
 
-| Funcion | Archivo | Proposito |
+| Función | Archivo | Propósito |
 |---|---|---|
-| `aboyDetect(w: DetectorWindow): DetectorVerdict` | `aboyDetector.ts` | Aboy adaptado: estima FC espectral inicial, filtra en 3 pasadas con esa FC, y decide picos con **contexto de señal completo** (no umbral local). |
-| `verifyPulseMorphology(...)` | `morphology.ts` | ¿Es esto un pulso? Picos sysagudos sobre valle. |
-| `fuseByConsensus(verdicts, window): ConsensusResult` | `consensus.ts` | Empareja picos por tiempo (±tolerancia RR), cuenta votos, aplica morfología, calcula confianza. |
-| `generateSyntheticPpg(opts)` | `fixtures/syntheticPpg.ts` | **Solo para tests.** PPG con latidos, ruido y artefactos controlados, con verdad conocida. |
-| `scoreAgainstTruth(detected, truth)` | `syntheticSignal.test.ts` | Calcula TP/FP/FN → precision, recall, F1. |
+| `_bandForScale(s, sMin, sMax)` (interna) | `ppg3dProjection.ts` | Cuantiza la escala de cada muestra a `[0..CREST_BANDS-1]` para el stroke troceado de la cresta. Sin GC: opera sobre índices de los pools. |
 
-### Modificadas
+### Eliminadas
 
-| Funcion | Archivo | Cambio |
+| Símbolo | Motivo | Migración |
 |---|---|---|
-| `PeakDetectionEnsemble.analyze` | `PeakDetectionEnsemble.ts` | Orquesta los 3 detectores y devuelve `ConsensusResult`. |
-| `processRRData` | `arrhythmia-processor.ts` | Rechaza análisis si `!converged`. |
+| `WAVE_D_FRONT`, `WAVE_D_BACK` | Profundidad fija de la cortina; el plano inclinado los reemplaza por `WAVE_D_BASE` + `RIBBON_DEPTH_Z` | Solo se usaban dentro de `ppg3dProjection.ts` (verificado con `search_codebase`). |
 
 ---
 
-## Clases
+## Classes
 
-| Clase | Archivo | Nota |
-|---|---|---|
-| `AboyDetector` | `aboyDetector.ts` | Estado de la estimación espectral por ventana. Sin estado global. |
-| `MorphologyVerifier` | `morphology.ts` | Reusa los filtros ya existentes. |
-
-**Ninguna hereda de `ElgendiPeakDetector` ni al revés.** La independencia de implementación es requisito para que el consenso signifique algo.
+**Ninguna.** Toda la capa de render 3D es funcional pura sobre Canvas 2D (convención del proyecto: `ppg3dProjection.ts`, `ppgCanvasRenderer.ts`). No se introducen clases ni se toca la jerarquía existente.
 
 ---
 
-## Dependencias
+## Dependencies
 
-**Ninguna.** Los tres detectores son DSP clásico. Aboy es de implementación published y sencilla (filtros + picos). No hay pesos, no hay inferencia, no hay caja negra.
-
-**El generador sintético** se escribe a mano para los tests. `check:no-sim` vigila el pipeline, no los fixtures de test, y esos fixtures están en `__tests__/fixtures/` para que quede obvio que no se usan en producción.
+**Ninguna nueva.** Se confirma la decisión ya tomada en el repo: Canvas 2D puro con matemática de proyección propia, sin Three.js/React-Three-Fiber (documentado en el header de `src/store/ppg3dSettings.ts`: más liviano en móvil, sin romper el build). No se toca `package.json`.
 
 ---
 
-## Pruebas
+## Testing
 
-### El banco que cambia la conversación
+### Nuevo: `src/lib/ui/__tests__/ppg3dProjection.test.ts`
 
-| Archivo | Qué prueba |
+Construcción de un `PpgRenderState` mínimo (mismo patrón que `src/lib/ui/__tests__/visualFeedback.test.ts` y `phaseGuidance.test.ts`: layout fijo, `props` mínimos, `buffer: null`, `threeD: { enabled: true, intensity: 1 }`). Un `ctx` stub tipo Proxy que registra `moveTo/lineTo/bezierCurveTo/ellipse/fill/stroke` sin ejecutar canvas real (jsdom no tiene 2D real).
+
+Aserciones matemáticas (el corazón del plan — la perspectiva es aritmética, se verifica sin dispositivo):
+
+1. **Apoyo en la grilla:** `wavePlanePoint(u, 0).y === horizonY + floorSpanY` (base de la onda == fila frontal de la grilla, tolerancia 1e-9), para todo u.
+2. **Monotonía de encogimiento:** para u fijo, `wavePlanePoint(u, 1).scale < wavePlanePoint(u, 0).scale`; la escala decrece monótonamente con h.
+3. **Recostado real (crestas hacia el punto de fuga):** para u=0.2, `|wavePlanePoint(0.2, 1).x − vpX| < |wavePlanePoint(0.2, 0).x − vpX|` (la cresta está más cerca del punto de fuga que su base — imposible con la cortina de profundidad fija).
+4. **Sombra coherente:** `waveFloorShadow(u, h).y ≤ wavePlanePoint(u, 0).y` (la sombra nunca cae por delante de la base) y avanza hacia el horizonte al crecer h.
+5. **Intensidad:** `intensity 0.6` ⇒ `waveTiltZ = 0.096`; `1.4` ⇒ `0.224`; fuera de rango se clamp igual que hoy.
+6. **Grosor de cinta:** la cresta trasera `K(i)` (RIBBON_DEPTH_Z añadido) siempre tiene `scale` ≤ la frontal `F(i)` para la misma muestra.
+7. **Smoke de dibujo:** `drawWaveRibbon3D` con coords sintéticas (sinusoide de 200 muestras + tramo `isArr`) no lanza, y ocurre al menos un `bezierCurveTo` con coordenadas dentro del rect del plot; con `traceRevealed=false` dibuja la versión apagada sin lanzar.
+8. **Eje de amplitud pegado al plano:** tras `drawGrid3D`, los ticks de amplitud caen en el rango `y ∈ [wavePlanePoint(0,1).y, wavePlanePoint(0,0).y]` (±2 px).
+9. **Sin estado global con fugas:** llamar `makeProjector` con dos states distintos y verificar independencia (una llamada no muta a la otra).
+
+### Regresiones existentes que deben seguir verdes (se ejecutan en `check:all`)
+
+| Archivo | Qué vigila |
 |---|---|
-| `syntheticSignal.test.ts` | Genera PPG con **latidos en posiciones conocidas** + ruido + artefactos. Mide precision, recall y F1 de los tres detectores y del consenso. **Si el consenso no supera al mejor detector individual, el diseño está mal y el test lo dice.** |
-| `aboyDetector.test.ts` | Recupera la FC exacta en señal limpia a 60, 90 y 150 lpm. |
-| `morphology.test.ts` | Un pulso real pasa; un pico de ruido simétrico NO. Una meseta NO. Una muesca dicrotica NO cuenta como latido. |
-| `consensus.test.ts` | 3/3 → confianza alta. 1/3 solo → rechazado. Agreement cae si un detector va descaminado. **La confianza de 1 detector NO da confianza alta.** |
+| `src/lib/ui/compositor/__tests__/textMetricsCache.test.ts` (bloque D2) | `ppg3dProjection.ts` sigue importando `TYPE` de tokens y sin fuentes <11 px en `ctx.font`. |
+| `src/lib/ui/__tests__/visualFeedback.test.ts`, `phaseGuidance.test.ts` | `PpgRenderState` no cambia de forma. |
+| `src/lib/ui/__tests__/renderBudget.test.ts`, `renderPacing.test.ts` | Secciones y presupuestos intactos (no se añaden secciones de render). |
+| `scripts/check-no-simulation.mjs` (`check:no-sim`) | Sin `Math.random` ni datos simulados en el pipeline. |
+| `scripts/check-architecture.mjs`, `check-orphan-imports.mjs` | Imports y capas respetados. |
 
-### Modificadas
+### Validación manual (obligatoria — la calibración final es visual)
 
-| Archivo | Cambio |
-|---|---|
-| `PeakDetectionEnsemble.test.ts` | Verifica agreement real (no siempre 1). |
-| `arrhythmia-processor.test.ts` | Con `converged=false`, no reporta arritmia. |
-
-### Lo que no es unitario
-
-**Nada del plan depende de la pantalla para ser correcto.** A diferencia de la fase óptica, aquí SÍ puedo verificar la exactitud contra verdad conocida sin dispositivo. Esa es la diferencia: la exposición necesita un ojo; la detección de latidos necesita aritmética.
+`npm run dev` → activar el toggle 3D (botón Box en `ActionButtons`, persiste) y verificar en el navegador:
+- La base de la onda toca exactamente la línea frontal verde de la grilla.
+- Al latir, la cresta se encoge y se acerca al horizonte (mismo carácter de perspectiva que las filas de la grilla).
+- La sombra se hunde en la grilla hacia atrás en cada cresta.
+- Fiduciales: columnas inclinadas, anillos dentro de la grilla.
+- Toggle OFF ⇒ modo 2D idéntico al actual (regresión visual por comparación).
 
 ---
 
-## Orden de implementación
+## Implementation Order
 
-Cada paso deja `check:all` en verde.
+Cada paso deja `npm run check:all` en verde.
 
-### Paso 1 — El banco de verdad primero
-`fixtures/syntheticPpg.ts` + `syntheticSignal.test.ts`, y medir **el estado ACTUAL** (Elgendi solo). Establece la línea base real contra la cual se mejora. Sin esto, cualquier "mejora" es opinión.
+1. **Proyector inclinado.** En `makeProjector`: `waveDBase`, `waveTiltZ`, `wavePlanePoint`, `waveFloorShadow` + constantes `WAVE_D_BASE`, `TILT_Z_BASE`, `RIBBON_DEPTH_Z`. Tests 1–6 del bloque nuevo (matemática pura, sin tocar dibujo aún). *La física primero: si la fórmula está mal, nada de lo demás la salva.*
+2. **Eje de amplitud.** `drawGridReferences3D` migra a `wavePlanePoint`. La regla queda pegada al plano de la onda.
+3. **Reescritura de `drawWaveRibbon3D`.** Capas 1–6 (sombra, cara frontal inclinada, cara superior, cresta por bandas, fiduciales, cursor). Eliminar `WAVE_D_FRONT/WAVE_D_BACK`. Tests 7–9.
+4. **Calibración.** Ajuste de `TILT_Z_BASE` y `RIBBON_DEPTH_Z` con la app real en navegador (validación manual). Documentar los valores elegidos y el por qué en el header del archivo.
+5. **Cierre.** `npm run check:all` completo (lint + typecheck + orphans + architecture + feedback + no-sim + tests + build + no-sim:dist). Verificación visual final en modo 2D y 3D.
 
-### Paso 2 — Aboy
-`aboyDetector.ts` + tests. El detector que ganó el benchmark. Se mide su F1 contra la línea base.
-
-### Paso 3 — Morfología
-`morphology.ts` + tests. Filtra lo que no es pulso ANTES de contar.
-
-### Paso 4 — Consenso
-`consensus.ts` + tests. Fusión, agreement real, confianza no-circular. **Se verifica que el consenso supera al mejor individual.**
-
-### Paso 5 — Cableado
-`HeartBeatProcessor` consume el consenso. `arrhythmia-processor` gatea por convergencia. `PeakDetectionEnsemble` se reduce a orquestador.
-
-### Paso 6 — Cierre
-`check:all`, APK, y el número de F1 reportado con su línea base al lado.
-
-**Orden justificado:** la verdad primero, para no optimizar a ciegas. Aboy antes que morfología porque aporta el detector que gana. Morfología antes que consenso porque filtrar basura antes de vote es mejor que descartarla después. Consenso al final porque necesita los tres detectores.
+**Orden justificado:** la matemática antes que el dibujo; el eje antes que la onda (queda alineado de una vez); la calibración al final porque necesita ojo humano sobre el resultado, no números a priori.
 
 ---
 
@@ -282,24 +232,26 @@ Cada paso deja `check:all` en verde.
 
 | Riesgo | Mitigación |
 |---|---|
-| **El consenso no supera al mejor detector individual.** | El test del Paso 4 lo mide y lo dice. Si falla, el diseño se revisa, no se maquilla. |
-| **Aboy es más lento** (3 filtradas por ventana). | Goda et al. reportaron 57× más rápido que Aboy original. A 30 fps en un worker, hay margen de sobra. Se mide `elapsedMs` por detector. |
-| **La morfología rechaza pulsos reales** (suavizados, de baja amplitud). | Los criterios son fisiológicos, no de brillo. Un pulso real SIEMPRE tiene subida más rápida que bajada. Se prueba con señal de amplitud baja. |
-| **La arritmia se deja de detectar** al gatear por convergencia. | Es intencional: una arritmia detectada con detectores discrepando es un falso positivo. Se prefiere no señalar antes que señalar mal. La UI explica por qué. |
-| **El generador sintético no se parece a la PPG real.** | Limitación real. Se acota con lo que sí se parece: banda cardíaca, Rise rápido + dicrotic notch, ruido de contacto. La validación final es en el dispositivo, no en el banco. |
+| **Legibilidad de las crestas** con fuerte inclinación (se encogen hasta ~50 %). | `intensity` (0.6–1.4) ya es el mando del usuario; `TILT_Z_BASE = 0.16` es un punto de partida conservador calibrable en el paso 4. El trazo de cresta por bandas de escala compensa grosor físico. |
+| **Coste por frame** de dos caras rellenas + cresta troceada en ≤4×2=8 trazos. | Ya hay 6+ trazos por frame en la versión actual (sombra, top, wall, crest×segmentos, fiduciales). Las bandas añaden ≤4 beginPath; `renderBudget` mide por sección si algo se descontrola. Sin `shadowBlur`, sin `measureText`, sin asignaciones: se conservan todas las reglas de rendimiento existentes. |
+| **La sombra profunda se solapa con la lente del dedo** (z=2.45). | El alcance máximo de la onda es `d ≤ waveTiltZ·1.4 + RIBBON_DEPTH_Z ≈ 0.45` ⇒ z ≤ ~3.1 solo en el caso extremo (crestas al 100 % de altura); las crestas típicas (h≈0.6–0.8) quedan en z≈1.6–2.0, por delante de la lente. La lente se dibuja en `drawGrid3D` (capa anterior): la onda pasa por delante, nunca detrás. Si el solape resulta feo en calibración, se sube `TILT_Z` o se recorta el alpha de sombra cerca de z>2.2. |
+| **WebViews viejas / roundRect** | El polyfill ya existe en `ppgCanvasRenderer.ts`. No se usan nuevas APIs de canvas. |
+| **Apariencia subjetiva final** | La perspectiva es correcta por construcción (misma pinhole que la grilla, verificada por tests), pero el "gusto" del ángulo se decide en el navegador con el ojo del usuario. Por eso el paso 4 existe y el usuario puede calibrar con `intensity`. |
 
 ### Lo que este plan NO promete
 
-- Precisión de dispositivo médico. El banco mide exactitud algorítmica, no exactitud clínica.
-- Detección de fibrilación auricular. El sistema señala "ritmo irregular", no diagnostica.
-- Que un banco sintético sustituya la prueba en dedo humano. No la sustituye; acota el error antes de tocar el dispositivo.
+- No añade nueva información clínica: es presentación pura sobre las mismas coordenadas honestas (`waveHonesty`, `amplitudeStats`).
+- No simula nada: la onda dibujada sigue siendo exactamente la señal medida, muestra por muestra.
+- No toca el modo 2D, que permanece como está (clínico, phosphor 3-pass, erase-ahead).
 
 ---
 
-## Referencias
+## Resumen de verificación al cierre
 
-- **Charlton PH, Kotzen K, Mejía-Mejía E, Aston PJ, Budidha K, Mant J, Pettit C, Behar JA, Kyriacou PA. Detecting beats in the photoplethysmogram: benchmarking open-source algorithms. Physiological Measurement 2022;43(8):085007.** 16 detectores, 8 conjuntos, ~20.000 h. Aboy gana; Elgendi no.
-- **Goda MÁ, Charlton PH, Behar JA. Robust peak detection for photoplethysmography signal analysis (Aboy++). arXiv 2023;2307.10398 / CinC.** F1 85.5 % vs 80.99 %; 57× más rápido.
-- **Elgendi M. Fast QRS detection with an optimized knowledge-based method. PLoS ONE 2013;8(9):e73557.** El algoritmo ya implementado: derivada, dos máximos móviles, umbral adaptativo, search-back.
-- **Yin Z, Liu C, Xie C, et al. Identification of atrial fibrillation using heart rate variability: a meta-analysis. Front Cardiovasc Med 2025;12:1581683.** Sensibilidad/especificidad pooled de FA por variabilidad.
-- **Hershkovitz O, et al. Pulse rate variability is not the same as heart rate variability. Front Physiol 2025.** PRV ≠ HRV por variabilidad del tiempo de tránsito del pulso.
+- `npm run check:all` en verde (los tests existentes más el archivo nuevo).
+- Pruebas nuevas del plano inclinado: 9 aserciones (apoyo en grilla, encogimiento monótono, alejamiento al punto de fuga, sombra coherente, intensidad, cinta, smoke, eje pegado, independencia de proyectores).
+- Verificación visual en navegador con el toggle 3D ON/OFF.
+
+
+
+
