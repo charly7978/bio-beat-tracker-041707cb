@@ -1861,9 +1861,56 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 }
 
 /**
+ * Cachés de la lente óptica (aura + viñeta): dependen solo de la geometría y
+ * del color de estado — 3 estados estables — así que se construyen una vez
+ * por tamaño, no por frame. El latido modula `globalAlpha`, nunca los stops.
+ */
+let lensAuraCache: CanvasGradient | null = null;
+let lensAuraKey = '';
+function lensAuraGradient(
+  ctx: CanvasRenderingContext2D,
+  cx: number, cy: number, r: number, rgb: string,
+): CanvasGradient {
+  const key = `${cx | 0}:${cy | 0}:${r.toFixed(1)}:${rgb}`;
+  if (key !== lensAuraKey || !lensAuraCache) {
+    const g = ctx.createRadialGradient(cx, cy, 3, cx, cy, Math.max(4, r));
+    g.addColorStop(0, `rgba(${rgb}, 0.20)`);
+    g.addColorStop(0.6, `rgba(${rgb}, 0.07)`);
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    lensAuraCache = g;
+    lensAuraKey = key;
+  }
+  return lensAuraCache;
+}
+
+let lensVignetteCache: CanvasGradient | null = null;
+let lensVignetteKey = '';
+function lensVignetteGradient(
+  ctx: CanvasRenderingContext2D,
+  cx: number, cy: number, r: number,
+): CanvasGradient {
+  const key = `${cx | 0}:${cy | 0}:${r.toFixed(1)}`;
+  if (key !== lensVignetteKey || !lensVignetteCache) {
+    const g = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, Math.max(4, r));
+    g.addColorStop(0, 'rgba(2, 6, 18, 0.10)');
+    g.addColorStop(0.8, 'rgba(2, 6, 18, 0.35)');
+    g.addColorStop(1, 'rgba(1, 4, 12, 0.60)');
+    lensVignetteCache = g;
+    lensVignetteKey = key;
+  }
+  return lensVignetteCache;
+}
+
+/**
  * Módulo de Inspección Óptica Clínica (PIP - Picture-in-Picture).
- * En lugar de obstruir el centro del trazado, se aloja en un cuadrante
- * de telemetría de alta resolución para dejar la onda 100% visible.
+ *
+ * La lente NO es decoración: es el verificador en vivo del motivo crítico de
+ * la medición — que el sensor ve lo que debe ver (yema cubriendo el lente con
+ * firma de hemoglobina, o rostro encuadrado), con luz útil y pulsatilidad
+ * real. Por eso informa con datos 100% medidos: SQI (arco del anillo en
+ * vivo), progreso + etapa de adquisición (píldora en calibración), estado de
+ * exposición (tinte del anillo/aura) y latido real (aura y ping sincronizados
+ * con `sweepPulse`, nunca animación libre).
  */
 export function drawLiveFingerOpticalLens(
   ctx: CanvasRenderingContext2D,
@@ -1877,26 +1924,50 @@ export function drawLiveFingerOpticalLens(
   const isGym = p.measurementMode === 'gym';
   const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
   const innerRad = radius * 0.90;
+  const calibrating = mode === 'CALIBRATION';
 
-  // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame)
-  if (mode === 'CALIBRATION') {
-    const pulse = Math.max(state.sweepPulse, 0.05);
-    const auraRad = radius * (1.08 + pulse * 0.12);
-    const aura = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraRad);
-    if (isDetected) {
-      aura.addColorStop(0, 'rgba(0, 255, 65, 0.15)');
-      aura.addColorStop(0.7, 'rgba(0, 255, 65, 0.05)');
-      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    } else {
-      aura.addColorStop(0, 'rgba(253, 224, 71, 0.15)');
-      aura.addColorStop(0.7, 'rgba(253, 224, 71, 0.03)');
-      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    }
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(cx, cy, auraRad, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  // ── Estado óptico honesto (misma fuente que el resto del pipeline) ──
+  // Umbrales: GUIDE.SATURATION=0.15 y GUIDE.UNDEREXPOSURE=0.35 de phaseModel
+  // (más `acquisitionStatus` SATURATED), y SQI_GOOD/SQI_WEAK para el color.
+  const sqm = (p.diagnostics?.sqm ?? {}) as {
+    saturationRatio?: number; underexposureRatio?: number;
+  };
+  const satRatio = typeof sqm.saturationRatio === 'number' ? sqm.saturationRatio : 0;
+  const underRatio = typeof sqm.underexposureRatio === 'number' ? sqm.underexposureRatio : 0;
+  const acq = (p.acquisitionStatus ?? '').toUpperCase();
+  const saturated = acq === 'SATURATED' || satRatio > 0.15;
+  const underexposed = !saturated && underRatio > 0.35;
+  const q = Math.max(0, Math.min(100, Math.round(p.quality ?? 0)));
+  // Prioridad clínica: la luz manda (sin luz útil no hay señal que juzgar),
+  // luego el contacto, luego la calidad.
+  const lensTone: 'ok' | 'warn' | 'bad' = saturated
+    ? 'bad'
+    : underexposed || !isDetected
+      ? 'warn'
+      : q > SQI_GOOD_THRESHOLD ? 'ok' : q > SQI_WEAK_THRESHOLD ? 'warn' : 'bad';
+  const toneRgb = lensTone === 'ok' ? '0, 255, 65' : lensTone === 'warn' ? '253, 224, 71' : '255, 51, 51';
+  const toneSolid = lensTone === 'ok' ? CLINICAL_PALETTE.SIGNAL : lensTone === 'warn' ? '#fde047' : CLINICAL_PALETTE.SIGNAL_ARR;
+
+  // Latido REAL (picos detectados): la aura respira con él; con
+  // reduced-motion se congela en el nivel base (WCAG 2.3.3).
+  const pulse = state.reducedMotion ? 0 : Math.max(0, Math.min(1, state.sweepPulse));
+
+  // 0. Sombra de profundidad: la lente flota sobre la grilla (1 fill barato).
+  ctx.beginPath();
+  ctx.arc(cx, cy + 3, innerRad + 2, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.fill();
+
+  // 1. Aura del estado óptico (gradiente cacheado; el pulso late con alpha).
+  //    En vivo también respira: es la prueba de perfusión a simple vista.
+  const auraRad = radius * 1.4;
+  ctx.save();
+  ctx.globalAlpha = (isDetected ? 0.55 : 0.70) + pulse * 0.45;
+  ctx.beginPath();
+  ctx.arc(cx, cy, auraRad, 0, Math.PI * 2);
+  ctx.fillStyle = lensAuraGradient(ctx, cx, cy, auraRad, toneRgb);
+  ctx.fill();
+  ctx.restore();
 
   // 2. Video en vivo con recorte circular
   const source = typeof p.getVideoElement === 'function' ? p.getVideoElement() : null;
@@ -1934,50 +2005,169 @@ export function drawLiveFingerOpticalLens(
     ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
   }
 
-  // Capa translúcida antirreflectante
-  const lensGrad = ctx.createRadialGradient(cx, cy, innerRad * 0.2, cx, cy, innerRad);
-  lensGrad.addColorStop(0, 'rgba(2, 6, 18, 0.10)');
-  lensGrad.addColorStop(0.8, 'rgba(2, 6, 18, 0.35)');
-  lensGrad.addColorStop(1, 'rgba(1, 4, 12, 0.60)');
-  ctx.fillStyle = lensGrad;
+  // Capa translúcida antirreflectante (viñeta cacheada por geometría)
+  ctx.fillStyle = lensVignetteGradient(ctx, cx, cy, innerRad);
   ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
+
+  // Retícula de puntería solo sin frame válido: ayuda a colocar el dedo
+  // cuando el sensor aún no entrega imagen (1 stroke).
+  if (!hasValidFrame) {
+    ctx.strokeStyle = isDetected ? 'rgba(0, 255, 65, 0.50)' : 'rgba(253, 224, 71, 0.55)';
+    ctx.lineWidth = 1;
+    const cross = innerRad * 0.22;
+    ctx.beginPath();
+    ctx.moveTo(cx - cross, cy); ctx.lineTo(cx + cross, cy);
+    ctx.moveTo(cx, cy - cross); ctx.lineTo(cx, cy + cross);
+    ctx.stroke();
+  }
+
+  // Reflejo especular de cristal (arco superior, lenguaje vidrio premium)
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerRad * 0.82, -Math.PI * 0.78, -Math.PI * 0.22);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
 
   ctx.restore();
 
-  // 3. Anillo clínico (verde ECG / amarillo aviso IEC) — en calibración,
-  // grosor 3px + arco de progreso grueso para lectura a distancia de brazo.
-  const calibrating = mode === 'CALIBRATION';
-  ctx.strokeStyle = isDetected ? 'rgba(0, 255, 65, 0.50)' : 'rgba(253, 224, 71, 0.50)';
-  ctx.lineWidth = calibrating ? 3 : 1.4;
+  // 3. Bisel de vidrio + anillo de estado (verde/ámbar/rojo IEC según el
+  // estado óptico real, no decoración fija).
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerRad + 1.5, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = toneSolid;
+  ctx.globalAlpha = 0.55 + pulse * 0.30;
+  ctx.lineWidth = calibrating ? 3 : 1.6;
   ctx.beginPath();
   ctx.arc(cx, cy, innerRad, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.globalAlpha = 1;
 
-  // Arco de progreso de adquisición REAL (0–100%) sobre el anillo.
   if (calibrating) {
-    const diagProg = p.diagnostics as { acquisitionProgress?: number } | undefined;
-    const prog = Math.max(0, Math.min(1, diagProg?.acquisitionProgress ?? 0));
+    const diag = p.diagnostics as {
+      acquisitionProgress?: number; acquisitionStage?: string;
+    } | undefined;
+    const prog = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));
+    // Arco de progreso de adquisición REAL (0–100%) sobre el anillo.
     if (prog > 0.01) {
-      ctx.strokeStyle = isDetected ? '#00FF41' : '#fde047';
+      ctx.strokeStyle = toneSolid;
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(cx, cy, innerRad, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
       ctx.stroke();
     }
-    // % grande bajo la lente: jerarquía de progreso a una mirada.
-    if (isDetected && prog > 0.01) {
-      ctx.font = `bold 20px ${FONT_MONO}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.fillText(`${Math.round(prog * 100)}%`, cx, cy + 7);
+    // Barrido de búsqueda rotatorio SOLO en SEARCHING (orquestador por
+    // etapas): el sistema muestra en qué fase está. Congelado con
+    // reduced-motion; se resetea el dash para no contaminar otros trazos.
+    const stageCal = (diag?.acquisitionStage ?? 'SEARCHING').toUpperCase();
+    if (stageCal === 'SEARCHING' && !state.reducedMotion) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(${toneRgb}, 0.75)`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 26]);
+      ctx.lineDashOffset = -((state.now / 30) % 36);
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerRad + 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Píldora de progreso + etapa BAJO la lente (el % sale del centro del
+    // video para no tapar el dedo): jerarquía de un vistazo, cero duplicados
+    // (este es el único % de la pantalla de calibración).
+    const stageWord = stageCal === 'STABILIZING' ? 'ESTABILIZANDO'
+      : stageCal === 'READY' ? 'SEÑAL LISTA' : 'BUSCANDO SEÑAL';
+    const pctText = `${Math.round(prog * 100)}%`;
+    // D8: el renderer nunca mide por su cuenta — toda medida sale de la caché
+    // compartida (el conjunto es estable: ~101 % + 3 etapas).
+    const textCache = getSharedTextMetricsCache();
+    ctx.font = `800 13px ${FONT_MONO}`;
+    const pctW = textCache.measure(ctx, ctx.font, pctText);
+    ctx.font = `${TYPE.MICRO}px ${FONT_MONO}`;
+    const stageW = textCache.measure(ctx, ctx.font, stageWord);
+    const pillH = 20;
+    const pillW = Math.ceil(10 + 6 + pctW + 8 + stageW + 10);
+    const plot = state.layout.plot;
+    const pillX = Math.max(
+      plot.x + 4,
+      Math.min(cx - pillW / 2, plot.x + plot.w - pillW - 4),
+    );
+    // La píldora vive bajo la lente cuando cabe; en plots bajos se acopla
+    // como rótulo interno inferior (fondo opaco: legible sobre el video) en
+    // vez de quedar tapada por la banda del tacograma RR (RR_TACHO_H, que se
+    // pinta después y la enterraría).
+    const pillBelow = cy + innerRad + 8;
+    const pillBottomMax = plot.y + plot.h - RR_TACHO_H - 6;
+    const pillY = pillBelow + pillH <= pillBottomMax
+      ? pillBelow
+      : cy + innerRad - pillH - 6;
+    ctx.fillStyle = CLINICAL_PALETTE.GUIDE_PILL_BG;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 10);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(${toneRgb}, 0.45)`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(pillX + 10, pillY + pillH / 2, 3, 0, Math.PI * 2);
+    ctx.fillStyle = toneSolid;
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.font = `800 13px ${FONT_MONO}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(pctText, pillX + 18, pillY + 14);
+    ctx.font = `${TYPE.MICRO}px ${FONT_MONO}`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.90)';
+    ctx.fillText(stageWord, pillX + 18 + pctW + 8, pillY + 13.5);
+  } else {
+    // ── EN VIVO: la lente es el vigilante de contacto ──
+    // Arco SQI REAL sobre el anillo (sin número: la cifra vive en la top-bar
+    // DOM; aquí el arco se lee de un vistazo con el mismo código de color).
+    if (q > 0) {
+      ctx.strokeStyle = q > SQI_GOOD_THRESHOLD
+        ? CLINICAL_PALETTE.SIGNAL
+        : q > SQI_WEAK_THRESHOLD ? '#fde047' : CLINICAL_PALETTE.SIGNAL_ARR;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerRad, -Math.PI / 2, -Math.PI / 2 + (q / 100) * Math.PI * 2);
+      ctx.stroke();
+    }
+    // Ping de latido: anillo que se expande con cada pico REAL detectado —
+    // prueba de perfusión continua sin mirar la onda.
+    if (pulse > 0.08) {
+      ctx.strokeStyle = `rgba(${toneRgb}, ${(pulse * 0.55).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerRad + 3 + (1 - pulse) * 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Sin contacto: respiración ámbar lenta (aviso sin fatiga de alerta).
+    // Congelada con reduced-motion en un nivel medio fijo.
+    if (!isDetected) {
+      const breathe = state.reducedMotion
+        ? 0.45
+        : 0.35 + 0.25 * Math.sin((state.now * Math.PI * 2) / 1200);
+      ctx.strokeStyle = `rgba(253, 224, 71, ${breathe.toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerRad + 5, 0, Math.PI * 2);
+      ctx.stroke();
     }
   }
 
-  // Indicador de modo en el borde inferior
-  ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
-  ctx.fillStyle = isDetected ? CLINICAL_PALETTE.SPO2 : '#fde047';
-  ctx.textAlign = 'center';
-  ctx.fillText(mode === 'CALIBRATION' ? 'CALIBRANDO' : 'ÓPTICO', cx, cy + innerRad + 9);
+  // Indicador de modo en el borde inferior (en vivo; en calibración la
+  // píldora ya nombra la etapa).
+  if (!calibrating) {
+    ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+    ctx.strokeText('ÓPTICO', cx, cy + innerRad + 9);
+    ctx.fillStyle = isDetected ? CLINICAL_PALETTE.SPO2 : '#fde047';
+    ctx.textAlign = 'center';
+    ctx.fillText('ÓPTICO', cx, cy + innerRad + 9);
+  }
 }
 
 /**
@@ -2025,7 +2215,9 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   // bajo la cápsula de telemetría (sin solaparla) para dejar el trazo despejado.
   // En pantallas estrechas la cápsula es mini (36px): el PIP baja en consecuencia.
   if (state.traceRevealed) {
-    const pipRadius = plot.w < 380 ? 20 : 24;
+    // PIP sutilmente mayor (26/30px): el vigilante de contacto merece
+    // píxeles sin tapar el trazo (sigue <12% del ancho del plot).
+    const pipRadius = plot.w < 380 ? 26 : 30;
     const capsuleH = plot.w < 380 ? 36 : 28;
     const pipX = plot.x + plot.w - pipRadius - 14;
     const pipY = plot.y + 8 + capsuleH + pipRadius + 14;
@@ -2047,7 +2239,9 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   // DOM accesible (un solo héroe verbal): el canvas no triplica palabras.
   const cx = plot.x + plot.w / 2;
   const cy = plot.centerY;
-  const radius = Math.min(56, Math.floor(plot.h * 0.20));
+  // Lente de calibración sutilmente mayor (64px / 24% del plot): la
+  // verificación óptica es el motivo crítico de esta ventana.
+  const radius = Math.min(64, Math.floor(plot.h * 0.24));
 
   drawLiveFingerOpticalLens(ctx, cx, cy, radius, state, 'CALIBRATION');
 }
