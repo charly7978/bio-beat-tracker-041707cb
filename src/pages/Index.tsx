@@ -19,11 +19,7 @@ import { PoincarePlot } from "@/components/PoincarePlot";
 import { WebrtcCallWidget } from "@/components/WebrtcCallWidget";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
 import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
-import {
-  FrontPulseTracker,
-  measureFeedbackLatency,
-  resolveSmartPulseAnim,
-} from "@/lib/gym/frontPreview";
+import { useFrontPreviewFeedback } from "@/hooks/useFrontPreviewFeedback";
 import type { ContactState } from "@/types/signal";
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic } from "@/utils/haptics";
@@ -806,89 +802,25 @@ const Index = () => {
     };
   }, [lastSignal, measurementMode]);
 
-  // ── Seguimiento de pulso + animación inteligente frontal ──
-  // El flanco de `beatMarker` (1 = pico REAL de HeartBeatProcessor) alimenta
-  // el tracker y fija `lastBeatMs` en el MISMO reloj (performance.now) que
-  // usa la animación y la latencia. Sin latido real no hay pulso visual.
-  const frontTrackerRef = useRef<FrontPulseTracker | null>(null);
-  if (!frontTrackerRef.current) frontTrackerRef.current = new FrontPulseTracker();
-  const frontLastBeatMsRef = useRef(0);
-  const frontPrevMarkerRef = useRef(0);
-  const [frontBeatSeq, setFrontBeatSeq] = useState(0);
-  const [frontLatencyMs, setFrontLatencyMs] = useState<number | null>(null);
-  const [reducedMotionFront, setReducedMotionFront] = useState(
-    () => typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReducedMotionFront(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setReducedMotionFront(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-  const beatIsPeak = router.beatMarker === 1;
-  useEffect(() => {
-    const m = router.beatMarker ?? 0;
-    const prev = frontPrevMarkerRef.current;
-    frontPrevMarkerRef.current = m;
-    if (m === 1 && prev !== 1 && measurementMode === 'gym' && session.isMonitoring) {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const bpm = typeof gymStatus?.kalmanBpm === 'number'
-        ? gymStatus.kalmanBpm
-        : (router.vitalSigns.heartRate.value ?? 0);
-      frontTrackerRef.current?.pushBeat(now, bpm);
-      frontLastBeatMsRef.current = now;
-      setFrontBeatSeq((s) => s + 1);
-    }
-    if (!session.isMonitoring && frontLastBeatMsRef.current !== 0) {
-      frontLastBeatMsRef.current = 0;
-      frontTrackerRef.current?.reset();
-      setFrontLatencyMs(null);
-    }
-  }, [router.beatMarker, measurementMode, session.isMonitoring, gymStatus?.kalmanBpm, router.vitalSigns.heartRate.value]);
-  // Muestra de latencia REAL detección→presentación: tras el commit del flanco
-  // se mide en el siguiente frame de animación (rAF, antes del pintado). Es un
-  // retardo de emisión estable por latido, NO tiempo desde el latido (que
-  // crecería en diente de sierra hasta el RR siguiente y se leería como fallo).
-  useEffect(() => {
-    if (measurementMode !== 'gym' || !session.isMonitoring || frontBeatSeq === 0) return;
-    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
-    const detectMs = frontLastBeatMsRef.current;
-    if (!detectMs || detectMs <= 0) return;
-    let cancelled = false;
-    const id = window.requestAnimationFrame(() => {
-      if (cancelled) return;
-      const lat = measureFeedbackLatency(detectMs, performance.now());
-      setFrontLatencyMs(lat >= 0 ? Math.round(lat) : null);
-    });
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(id);
-    };
-  }, [frontBeatSeq, measurementMode, session.isMonitoring]);
-  const frontPulse = React.useMemo(() => {
-    if (measurementMode !== 'gym' || !session.isMonitoring) return undefined;
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    return resolveSmartPulseAnim({
-      hasRealBeat: beatIsPeak,
+  // ── Retroalimentación frontal (hook: FSM + loop rAF + latencia + pulso) ──
+  // Toda la lógica de previsualización ampliada, animación inteligente, chip de
+  // latencia y seguimiento de pulso vive en `useFrontPreviewFeedback`: un único
+  // loop rAF (reloj de display) con envolvente imperativa sobre transform/opacity,
+  // ciclo de vida como FSM y latencia por ventana rolling. Cero estado de React
+  // por frame; el snapshot se empuja a baja frecuencia.
+  const front = useFrontPreviewFeedback({
+    measurementMode,
+    isMonitoring: session.isMonitoring,
+    telemetry: {
+      faceDetected: lastSignal?.faceDetected ?? false,
       sqi: lastSignal?.quality ?? 0,
       coherence: gymStatus?.coherence,
       coherenceWarm: gymStatus?.coherenceWarm,
       kalmanBpm: gymStatus?.kalmanBpm,
-      reducedMotion: reducedMotionFront,
-      nowMs: now,
-      lastBeatMs: frontLastBeatMsRef.current,
-    });
-    // frontLastBeatMsRef cambia sin render: en el flanco, el efecto fija el
-    // ref y luego llama setFrontBeatSeq — con frontBeatSeq como dep, el memo
-    // se re-calcula en ese mismo re-render con age≈0 y el anillo POPA en el
-    // frame del latido (sin él, el pulso quedaba cacheado hasta el siguiente
-    // frame del pipeline: ~33 ms de retraso fantasma del edge).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [measurementMode, session.isMonitoring, beatIsPeak, frontBeatSeq, lastSignal?.quality, gymStatus?.coherence, gymStatus?.coherenceWarm, gymStatus?.kalmanBpm, reducedMotionFront, lastSignal?.timestamp]);
+      motionScore: gymStatus?.motionScore,
+      beatMarker: router.beatMarker ?? 0,
+    },
+  });
 
   // CONTROL DE CALIBRACIÓN
   useEffect(() => {
@@ -1120,11 +1052,8 @@ const Index = () => {
             measurementMode={measurementMode}
             faceDetected={lastSignal?.faceDetected}
             gymStatus={gymStatus}
-            frontPulse={frontPulse}
-            beatSeq={frontBeatSeq}
-            feedbackLatencyMs={frontLatencyMs}
-            trackedBpm={frontTrackerRef.current?.getTrackedBpm() ?? 0}
-            pulseBeatCount={frontTrackerRef.current?.getCount() ?? 0}
+            frontFeedback={front.snapshot}
+            registerPulseTarget={front.registerTarget}
             hideGuide={session.isMonitoring && (lastSignal?.quality ?? 0) > 60}
           />
         </div>

@@ -1,88 +1,107 @@
-# Implementation Plan — Onda cardíaca RECOSTADA sobre la grilla 3D (perspectiva real, punto a punto)
+# Implementation Plan — Reimplementación de la previsualización frontal (FSM + envolvente rAF + latencia por ventana + reloj inyectable)
 
 > **Raíz:** `c:\Users\carlo.ROLITO\.antigravity-ide\Nueva carpeta\bio-beat-tracker-041707cb`
-> **Base:** `dc3705e` ("Ajustó frecuencia de pulso"; hay un `src/lib/ui/ppgCanvasRenderer.ts` modificado sin commitear que NO se toca en este plan).
-> **Alcance:** exclusivamente la capa de render 3D del monitor cardíaco. Nada de detección, pipeline ni UI 2D.
-> **Decisión del usuario (2026-10-08):** geometría "onda recostada" — la onda conserva el eje temporal izquierda→derecha, pero su plano se **inclina hoacia atrás apoyando la base en el borde frontal del piso**, con proyección pinhole real muestra por muestra. La onda queda literalmente recostada sobre la grilla, con encogimiento y desplazamiento hacia el punto de fuga en las crestas.
-> *(Nota: el plan anterior de `implementation_plan.md` (consenso de detectores de latidos, base `7323d27`) fue reemplazado por este; sigue recuperable con `git show HEAD:implementation_plan.md`.)*
+> **Base:** `600f1e3` (HEAD, `main`). La feature ya existe implementada y commiteada (`1616fa6` + `600f1e3`); por decisión del usuario (2026-10-10) este plan la **reimplementa con una arquitectura distinta**.
+> **Nota:** el plan anterior de este archivo (onda 3D "recostada", base `dc3705e`) sigue recuperable con `git show HEAD:implementation_plan.md`.
+> **Alcance:** exclusivamente la capa de retroalimentación de la pantalla frontal del modo gym/rPPG (geometría ampliada, animación de pulso, chip de latencia, seguimiento de pulso). **No** toca detección de latidos, pipeline DSP, ni el modo 2D/finger.
 
 ---
 
 ## Overview
 
-Hoy el modo 3D del monitor (`src/lib/ui/ppg3dProjection.ts`) dibuja la grilla con proyección pinhole **real** (ley 1/z, punto de fuga, `floorPoint(xWorld, zWorld)`), pero la onda cardíaca se dibuja como una **cortina vertical a profundidad FIJA** (`WAVE_D_FRONT = 0.05` y `WAVE_D_BACK = 0.20` para TODAS las muestras). Todas las muestras comparten la misma escala: la onda es un cartel 2D paralelo a la pantalla, pegado delante de un suelo 3D. Por eso no se ve "recostada sobre la grilla": no comparte su geometría.
+**Objetivo medible (Fase 0):** la animación de pulso, el chip de latencia y la píldora de BPM de la pantalla frontal deben calcularse con una arquitectura desacoplada y auditable: (1) el ciclo de vida modelado como **máquina de estados finita pura** (reducer con grafo de transiciones) que hace inalcanzables los estados imposibles; (2) la **envolvente de animación** calculada una sola vez por frame de display en un **loop `requestAnimationFrame` propio que usa el timestamp de rAF**, con **cero estado de React por frame**; (3) la **latencia** medida como **ventana rolling** (mediana/p95 de los últimos N latidos) en lugar de una muestra única; (4) un **reloj inyectable** (`getMonotonicNow`) para pruebas deterministas.
 
-El cambio consiste en dar **profundidad real por muestra** a la onda: cada muestra `(u, h)` —posición horizontal normalizada y altura normalizada— se proyecta sobre un **plano inclinado** cuya base (h=0) yace EXACTAMENTE sobre la fila frontal de la grilla (z = Z_NEAR) y cuya profundidad crece con la altura:
+**Criterios de éxito innegociables:** `npm run check:all` en verde; un test que espía `setState` prueba que la animación **no** provoca re-render por frame; un test prueba que la ventana de latencia tolera un frame perdido sin marcarse ALTA/CRÍTICA; un test exhaustivo del reducer prueba que ninguna secuencia de eventos produce un estado imposible; verificación visual en modo gym (móvil y escritorio) y modo finger sin regresión.
 
-```
-d(h) = h · TILT_Z × intensity        (0 ≤ h ≤ 1, TILT_Z ≈ 0.16)
-punto = project(u, d(h), h)          ← MISMA función pinhole que la grilla
-```
+**Contexto y por qué (smells actuales, con evidencia):** hoy `Index.tsx` (líneas 809–891) calcula `frontPulse` en un `useMemo` de React atado a la cadencia de render (con un `eslint-disable` por cierres sobre refs y un workaround comentado de "latencia fantasma de ~33 ms del edge"); la latencia es **una muestra** rAF por latido; y el ciclo de vida vive disperso en refs booleanos dentro del componente gigante. Evidencia que respalda el cambio:
+- **reactperf.dev — `requestAnimationFrame`:** *"For any visual animation, requestAnimationFrame is the right scheduler"*; el timestamp de rAF es *"more reliable than calling performance.now() inside the callback. It reflects the actual frame start"*; el reloj de render deriva 2–3 ms perceptibles. → El `useMemo` por render es el anti‑patrón; un loop rAF con su timestamp es la solución.
+- **reactperf.dev — Animation Tier List:** la animación con *per‑frame logic* (envolvente, física) es **A‑tier**: loop rAF sobre propiedades `transform`/`opacity` (compositor). *"Never animate layout properties at 60fps"* (hoy el anillo usa `inset`, D‑tier). → Envolvente imperativa sobre `transform`/`opacity`, NO `box-shadow` (C‑tier) ni `inset` (D‑tier).
+- **Kyle Shevlin — `useReducer` as FSM:** modelar el ciclo como `NEXT_STATE_GRAPH[state][event]` *elimina estados imposibles* y hace auditable cada transición. → FSM pura para el ciclo de vida.
 
-Consecuencias geométricas (todas deseadas y verificables):
-- **Base apoyada en la grilla:** h=0 ⇒ d=0 ⇒ `y = horizonY + floorSpanY`, idéntico a la fila frontal luminosa que ya dibuja `drawGrid3D` (sección 8). La onda nace del borde de la grilla, no flota.
-- **Crestas que se alejan y encogen:** h=1 ⇒ d=TILT_Z ⇒ escala `s = Z_NEAR / z(d)` ≈ 0.55–0.7 según intensidad. La cresta se acerca al punto de fuga en X y en Y con el mismo factor 1/z que las filas de la grilla. Es encogimiento real, no un truco de alpha.
-- **Sombra en el piso con profundidad coherente:** la sombra de cada muestra cae en `floorPoint(u, d(h))`; la sombra de una cresta se hunde más en la grilla que la sombra del valle. Físicamente correcto con luz cenital.
-- **Columnas láser inclinadas:** los fiduciales SYS/DIA/DIC conectan cresta→sombra por una línea que se inclina con el plano; los anillos de impacto quedan *dentro* de la grilla.
+**Enfoque:** conservar la matemática validada (curva de decaimiento, umbrales SQI≥30, rango fisiológico 30–220, atenuación por coherencia, mediana de RR, precedencia RR>Kalman) **sin cambios de comportamiento** —está testeada y es la frontera anti‑lectura‑falsa— y cambiar la **estructura y el modelo de conducción**: monolito `frontPreview.ts` → módulos cohesivos de una sola responsabilidad; `useMemo` → hook con loop rAF; muestra única de latencia → `LatencyWindow`; refs booleanos → FSM; `performance.now()` inline → reloj inyectable.
 
-Se conserva TODO lo demás: eje temporal izquierda→derecha, amplitud honesta (`waveHonesty`, `amplitudeStats`), fiduciales fisiológicos, lente óptica del dedo (z=2.45, queda por detrás del máximo alcance de la onda ≈ z 2.0), control de intensidad, pools sin asignaciones GC, `shadowBlur = 0`, y el modo 2D clínico intacto (toggle existente en `ActionButtons` → `usePpg3dSettings`).
-
-**Lo que NO hace este plan:** no cambia la detección de latidos, ni el buffer, ni el barrido erase-ahead del modo 2D, ni añade Three.js (se mantiene Canvas 2D puro con matemática de proyección propia, según la decisión arquitectónica ya documentada en `src/store/ppg3dSettings.ts`).
+**Lo que NO hace:** no altera el pipeline DSP ni la detección; no simula datos (todo sale de telemetría real); no cambia el modo 2D/finger; no reescribe la matemática fisiológica validada.
 
 ---
 
 ## Types
 
-### 1. `Projector` (extendido) — `src/lib/ui/ppg3dProjection.ts`
+### Nuevas (dominio de la retroalimentación frontal)
 
 ```ts
-export interface Projector {
-  horizonY: number;
-  nearY: number;
-  vpX: number;
-  plotX: number;
-  plotW: number;
-  zNear: number;
-  zFar: number;
-  floorSpanY: number;
-  /** Profundidad-base de la onda (= borde frontal de la grilla). */
-  waveDBase: number;          // = 0
-  /** Alcance en profundidad por altura completa (ya clampado × intensity). */
-  waveTiltZ: number;          // TILT_Z_BASE × intensity
-  project: (u: number, d: number, h: number) => ProjPoint;
-  scaleAt: (d: number) => number;
-  floorPoint: (xWorld: number, zWorld: number) => ProjPoint;
-  /**
-   * Punto de la onda en el plano inclinado: base en el borde frontal de la
-   * grilla, profundidad proporcional a la altura. Único dueño de la fórmula
-   * d(h); la onda, la sombra y el eje de amplitud DEBEN usar esta función.
-   */
-  wavePlanePoint: (u: number, h: number) => ProjPoint;
-  /** Sombra en el piso del mismo punto (h=0, misma profundidad d(h)). */
-  waveFloorShadow: (u: number, h: number) => ProjPoint;
+// src/lib/gym/frontClock.ts
+/** Reloj inyectable: () => ms monotónicos. Permite tests deterministas. */
+export type Clock = () => number;
+/** Reloj del sistema (performance.now con respaldo Date.now, vía getMonotonicNow). */
+export const systemClock: Clock;
+```
+
+```ts
+// src/lib/gym/frontFeedbackMachine.ts
+export type FrontFeedbackStatus = 'idle' | 'warming' | 'tracking' | 'lost';
+export interface FrontFeedbackState {
+  status: FrontFeedbackStatus;
+  sinceMs: number;      // instante de entrada al estado (para timeouts)
+  lastBeatMs: number;   // 0 si aún no hay
+  bpm: number;          // 0 si desconocido
+  lostReason?: string;  // motivo auditable al entrar en 'lost'
+}
+export type FrontFeedbackEvent =
+  | { type: 'SESSION_START'; nowMs: number }
+  | { type: 'SESSION_STOP';  nowMs: number }
+  | { type: 'FACE_PRESENT';  nowMs: number }
+  | { type: 'FACE_ABSENT';   nowMs: number }
+  | { type: 'BEAT';          nowMs: number; bpm: number }
+  | { type: 'SQI';           nowMs: number; value: number }
+  | { type: 'MOTION';        nowMs: number; score: number }
+  | { type: 'TICK';          nowMs: number };
+/** Grafo de transiciones permitidas (patrón Shevlin: estados imposibles inalcanzables). */
+export const NEXT_STATE_GRAPH: Record<
+  FrontFeedbackStatus,
+  Partial<Record<FrontFeedbackEvent['type'], FrontFeedbackStatus>>
+>;
+export const FRONT_WARMUP_TIMEOUT_MS = 6000;  // warming sin BEAT -> lost
+export const FRONT_LOST_TO_IDLE_MS  = 2500;   // lost sin recuperación -> idle
+```
+
+```ts
+// src/hooks/useFrontPreviewFeedback.ts
+export interface FrontTelemetry {
+  faceDetected: boolean;
+  sqi: number;
+  coherence?: number;
+  coherenceWarm?: boolean;
+  kalmanBpm?: number;
+  beatMarker: number;           // 1 = pico REAL este publish (nivel, no edge)
+}
+export interface FrontPulseTarget {
+  scaleEl: HTMLElement | null;  // óvalo: recibe transform scale por frame
+  glowEl?:  HTMLElement | null; // capa de resplandor: recibe opacity por frame
+  ringEl?:  HTMLElement | null; // anillo de latido: recibe transform scale + opacity
+}
+export interface FrontFeedbackSnapshot {
+  lifecycle: FrontFeedbackState;
+  bpm: FrontBpmDisplay | null;
+  latencyChip: LatencyChip | null;
+  trackedBpm: number;
+  pulseBeatCount: number;
+  beatSeq: number;
+}
+export interface UseFrontPreviewFeedbackInput {
+  measurementMode: 'finger' | 'gym';
+  isMonitoring: boolean;
+  telemetry: FrontTelemetry;
+  clock?: Clock;
 }
 ```
 
-### 2. `WaveGeom` (sin cambios de forma) — `src/lib/ui/ppg3dProjection.ts`
-
 ```ts
-export interface WaveGeom {
-  waveBaseY: number;  // y 2D de la línea base (sigue calculándose en drawSignal)
-  waveH: number;      // altura 2D disponible
-  midValue: number;   // valor medio de amplitud
-}
+// src/lib/gym/frontLatency.ts (ampliación)
+export interface LatencyStats { median: number; p95: number; worst: number; count: number; }
 ```
-No se añaden campos: `drawSignal` de `ppgCanvasRenderer.ts` no cambia de contrato.
 
-### 3. Constantes nuevas de calibración — `src/lib/ui/ppg3dProjection.ts`
-
-```ts
-const WAVE_D_BASE = 0.0;      // la onda se apoya en la fila frontal de la grilla (z = Z_NEAR)
-const TILT_Z_BASE = 0.16;     // profundidad ganada por altura completa (unidades z-normalizadas)
-const RIBBON_DEPTH_Z = 0.15;  // grosor de la cinta en profundidad (antes WAVE_D_BACK - WAVE_D_FRONT)
-const CREST_BANDS = 4;        // bandas de escala para stroke variable de la cresta
-```
-Se **retiran** `WAVE_D_FRONT` y `WAVE_D_BACK` (sus únicos consumidores son las funciones que se reescriben).
+### Movidas (sin cambio de forma; cambian de archivo, se re-exportan desde `frontPreview.ts`)
+`FrontPreviewGeometry`, `SmartPulseInput`, `SmartPulseOutput`, `LatencyVerdict`, `LatencyChip`, `FrontBpmDisplay`, `PulseTrackResult`.
 
 ---
 
@@ -92,125 +111,93 @@ Se **retiran** `WAVE_D_FRONT` y `WAVE_D_BACK` (sus únicos consumidores son las 
 
 | Ruta | Cambio |
 |---|---|
-| `src/lib/ui/ppg3dProjection.ts` | (1) `makeProjector` expone `waveDBase`, `waveTiltZ`, `wavePlanePoint`, `waveFloorShadow`. (2) `drawWaveRibbon3D` reescrito sobre el plano inclinado (detalle en Functions). (3) `drawGridReferences3D` se muda al plano inclinado para que la escala de amplitud quede pegada a la onda. (4) Cabecera del archivo actualizada para describir la geometría real. |
-| `src/store/ppg3dSettings.ts` | Solo el comentario del header: documentar que `intensity` escala ahora la **inclinación** (TILT_Z) además del lift. Sin cambios de API ni de persistencia (mismos campos, misma versión). |
+| `src/lib/gym/frontPreview.ts` | Pasa a ser **fachada**: conserva `resolveFrontPreviewGeometry` + constantes de geometría, `resolveFrontBpmDisplay`, `physiologicBpm`; **re-exporta** desde los nuevos módulos (`FrontPulseTracker`, `resolveSmartPulseAnim`, `measureFeedbackLatency`, `resolveLatencyVerdict`, `formatLatencyChip`, `LatencyWindow`, FSM, `Clock`). Superficie pública **inalterada** → `ppgCanvasRenderer.ts`, `CameraView.tsx`, `Index.tsx` y `frontPreview.test.ts` siguen compilando sin tocar sus imports. |
+| `src/pages/Index.tsx` | **Elimina** el bloque 809–891 (refs/state/effects/useMemo de front preview) y las props inline de `<CameraView>` (1116–1129). Lo sustituye por `const front = useFrontPreviewFeedback({ measurementMode, isMonitoring: session.isMonitoring, telemetry })` con `telemetry` derivado de `gymStatus`/`lastSignal?.quality`/`router.beatMarker`. Pasa a `<CameraView>` las props de baja frecuencia del `snapshot` + `registerPulseTarget`. |
+| `src/components/CameraView.tsx` | Deja de aplicar el pulso en el render (quita `transform`/`box-shadow`/anillo por JSX). Añade refs `scaleEl`/`glowEl`/`ringEl` y un `useEffect` que llama `registerPulseTarget`. El óvalo mantiene estilos estáticos (tamaño, borde, borderRadius). El anillo pasa a tamaño fijo animado por `transform: scale()` + `opacity` (compositor), no por `inset`. Props de baja frecuencia (`bpm`, `latencyChip`, `lifecycle`, `beatSeq`, `trackedBpm`, `pulseBeatCount`, `gymStatus`, `hideGuide`) se conservan. |
 
 ### Nuevos
 
 | Ruta | Propósito |
 |---|---|
-| `src/lib/ui/__tests__/ppg3dProjection.test.ts` | Tests de la matemática del plano inclinado + smoke de dibujo con ctx stub (ver Testing). |
+| `src/lib/gym/frontClock.ts` | `Clock` + `systemClock` (getMonotonicNow). Reloj inyectable. |
+| `src/lib/gym/frontPulseTracker.ts` | `FrontPulseTracker` + constantes RR/BPM (movidas de `frontPreview.ts`, sin cambio). |
+| `src/lib/gym/frontPulseEnvelope.ts` | `resolveSmartPulseAnim` + `SmartPulseInput/Output` + `FRONT_PULSE_SQI_MIN` (movidas, sin cambio de comportamiento). |
+| `src/lib/gym/frontLatency.ts` | `measureFeedbackLatency`, `resolveLatencyVerdict`, `formatLatencyChip`, presupuestos (movidos) + **nuevo** `LatencyWindow` y `resolveLatencyWindowChip`. |
+| `src/lib/gym/frontFeedbackMachine.ts` | FSM pura: `FrontFeedbackState/Event`, `NEXT_STATE_GRAPH`, `frontFeedbackReducer`, timeouts. |
+| `src/hooks/useFrontPreviewFeedback.ts` | Hook que orquesta tracker + ventana de latencia + FSM + **loop rAF** + `registerPulseTarget` + snapshot de baja frecuencia. |
+| `src/lib/gym/__tests__/frontFeedbackMachine.test.ts` | Exhaustivo del reducer (toda transición, guards, estados imposibles). |
+| `src/lib/gym/__tests__/frontLatency.test.ts` | `LatencyWindow` (mediana/p95 robustas a 1 outlier, vacío, reset) + `measureFeedbackLatency` bordes. |
+| `src/lib/gym/__tests__/frontPulseEnvelope.test.ts` | Paridad de `resolveSmartPulseAnim` con los gates actuales + determinismo por reloj inyectado. |
+| `src/hooks/__tests__/useFrontPreviewFeedback.test.ts` | Hook con rAF/reloj mock: cero setState por frame; edge BEAT alimenta tracker + ventana; `registerPulseTarget` recibe escrituras imperativas; snapshot throttled; reduced-motion; cleanup cancela rAF. |
 
-### NO se modifican (verificado por import-graph)
-
-| Ruta | Razón |
-|---|---|
-| `src/lib/ui/ppgCanvasRenderer.ts` | `drawSignal` ya delega en 3D vía `drawWaveRibbon3D(ctx, state, coords, geom, count)` y en 2D vía su rama propia. La firma no cambia. (Hay cambios sin commitear en este archivo por otra tarea: se respeta su estado actual.) |
-| `src/components/PPGSignalMeter.tsx` | El cableado (`drawGrid3D` antes de `drawSignal`, `state.threeD = { enabled, intensity }`) ya es correcto. |
-| `src/components/ActionButtons.tsx` | El toggle 3D existe y persiste. |
-| Modo 2D (`drawECGGrid`, erase-ahead, phosphor passes) | Intacto por diseño. |
+### NO se modifican
+`src/lib/ui/ppgCanvasRenderer.ts` (solo consume constantes de lente vía fachada), `src/lib/ui/ppg3dProjection.ts`, pipeline DSP, modo 2D/finger, `package.json`.
 
 ---
 
 ## Functions
 
-### Modificadas en `src/lib/ui/ppg3dProjection.ts`
-
-#### `makeProjector(state: PpgRenderState): Projector`
-- Añade `waveDBase = WAVE_D_BASE` y `waveTiltZ = TILT_Z_BASE × intensity` (intensity ya viene clampado 0.6–1.4 como hoy).
-- `wavePlanePoint(u, h)`: `d = waveDBase + clamp(h,0,1) · waveTiltZ; return project(u, d, h)`.
-- `waveFloorShadow(u, h)`: `d = waveDBase + clamp(h,0,1) · waveTiltZ; return floorPoint((u-0.5) · plot.w, Z_NEAR + d · (Z_FAR - Z_NEAR))`.
-- Todo lo demás (horizon, nearY, vpX, floorSpanY, project, scaleAt, floorPoint) queda idéntico: la grilla NO cambia.
-
-#### `drawGridReferences3D(ctx, proj, plot, stats)`
-- Los 5 ticks de amplitud pasan de `proj.project(0, WAVE_D_FRONT, h)` a `proj.wavePlanePoint(0, h)`, de modo que la regla numérica de amplitud queda dibujada SOBRE el plano inclinado, coincidente con el borde izquierdo de la onda.
-- Las etiquetas se alinean a la escala del punto (`p.scale` solo para opacidad; el tamaño de fuente sigue saliendo de `TYPE` — el test D2 de `textMetricsCache.test.ts` exige ≥11 px y `TYPE` importado).
-
-#### `drawWaveRibbon3D(ctx, state, coords, geom, count?)`
-Reescritura interna; firma idéntica. Geometría por muestra i (con `u_i` de `coords[i].x` y `h_i` de `coords[i].y`, ya normalizados como hoy):
-
-| Curva | Fórmula | Uso |
-|---|---|---|
-| Base `B(i)` | `wavePlanePoint(u_i, 0)` | pie de la onda, apoyado en la fila frontal |
-| Cresta frontal `F(i)` | `wavePlanePoint(u_i, h_i)` | trazo brillante + cara frontal |
-| Cresta trasera `K(i)` | `wavePlanePoint(u_i, h_i)` desplazada `+RIBBON_DEPTH_Z` en d | cara superior de la cinta (bisel) |
-| Sombra `S(i)` | `waveFloorShadow(u_i, h_i)` | sombra proyectada en la grilla |
-
-Capas de dibujo (en orden, dentro del clip del plot ya existente):
-1. **Sombra en el piso** `S(i)`: mismo trazo suavizado por segmentos normal/arritmia de hoy, pero con la curva profunda. Alpha 0.16/0.38 como hoy.
-2. **Cara frontal inclinada** `B → F` (cierre por `F` inverso): relleno con gradiente vertical atado a `horizonY..nearY` (el `wallGrad` actual). Es la "pared" que ahora está inclinada: es literalmente el plano de la onda recostado sobre la grilla.
-3. **Cara superior** `F → K`: mismo `topGrad` actual.
-4. **Cresta** sobre `F(i)`: se trocea en `CREST_BANDS` bandas de escala cuantizada (como ya se trocea por color normal/arritmia) para que el `lineWidth` se acerque al grosor físico en cada profundidad. Sin `shadowBlur`, como el resto.
-5. **Fiduciales** SYS/DIA/DIC/T: columna `F(i) → S(i)` (línea inclinada punteada), anillo de impacto elíptico en `S(i)` con radio `× scale de S(i)`, etiquetas sobre `F(i)` con las mismas reglas de colisión ≥48 px y máx 3 por tipo que hoy (esas reglas miden px de pantalla, siguen válidas).
-6. **Cursor de cabeza** en `F(n-1)`: anillos concéntricos con la escala de la muestra (ya no `sFront` constante).
-
-Pools (`POOL_PF_*`, `POOL_PB_*`, `POOL_PFLOOR_*`) se reutilizan con el mismo propósito: `PF` = crestas frontales, `PB` = crestas traseras, `PFLOOR` = sombras; se añade `POOL_PF_SCALE[i]` = escala **por muestra** (antes constante `sFront`), que alimenta bandas y radios. Cero asignaciones nuevas por frame.
-
-#### `drawGrid3D(ctx, state)`
-- Solo la sección 8 (borde frontal) se referencia como la MISMA línea que `wavePlanePoint(u, 0)` por construcción (misma fórmula, mismos operands). Sin cambio visual de la grilla.
+### Modificadas / movidas (comportamiento idéntico; nueva ubicación)
+- `resolveFrontPreviewGeometry(viewportW?, plotW?, plotH?)` — **queda** en `frontPreview.ts`. Sin cambios.
+- `resolveFrontBpmDisplay(kalmanBpm, trackedBpm, acceptedBeats)` — **queda** en `frontPreview.ts`. Sin cambios.
+- `FrontPulseTracker` — **movida** a `frontPulseTracker.ts`; re-export en fachada. Sin cambios.
+- `resolveSmartPulseAnim(input)` — **movida** a `frontPulseEnvelope.ts`; re-export. Sin cambios (misma curva, mismos gates).
+- `measureFeedbackLatency`, `resolveLatencyVerdict`, `formatLatencyChip` — **movidas** a `frontLatency.ts`; re-export. Sin cambios.
 
 ### Nuevas
 
 | Función | Archivo | Propósito |
 |---|---|---|
-| `_bandForScale(s, sMin, sMax)` (interna) | `ppg3dProjection.ts` | Cuantiza la escala de cada muestra a `[0..CREST_BANDS-1]` para el stroke troceado de la cresta. Sin GC: opera sobre índices de los pools. |
-
-### Eliminadas
-
-| Símbolo | Motivo | Migración |
-|---|---|---|
-| `WAVE_D_FRONT`, `WAVE_D_BACK` | Profundidad fija de la cortina; el plano inclinado los reemplaza por `WAVE_D_BASE` + `RIBBON_DEPTH_Z` | Solo se usaban dentro de `ppg3dProjection.ts` (verificado con `search_codebase`). |
+| `frontFeedbackReducer(state, event)` | `frontFeedbackMachine.ts` | Aplica `NEXT_STATE_GRAPH` con guards (BEAT→tracking solo si bpm∈30–220; SQI→lost si `<30`; TICK con timeouts). Transición no permitida devuelve el mismo estado. |
+| `LatencyWindow.push/median/p95/worst/count/reset` | `frontLatency.ts` | Ventana rolling (capacidad 8) de latencias reales; mediana robusta y p95 del peor reciente. Ignora `<0`/no finitos. |
+| `resolveLatencyWindowChip(window)` | `frontLatency.ts` | Chip con texto = mediana; veredicto escalado a CRÍTICA si `p95 > 200`. Envoltura sobre `formatLatencyChip`. |
+| `useFrontPreviewFeedback(input)` | `useFrontPreviewFeedback.ts` | Hook dueño del loop rAF y del estado de retroalimentación (ver Classes/Hook). |
 
 ---
 
 ## Classes
 
-**Ninguna.** Toda la capa de render 3D es funcional pura sobre Canvas 2D (convención del proyecto: `ppg3dProjection.ts`, `ppgCanvasRenderer.ts`). No se introducen clases ni se toca la jerarquía existente.
+### Modificadas (movidas, sin cambio de comportamiento)
+- `FrontPulseTracker` — `frontPulseTracker.ts`. Igual API: `pushBeat`, `getTrackedBpm`, `getCount`, `getLastBeatMs`, `reset`.
+
+### Nuevas
+
+| Clase | Archivo | Métodos clave | Herencia |
+|---|---|---|---|
+| `LatencyWindow` | `frontLatency.ts` | `push(ms)`, `median()`, `p95()`, `worst()`, `count()`, `reset()` | — (usa `RingBuffer<number>` de `src/utils/RingBuffer.ts` si encaja; si no, buffer circular propio sin allocations en caliente) |
+
+### Hook (no es clase, pero es la pieza arquitectónica central)
+- **`useFrontPreviewFeedback`** (`src/hooks/useFrontPreviewFeedback.ts`):
+  - Refs: `trackerRef`, `latencyRef`, `fsmRef`, `lastBeatMsRef`, `prevMarkerRef`, `telemetryRef` (se actualiza cada render), `targetRef`, `reducedRef`, `clock`.
+  - Estado del reducer sobre `fsmRef`; el **loop rAF** lee `fsmRef.current` (no re-suscribe por frame).
+  - **Loop rAF** (`frame(nowMs)`): lee `telemetryRef`; detecta edge BEAT (`beatMarker===1 && prev!==1` y gym+monitoring) → `tracker.pushBeat`, `latency.push(measureFeedbackLatency(lastBeatMs, nowMs))`, `beatSeq++`, `dispatch BEAT`. Calcula `envelope = resolveSmartPulseAnim({...nowMs})`. Si hay target y `envelope.shouldAnimate`: escribe `scaleEl.style.transform`, `glowEl.style.opacity`, `ringEl.style.transform/opacity`. Si no: restaura identidad/0. **Throttle** (≥250 ms) del `setState` del snapshot.
+  - **Gate por ciclo de vida:** la envolvente solo se aplica si `status ∈ {warming, tracking}`; en `idle`/`lost` se fuerza apagado.
+  - `registerTarget(t)`, listener `reducedMotion`, `clock` inyectable (default `systemClock`). Cleanup: `cancelAnimationFrame`.
+  - **Cero estado de React por frame**: el snapshot solo cambia a baja frecuencia; la animación es imperativa.
 
 ---
 
 ## Dependencies
 
-**Ninguna nueva.** Se confirma la decisión ya tomada en el repo: Canvas 2D puro con matemática de proyección propia, sin Three.js/React-Three-Fiber (documentado en el header de `src/store/ppg3dSettings.ts`: más liviano en móvil, sin romper el build). No se toca `package.json`.
+**Ninguna nueva.** Se reutiliza `RingBuffer` (`src/utils/RingBuffer.ts`) si su API encaja con `LatencyWindow`; en su defecto, buffer circular interno. Reloj: `getMonotonicNow` (`src/utils/physio.ts`). No se toca `package.json`. Se conserva la decisión del repo de Canvas 2D puro + funciones puras (sin Three.js). Verificar con `check:architecture` / `check:orphans` que `src/lib/gym/front*` y `src/hooks/useFrontPreviewFeedback.ts` respetan capas.
 
 ---
 
 ## Testing
 
-### Nuevo: `src/lib/ui/__tests__/ppg3dProjection.test.ts`
+### Nuevos
+- **`frontFeedbackMachine.test.ts`**: cada transición del grafo; rechazo de estados imposibles (p. ej. `BEAT` con bpm=250 no lleva a tracking; `FACE_ABSENT` desde `idle` es no‑op); timeouts (`warming`→`lost` a los 6 s; `lost`→`idle` a los 2.5 s); `reset` por `SESSION_STOP`.
+- **`frontLatency.test.ts`**: `LatencyWindow` con 1 outlier entre 8 (la mediana no se mueve, `p95` sí); ventana vacía (`median()===-1`); `reset`; `measureFeedbackLatency(-1/NaN/reloj invertido)`; paridad de `formatLatencyChip` (bordes 100/101, CRÍTICA >200, `MS ?`).
+- **`frontPulseEnvelope.test.ts`**: paridad exacta con los asserts actuales de `resolveSmartPulseAnim` (reduced-motion→0, sin `lastBeatMs`→0, SQI<30 sin marcador→0, rango 30–220, decaimiento, coherencia ×0.55/0.8/1). Determinismo: mismo `nowMs` inyectado ⇒ misma salida.
+- **`useFrontPreviewFeedback.test.ts`** (jsdom + rAF/`matchMedia` mock + reloj inyectado): (1) espía `setState`/re‑render → **no** se llama por frame durante la animación; (2) edge BEAT ⇒ `tracker.getCount()` y `latency.count()` incrementan; (3) `registerTarget({scaleEl,glowEl,ringEl})` recibe `style.transform/opacity` escritos por el loop; (4) snapshot (bpm/chip) se actualiza como máximo cada ~250 ms; (5) `reducedMotion=true` ⇒ sin escrituras imperativas; (6) unmount ⇒ `cancelAnimationFrame`.
 
-Construcción de un `PpgRenderState` mínimo (mismo patrón que `src/lib/ui/__tests__/visualFeedback.test.ts` y `phaseGuidance.test.ts`: layout fijo, `props` mínimos, `buffer: null`, `threeD: { enabled: true, intensity: 1 }`). Un `ctx` stub tipo Proxy que registra `moveTo/lineTo/bezierCurveTo/ellipse/fill/stroke` sin ejecutar canvas real (jsdom no tiene 2D real).
+### Regresiones que deben seguir verdes (`check:all`)
+- `frontPreview.test.ts` (fachada intacta: imports y asserts sin cambios).
+- `textMetricsCache.test.ts` (bloque D2), `renderBudget.test.ts`, `renderPacing.test.ts`.
+- `check:no-sim`, `check:architecture`, `check:orphans`, `check:feedback`.
 
-Aserciones matemáticas (el corazón del plan — la perspectiva es aritmética, se verifica sin dispositivo):
-
-1. **Apoyo en la grilla:** `wavePlanePoint(u, 0).y === horizonY + floorSpanY` (base de la onda == fila frontal de la grilla, tolerancia 1e-9), para todo u.
-2. **Monotonía de encogimiento:** para u fijo, `wavePlanePoint(u, 1).scale < wavePlanePoint(u, 0).scale`; la escala decrece monótonamente con h.
-3. **Recostado real (crestas hacia el punto de fuga):** para u=0.2, `|wavePlanePoint(0.2, 1).x − vpX| < |wavePlanePoint(0.2, 0).x − vpX|` (la cresta está más cerca del punto de fuga que su base — imposible con la cortina de profundidad fija).
-4. **Sombra coherente:** `waveFloorShadow(u, h).y ≤ wavePlanePoint(u, 0).y` (la sombra nunca cae por delante de la base) y avanza hacia el horizonte al crecer h.
-5. **Intensidad:** `intensity 0.6` ⇒ `waveTiltZ = 0.096`; `1.4` ⇒ `0.224`; fuera de rango se clamp igual que hoy.
-6. **Grosor de cinta:** la cresta trasera `K(i)` (RIBBON_DEPTH_Z añadido) siempre tiene `scale` ≤ la frontal `F(i)` para la misma muestra.
-7. **Smoke de dibujo:** `drawWaveRibbon3D` con coords sintéticas (sinusoide de 200 muestras + tramo `isArr`) no lanza, y ocurre al menos un `bezierCurveTo` con coordenadas dentro del rect del plot; con `traceRevealed=false` dibuja la versión apagada sin lanzar.
-8. **Eje de amplitud pegado al plano:** tras `drawGrid3D`, los ticks de amplitud caen en el rango `y ∈ [wavePlanePoint(0,1).y, wavePlanePoint(0,0).y]` (±2 px).
-9. **Sin estado global con fugas:** llamar `makeProjector` con dos states distintos y verificar independencia (una llamada no muta a la otra).
-
-### Regresiones existentes que deben seguir verdes (se ejecutan en `check:all`)
-
-| Archivo | Qué vigila |
-|---|---|
-| `src/lib/ui/compositor/__tests__/textMetricsCache.test.ts` (bloque D2) | `ppg3dProjection.ts` sigue importando `TYPE` de tokens y sin fuentes <11 px en `ctx.font`. |
-| `src/lib/ui/__tests__/visualFeedback.test.ts`, `phaseGuidance.test.ts` | `PpgRenderState` no cambia de forma. |
-| `src/lib/ui/__tests__/renderBudget.test.ts`, `renderPacing.test.ts` | Secciones y presupuestos intactos (no se añaden secciones de render). |
-| `scripts/check-no-simulation.mjs` (`check:no-sim`) | Sin `Math.random` ni datos simulados en el pipeline. |
-| `scripts/check-architecture.mjs`, `check-orphan-imports.mjs` | Imports y capas respetados. |
-
-### Validación manual (obligatoria — la calibración final es visual)
-
-`npm run dev` → activar el toggle 3D (botón Box en `ActionButtons`, persiste) y verificar en el navegador:
-- La base de la onda toca exactamente la línea frontal verde de la grilla.
-- Al latir, la cresta se encoge y se acerca al horizonte (mismo carácter de perspectiva que las filas de la grilla).
-- La sombra se hunde en la grilla hacia atrás en cada cresta.
-- Fiduciales: columnas inclinadas, anillos dentro de la grilla.
-- Toggle OFF ⇒ modo 2D idéntico al actual (regresión visual por comparación).
+### Validación manual (obligatoria)
+`npm run dev` → modo gym: el anillo late suave al ritmo cardíaco real (transform/opacity, sin `inset`); el chip de latencia muestra la mediana y tolera un frame perdido; la píldora de BPM prioriza RR>Kalman; reduced‑motion congela; ancho móvil sin recorte; **modo finger idéntico** al actual.
 
 ---
 
@@ -218,13 +205,15 @@ Aserciones matemáticas (el corazón del plan — la perspectiva es aritmética,
 
 Cada paso deja `npm run check:all` en verde.
 
-1. **Proyector inclinado.** En `makeProjector`: `waveDBase`, `waveTiltZ`, `wavePlanePoint`, `waveFloorShadow` + constantes `WAVE_D_BASE`, `TILT_Z_BASE`, `RIBBON_DEPTH_Z`. Tests 1–6 del bloque nuevo (matemática pura, sin tocar dibujo aún). *La física primero: si la fórmula está mal, nada de lo demás la salva.*
-2. **Eje de amplitud.** `drawGridReferences3D` migra a `wavePlanePoint`. La regla queda pegada al plano de la onda.
-3. **Reescritura de `drawWaveRibbon3D`.** Capas 1–6 (sombra, cara frontal inclinada, cara superior, cresta por bandas, fiduciales, cursor). Eliminar `WAVE_D_FRONT/WAVE_D_BACK`. Tests 7–9.
-4. **Calibración.** Ajuste de `TILT_Z_BASE` y `RIBBON_DEPTH_Z` con la app real en navegador (validación manual). Documentar los valores elegidos y el por qué en el header del archivo.
-5. **Cierre.** `npm run check:all` completo (lint + typecheck + orphans + architecture + feedback + no-sim + tests + build + no-sim:dist). Verificación visual final en modo 2D y 3D.
+1. **Fachada + extracción pura (cero cambio de comportamiento).** Crear `frontClock.ts`, `frontPulseTracker.ts`, `frontPulseEnvelope.ts`, `frontLatency.ts`; mover el código desde `frontPreview.ts`; convertir `frontPreview.ts` en fachada re-export. Tests existentes pasan sin tocar imports.
+2. **`LatencyWindow`** en `frontLatency.ts` + `frontLatency.test.ts` (nuevos) + `resolveLatencyWindowChip`. check:all.
+3. **FSM** `frontFeedbackMachine.ts` + `frontFeedbackMachine.test.ts` (exhaustivo). Aún sin cablear. check:all.
+4. **Hook** `useFrontPreviewFeedback.ts` con rAF/reloj inyectables + `registerPulseTarget` + snapshot throttled + gate por ciclo de vida. Unit‑test del hook. check:all.
+5. **Cablear `Index.tsx`**: sustituir 809–891 y las props 1116–1129 por el hook; pasar `registerPulseTarget` y snapshot. check:all.
+6. **Cablear `CameraView.tsx`**: refs `scaleEl/glowEl/ringEl`, registro imperativo, anillo por `transform`+`opacity`, quitar animación del render. check:all.
+7. **Calibración y verificación final**: visual gym (móvil+escritorio), finger sin regresión, `check:all` completo.
 
-**Orden justificado:** la matemática antes que el dibujo; el eje antes que la onda (queda alineado de una vez); la calibración al final porque necesita ojo humano sobre el resultado, no números a priori.
+**Orden justificado:** matemática pura antes que estado; estado (FSM/ventana) antes que el loop; el loop antes de cablear UI; la UI al final para poder verificar cada capa aislada.
 
 ---
 
@@ -232,26 +221,22 @@ Cada paso deja `npm run check:all` en verde.
 
 | Riesgo | Mitigación |
 |---|---|
-| **Legibilidad de las crestas** con fuerte inclinación (se encogen hasta ~50 %). | `intensity` (0.6–1.4) ya es el mando del usuario; `TILT_Z_BASE = 0.16` es un punto de partida conservador calibrable en el paso 4. El trazo de cresta por bandas de escala compensa grosor físico. |
-| **Coste por frame** de dos caras rellenas + cresta troceada en ≤4×2=8 trazos. | Ya hay 6+ trazos por frame en la versión actual (sombra, top, wall, crest×segmentos, fiduciales). Las bandas añaden ≤4 beginPath; `renderBudget` mide por sección si algo se descontrola. Sin `shadowBlur`, sin `measureText`, sin asignaciones: se conservan todas las reglas de rendimiento existentes. |
-| **La sombra profunda se solapa con la lente del dedo** (z=2.45). | El alcance máximo de la onda es `d ≤ waveTiltZ·1.4 + RIBBON_DEPTH_Z ≈ 0.45` ⇒ z ≤ ~3.1 solo en el caso extremo (crestas al 100 % de altura); las crestas típicas (h≈0.6–0.8) quedan en z≈1.6–2.0, por delante de la lente. La lente se dibuja en `drawGrid3D` (capa anterior): la onda pasa por delante, nunca detrás. Si el solape resulta feo en calibración, se sube `TILT_Z` o se recorta el alpha de sombra cerca de z>2.2. |
-| **WebViews viejas / roundRect** | El polyfill ya existe en `ppgCanvasRenderer.ts`. No se usan nuevas APIs de canvas. |
-| **Apariencia subjetiva final** | La perspectiva es correcta por construcción (misma pinhole que la grilla, verificada por tests), pero el "gusto" del ángulo se decide en el navegador con el ojo del usuario. Por eso el paso 4 existe y el usuario puede calibrar con `intensity`. |
+| **Conflicto de estilos** entre la escritura imperativa (`transform`/`opacity` del hook) y el render de React del óvalo. | React **no** escribe `transform`/`opacity`/`box-shadow` del óvalo/anillo (se quitan del JSX); el hook es el único dueño de esas propiedades. Test del hook lo verifica. |
+| **Tres loops rAF** (captura RVFC en `useFrameLoop`, render de canvas en `PPGSignalMeter`, front‑preview aquí). | El loop front‑preview solo corre en gym+monitoring, hace trabajo mínimo (2–3 writes de estilo) y se auto‑pausa con la pestaña oculta (beneficio de rAF). Si el presupuesto lo exige, se puede consolidar en un `onFrame(nowMs)` invocado por un loop existente (opción documentada, no elegida por ahora para preservar testeabilidad). |
+| **Gate por ciclo de vida** (`idle`/`lost` apagan la envolvente) cambia sutilmente el comportamiento frente al modelo actual. | Es un refinamiento deliberado de "sin dato no hay promesa"; la matemática de la envolvente (`resolveSmartPulseAnim`) queda intacta y su test de paridad pasa. Verificado visualmente. |
+| **`LatencyWindow` con `RingBuffer` ajeno**. Si la API de `RingBuffer` no encaja (p. ej. exige capacidad fija distinta), se implementa buffer circular interno sin allocations. |
+| **Reglas de arquitectura/orphans** al añadir `src/lib/gym/front*` y el hook. | Todo export se consume (fachada + hook + tests). `check:architecture`/`check:orphans` en cada paso. |
 
 ### Lo que este plan NO promete
-
-- No añade nueva información clínica: es presentación pura sobre las mismas coordenadas honestas (`waveHonesty`, `amplitudeStats`).
-- No simula nada: la onda dibujada sigue siendo exactamente la señal medida, muestra por muestra.
-- No toca el modo 2D, que permanece como está (clínico, phosphor 3-pass, erase-ahead).
+- No cambia la matemática fisiológica validada (curva, umbrales, rangos, mediana de RR): solo su estructura y su modelo de conducción.
+- No simula datos ni maquilla lecturas; la latencia y el pulso salen de telemetría real.
+- No toca el modo 2D/finger ni el pipeline DSP.
 
 ---
 
 ## Resumen de verificación al cierre
-
-- `npm run check:all` en verde (los tests existentes más el archivo nuevo).
-- Pruebas nuevas del plano inclinado: 9 aserciones (apoyo en grilla, encogimiento monótono, alejamiento al punto de fuga, sombra coherente, intensidad, cinta, smoke, eje pegado, independencia de proyectores).
-- Verificación visual en navegador con el toggle 3D ON/OFF.
-
-
-
-
+- `npm run check:all` en verde (tests existentes vía fachada + 4 archivos de test nuevos).
+- Prueba de **cero re-render por frame** (espía de `setState`) y de **escrituras imperativas** sobre `transform`/`opacity`.
+- Prueba de **ventana de latencia** robusta a un frame perdido.
+- Prueba exhaustiva de la **FSM** (sin estados imposibles).
+- Verificación visual en navegador: gym (móvil+escritorio) y finger.

@@ -9,12 +9,11 @@ import {
   type ExposureCapability,
 } from '@/lib/optics/exposureGovernor';
 import { resolveGymGuide, type GymPreviewStatus } from '@/lib/gym/gymGuide';
-import {
-  formatLatencyChip,
-  resolveFrontBpmDisplay,
-  resolveFrontPreviewGeometry,
-  type SmartPulseOutput,
-} from '@/lib/gym/frontPreview';
+import { resolveFrontPreviewGeometry } from '@/lib/gym/frontPreview';
+import type {
+  FrontFeedbackSnapshot,
+  FrontPulseTarget,
+} from '@/hooks/useFrontPreviewFeedback';
 
 const log = createLogger("CameraView");
 
@@ -93,33 +92,17 @@ interface CameraViewProps {
    */
   gymStatus?: GymPreviewStatus;
   /**
-   * Animación inteligente de pulso frontal (precalculada en el propietario
-   * con `resolveSmartPulseAnim` a partir de latidos REALES del pipeline).
-   * Sin este dato no hay animación: nunca se inventa un pulso decorativo.
+   * Snapshot de baja frecuencia de la retroalimentación frontal (del hook
+   * `useFrontPreviewFeedback`): BPM mostrado, chip de latencia, ciclo de vida
+   * y contador de latidos. La animación por frame NO viaja por aquí (es
+   * imperativa); esto es solo lo que se pinta a baja frecuencia.
    */
-  frontPulse?: SmartPulseOutput;
+  frontFeedback?: FrontFeedbackSnapshot;
   /**
-   * Contador monótono de latidos reales (flancos de `isPeak`). Cambia solo
-   * cuando el pipeline confirma un latido nuevo; reinicia la animación CSS.
+   * Registra los elementos DOM que el hook anima por frame de forma imperativa
+   * (escala del óvalo, resplandor y anillo de latido sobre transform/opacity).
    */
-  beatSeq?: number;
-  /**
-   * Latencia detección→presentación del último latido (ms, mismo reloj).
-   * Se muestra como chip con veredicto y color (`formatLatencyChip`).
-   * `null`/ausente = aún sin latido medido: no se pinta nada.
-   */
-  feedbackLatencyMs?: number | null;
-  /**
-   * Cadencia rastreada por mediana de RR (`FrontPulseTracker.getTrackedBpm`).
-   * Con latidos suficientes es más robusta que Kalman; la precedencia la
-   * decide `resolveFrontBpmDisplay`, no este componente.
-   */
-  trackedBpm?: number;
-  /**
-   * Latidos reales aceptados por el tracker (umbral de robustez: 4 latidos
-   * ⇒ 3 intervalos RR para que la mediana tolera un espurio).
-   */
-  pulseBeatCount?: number;
+  registerPulseTarget?: (t: FrontPulseTarget) => void;
   /**
    * Oculta la guía DOM cuando la señal ya es estable (M3 lista): la guía se
    * retira y el héroe pasa a ser el número de pulso (un solo héroe).
@@ -364,7 +347,7 @@ async function getBestEnvironmentCameraDeviceId(): Promise<string | undefined> {
 }
 
 const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
-  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, gymStatus, frontPulse, beatSeq = 0, feedbackLatencyMs = null, trackedBpm = 0, pulseBeatCount = 0, hideGuide = false, onInterrupted },
+  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, gymStatus, frontFeedback, registerPulseTarget, hideGuide = false, onInterrupted },
   ref
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -412,6 +395,18 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   onStreamReadyRef.current = onStreamReady;
   const onInterruptedRef = useRef(onInterrupted);
   onInterruptedRef.current = onInterrupted;
+  // Elementos que el hook de retroalimentación anima por frame (imperativo):
+  // escala del óvalo, resplandor y anillo de latido sobre transform/opacity.
+  const scaleElRef = useRef<HTMLDivElement>(null);
+  const glowElRef = useRef<HTMLDivElement>(null);
+  const ringElRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    registerPulseTarget?.({
+      scaleEl: scaleElRef.current,
+      glowEl: glowElRef.current,
+      ringEl: ringElRef.current,
+    });
+  }, [registerPulseTarget, measurementMode]);
   /**
    * Generación de arranque: cada start/stop/desmontaje la incrementa. Los
    * `await` intermedios capturan su generación y abortan si cambió, de modo
@@ -1061,13 +1056,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             const coh = typeof gymStatus?.coherence === 'number' ? gymStatus.coherence : 0;
             const cohWarm = gymStatus?.coherenceWarm === true;
             const cohPct = Math.max(0, Math.min(100, Math.round(coh * 100)));
-            // PPM mostradas: mediana de RR real (con latidos suficientes)
-            // tiene precedencia sobre Kalman; fuera de 30–220 se rechaza.
-            const bpmDisplay = resolveFrontBpmDisplay(
-              typeof gymStatus?.kalmanBpm === 'number' ? gymStatus.kalmanBpm : undefined,
-              trackedBpm,
-              pulseBeatCount,
-            );
+            // PPM mostradas: las resuelve el hook (mediana de RR con latidos
+            // suficientes > Kalman; fuera de 30–220 se rechaza). Baja frecuencia.
+            const bpmDisplay = frontFeedback?.bpm ?? null;
             const illum = (gymStatus?.illuminationStatus ?? 'OPTIMAL').toUpperCase();
             const illumWord = illum === 'OPTIMAL' ? 'LUZ ÓPTIMA'
               : illum === 'LOW_LIGHT' ? 'POCA LUZ'
@@ -1077,32 +1068,27 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             const frameColor = guide.locked
               ? "rgba(16, 185, 129, 0.9)"
               : "rgba(245, 158, 11, 0.85)";
-            // Animación INTELIGENTE: el glow late SOLO con latidos reales
-            // (frontPulse sale de resolveSmartPulseAnim: SQI>=30, Kalman
-            // 30–220, reduced-motion → 0). Sin dato no hay promesa visual.
-            const smart = frontPulse?.shouldAnimate === true ? frontPulse : null;
-            const pulseScale = smart ? smart.scale : 1;
-            const pulseGlow = smart ? smart.glowAlpha : 0;
-            const ringExtra = smart ? smart.ringPx : 0;
+            // La animación de pulso (escala del óvalo, resplandor y anillo) la
+            // escribe el hook de forma IMPERATIVA por frame sobre scaleEl/glowEl/
+            // ringEl. Aquí solo queda el color de resplandor según el bloqueo
+            // (baja frecuencia); su OPACIDAD la anima el hook.
             const glowColor = guide.locked
-              ? `0 0 ${Math.round(24 + pulseGlow * 60)}px rgba(16, 185, 129, ${(0.35 + pulseGlow).toFixed(3)}), inset 0 0 20px rgba(16, 185, 129, 0.15)`
+              ? "0 0 28px rgba(16, 185, 129, 0.6), inset 0 0 22px rgba(16, 185, 129, 0.18)"
               : "0 0 24px rgba(245, 158, 11, 0.30)";
-            // Chip de latencia con veredicto y color: un móvil lento avisa
-            // (ALTA/CRÍTICA), no muestra un número gris neutro.
-            const latencyChip = formatLatencyChip(feedbackLatencyMs);
+            // Chip de latencia con veredicto y color (lo resuelve el hook).
+            const latencyChip = frontFeedback?.latencyChip ?? null;
             return (
             <div
+              ref={scaleElRef}
               role="status"
               aria-live="polite"
-              data-beat-seq={beatSeq}
+              data-beat-seq={frontFeedback?.beatSeq ?? 0}
               style={{
                 width: `${geo.ovalW}px`,
                 height: `${geo.ovalH}px`,
                 borderRadius: `${Math.round(geo.ovalW / 2)}px`,
                 border: `2px solid ${frameColor}`,
-                boxShadow: glowColor,
-                transform: pulseScale !== 1 ? `scale(${pulseScale.toFixed(4)})` : undefined,
-                transition: "border-color 0.3s ease, box-shadow 0.12s linear, transform 0.12s linear",
+                transition: "border-color 0.3s ease",
                 position: "relative",
                 display: "flex",
                 flexDirection: "column",
@@ -1111,22 +1097,35 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 paddingTop: "24px",
               }}
             >
-              {/* Anillo de latido REAL: se expande con cada pico detectado y
-                  decae hasta el siguiente. Solo existe con dato (smart); sin
-                  latido no se pinta nada, nunca un anillo decorativo. */}
-              {smart && (
-                <div
-                  aria-hidden="true"
-                  style={{
-                    position: "absolute",
-                    inset: `${-Math.round(4 + ringExtra)}px`,
-                    borderRadius: `${Math.round(geo.ovalW / 2) + 8}px`,
-                    border: `1.5px solid ${guide.locked ? "rgba(16, 185, 129, 0.75)" : "rgba(245, 158, 11, 0.6)"}`,
-                    opacity: Math.max(0.12, Math.min(0.85, smart.pulse)),
-                    pointerEvents: "none",
-                  }}
-                />
-              )}
+              {/* Resplandor de pulso: el hook anima su OPACIDAD por frame
+                  (compositor). Color fijo según el bloqueo (baja frecuencia). */}
+              <div
+                ref={glowElRef}
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  borderRadius: `${Math.round(geo.ovalW / 2)}px`,
+                  boxShadow: glowColor,
+                  opacity: 0,
+                  pointerEvents: "none",
+                }}
+              />
+              {/* Anillo de latido REAL: el hook anima su transform scale +
+                  opacity por frame (compositor). Existe siempre; en reposo queda
+                  en opacity 0. Sin latido no se ve, nunca un anillo decorativo. */}
+              <div
+                ref={ringElRef}
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: "-4px",
+                  borderRadius: `${Math.round(geo.ovalW / 2) + 8}px`,
+                  border: `1.5px solid ${guide.locked ? "rgba(16, 185, 129, 0.75)" : "rgba(245, 158, 11, 0.6)"}`,
+                  opacity: 0,
+                  pointerEvents: "none",
+                }}
+              />
               {/* Esquinas de encuadre (lenguaje visor): el óvalo guía, las
                   esquinas confirman el bloqueo sin tapar la cara. */}
               {(['tl', 'tr', 'bl', 'br'] as const).map((corner) => (
