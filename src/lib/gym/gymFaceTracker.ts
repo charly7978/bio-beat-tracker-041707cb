@@ -25,6 +25,7 @@
  */
 
 import { FaceCorrelationAnalyzer } from './faceCorrelationAnalyzer';
+import { CifaV2Analyzer } from './cifaV2Analyzer';
 
 export interface FaceBoundingBox {
   x: number;
@@ -137,6 +138,17 @@ export class GymFaceTracker {
    * de la escena que no mueven la máscara de piel, p. ej. fondo en bordes).
    */
   private readonly cifa = new FaceCorrelationAnalyzer();
+  /**
+   * CIFA-v2 (CPA-CCE): pirámide gruesa→fina + subpíxel + oclusión por
+   * cuadrantes + coherencia espectral ponderada por SNR. Corre en paralelo a
+   * v1 y la fusión toma el MÁXIMO de ambas evidencias de movimiento (ante
+   * duda, el frame se trata como movido: la calidad baja, el pulso jamás se
+   * inventa). La coherencia v2 pondera la fusión cuando está tibia; si no,
+   * se conserva el criterio v1 heredado 65/35.
+   */
+  private readonly cifaV2 = new CifaV2Analyzer();
+  /** Oclusión local del último frame (parpadeo/mano): degrada fusión. */
+  private lastOcclusion = false;
 
   /**
    * Resetea el estado del rastreador al cambiar de sesión o de cámara.
@@ -169,6 +181,8 @@ export class GymFaceTracker {
     this.smoothWeights[3] = 0.17;
     this.smoothWeights[4] = 0.17;
     this.cifa.reset();
+    this.cifaV2.reset();
+    this.lastOcclusion = false;
   }
 
   /**
@@ -320,11 +334,24 @@ export class GymFaceTracker {
     // piel no registra. Se evalúa en TODOS los frames con imagen, también
     // sin rostro, para no congelar la referencia entre huecos.
     const cifaFirst = this.cifa.trackGlobalMotion(data, width, height);
-    let cifaNccMotion = cifaFirst.nccMotion;
-    let cifaNccPeak = cifaFirst.nccPeak;
+    // CIFA-v2 en paralelo: pirámide + subpíxel + cuadrantes. El máximo de
+    // ambas manda (nunca subestimar movimiento). La oclusión local se
+    // propaga como penalización adicional de 0.25 (parpadeo/mano ≠ traslación).
+    const cifa2First = this.cifaV2.trackGlobalMotion(data, width, height);
+    this.lastOcclusion = cifa2First.localOcclusion;
+    let cifaNccMotion = Math.max(cifaFirst.nccMotion, cifa2First.nccMotion);
+    if (cifa2First.localOcclusion) cifaNccMotion = Math.min(1, cifaNccMotion + 0.25);
+    // Pico y desplazamiento: los de v2 (subpíxel) cuando hay historia en ambos;
+    // si v2 aún no tiene previo, conserva v1 para no congelar la referencia.
+    let cifaNccPeak = Math.min(cifaFirst.nccPeak, cifa2First.nccPeak);
     let cifaShiftPx = Math.sqrt(
-      cifaFirst.shiftX * cifaFirst.shiftX + cifaFirst.shiftY * cifaFirst.shiftY,
+      cifa2First.shiftX * cifa2First.shiftX + cifa2First.shiftY * cifa2First.shiftY,
     );
+    if (!Number.isFinite(cifaShiftPx)) {
+      cifaShiftPx = Math.sqrt(
+        cifaFirst.shiftX * cifaFirst.shiftX + cifaFirst.shiftY * cifaFirst.shiftY,
+      );
+    }
 
     // === PASO 2: SEGMENTACIÓN DINÁMICA DE PIEL Y ACUMULACIÓN ===
     const stride = 2;
@@ -439,11 +466,14 @@ export class GymFaceTracker {
     this.consecutiveDetections++;
     if (wasLost) {
       this.cifa.reset();
+      this.cifaV2.reset();
+      this.lastOcclusion = false;
       // La NCC de este frame se reevalúa contra referencia limpia.
       const fresh = this.cifa.trackGlobalMotion(data, width, height);
-      cifaNccMotion = fresh.nccMotion;
-      cifaNccPeak = fresh.nccPeak;
-      cifaShiftPx = Math.sqrt(fresh.shiftX * fresh.shiftX + fresh.shiftY * fresh.shiftY);
+      const fresh2 = this.cifaV2.trackGlobalMotion(data, width, height);
+      cifaNccMotion = Math.max(fresh.nccMotion, fresh2.nccMotion);
+      cifaNccPeak = Math.min(fresh.nccPeak, fresh2.nccPeak);
+      cifaShiftPx = Math.sqrt(fresh2.shiftX * fresh2.shiftX + fresh2.shiftY * fresh2.shiftY);
     }
 
     // === PASO 4: MOMENTOS ESPACIALES Y ESTIMACIÓN DE CAJA FACIAL ===

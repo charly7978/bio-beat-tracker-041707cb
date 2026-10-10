@@ -325,6 +325,63 @@
   }
 }
 
+/* Fondo volumétrico en vivo (SpatialBackdrop): lienzo WebGL de baja
+   resolución escalado + respaldo CSS si WebGL no existe. Siempre detrás
+   del video (z-0) y sin puntero. */
+@layer utilities {
+  .spatial-backdrop-canvas,
+  .spatial-backdrop-fallback {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .spatial-backdrop-canvas {
+    object-fit: cover;
+  }
+
+  /* Vidrio espacial 2.0: el reflejo especular sigue al puntero/dedo vía
+     --mx/--my (ver `attachSpatialHighlight`). Sin esas variables el vidrio
+     queda en su estado base: realce cenital tenue. */
+  .spatial-glass {
+    position: relative;
+  }
+  .spatial-glass::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(
+      140% 120% at var(--mx, 50%) var(--my, 0%),
+      rgba(255, 255, 255, 0.14),
+      rgba(255, 255, 255, 0.03) 42%,
+      transparent 68%
+    );
+    opacity: 0.9;
+  }
+
+  /* Microfísica de presión: el integrador escribe transform por frame;
+     aquí solo el origen y la pista al compositor. */
+  .spring-press {
+    transform-origin: center;
+    will-change: transform;
+  }
+
+  /* UI adaptativa por densidad (Calm UI): en foco (buena señal midiendo)
+     el cromo secundario retrocede y el héroe (pulso) manda. */
+  .calm-dim {
+    transition: opacity 420ms ease-out;
+  }
+  [data-density="focus"] .calm-dim {
+    opacity: 0.45;
+  }
+  [data-density="focus"] .spatial-backdrop-canvas {
+    opacity: 0.85;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-cardiac,
   .animate-phase-breathe,

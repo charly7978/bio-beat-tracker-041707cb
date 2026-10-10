@@ -15,6 +15,9 @@ import { useFrameLoop } from "@/hooks/useFrameLoop";
 import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
+import SpatialBackdrop from "@/components/visual/SpatialBackdrop";
+import SpringButton from "@/components/visual/SpringButton";
+import { attachSpatialHighlight } from "@/lib/ui/spatialHighlight";
 import { PoincarePlot } from "@/components/PoincarePlot";
 import { WebrtcCallWidget } from "@/components/WebrtcCallWidget";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
@@ -822,6 +825,21 @@ const Index = () => {
     },
   });
 
+  // ── Capa visual adaptativa (UI cognitiva local, sin servidor) ──
+  // La densidad reagrupa el cromo por contexto real: en foco (midiendo con
+  // buena señal) lo secundario retrocede (Calm UI) y manda el héroe.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const vizDensity = !session.isMonitoring
+    ? "idle"
+    : (lastSignal?.quality ?? 0) > 60
+      ? "focus"
+      : "search";
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    return attachSpatialHighlight(el);
+  }, []);
+
   // CONTROL DE CALIBRACIÓN
   useEffect(() => {
     if (!router.vitalSigns.isCalibrating) return;
@@ -920,7 +938,7 @@ const Index = () => {
   };
 
   return (
-    <div className="fixed inset-0 flex flex-col bg-black" style={{ 
+    <div ref={rootRef} data-density={vizDensity} className="fixed inset-0 flex flex-col bg-black" style={{ 
       height: '100svh',
       width: '100vw',
       maxWidth: '100vw',
@@ -937,8 +955,17 @@ const Index = () => {
     }}>
       {/* SPLASH / BOOT SCREEN — Puerta de entrada a pantalla completa inmersiva */}
       {!session.isFullscreen && (
-        <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-gradient-to-b from-zinc-950 via-black to-zinc-950 animate-in fade-in duration-700">
-          <div className="relative flex flex-col items-center max-w-xs text-center space-y-10 px-4">
+        <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden bg-black animate-in fade-in duration-700">
+          {/* Fondo volumétrico en vivo + velo de legibilidad */}
+          <div className="absolute inset-0" aria-hidden="true">
+            <SpatialBackdrop
+              quality={lastSignal?.quality ?? 0}
+              beatMarker={router.beatMarker ?? 0}
+              mode={measurementMode}
+            />
+          </div>
+          <div className="absolute inset-0 bg-gradient-to-b from-zinc-950/70 via-black/55 to-zinc-950/80 pointer-events-none" aria-hidden="true" />
+          <div className="relative z-10 flex flex-col items-center max-w-xs text-center space-y-10 px-4">
             
             {/* Logo Pulsante / Anillos Biomédicos — glow estático (sin blur
                 animado por frame: el ripple escalado con blur-3xl era el mayor
@@ -996,12 +1023,12 @@ const Index = () => {
               </button>
             </div>
 
-            <button 
+            <SpringButton
               onClick={() => {
                 session.enterFullScreen();
                 session.startMonitoring();
               }}
-              className="group relative px-8 py-3.5 overflow-hidden rounded-2xl transition-all duration-300 active:scale-95 shadow-xl shadow-emerald-950/40"
+              className="group relative px-8 py-3.5 overflow-hidden rounded-2xl transition-all duration-300 shadow-xl shadow-emerald-950/40"
             >
               <div className="absolute inset-0 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-500 opacity-90 group-hover:opacity-100 transition-opacity" />
               <div className="absolute inset-0 border border-emerald-300/40 rounded-2xl" />
@@ -1009,25 +1036,25 @@ const Index = () => {
                 <Activity className="w-4 h-4 text-emerald-200" />
                 INICIAR SISTEMA
               </span>
-            </button>
+            </SpringButton>
 
             {/* Qué hace la app, en lenguaje llano (la jerga de ingeniería
                 RING BUFFERS/PPG-RG/RMSSD no es entendible con el móvil en la
                 mano, obj. NUEVA-1): cuatro promesas legibles. */}
             <div className="pt-6 grid grid-cols-2 gap-x-6 gap-y-4 opacity-90 animate-in slide-in-from-bottom-6 duration-700 delay-200 fill-mode-both">
-              <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
+              <div className="text-left space-y-1 glass-card spatial-glass p-2.5 rounded-xl border border-white/5">
                 <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Lectura</p>
                 <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">PULSO EN<br/>TIEMPO REAL</p>
               </div>
-              <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
+              <div className="text-left space-y-1 glass-card spatial-glass p-2.5 rounded-xl border border-white/5">
                 <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Proceso</p>
                 <p className="text-cyan-300 text-[9px] font-mono leading-tight font-bold">EN TU MÓVIL<br/>SIN SERVIDOR</p>
               </div>
-              <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
+              <div className="text-left space-y-1 glass-card spatial-glass p-2.5 rounded-xl border border-white/5">
                 <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Resultado</p>
                 <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">RITMO CLARO<br/>Y SIMPLE</p>
               </div>
-              <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
+              <div className="text-left space-y-1 glass-card spatial-glass p-2.5 rounded-xl border border-white/5">
                 <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Privacidad</p>
                 <p className="text-indigo-300 text-[9px] font-mono leading-tight font-bold">DATOS<br/>PROTEGIDOS</p>
               </div>
@@ -1036,15 +1063,27 @@ const Index = () => {
             <div className="pt-4 space-y-1 opacity-70 text-center font-mono text-[8px] text-zinc-400 uppercase tracking-widest">
               <p>Hardware: sensor óptico de cámara (bienestar, no médico)</p>
               <p>Engine v4.0.2 · estimaciones experimentales</p>
+              <p className="text-emerald-300/80">
+                Motor visual: {webgpuAvail === 'yes' ? 'WebGPU listo · sombreado GPU activo' : webgpuAvail === 'checking' ? 'Detectando GPU…' : 'Sombreado GPU activo'} · vidrio espacial · muelle real
+              </p>
             </div>
           </div>
         </div>
       )}
 
       <div className="flex-1 relative">
+        {/* FONDO VOLUMÉTRICO en vivo (z-0, tras el video; visible en idle y
+            a través del cromo de vidrio durante la medición) */}
+        <div className="absolute inset-0 z-0 overflow-hidden" aria-hidden="true">
+          <SpatialBackdrop
+            quality={lastSignal?.quality ?? 0}
+            beatMarker={router.beatMarker ?? 0}
+            mode={measurementMode}
+          />
+        </div>
 
         {/* CÁMARA */}
-        <div className="absolute inset-0">
+        <div className="absolute inset-0 z-[1]">
           <CameraView 
             ref={cameraRef}
             onStreamReady={session.handleStreamReady}
@@ -1059,7 +1098,7 @@ const Index = () => {
         </div>
 
         {/* BARRA SUPERIOR UNIFICADA (Glassmorphism, non-overlapping) */}
-        <div className="topbar absolute top-0 left-0 right-0 z-30 flex items-center justify-between px-3.5 h-11 glass-panel border-b border-white/10 shadow-lg">
+        <div className="topbar spatial-glass absolute top-0 left-0 right-0 z-30 flex items-center justify-between px-3.5 h-11 glass-panel border-b border-white/10 shadow-lg">
           {/* Lado Izquierdo: Branding & Estado de Monitorización */}
           <div className="flex items-center gap-2">
             <div className="relative flex items-center justify-center">
@@ -1070,7 +1109,7 @@ const Index = () => {
                 <Heart className={`w-3.5 h-3.5 ${session.isMonitoring ? 'animate-cardiac fill-current' : ''}`} />
               </div>
             </div>
-            <div className="brand-text flex flex-col">
+            <div className="brand-text calm-dim flex flex-col">
               <span className="text-[11px] font-bold tracking-wider font-heading text-white leading-none">BIO-BEAT</span>
               {(() => {
                 const q = lastSignal?.quality ?? 0;
@@ -1192,7 +1231,7 @@ const Index = () => {
         {/* TELEMEDICINA DIALOG */}
         {showTelemedicine && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md animate-fade-in p-4">
-            <div className="glass-panel border border-white/15 rounded-3xl max-w-sm w-full shadow-2xl flex flex-col max-h-[85vh] overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="glass-panel spatial-glass border border-white/15 rounded-3xl max-w-sm w-full shadow-2xl flex flex-col max-h-[85vh] overflow-hidden animate-in zoom-in-95 duration-200">
               <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
                 <div className="flex items-center gap-2">
                   <div className="p-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
@@ -1287,7 +1326,7 @@ const Index = () => {
             
             return (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md animate-fade-in p-4">
-                <div className="glass-panel border border-white/15 rounded-3xl max-w-sm w-full shadow-2xl flex flex-col max-h-[85vh] overflow-hidden animate-success-pop">
+                <div className="glass-panel spatial-glass border border-white/15 rounded-3xl max-w-sm w-full shadow-2xl flex flex-col max-h-[85vh] overflow-hidden animate-success-pop">
                   
                   {/* Header con estado */}
                   <div className={`flex-none px-5 py-4 ${bgClass} border-b border-white/10`}>
