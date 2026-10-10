@@ -24,20 +24,22 @@
  * salvo el estado, que es información, no decoración.
  */
 import { FONT_MONO } from './ppgCanvasRenderer';
-import { TYPE } from '@/design/tokens';
+import { FONT, TYPE } from '@/design/tokens';
 import {
   buildFingerprintRidges,
   breathPhase,
   clamp01,
-  coverageHintStrength,
   easeOutBack,
   easeOutCubic,
   fingerOffsetFromCenter,
   OFFSET_HINT_MIN_DISTANCE,
   progressFraction,
   resolveGuideTone,
+  resolvePlacementGuidance,
   ridgeAlpha,
   scanAngle,
+  scanIntensity,
+  scanPeriodMsFor,
   type LensGuideReadout,
   type LensPhase,
   type RidgeArc,
@@ -163,53 +165,42 @@ function ellipsePath(ctx: CanvasRenderingContext2D, f: LensGuideFrame, r: number
 export function drawFingerGuide(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
   if (f.radius <= 2) return;
   const tone = resolveGuideTone(f.readout);
-  // Aumentado de 1.2 a 1.5 para que la guía sea mucho más visible
-  const guideAlpha = clamp01(f.appear * 1.5);
+  const guidance = resolvePlacementGuidance(f.readout, f.frameW, f.frameH);
+  const guideAlpha = lensViewAlpha(f.appear);
   if (guideAlpha <= 0.01) return;
 
   const detailed = f.phase === 'CALIBRATION';
-  const baseRidges = ridgesFor(f.radius * 0.98);
-  const ridgeCount = detailed ? baseRidges.length : 3;
+  const baseRidges = ridgesFor(f.radius * 0.82);
+  const ridgeCount = detailed ? 5 : 2;
 
   ctx.save();
   beginTilt(ctx, f);
-  // Aumentado de ridgeAlpha(tone.locked) a 0.95 para máxima visibilidad
-  ctx.globalAlpha = clamp01(0.95 * guideAlpha);
-  ctx.strokeStyle = tone.accent;
-  // Aumentado el grosor de las líneas para que sean más visibles
-  ctx.lineWidth = Math.max(2, f.radius * (detailed ? 0.030 : 0.045));
-
-  // «Impresión» progresiva de las crestas en la intro: la huella se forma.
+  // Una referencia de yema fija y tenue, no una huella que oculte el vídeo.
+  ctx.globalAlpha = guideAlpha * ridgeAlpha(guidance.ready) * (detailed ? 0.32 : 0.22);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(1, f.radius * 0.012);
   const printed = 1 + Math.floor(clamp01(f.appear) * (ridgeCount - 1));
-  for (let i = 0; i < ridgeCount && i < printed; i++) {
+  for (let i = 0; i < printed; i++) {
     const arc = baseRidges[i];
     ctx.beginPath();
     ctx.ellipse(f.cx, f.cy, arc.rx, arc.ry, 0, arc.start, arc.end);
     ctx.stroke();
   }
 
-  // Núcleo de la huella: el punto que debe caer en el centro óptico.
-  // Aumentado el tamaño y opacidad del núcleo
-  ctx.globalAlpha = clamp01((tone.locked ? 1.0 : 0.85) * guideAlpha);
-  ctx.fillStyle = tone.accent;
-  ctx.beginPath();
-  ctx.arc(f.cx, f.cy, Math.max(3, f.radius * 0.045), 0, Math.PI * 2);
-  ctx.fill();
-
-  // Retícula de precisión: cuatro marcas separadas del núcleo.
-  // Aumentado el tamaño de las marcas para mejor visibilidad
-  const tickInner = f.radius * 0.15;
-  const tickOuter = f.radius * 0.28;
-  ctx.globalAlpha = clamp01(0.95 * guideAlpha);
+  // Centro óptico: destino inmóvil. El marcador hueco de abajo es el dato real.
+  ctx.globalAlpha = guideAlpha * (guidance.ready ? 0.9 : 0.7);
   ctx.strokeStyle = tone.accent;
-  ctx.lineWidth = Math.max(2, f.radius * 0.035);
+  ctx.lineWidth = Math.max(1.5, f.radius * 0.018);
+  ctx.beginPath();
+  ctx.arc(f.cx, f.cy, Math.max(5, f.radius * 0.085), 0, Math.PI * 2);
+  ctx.stroke();
+  const tickInner = f.radius * 0.17;
+  const tickOuter = f.radius * 0.25;
   ctx.beginPath();
   for (let k = 0; k < 4; k++) {
     const a = (k * Math.PI) / 2;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    ctx.moveTo(f.cx + ca * tickInner, f.cy + sa * tickInner);
-    ctx.lineTo(f.cx + ca * tickOuter, f.cy + sa * tickOuter);
+    ctx.moveTo(f.cx + Math.cos(a) * tickInner, f.cy + Math.sin(a) * tickInner);
+    ctx.lineTo(f.cx + Math.cos(a) * tickOuter, f.cy + Math.sin(a) * tickOuter);
   }
   ctx.stroke();
   endTilt(ctx);
@@ -235,21 +226,15 @@ function drawFingerMarker(
 
   const px = f.cx + (offset.u - 0.5) * 2 * f.radius;
   const py = f.cy + (offset.v - 0.5) * 2 * f.radius * f.tilt;
-  // Aumentado el tamaño del marcador para mejor visibilidad
-  const markerR = Math.max(5, f.radius * 0.14);
+  const markerR = Math.max(5, f.radius * 0.055);
 
   ctx.save();
-  ctx.globalAlpha = clamp01(0.95 * guideAlpha);
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = Math.max(2.5, f.radius * 0.035);
+  ctx.globalAlpha = guideAlpha * 0.95;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.ellipse(px, py, markerR, markerR * f.tilt, 0, 0, Math.PI * 2);
   ctx.stroke();
-
-  // Relleno del marcador para mejor visibilidad
-  ctx.fillStyle = accent;
-  ctx.globalAlpha = clamp01(0.4 * guideAlpha);
-  ctx.fill();
 
   // Vector de corrección: apunta del dedo REAL hacia el centro óptico, que es
   // la dirección en la que hay que moverlo.
@@ -261,20 +246,18 @@ function drawFingerMarker(
     const uy = dy / len;
     const startX = px + ux * (markerR + 3);
     const startY = py + uy * (markerR + 3);
-    // Aumentado la longitud del vector
-    const endsAt = f.radius * 0.35;
-    const endX = f.cx - ux * endsAt;
-    const endY = f.cy - uy * endsAt;
+    const endX = f.cx - ux * f.radius * 0.13;
+    const endY = f.cy - uy * f.radius * 0.13;
 
-    ctx.globalAlpha = clamp01(0.85 * guideAlpha);
-    ctx.lineWidth = Math.max(2.5, f.radius * 0.030);
+    ctx.globalAlpha = guideAlpha * 0.8;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = Math.max(1.8, f.radius * 0.018);
     ctx.beginPath();
     ctx.moveTo(startX, startY);
     ctx.lineTo(endX, endY);
     ctx.stroke();
 
-    // Flecha más grande y visible
-    const head = Math.max(5, f.radius * 0.10);
+    const head = Math.max(5, f.radius * 0.065);
     const nx = -uy;
     const ny = ux;
     ctx.fillStyle = accent;
@@ -317,36 +300,87 @@ export function drawLensChrome(ctx: CanvasRenderingContext2D, f: LensGuideFrame)
   const calibrating = f.phase === 'CALIBRATION';
   ctx.strokeStyle = tone.accent;
   // Aumentado significativamente el grosor del aro
-  ctx.lineWidth = (calibrating ? 5 : 3) + breathe * 1.2;
-  ctx.globalAlpha = clamp01(alpha * (calibrating ? 0.95 : 0.75 + breathe * 0.25));
+  ctx.lineWidth = calibrating ? 2.5 : 1.5;
+  ctx.globalAlpha = clamp01(alpha * (calibrating ? 0.65 : 0.5 + breathe * 0.12));
   ellipsePath(ctx, f, f.radius);
   ctx.stroke();
 
   // Segundo aro interior para mayor visibilidad y efecto óptico
   if (calibrating) {
     ctx.strokeStyle = tone.accent;
-    ctx.lineWidth = 2;
-    ctx.globalAlpha = clamp01(alpha * 0.5);
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = clamp01(alpha * 0.18);
     ellipsePath(ctx, f, f.radius * 0.92);
+    ctx.stroke();
+  }
+
+  // Presión excesiva: el aro se APRIETA hacia dentro, en rojo alarma. No es
+  // decoración: es la medida de presión leída como contracción, para que el
+  // usuario vea el error antes de leer la palabra.
+  if (f.readout.pressure === 'HEAVY') {
+    const squeeze = f.reducedMotion ? 0.5 : Math.sin(breath * Math.PI * 2) * 0.5 + 0.5;
+    ctx.strokeStyle = '#FF3333';
+    ctx.lineWidth = Math.max(2, f.radius * 0.03);
+    ctx.globalAlpha = clamp01(alpha * (0.35 + 0.35 * squeeze));
+    ellipsePath(ctx, f, f.radius * (0.995 - 0.02 * squeeze));
     ctx.stroke();
   }
 
   // Destello por LATIDO REAL: el aro crece significativamente con el pulso medido.
   if (f.pulse > 0.02 && !f.reducedMotion) {
     const p = clamp01(f.pulse);
-    ctx.globalAlpha = clamp01(alpha * (0.25 + p * 0.45));
-    // Aumentado el efecto de expansión del pulso
-    ctx.lineWidth = Math.max(2, f.radius * 0.05);
-    ellipsePath(ctx, f, f.radius * (1 + 0.10 * p));
+    ctx.globalAlpha = clamp01(alpha * p * 0.25);
+    ctx.lineWidth = 1.5;
+    ellipsePath(ctx, f, f.radius * (1 + 0.04 * p));
     ctx.stroke();
   }
 
-  drawCoverageChevrons(ctx, f, breathe);
-  drawScanSweep(ctx, f);
+  if (calibrating) {
+    drawScanSweep(ctx, f);
+    drawLensBrackets(ctx, f);
+  }
   drawProgressArc(ctx, f, tone.accent);
 
   ctx.restore();
   drawMicroLabel(ctx, f, tone.accent, tone.micro, calibrating);
+}
+
+/**
+ * Cuatro escuadras de visor en el borde del cristal (cuando el cálculo lo
+ * pide). Es la señal «ESTA es la ventana»: la referencia es un objeto con
+ * esquinas, no un círculo perdido entre la instrumentación clínica.
+ */
+function drawLensBrackets(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
+  const r = f.radius;
+  if (r <= 8) return;
+  const gap = Math.PI / 5;          // apertura de cada escuadra
+  const arm = Math.max(6, r * 0.17); // largo del brazo
+  const inset = r * 1.045;
+  const tone = resolveGuideTone(f.readout);
+  const breath = breathPhase(f.now, f.reducedMotion);
+  // Respiración mínima: la retícula está viva sin distraer (0.4 % del radio).
+  const wobble = f.reducedMotion ? 0 : Math.sin(breath * Math.PI * 2) * r * 0.004;
+
+  ctx.save();
+  beginTilt(ctx, f);
+  ctx.strokeStyle = tone.accent;
+  ctx.globalAlpha = clamp01(lensViewAlpha(f.appear) * 0.85);
+  ctx.lineWidth = Math.max(1.6, r * 0.022);
+  ctx.lineCap = 'round';
+  for (let k = 0; k < 4; k++) {
+    const a = k * Math.PI / 2 - Math.PI / 4; // 4 diagonales: NO tapa las flechas
+    const rr = inset + wobble;
+    ctx.beginPath();
+    ctx.ellipse(f.cx, f.cy, rr, rr * f.tilt, 0, a - gap, a);
+    ctx.stroke();
+    // Brazo radial hacia fuera: la escuadra se lee como esquina de encuadre.
+    ctx.beginPath();
+    ctx.moveTo(f.cx + Math.cos(a - gap) * rr, f.cy + Math.sin(a - gap) * rr * f.tilt);
+    ctx.lineTo(f.cx + Math.cos(a - gap) * (rr + arm * 0.18), f.cy + Math.sin(a - gap) * (rr + arm * 0.18) * f.tilt);
+    ctx.stroke();
+  }
+  endTilt(ctx);
+  ctx.restore();
 }
 
 /** Anillo iris de entrada: cierra sobre el cristal al aparecer la lente. */
@@ -377,59 +411,22 @@ function drawLockFlash(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
  * Aviso de cobertura basado en tiles del ROI. No representa porcentaje físico
  * del lente; sin dato no se acusa al usuario de una colocación incorrecta.
  */
-function drawCoverageChevrons(
-  ctx: CanvasRenderingContext2D,
-  f: LensGuideFrame,
-  breathe: number,
-): void {
-  const strength = coverageHintStrength(f.readout);
-  if (strength <= 0.02 || f.reducedMotion) return;
-
-  const tone = resolveGuideTone(f.readout);
-  const arrows = 8;
-  const pulseOut = breathe * f.radius * 0.05;
-  const inner = f.radius * 1.04 + pulseOut;
-  const size = Math.max(3, f.radius * 0.075);
-
-  ctx.save();
-  beginTilt(ctx, f);
-  ctx.globalAlpha = clamp01(0.30 + strength * 0.55);
-  ctx.fillStyle = tone.accent;
-  for (let i = 0; i < arrows; i++) {
-    const a = (i / arrows) * Math.PI * 2 - Math.PI / 2;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const tipX = f.cx + ca * (inner + size);
-    const tipY = f.cy + sa * (inner + size);
-    const nx = -sa;
-    const ny = ca;
-    ctx.beginPath();
-    ctx.moveTo(tipX, tipY);
-    ctx.lineTo(f.cx + ca * inner + nx * size * 0.62, f.cy + sa * inner + ny * size * 0.62);
-    ctx.lineTo(f.cx + ca * inner - nx * size * 0.62, f.cy + sa * inner - ny * size * 0.62);
-    ctx.closePath();
-    ctx.fill();
-  }
-  endTilt(ctx);
-  ctx.restore();
-}
-
 /**
  * Barrido del lector de huellas: un haz con CABEZA brillante y cola que «lee»
  * la yema en círculo. Es la metáfora de que la lente está adquiriendo la señal.
  *
  * REDISEÑO: Barrido más visible y brillante, mejor retroalimentación visual.
- * INTELIGENTE: escanea a plena intensidad mientras BUSCAS o COLOCAS el dedo, y
- * se CALMA (una respiración tenue) cuando ya está en la posición óptima
- * (`locked`). Así el barrido deja de distraer justo cuando la lectura es buena.
+ * INTELIGENTE: la velocidad la manda el estado REAL (`scanPeriodMsFor`).
+ * Mientras buscas, no cubres o aprietas, el barrido corre: hay un problema que
+ * resolver. Cuando la lectura ya es buena, se calma en una respiración tenue
+ * para no distraer justo cuando la señal manda.
  */
 function drawScanSweep(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
-  if (f.reducedMotion) return;
-  const head = scanAngle(f.now, f.reducedMotion);
+  const guidance = resolvePlacementGuidance(f.readout, f.frameW, f.frameH);
+  if (f.reducedMotion || guidance.ready) return;
+  const head = scanAngle(f.now, f.reducedMotion, scanPeriodMsFor(f.readout, f.reducedMotion));
   const r = f.radius * 0.93;
-  const locked = resolveGuideTone(f.readout).locked;
-  // Al lograr la posición óptima el haz se atenúa; antes lee a tope.
-  const drive = locked ? 0.5 : 1;
+  const drive = 0.35 + 0.45 * clamp01(scanIntensity(f.readout));
   ctx.save();
   beginTilt(ctx, f);
   ctx.strokeStyle = '#ffffff';
@@ -455,8 +452,8 @@ function drawScanSweep(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
   ctx.ellipse(f.cx, f.cy, r, r * f.tilt, 0, head - 0.14, head);
   ctx.stroke();
 
-  if (!locked) {
-    ctx.globalAlpha = 1.0;
+  {
+    ctx.globalAlpha = drive;
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.ellipse(
@@ -488,7 +485,7 @@ function drawProgressArc(
   ctx.save();
   ctx.globalAlpha = 0.95;
   ctx.strokeStyle = accent;
-  ctx.lineWidth = Math.max(3, f.radius * 0.055);
+  ctx.lineWidth = Math.max(2, f.radius * 0.025);
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.ellipse(
@@ -502,11 +499,11 @@ function drawProgressArc(
   if (!f.readout.detected) return;
   ctx.save();
   ctx.globalAlpha = clamp01(lensViewAlpha(f.appear));
-  ctx.font = `bold ${Math.max(20, Math.round(f.radius * 0.30))}px ${FONT_MONO}`;
+  ctx.font = `600 ${Math.max(TYPE.BODY, Math.round(f.radius * 0.13))}px ${FONT_MONO}`;
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`${Math.round(progress * 100)}%`, f.cx, f.cy + f.radius * 0.34);
+  ctx.fillText(`${Math.round(progress * 100)}%`, f.cx, f.cy + f.radius * 0.48);
   ctx.restore();
 }
 
@@ -517,10 +514,10 @@ function drawProgressArc(
  * del borde se saldría del área del trazado en pantallas cortas. Dentro, en una
  * cápsula oscura, siempre cabe.
  *
- * POR QUÉ EN CALIBRACIÓN SE MANTIENE «CALIBRANDO». La guía verbal accesible
- * (DOM, en `CameraView`) es el único héroe de texto durante la colocación; el
- * canvas no la duplica. `micro` sólo sustituye esa palabra en el PIP, donde el
- * héroe DOM ya está oculto (SQI alto) y el estado tiene que estar en pantalla.
+ * POR QUÉ SIEMPRE LA PALABRA CORTA. La frase la dice el héroe DOM de la etapa
+ * de colocación (`FingerPlacementStage`), que es el único héroe verbal durante
+ * la colocación. Dentro del cristal va UNA palabra de estado —la que se lee sin
+ * apartar la vista del dedo— para no triplicar el mismo texto en pantalla.
  */
 function drawMicroLabel(
   ctx: CanvasRenderingContext2D,
@@ -529,13 +526,13 @@ function drawMicroLabel(
   micro: string,
   calibrating: boolean,
 ): void {
-  const text = calibrating ? 'CALIBRANDO' : micro;
+  const text = micro;
   ctx.save();
   ctx.globalAlpha = clamp01(lensViewAlpha(f.appear) * 0.95);
-  ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
-  const padding = 7;
+  ctx.font = calibrating ? `600 ${Math.max(TYPE.BODY, Math.min(18, f.radius * 0.15))}px ${FONT.sans}` : `bold ${TYPE.MICRO}px ${FONT_MONO}`;
+  const padding = 9;
   const boxW = Math.ceil(ctx.measureText(text).width) + padding * 2;
-  const boxH = TYPE.MICRO + 6;
+  const boxH = (calibrating ? 22 : TYPE.MICRO) + 10;
   const boxX = Math.round(f.cx - boxW / 2);
   const boxY = Math.round(f.cy + f.radius * f.tilt - boxH - Math.max(6, f.radius * 0.08));
 

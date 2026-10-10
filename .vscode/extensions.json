@@ -3,7 +3,10 @@
         "redhat.vscode-yaml",
         "ramgopal.flutter-assets-generator",
         "codium.codium",
-        "ms-vscode.vscode-node-azure-pack"
+        "ms-vscode.vscode-node-azure-pack",
+        "devvai.devv",
+        "ask-toolkit.alexa-skills-kit-toolkit",
+        "danielsanmedium.dscodegpt"
     ],
     "unwantedRecommendations": [
         "github.vscode-github-actions"

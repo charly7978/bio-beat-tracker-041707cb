@@ -87,9 +87,9 @@ export const LENS_EDGE_MARGIN_MIN = 6;
  * Aumentado significativamente para que la lente sea verdaderamente útil para
  * el posicionamiento preciso del dedo.
  */
-export const CALIBRATION_MAX_RADIUS = 280;
-/** Suelo: por debajo de esto la lente deja de ser útil para colocar el dedo. */
-export const CALIBRATION_MIN_RADIUS = 100;
+export const CALIBRATION_MAX_RADIUS = 216;
+/** Radio de referencia para plots de tamaño normal; nunca fuerza un desbordamiento. */
+export const CALIBRATION_MIN_RADIUS = 72;
 
 /** Radio del PIP en monitorización continua: el doble del anterior. */
 export const PIP_RADIUS_SMALL = 44;
@@ -99,23 +99,20 @@ export const PIP_NARROW_PLOT_W = 380;
 /**
  * Radio de la lente en CALIBRACIÓN = el mayor que cabe en el plot.
  *
- * REDISEÑO: La lente ahora ocupa el 60% del plot (en lugar de 50%) para ser
- * verdaderamente útil para el posicionamiento preciso del dedo. El usuario
- * necesita ver claramente dónde colocar su dedo y la guía interna debe ser
- * completamente visible y funcional.
+ * La imagen debe caber completa, incluido el aro de progreso, sin invadir
+ * las métricas ni recortarse en pantallas estrechas. El piso
+ * (`CALIBRATION_MIN_RADIUS`) nunca se negocia: una referencia más pequeña que
+ * eso no orienta a nadie, y el pintor ya recorta la lente al plot.
  */
 export function calibrationLensRadius(plotW: number, plotH: number): number {
   if (!Number.isFinite(plotW) || !Number.isFinite(plotH) || plotW <= 0 || plotH <= 0) {
     return CALIBRATION_MIN_RADIUS;
   }
   const margin = Math.max(LENS_EDGE_MARGIN_MIN, plotH * LENS_EDGE_MARGIN_FRAC);
-  // Aumentado de 0.5 a 0.6 para que la lente sea significativamente más grande
-  const fitW = plotW * 0.6 - margin;
-  const fitH = plotH * 0.6 - margin;
-  return Math.max(
-    CALIBRATION_MIN_RADIUS,
-    Math.min(fitW, fitH, CALIBRATION_MAX_RADIUS),
-  );
+  const fitW = plotW * 0.5 - margin;
+  const fitH = plotH * 0.5 - margin;
+  // En un plot bajo no se debe recortar la referencia ni el progreso.
+  return Math.max(CALIBRATION_MIN_RADIUS, Math.min(CALIBRATION_MAX_RADIUS, fitW, fitH));
 }
 
 export function pipLensRadius(plotW: number): number {
@@ -421,3 +418,158 @@ export function fingerOffsetFromCenter(
 
 /** Desviación a partir de la cual se dibuja el vector hacia el centro. */
 export const OFFSET_HINT_MIN_DISTANCE = 0.14;
+
+/** Instrucción dentro del visor, calculada solo con señales disponibles. */
+export interface PlacementGuidance {
+  heading: string;
+  detail: string;
+  direction: { x: number; y: number } | null;
+  /** Cobertura suficiente NO equivale a alineación anatómica certificada. */
+  ready: boolean;
+}
+
+export function resolvePlacementGuidance(
+  readout: LensGuideReadout,
+  frameW: number,
+  frameH: number,
+): PlacementGuidance {
+  if (!readout.detected) return {
+    heading: 'Coloca la yema', detail: 'Cubre la cámara trasera sin apretar',
+    direction: null, ready: false,
+  };
+  if (readout.pressure === 'HEAVY') return {
+    heading: 'Afloja la presión', detail: 'Apoya el dedo suavemente',
+    direction: null, ready: false,
+  };
+  const offset = fingerOffsetFromCenter(readout, frameW, frameH);
+  // El centroide es aproximado y puede faltar; jamás inventar una flecha.
+  if (offset && offset.distance > OFFSET_HINT_MIN_DISTANCE) {
+    const dx = 0.5 - offset.u;
+    const dy = 0.5 - offset.v;
+    const horizontal = Math.abs(dx) > 0.09 ? (dx > 0 ? 'derecha' : 'izquierda') : '';
+    const vertical = Math.abs(dy) > 0.09 ? (dy > 0 ? 'abajo' : 'arriba') : '';
+    const direction = [horizontal, vertical].filter(Boolean).join(' y ');
+    return {
+      heading: `Desliza hacia ${direction || 'el centro'}`,
+      detail: 'Sigue la flecha hasta el centro de la cámara',
+      direction: { x: dx / offset.distance, y: dy / offset.distance }, ready: false,
+    };
+  }
+  const tone = resolveGuideTone(readout);
+  if (!tone.locked) return {
+    heading: 'Cubre toda la cámara', detail: 'Ajusta la yema sin presionar',
+    direction: null, ready: false,
+  };
+  return {
+    heading: 'Mantén el dedo quieto', detail: 'Contacto suficiente · leyendo la señal',
+    direction: null, ready: true,
+  };
+}
+
+// ─── Etapa de colocación: ventana de referencia interactiva ──────────────────
+//
+// La lente sola dice «aquí». La ETAPA añade lo que la lente no puede: cuánto
+// falta para llegar (flechas por eje), a qué velocidad debe latir el escáner y
+// qué palabras usar. Todo se deriva de las MISMAS medidas reales que ya
+// consume el pintor: si un dato no existe, su guía se apaga en lugar de
+// inventarse (regla de honestidad de `LensGuideReadout`).
+
+/**
+ * Desplazamiento del centroide que satura una flecha. Moverlo un 22 % del
+ * semiancho útil de la lente ya es «desplázate», no «ajuste fino»: por debajo
+ * la flecha sería ruido, por encima pierde sentido seguir creciendo.
+ */
+export const PLACEMENT_AXIS_FULL_SCALE = 0.22;
+
+/** Fuerza por debajo de la cual la flecha es un fantasma: existe, no exige. */
+export const PLACEMENT_ARROW_GHOST = 0.08;
+
+/** Fuerza de cada flecha (0–1) y magnitud total del movimiento requerido. */
+export interface PlacementArrows {
+  left: number;
+  right: number;
+  up: number;
+  down: number;
+  /** Magnitud total del desplazamiento pendiente, normalizada 0–1. */
+  magnitude: number;
+}
+
+const NO_ARROWS: PlacementArrows = Object.freeze({
+  left: 0, right: 0, up: 0, down: 0, magnitude: 0,
+});
+
+/** Saturación por eje: lineal y simétrica, sin inventar dirección. */
+function axisStrength(delta: number): number {
+  return clamp01(Math.abs(delta) / PLACEMENT_AXIS_FULL_SCALE);
+}
+
+/**
+ * Fuerza de las cuatro flechas a partir del centroide REAL.
+ *
+ * SIN CENTROIDE NO HAY FLECHAS. Devuelve todo a cero: la etapa muestra entonces
+ * el héroe verbal («coloca la yema») en lugar de acusar un desplazamiento que
+ * nadie ha medido. Es la misma regla que `fingerOffsetFromCenter`.
+ */
+export function resolvePlacementArrows(
+  readout: LensGuideReadout,
+  frameW: number,
+  frameH: number,
+): PlacementArrows {
+  const offset = fingerOffsetFromCenter(readout, frameW, frameH);
+  if (!offset) return NO_ARROWS;
+  // Vector de corrección: del dedo REAL hacia el centro óptico.
+  const dx = 0.5 - offset.u; // > 0 → hay que mover a la derecha
+  const dy = 0.5 - offset.v; // > 0 → hay que mover hacia abajo
+  return {
+    right: axisStrength(dx),
+    left: axisStrength(-dx),
+    down: axisStrength(dy),
+    up: axisStrength(-dy),
+    magnitude: clamp01(Math.hypot(dx, dy) / PLACEMENT_AXIS_FULL_SCALE),
+  };
+}
+
+/**
+ * Distancia al centro óptico normalizada 0–1 (0 = centrado). Alimenta el anillo
+ * de distancia de la etapa. Sin centroide medible devuelve 0: la etapa no
+ * inventa una distancia que no sabe.
+ */
+export function centerOffsetRatio(
+  readout: LensGuideReadout,
+  frameW: number,
+  frameH: number,
+): number {
+  const offset = fingerOffsetFromCenter(readout, frameW, frameH);
+  if (!offset) return 0;
+  return clamp01(offset.distance / PLACEMENT_AXIS_FULL_SCALE);
+}
+
+/**
+ * Intensidad del escáner (0–1) derivada del estado REAL.
+ *
+ * La metáfora: el barrido lee la yema. Lee deprisa cuando hay un problema que
+ * resolver (falta el dedo, no cubre, aprieta) y se calma cuando la lectura ya
+ * es buena. Un escáner que gira siempre a la misma velocidad no informa de
+ * nada; éste sí.
+ */
+export function scanIntensity(readout: LensGuideReadout): number {
+  if (readout.pressure === 'HEAVY') return 1;
+  if (!readout.detected) return 0.75;
+  if (typeof readout.coverage !== 'number' || !Number.isFinite(readout.coverage)) return 0.55;
+  if (readout.coverage < COVERAGE_MIN_FOR_GUIDE) return 0.85;
+  return 0.22;
+}
+
+/** Periodo del barrido en ms según la intensidad (más intenso = más rápido). */
+export function scanPeriodMsFor(readout: LensGuideReadout, reducedMotion: boolean): number {
+  if (reducedMotion) return SCAN_PERIOD_MS;
+  const k = 0.45 + 1.35 * scanIntensity(readout);
+  return SCAN_PERIOD_MS / k;
+}
+
+/** Palabras de presión para la etapa (una por estado medido, sin sinónimos). */
+export const PRESSURE_LABELS: Readonly<Record<FingerPressure, string>> = Object.freeze({
+  LIGHT: 'PRESIÓN SUAVE',
+  IDEAL: 'PRESIÓN IDEAL',
+  HEAVY: 'PRESIÓN EXCESIVA',
+});

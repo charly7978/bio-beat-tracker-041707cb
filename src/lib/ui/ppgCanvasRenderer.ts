@@ -16,7 +16,9 @@ import {
   calibrationLensRadius,
   pipLensRadius,
   resolveLensReadout,
+  resolveGuideTone,
   type LensIntroClock,
+  type LensGuideReadout,
 } from './lensGuide';
 import {
   drawFingerGuide,
@@ -1964,11 +1966,11 @@ export function drawLiveFingerOpticalLens(
     ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
   }
 
-  // Capa translúcida antirreflectante
-  const lensGrad = ctx.createRadialGradient(cx, cy, innerRad * 0.2, cx, cy, innerRad);
-  lensGrad.addColorStop(0, 'rgba(2, 6, 18, 0.10)');
-  lensGrad.addColorStop(0.8, 'rgba(2, 6, 18, 0.35)');
-  lensGrad.addColorStop(1, 'rgba(1, 4, 12, 0.60)');
+  // Velo periférico tenue: conserva el vídeo legible en el centro.
+  const lensGrad = ctx.createRadialGradient(cx, cy, innerRad * 0.3, cx, cy, innerRad);
+  lensGrad.addColorStop(0, 'rgba(2, 6, 18, 0.02)');
+  lensGrad.addColorStop(0.8, 'rgba(2, 6, 18, 0.10)');
+  lensGrad.addColorStop(1, 'rgba(1, 4, 12, 0.30)');
   ctx.fillStyle = lensGrad;
   ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
 
@@ -2031,15 +2033,125 @@ export function persistentAcquisitionError(acquisitionStatus: string | undefined
   return '';
 }
 
+// ─── Etapa de colocación: foco inmersivo sobre la ventana de referencia ─────
+
+/**
+ * ¿Manda la etapa de colocación? Es la condición única que decide el modo
+ * inmersivo: la retícula DOM, el scrim de foco y la retirada del héroe verbal
+ * del canvas se calculan TODOS con esta función. Si cada pieza la replanteara
+ * por su cuenta, el scrim podría aparecer con la retícula ya retirada.
+ *
+ * Sólo modo dedo (gym tiene su propio encuadre facial) y sólo mientras la
+ * adquisición no es READY: en el instante en que la señal se estabiliza, la
+ * etapa cede el héroe al pulso y el monitor clínico vuelve a pleno brillo.
+ */
+export function placementFocusActive(state: PpgRenderState): boolean {
+  const p = state.props;
+  if (p.preserveResults) return false;
+  if (p.measurementMode === 'gym') return false;
+  if (!p.isMonitoring) return false;
+  if (state.traceRevealed) return false;
+  const stage = (p.diagnostics as { acquisitionStage?: string } | undefined)?.acquisitionStage;
+  if (stage === 'READY') return false;
+  return true;
+}
+
+/**
+ * Geometría de la lente en CALIBRACIÓN, en píxeles CSS.
+ *
+ * FUNCIÓN ÚNICA A PROPÓSITO. La pintan el canvas, la retícula DOM se posiciona
+ * con ella y el snapshot de la etapa la publica. Si el cálculo viviera
+ * duplicado, la retícula acabaría desalineada con el cristal en cuanto alguien
+ * cambiara un margen.
+ */
+export function placementLensGeometry(state: PpgRenderState): { cx: number; cy: number; radius: number } {
+  const { plot } = state.layout;
+  return {
+    cx: plot.x + plot.w / 2,
+    cy: plot.centerY,
+    radius: calibrationLensRadius(plot.w, plot.h),
+  };
+}
+
+let SCRIM_KEY = '';
+let SCRIM: CanvasGradient | null = null;
+
+/**
+ * Degradado del scrim cacheado por geometría (misma técnica que el aura 3D):
+ * el foco no vuelve a crear un gradiente por fotograma.
+ */
+function getFocusScrimGradient(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  w: number,
+  h: number,
+): CanvasGradient {
+  const inner = Math.round(radius * 1.14);
+  const outer = Math.round(Math.hypot(w, h));
+  const key = `${Math.round(cx)}|${Math.round(cy)}|${inner}|${outer}`;
+  if (key !== SCRIM_KEY || !SCRIM) {
+    const g = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
+    // Transparente en el corazón (la ventana de referencia manda), opaco al
+    // final: el monitor clínico no desaparece, retrocede.
+    g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    g.addColorStop(0.42, 'rgba(0, 0, 0, 0.38)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0.88)');
+    SCRIM = g;
+    SCRIM_KEY = key;
+  }
+  return SCRIM;
+}
+
+/**
+ * Velo de foco: apaga TODO el monitor alrededor de la ventana de referencia.
+ *
+ * Se dibuja al FINAL del fotograma (después del pie y la tendencia) porque si
+ * fuera antes, esas bandas se pintarían por encima a brillo completo. Un solo
+ * `fillRect` con degradado radial cacheado: el centro queda intacto, así que la
+ * lente, su aro, su arco de progreso y su barrido NO se redibujan.
+ *
+ * `reducedMotion` no cambia el velo: no es movimiento, es jerarquía.
+ */
+export function drawPlacementFocusScrim(
+  ctx: CanvasRenderingContext2D,
+  state: PpgRenderState,
+  lens: { cx: number; cy: number; radius: number },
+): void {
+  const { width: w, height: h } = state.layout;
+  ctx.save();
+  ctx.fillStyle = getFocusScrimGradient(ctx, lens.cx, lens.cy, lens.radius, w, h);
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+/** Lectura de la guía para la etapa, resuelta con las mismas medidas reales. */
+export function placementReadout(state: PpgRenderState): LensGuideReadout {
+  return resolveLensReadout({
+    isFingerDetected: state.props.isFingerDetected,
+    faceDetected: state.props.faceDetected,
+    measurementMode: state.props.measurementMode,
+    diagnostics: state.props.diagnostics,
+  });
+}
+
+/** Tono clínico de la guía (color + micro-etiqueta), compartido con el lienzo. */
+export function placementTone(state: PpgRenderState): ReturnType<typeof resolveGuideTone> {
+  return resolveGuideTone(placementReadout(state));
+}
+
 export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const p = state.props;
   if (p.preserveResults) return;
 
   const { plot } = state.layout;
 
-  // Error persistente también en 3D y en calibración (M1/M2): la información
-  // crítica no depende del modo de render ni de la fase (obj. R5).
-  const persistentError = persistentAcquisitionError(p.acquisitionStatus);
+  // Con la etapa de colocación al mando, el error persistente lo dice el héroe
+  // DOM (una sola voz, dentro de la ventana de referencia). El canvas no lo
+  // duplica: sería el mismo texto dos veces en la misma pantalla.
+  const focus = placementFocusActive(state);
+  const persistentError = focus ? '' : persistentAcquisitionError(p.acquisitionStatus);
   const drawPersistentError = (): void => {
     if (!persistentError) return;
     ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
@@ -2050,7 +2162,7 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
     // h−38); el ancho deja libre la caja del rótulo temporal del borde derecho.
     ctx.fillText(trimToWidth(ctx, persistentError, plot.w - 48), plot.x + plot.w / 2, plot.y + plot.h - 50);
   };
-  if (state.threeD?.enabled) {
+  if (state.threeD?.enabled && (p.measurementMode === 'gym' || state.traceRevealed)) {
     drawPersistentError();
     return;
   }
@@ -2085,7 +2197,8 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   drawPersistentError();
 
   // Durante la calibración (SEARCHING/STABILIZING): lente grande + % grande.
-  // Los textos los pone la guía DOM accesible (un solo héroe verbal): el canvas no triplica palabras.
+  // Los textos los pone la etapa DOM accesible (un solo héroe verbal): el
+  // canvas no triplica palabras.
   const cx = plot.x + plot.w / 2;
   const cy = plot.centerY;
   const radius = p.measurementMode === 'gym'

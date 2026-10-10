@@ -579,6 +579,9 @@ export function drawFloorOpticalLens3D(
   if (p.preserveResults) return;
 
   const isFingerMode = p.measurementMode !== 'gym';
+  // En colocación el visor frontal 2D conserva la geometría real del dedo;
+  // la lente de suelo aplastada no sirve para corregir su posición.
+  if (isFingerMode && !state.traceRevealed) return;
   const isDetected = isFingerMode ? p.isFingerDetected : (p.faceDetected ?? p.isFingerDetected);
   const diag = p.diagnostics;
   const progress = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));

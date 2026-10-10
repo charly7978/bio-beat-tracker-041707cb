@@ -23,6 +23,7 @@ import type { ContactState } from "@/types/signal";
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
+import { usePlacementStage } from "@/store/placementStage";
 
 const log = createLogger('Index');
 
@@ -416,7 +417,7 @@ const Index = () => {
     });
 
     // BOM UTF-8 para que Excel/libros abran tildes correctamente.
-    const csvContent = '﻿' + rows.join('\r\n') + '\r\n';
+    const csvContent = '' + rows.join('\r\n') + '\r\n';
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -744,9 +745,13 @@ const Index = () => {
     }
   }, [currentStride, session.isMonitoring, getBackpressureConfig]);
 
+  // La etapa de colocación (ventana de referencia interactiva) manda mientras
+  // la señal no es estable. Cuando manda, ella es la única voz: el banner
+  // flotante de adquisición se retira para no decir lo mismo dos veces.
+  const placementStageActive = usePlacementStage((s) => s.snapshot.active);
+
   // Adquisición status para UI
-  const acquisitionStatusLabel = React.useMemo(() => {
-    if (!lastSignal) return "WARMUP";
+  const acquisitionStatusLabel = React.useMemo(() => {    if (!lastSignal) return "WARMUP";
     const d = lastSignal.diagnostics as Record<string, unknown> | undefined;
     const sqm = d?.sqm as Record<string, number> | undefined;
     const cam = cameraRef.current?.getDiagnostics?.() as Record<string, unknown> | undefined;
@@ -1003,11 +1008,6 @@ const Index = () => {
             isMonitoring={session.isCameraOn}
             measurementMode={measurementMode}
             faceDetected={lastSignal?.faceDetected}
-            hideGuide={
-              measurementMode !== 'gym' &&
-              session.isMonitoring &&
-              ppgMeterRef.current?.getTraceRevealed?.() === true
-            }
           />
         </div>
 
@@ -1126,8 +1126,13 @@ const Index = () => {
 
         {/* Banner persistente de adquisición (no solo toast efímero):
             con una mano ocupada el toast de 4-6s se pierde. Envuelto y con
-            aire: nunca desborda a 320px (obj. banner SEI cortado). */}
-        {session.isMonitoring && (acquisitionStatusLabel === 'TORCH_UNAVAILABLE' || acquisitionStatusLabel === 'SATURATED' || acquisitionStatusLabel === 'LOW_FPS') && (
+            aire: nunca desborda a 320px (obj. banner SEI cortado).
+
+            Con la etapa de colocación al mando el aviso vive DENTRO de la
+            ventana de referencia (héroe), no en un cartel flotante: dos
+            avisos para el mismo hecho es ruido, y el usuario ya está mirando
+            la ventana. */}
+        {session.isMonitoring && !placementStageActive && (acquisitionStatusLabel === 'TORCH_UNAVAILABLE' || acquisitionStatusLabel === 'SATURATED' || acquisitionStatusLabel === 'LOW_FPS') && (
           <div
             role="alert"
             className="absolute top-11 left-0 right-0 z-30 flex justify-center px-4 pt-1.5 pointer-events-none"

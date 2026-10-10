@@ -191,6 +191,17 @@ describe('drawLensChrome', () => {
     // Aro + arco de progreso + etiqueta siguen: la información no se niega.
     expect(rec.strokes).toBeGreaterThan(0);
     expect(rec.fillTexts).toContain('50%');
-    expect(rec.fillTexts).toContain('CALIBRANDO');
+    // La frase la dice el héroe DOM de la etapa; dentro del cristal va la
+    // palabra de estado medida (sin cobertura medida → AJUSTA).
+    expect(rec.fillTexts).toContain('AJUSTA');
+
+    // Con cobertura suficiente la palabra pasa a CONTACTO: el cristal dice el
+    // estado, no la fase.
+    const locked = recCtx();
+    drawLensChrome(locked.ctx, lensGuideFrame(frame({
+      reducedMotion: true,
+      readout: { detected: true, progress: 1, coverage: 0.9 },
+    })));
+    expect(locked.rec.fillTexts).toContain('CONTACTO');
   });
 });

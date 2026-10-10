@@ -36,6 +36,14 @@ import { derivePhase, type MeasurementPhase } from '@/design/phaseModel';
 import { toPhaseInput } from '@/design/phaseAdapter';
 import type { AcquisitionStage } from '@/lib/acquisition/AcquisitionStabilizer';
 import { createLensIntroClock, type LensPhase, advanceLensIntro } from '@/lib/ui/lensGuide';
+import {
+  drawPlacementFocusScrim,
+  placementFocusActive,
+  placementLensGeometry,
+} from '@/lib/ui/ppgCanvasRenderer';
+import { buildPlacementSnapshot } from '@/lib/ui/placementSnapshot';
+import { FingerPlacementStage } from './FingerPlacementStage';
+import { publishPlacementIdle, usePlacementStage } from '@/store/placementStage';
 
 const log = createLogger('PPGSignalMeter');
 
@@ -104,6 +112,13 @@ export interface PPGSignalMeterHandle {
 }
 
 let cachedSafeAreaBottom: number | null = null;
+
+/**
+ * Cadencia de publicación del snapshot de la etapa (ms). ~12 Hz: suficiente
+ * para que la retícula y las flechas del DOM sigan la realidad sin pedir a
+ * React 60 renders por segundo.
+ */
+const STAGE_PUBLISH_MS = 80;
 function getSafeAreaBottom(): number {
   if (typeof document === 'undefined') return 0;
   if (cachedSafeAreaBottom !== null) return cachedSafeAreaBottom;
@@ -195,6 +210,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const fadeFromRef = useRef(0.42);
   /** Estado revelado del frame anterior (las transiciones arrancan el reloj). */
   const prevRevealedRef = useRef(false);
+  /** Última publicación del snapshot de la etapa de colocación (reloj). */
+  const lastStagePublishRef = useRef(0);
   /** prefers-reduced-motion también en canvas (WCAG 2.3.3): se propaga al renderer. */
   const reducedMotionRef = useRef(false);
   /**
@@ -850,14 +867,28 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             drawECGGrid(ctx, renderState);
           }
         });
-        timed(budget, 'chromeText', () => drawHeader(ctx, renderState));
-        timed(budget, 'chromeMetrics', () => drawMetricsBar(ctx, renderState));
+        // En la sala de colocación la cabecera y las tarjetas de métricas se
+        // retiran: su estado («coloca el dedo») lo dice el héroe DOM, y sus
+        // cifras son "--" hasta que hay señal. Quedaría una fila de guiones
+        // pidiendo atención que aún no tiene nada que decir.
+        const focusRoom = placementFocusActive(renderState);
+        if (!focusRoom) {
+          timed(budget, 'chromeText', () => drawHeader(ctx, renderState));
+          timed(budget, 'chromeMetrics', () => drawMetricsBar(ctx, renderState));
+        }
         // Lente óptica transparente del dedo en el fondo del monitor cardíaco.
         timed(budget, 'lens', () => drawAcquisitionOverlay(ctx, renderState));
         // Ondas cardíacas en primer plano, por encima de la lente.
         timed(budget, 'traceStroke', () => drawSignal(ctx, renderState));
         timed(budget, 'trend', () => drawTrendStrip(ctx, renderState));
         timed(budget, 'footer', () => drawFooter(ctx, renderState));
+        // Velo de foco de la etapa de colocación: se dibuja al FINAL para que
+        // ni la tendencia ni el pie se pinten por encima a brillo completo. Un
+        // solo fillRect con degradado cacheado: el centro queda intacto, así
+        // que la lente y su cromo NO se redibujan.
+        if (placementFocusActive(renderState)) {
+          timed(budget, 'focus', () => drawPlacementFocusScrim(ctx, renderState, placementLensGeometry(renderState)));
+        }
       } catch (err) {
         // El loop nunca muere: ante un fallo de dibujo se pinta fondo y se
         // sigue al próximo frame (robustez roundRect/WebView viejos).
@@ -880,6 +911,25 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       beatHistoryRef.current = renderState.beatHistory;
       amplitudeStatsRef.current = renderState.amplitudeStats;
 
+      // ─── Publicar el snapshot de la etapa de colocación ───
+      //
+      // Con freno de ~80 ms (≈12 Hz). La escena va a 60 fps, pero la retícula
+      // DOM y las flechas no necesitan esa cadencia: su velocidad de cambio
+      // real es de cientos de milisegundos y React no debe re-renderizar 60
+      // veces por segundo para contar una corrección que tarda en llegar.
+      // La condición de mando y cada valor salen del pipeline: el DOM no
+      // reinterpreta nada.
+      if (placementFocusActive(renderState)) {
+        if (now - lastStagePublishRef.current >= STAGE_PUBLISH_MS) {
+          lastStagePublishRef.current = now;
+          usePlacementStage.getState().publish(buildPlacementSnapshot(renderState, now));
+        }
+      } else if (lastStagePublishRef.current !== 0) {
+        lastStagePublishRef.current = 0;
+        publishPlacementIdle();
+      }
+
+
       // Pacing adaptativo: si el costo medio supera el presupuesto, el loop
       // baja solo a 30 fps estables (y remonta al recuperarse). En hardware
       // capaz siempre son 60 fps: sin degradación visual.
@@ -901,6 +951,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (animationRef.current) cancelAnimationFrame(animationRef.current);
       const cleanup = (pacingHandle as { __rmCleanup?: () => void }).__rmCleanup;
       if (cleanup) cleanup();
+      // La etapa no puede quedarse «activa» en un componente desmontado: si el
+      // monitor se remonta (cambio de pestaña, reset de sesión) encontraría una
+      // sala de colocación fantasma.
+      publishPlacementIdle();
+      lastStagePublishRef.current = 0;
     };
   }, [budget]);
 
@@ -937,6 +992,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       <div role="status" aria-live="polite" className="sr-only">
         {announcedText}
       </div>
+      {/* Ventana de referencia interactiva: sólo manda mientras la señal no es
+          estable (la condición la resuelve el snapshot, no este componente). */}
+      <FingerPlacementStage onHaptic={notifyHaptic} />
       <ActionButtons
         isMonitoring={isMonitoring}
         onStartMeasurement={onStartMeasurement}

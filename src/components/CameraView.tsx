@@ -84,7 +84,6 @@ interface CameraViewProps {
    * Oculta la guía DOM cuando la señal ya es estable (M3 lista): la guía se
    * retira y el héroe pasa a ser el número de pulso (un solo héroe).
    */
-  hideGuide?: boolean;
   /**
    * Se invoca cuando la adquisición se interrumpe por pérdida de visibilidad
    * (pestaña oculta) o descarga de la página: las pistas ya fueron liberadas.
@@ -299,7 +298,7 @@ async function getBestEnvironmentCameraDeviceId(): Promise<string | undefined> {
 }
 
 const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
-  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, hideGuide = false, onInterrupted },
+  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, onInterrupted },
   ref
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -1037,64 +1036,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           </div>
         </div>
       )}
-      {measurementMode !== 'gym' && !hideGuide && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            pointerEvents: "none",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "flex-end",
-            // Por encima del deck del pulgar (124px + safe-area): antes en 18px
-            // quedaba tapada por el botón (falla P14). zIndex 30 > deck z-20.
-            paddingBottom: "calc(148px + env(safe-area-inset-bottom, 0px))",
-            zIndex: 30,
-          }}
-        >
-          {/* Guía de colocación del dedo sobre la cámara trasera — héroe
-              tipográfico para una mano: píldora grande de alto contraste con
-              respiración sutil (respeta reduced-motion por CSS global).
-              3 pasos legibles a distancia de brazo, sin jerga. */}
-          <div
-            role="status"
-            aria-live="polite"
-            className="glass-phase animate-phase-breathe animate-comfort-fade"
-            style={{
-              padding: "12px 20px",
-              borderRadius: "18px",
-              color: "#ffffff",
-              fontSize: "14px",
-              fontWeight: 800,
-              lineHeight: 1.35,
-              letterSpacing: "0.04em",
-              textAlign: "center",
-              maxWidth: "90%",
-              fontFamily: '"Outfit", "Inter", system-ui, sans-serif',
-            }}
-          >
-            <span aria-hidden="true">👆 </span>
-            1 Cubre el lente · 2 Sin presionar · 3 Quieto
-          </div>
-          <div
-            style={{
-              marginTop: "8px",
-              padding: "7px 14px",
-              borderRadius: "12px",
-              background: "rgba(0, 0, 0, 0.62)",
-              fontSize: "12px",
-              lineHeight: 1.4,
-              color: "rgba(226,232,240,0.95)",
-              letterSpacing: "0.02em",
-              textAlign: "center",
-              maxWidth: "90%",
-            }}
-          >
-            Apoya el brazo y respira suave. Sin flash se usa luz ambiental.
-          </div>
-        </div>
-      )}
+
     </>
   );
 });
