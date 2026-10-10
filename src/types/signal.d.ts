@@ -80,6 +80,12 @@ export interface ProcessedSignal {
     pulsatilityValue: number;
     /** Cobertura del ROI por tiles “dedo” (0–1) */
     coverageRatio?: number;
+    /**
+     * Centroide REAL del dedo, normalizado al FOTOGRAMA (0-1). Lo consume la
+     * guia dactilar de la lente para mostrar la posicion exacta del dedo y el
+     * vector de correccion hacia el centro optico. Sin dato, no se dibuja.
+     */
+    fingerCenter?: { x: number; y: number };
     placementMode?: FingerPlacementMode;
     placementHint?: string;
     fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY';

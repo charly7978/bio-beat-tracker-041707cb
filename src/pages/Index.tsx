@@ -1003,7 +1003,11 @@ const Index = () => {
             isMonitoring={session.isCameraOn}
             measurementMode={measurementMode}
             faceDetected={lastSignal?.faceDetected}
-            hideGuide={session.isMonitoring && (lastSignal?.quality ?? 0) > 60}
+            hideGuide={
+              measurementMode !== 'gym' &&
+              session.isMonitoring &&
+              router.currentDiagnostics?.acquisitionStage === 'READY'
+            }
           />
         </div>
 

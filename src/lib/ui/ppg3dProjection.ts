@@ -52,6 +52,16 @@ import {
   type PpgRenderState,
 } from './ppgCanvasRenderer';
 import { TYPE } from '@/design/tokens';
+import {
+  advanceLensIntro,
+  resolveLensReadout,
+} from './lensGuide';
+import {
+  drawFingerGuide,
+  drawLensChrome,
+  lensGuideFrame,
+  lensViewAlpha,
+} from './lensGuideRenderer';
 
 const FONT = '"SF Mono", Consolas, "Roboto Mono", "JetBrains Mono", monospace';
 
@@ -569,9 +579,22 @@ export function drawFloorOpticalLens3D(
   const p = state.props;
   if (p.preserveResults) return;
 
-  const isDetected = p.isFingerDetected;
+  const isFingerMode = p.measurementMode !== 'gym';
+  const isDetected = isFingerMode ? p.isFingerDetected : (p.faceDetected ?? p.isFingerDetected);
   const diag = p.diagnostics;
   const progress = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));
+  const phase = state.traceRevealed ? 'LIVE_MONITORING' : 'CALIBRATION';
+  const intro = isFingerMode && state.lensIntro
+    ? advanceLensIntro(state.lensIntro, phase, isDetected, state.now, state.reducedMotion ?? false)
+    : { appear: 1, lock: 1 };
+  const readout = isFingerMode
+    ? resolveLensReadout({
+        isFingerDetected: p.isFingerDetected,
+        faceDetected: p.faceDetected,
+        measurementMode: p.measurementMode,
+        diagnostics: p.diagnostics,
+      })
+    : undefined;
 
   // Coordenadas en perspectiva de suelo 3D — lente COMPACTA y honda (no tapa
   // la grilla: un monitor ICU nunca pone el video sobre el trazado).
@@ -580,7 +603,9 @@ export function drawFloorOpticalLens3D(
   const cx = cPoint.x; // Punto central X en perspectiva (vpX)
   const cy = cPoint.y; // Punto central Y en el plano de suelo
 
-  const worldRadius = proj.plotW * 0.24;
+  const worldRadius = proj.plotW * (
+    isFingerMode ? (state.traceRevealed ? 0.30 : 0.40) : 0.24
+  );
   const rx = worldRadius * cPoint.scale; // Radio horizontal en pantalla
   const tiltRatio = 0.30; // Relación de inclinación elíptica en perspectiva de suelo
   const ry = Math.max(14, rx * tiltRatio); // Radio vertical en pantalla
@@ -623,6 +648,24 @@ export function drawFloorOpticalLens3D(
     }
   }
 
+  const guide = isFingerMode && readout
+    ? lensGuideFrame({
+        cx,
+        cy,
+        radius: innerRx,
+        tilt: tiltRatio,
+        phase,
+        readout,
+        frameW: sw,
+        frameH: sh,
+        now: state.now,
+        reducedMotion: state.reducedMotion ?? false,
+        pulse: state.sweepPulse,
+        appear: intro.appear,
+        lock: intro.lock,
+      })
+    : null;
+
   ctx.save();
   // Clip elíptico en perspectiva de suelo
   ctx.beginPath();
@@ -641,7 +684,7 @@ export function drawFloorOpticalLens3D(
     ctx.scale(1.0, tiltRatio);
     ctx.translate(-cx, -cy);
 
-    ctx.globalAlpha = isDetected ? 0.50 : 0.32;
+    ctx.globalAlpha = (isDetected ? 0.50 : 0.32) * (isFingerMode ? lensViewAlpha(intro.appear) : 1);
     ctx.drawImage(
       source,
       sx,
@@ -663,6 +706,8 @@ export function drawFloorOpticalLens3D(
   // Capa de cristal translúcida sobre el piso 3D (CACHEADA por geometría).
   ctx.fillStyle = getLensGlassGradient(ctx, cx, cy, innerRx);
   ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
+
+  if (guide) drawFingerGuide(ctx, guide);
 
   // Reflejo especular elíptico de cristal
   ctx.beginPath();
@@ -709,36 +754,6 @@ export function drawFloorOpticalLens3D(
   ctx.moveTo(cx, cy - crossLenY); ctx.lineTo(cx, cy + crossLenY);
   ctx.stroke();
 
-  // Haz de exploración tenue sobre la lente (1 stroke + relleno sólido, sin
-  // gradiente por frame). reduced-motion: haz congelado (WCAG 2.3.3).
-  const animNow = state.reducedMotion ? 0 : state.now;
-  const scanZOffset = Math.sin(animNow * 0.0028) * (innerRy * 0.72);
-  const scanBeamY = cy + scanZOffset;
-  const ribbonDepth = 6 * tiltRatio;
-
-  ctx.fillStyle = isDetected ? 'rgba(0, 255, 65, 0.07)' : 'rgba(245, 158, 11, 0.06)';
-  ctx.fillRect(cx - innerRx * 0.76, scanBeamY - ribbonDepth, innerRx * 1.52, ribbonDepth * 2);
-
-  ctx.strokeStyle = isDetected ? 'rgba(0, 255, 65, 0.55)' : 'rgba(245, 158, 11, 0.55)';
-  ctx.lineWidth = 1.0;
-  ctx.beginPath();
-  ctx.moveTo(cx - innerRx * 0.78, scanBeamY);
-  ctx.lineTo(cx + innerRx * 0.78, scanBeamY);
-  ctx.stroke();
-
-  // Marcas axiales de calibración micrométrica sobre el haz láser móvil
-  ctx.strokeStyle = isDetected ? 'rgba(255, 255, 255, 0.75)' : 'rgba(255, 255, 255, 0.55)';
-  ctx.lineWidth = 0.8;
-  const tickFractions = [-0.6, -0.3, 0, 0.3, 0.6];
-  for (let k = 0; k < tickFractions.length; k++) {
-    const tx = cx + innerRx * tickFractions[k];
-    const th = (k === 2 ? 3.5 : 2.0) * tiltRatio;
-    ctx.beginPath();
-    ctx.moveTo(tx, scanBeamY - th);
-    ctx.lineTo(tx, scanBeamY + th);
-    ctx.stroke();
-  }
-
   ctx.restore(); // Fin del clip elíptico 3D
 
   // 3. Bisel elíptico sobrio en el plano de suelo (2 strokes fijos)
@@ -756,8 +771,10 @@ export function drawFloorOpticalLens3D(
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   ctx.stroke();
 
+  if (guide) drawLensChrome(ctx, guide);
+
   // En calibración: Arco de progreso elíptico en el piso (0% - 100%)
-  if (!state.traceRevealed) {
+  if (!state.traceRevealed && !isFingerMode) {
     if (isDetected) {
       const progAngle = progress * Math.PI * 2;
       ctx.strokeStyle = '#00FF41';
@@ -770,7 +787,6 @@ export function drawFloorOpticalLens3D(
 
   // Cruceta cardinal ESTÁTICA (4 ticks N/S/E/O en un solo stroke — el dial
   // giratorio de 24 divisiones costaba 24 strokes/frame y distraía del trazado).
-  void animNow;
   ctx.strokeStyle = 'rgba(0, 255, 65, 0.30)';
   ctx.lineWidth = 0.8;
   ctx.beginPath();

@@ -1,0 +1,61 @@
+diff --git a/src/lib/ui/ppgCanvasRenderer.ts b/src/lib/ui/ppgCanvasRenderer.ts
+index becef3b..9b33e3e 100644
+--- a/src/lib/ui/ppgCanvasRenderer.ts
++++ b/src/lib/ui/ppgCanvasRenderer.ts
+@@ -513,6 +513,10 @@ export interface PpgRenderProps {
+     message?: string;
+     placementHint?: string;
+     fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY';
++    /** Cobertura del ROI por teselas "dedo" (0-1), medida por el pipeline. */
++    coverageRatio?: number;
++    /** Centroide REAL del dedo, normalizado al FOTOGRAMA (0-1). */
++    fingerCenter?: { x: number; y: number };
+     hasPulsatility?: boolean;
+     acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
+     acquisitionProgress?: number;
+@@ -552,6 +556,13 @@ export interface PpgRenderState {
+   traceRevealed: boolean;
+   signalStrength: number;
+   threeD?: { enabled: boolean; intensity?: number };
++  /**
++   * Reloj de la intro de la lente. Muta en sitio (sin allocs por fotograma):
++   * lo crea el componente una vez y lo avanza el pintor, porque la animacion
++   * de entrada y el enganche al detectar el dedo necesitan memoria entre
++   * fotogramas.
++   */
++  lensIntro?: LensIntroClock;
+   /** 0.42→1 fundido suave idle→midiendo (M3: sin corte seco, 400ms). */
+   traceFade?: number;
+   /** prefers-reduced-motion real también en canvas (WCAG 2.3.3 / 2.2.2). */
+diff --git a/src/modules/signal-processing/PPGSignalProcessor.ts b/src/modules/signal-processing/PPGSignalProcessor.ts
+index 61f280c..179d291 100644
+--- a/src/modules/signal-processing/PPGSignalProcessor.ts
++++ b/src/modules/signal-processing/PPGSignalProcessor.ts
+@@ -1593,6 +1593,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
+       hasPulsatility: extras?.hasPulsatility ?? false,
+       pulsatilityValue: extras?.pulsatilityValue ?? 0,
+       coverageRatio,
++      // Centroide REAL del dedo (normalizado al FOTOGRAMA). Lo consume la guia
++      // dactilar de la lente para dibujar el "aqui estas" y el vector de
++      // correccion. Nunca se inventa: sin contacto el pintor lo ignora.
++      fingerCenter: { x: this.trackedCentroid.x, y: this.trackedCentroid.y },
+       placementMode: extras?.placementMode,
+       placementHint: extras?.placementHint,
+       fingerPressure,
+diff --git a/src/types/signal.d.ts b/src/types/signal.d.ts
+index d2b21fe..3c3b451 100644
+--- a/src/types/signal.d.ts
++++ b/src/types/signal.d.ts
+@@ -80,6 +80,12 @@ export interface ProcessedSignal {
+     pulsatilityValue: number;
+     /** Cobertura del ROI por tiles “dedo” (0–1) */
+     coverageRatio?: number;
++    /**
++     * Centroide REAL del dedo, normalizado al FOTOGRAMA (0-1). Lo consume la
++     * guia dactilar de la lente para mostrar la posicion exacta del dedo y el
++     * vector de correccion hacia el centro optico. Sin dato, no se dibuja.
++     */
++    fingerCenter?: { x: number; y: number };
+     placementMode?: FingerPlacementMode;
+     placementHint?: string;
+     fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY';

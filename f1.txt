@@ -1,0 +1,3 @@
+src\lib\ui\ppg3dProjection.ts:323:  drawFloorOpticalLens3D(ctx, state, proj);
+src\lib\ui\ppg3dProjection.ts:564:export function drawFloorOpticalLens3D(
+14:import { drawWaveRibbon3D } from './ppg3dProjection';

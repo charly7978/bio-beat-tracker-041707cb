@@ -1593,6 +1593,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       hasPulsatility: extras?.hasPulsatility ?? false,
       pulsatilityValue: extras?.pulsatilityValue ?? 0,
       coverageRatio,
+      // Centroide REAL del dedo (normalizado al FOTOGRAMA). Lo consume la guia
+      // dactilar de la lente para dibujar el "aqui estas" y el vector de
+      // correccion. Nunca se inventa: sin contacto el pintor lo ignora.
+      fingerCenter: { x: this.trackedCentroid.x, y: this.trackedCentroid.y },
       placementMode: extras?.placementMode,
       placementHint: extras?.placementHint,
       fingerPressure,

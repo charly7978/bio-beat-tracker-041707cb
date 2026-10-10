@@ -12,6 +12,19 @@ import {
   levelColor,
 } from './ppgMonitorClinical';
 import { drawWaveRibbon3D } from './ppg3dProjection';
+import {
+  advanceLensIntro,
+  calibrationLensRadius,
+  pipLensRadius,
+  resolveLensReadout,
+  type LensIntroClock,
+} from './lensGuide';
+import {
+  drawFingerGuide,
+  drawLensChrome,
+  lensGuideFrame,
+  lensViewAlpha,
+} from './lensGuideRenderer';
 
 export const FONT_MONO = 'ui-monospace, "SF Mono", "Roboto Mono", "JetBrains Mono", Consolas, monospace';
 /** Tipografía humana premium para números héroe (Outfit/Inter ya cargadas en index.css). */
@@ -513,6 +526,10 @@ export interface PpgRenderProps {
     message?: string;
     placementHint?: string;
     fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY';
+    /** Cobertura del ROI por teselas "dedo" (0-1), medida por el pipeline. */
+    coverageRatio?: number;
+    /** Centroide estimado del ROI, normalizado al fotograma (0-1). */
+    fingerCenter?: { x: number; y: number };
     hasPulsatility?: boolean;
     acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
     acquisitionProgress?: number;
@@ -552,6 +569,8 @@ export interface PpgRenderState {
   traceRevealed: boolean;
   signalStrength: number;
   threeD?: { enabled: boolean; intensity?: number };
+  /** Reloj mutable de intro, creado una vez por instancia y avanzado al dibujar. */
+  lensIntro?: LensIntroClock;
   /** 0.42→1 fundido suave idle→midiendo (M3: sin corte seco, 400ms). */
   traceFade?: number;
   /** prefers-reduced-motion real también en canvas (WCAG 2.3.3 / 2.2.2). */
@@ -1862,8 +1881,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 
 /**
  * Módulo de Inspección Óptica Clínica (PIP - Picture-in-Picture).
- * En lugar de obstruir el centro del trazado, se aloja en un cuadrante
- * de telemetría de alta resolución para dejar la onda 100% visible.
+ * La huella fija el objetivo óptico; el punto del pipeline es una estimación,
+ * no el contorno anatómico de la yema.
  */
 export function drawLiveFingerOpticalLens(
   ctx: CanvasRenderingContext2D,
@@ -1876,6 +1895,10 @@ export function drawLiveFingerOpticalLens(
   const p = state.props;
   const isGym = p.measurementMode === 'gym';
   const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
+  const phase = mode === 'CALIBRATION' ? 'CALIBRATION' : 'LIVE_MONITORING';
+  const intro = !isGym && state.lensIntro
+    ? advanceLensIntro(state.lensIntro, phase, isDetected, state.now, state.reducedMotion ?? false)
+    : { appear: 1, lock: 1 };
   const innerRad = radius * 0.90;
 
   // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame)
@@ -1928,7 +1951,10 @@ export function drawLiveFingerOpticalLens(
     const sx = (sw - size) / 2;
     const sy = (sh - size) / 2;
 
+    ctx.save();
+    ctx.globalAlpha *= lensViewAlpha(intro.appear);
     ctx.drawImage(source, sx, sy, size, size, cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
+    ctx.restore();
   } else {
     ctx.fillStyle = '#000000';
     ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
@@ -1942,42 +1968,46 @@ export function drawLiveFingerOpticalLens(
   ctx.fillStyle = lensGrad;
   ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
 
+  const guide = isGym ? null : lensGuideFrame({
+    cx,
+    cy,
+    radius: innerRad,
+    phase,
+    readout: resolveLensReadout({
+      isFingerDetected: p.isFingerDetected,
+      faceDetected: p.faceDetected,
+      measurementMode: p.measurementMode,
+      diagnostics: p.diagnostics,
+    }),
+    frameW: sw,
+    frameH: sh,
+    now: state.now,
+    reducedMotion: state.reducedMotion ?? false,
+    pulse: state.sweepPulse,
+    appear: intro.appear,
+    lock: intro.lock,
+  });
+  if (guide) drawFingerGuide(ctx, guide);
+
   ctx.restore();
 
-  // 3. Anillo clínico (verde ECG / amarillo aviso IEC) — en calibración,
-  // grosor 3px + arco de progreso grueso para lectura a distancia de brazo.
-  const calibrating = mode === 'CALIBRATION';
-  ctx.strokeStyle = isDetected ? 'rgba(0, 255, 65, 0.50)' : 'rgba(253, 224, 71, 0.50)';
-  ctx.lineWidth = calibrating ? 3 : 1.4;
-  ctx.beginPath();
-  ctx.arc(cx, cy, innerRad, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Arco de progreso de adquisición REAL (0–100%) sobre el anillo.
-  if (calibrating) {
-    const diagProg = p.diagnostics as { acquisitionProgress?: number } | undefined;
-    const prog = Math.max(0, Math.min(1, diagProg?.acquisitionProgress ?? 0));
-    if (prog > 0.01) {
-      ctx.strokeStyle = isDetected ? '#00FF41' : '#fde047';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(cx, cy, innerRad, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
-      ctx.stroke();
-    }
-    // % grande bajo la lente: jerarquía de progreso a una mirada.
-    if (isDetected && prog > 0.01) {
-      ctx.font = `bold 20px ${FONT_MONO}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.fillText(`${Math.round(prog * 100)}%`, cx, cy + 7);
-    }
+  if (isGym) {
+    // Mantener la presentación facial existente: la huella dactilar solo
+    // corresponde al modo de cámara trasera.
+    ctx.strokeStyle = isDetected ? 'rgba(0, 255, 65, 0.50)' : 'rgba(253, 224, 71, 0.50)';
+    ctx.lineWidth = mode === 'CALIBRATION' ? 3 : 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerRad, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
+    ctx.fillStyle = isDetected ? CLINICAL_PALETTE.SPO2 : '#fde047';
+    ctx.textAlign = 'center';
+    ctx.fillText(mode === 'CALIBRATION' ? 'CALIBRANDO' : 'ÓPTICO', cx, cy + innerRad + 9);
+  } else if (guide) {
+    // El centro de la huella es un objetivo visual; el marcador es solo el
+    // centroide aproximado del ROI, cuando el recorte permite mapearlo.
+    drawLensChrome(ctx, guide);
   }
-
-  // Indicador de modo en el borde inferior
-  ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
-  ctx.fillStyle = isDetected ? CLINICAL_PALETTE.SPO2 : '#fde047';
-  ctx.textAlign = 'center';
-  ctx.fillText(mode === 'CALIBRATION' ? 'CALIBRANDO' : 'ÓPTICO', cx, cy + innerRad + 9);
 }
 
 /**
@@ -2025,7 +2055,9 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   // bajo la cápsula de telemetría (sin solaparla) para dejar el trazo despejado.
   // En pantallas estrechas la cápsula es mini (36px): el PIP baja en consecuencia.
   if (state.traceRevealed) {
-    const pipRadius = plot.w < 380 ? 20 : 24;
+    const pipRadius = p.measurementMode === 'gym'
+      ? (plot.w < 380 ? 20 : 24)
+      : pipLensRadius(plot.w);
     const capsuleH = plot.w < 380 ? 36 : 28;
     const pipX = plot.x + plot.w - pipRadius - 14;
     const pipY = plot.y + 8 + capsuleH + pipRadius + 14;
@@ -2047,7 +2079,9 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   // DOM accesible (un solo héroe verbal): el canvas no triplica palabras.
   const cx = plot.x + plot.w / 2;
   const cy = plot.centerY;
-  const radius = Math.min(56, Math.floor(plot.h * 0.20));
+  const radius = p.measurementMode === 'gym'
+    ? Math.min(56, Math.floor(plot.h * 0.20))
+    : calibrationLensRadius(plot.w, plot.h);
 
   drawLiveFingerOpticalLens(ctx, cx, cy, radius, state, 'CALIBRATION');
 }

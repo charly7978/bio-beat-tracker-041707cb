@@ -35,6 +35,7 @@ import { useFeedbackSettings } from '@/store/feedbackSettings';
 import { derivePhase } from '@/design/phaseModel';
 import { toPhaseInput } from '@/design/phaseAdapter';
 import type { AcquisitionStage } from '@/lib/acquisition/AcquisitionStabilizer';
+import { createLensIntroClock } from '@/lib/ui/lensGuide';
 
 const log = createLogger('PPGSignalMeter');
 
@@ -73,6 +74,9 @@ export interface PPGSignalMeterProps {
     status?: string;
     message?: string;
     placementHint?: string;
+    fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY';
+    coverageRatio?: number;
+    fingerCenter?: { x: number; y: number };
     hasPulsatility?: boolean;
     acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
     acquisitionProgress?: number;
@@ -172,6 +176,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   });
 
   const sweepPulseRef = useRef(0);
+  const lensIntroRef = useRef(createLensIntroClock());
+  const previousMonitoringRef = useRef(false);
   const lastPeakProcessedRef = useRef(0);
   const arrActiveUntilRef = useRef(0);
   /** Latch: la onda se revela solo cuando la adquisición llega a READY (señal estable). */
@@ -321,9 +327,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   React.useEffect(() => {
     const now = Date.now();
     const last = lastAnnounceRef.current;
-    const lastRec = last as { bpm?: number; quality?: number; contactState?: string; isMonitoring?: boolean };
+    const lastRec = last as {
+      bpm?: number;
+      quality?: number;
+      contactState?: string;
+      isMonitoring?: boolean;
+      acquisitionStage?: string;
+    };
+    const placementHint = measurementMode !== 'gym' && diagnostics?.acquisitionStage !== 'READY'
+      ? ' Sigue la huella y coloca el centro de la yema sobre la retícula; cubre el lente sin presionar.'
+      : '';
     const next = isMonitoring
-      ? `Midiendo. Pulso ${bpm != null && bpm > 0 ? `${Math.round(bpm)} por minuto` : 'aún sin valor'}. Calidad ${Math.round(quality)} por ciento. ${contactState === 'NO_CONTACT' ? 'Cubre el lente trasero con la yema.' : ''}`
+      ? `Midiendo. Pulso ${bpm != null && bpm > 0 ? `${Math.round(bpm)} por minuto` : 'aún sin valor'}. Calidad ${Math.round(quality)} por ciento.${placementHint} ${contactState === 'NO_CONTACT' ? 'Cubre el lente trasero con la yema.' : ''}`
       : 'En espera. Cubre el lente trasero con la yema sin presionar.';
     // Cambio grande = anuncio inmediato (sin esperar los 5s): aparece/desaparece
     // el pulso, salto ≥5 BPM, cambio de contacto, cruce de umbral SQI 30/60 o
@@ -337,18 +352,26 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       Math.abs((bpm ?? 0) - (lastRec.bpm ?? 0)) >= 5 ||
       lastRec.contactState !== contactState ||
       lastRec.isMonitoring !== isMonitoring ||
+      lastRec.acquisitionStage !== diagnostics?.acquisitionStage ||
       (lastQ >= 0 && crossedThreshold(q, lastQ))
     );
     if (next !== last.text && (now - last.at >= 5000 || last.at === 0 || bigChange)) {
       lastAnnounceRef.current = { text: next, at: now } as { text: string; at: number };
-      const rec = lastAnnounceRef.current as { bpm?: number; quality?: number; contactState?: string; isMonitoring?: boolean };
+      const rec = lastAnnounceRef.current as {
+        bpm?: number;
+        quality?: number;
+        contactState?: string;
+        isMonitoring?: boolean;
+        acquisitionStage?: string;
+      };
       rec.bpm = bpm ?? 0;
       rec.quality = q;
       rec.contactState = contactState;
       rec.isMonitoring = isMonitoring;
+      rec.acquisitionStage = diagnostics?.acquisitionStage;
       setAnnouncedText(next);
     }
-  }, [bpm, quality, contactState, isMonitoring]);
+  }, [bpm, quality, contactState, isMonitoring, measurementMode, diagnostics?.acquisitionStage]);
 
   useImperativeHandle(ref, () => ({
     pushSignal: (val: number, ts?: number) => {
@@ -654,6 +677,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const costStart = typeof performance !== 'undefined' ? performance.now() : now;
 
       const p = propsRef.current;
+      if (p.isMonitoring && !previousMonitoringRef.current) {
+        lensIntroRef.current.phase = null;
+        lensIntroRef.current.appearAt = now;
+        lensIntroRef.current.lockAt = -1;
+        lensIntroRef.current.wasDetected = false;
+      }
+      previousMonitoringRef.current = p.isMonitoring;
       const fingerOn = p.measurementMode === 'gym' ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
       const preserve = p.preserveResults;
       const targetBpm = !fingerOn && !preserve ? 0 : Math.max(0, p.bpm ?? 0);
@@ -762,6 +792,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         threeD: { enabled: threeDState.enabled, intensity: threeDState.intensity },
         traceFade: traceFadeRef.current,
         reducedMotion: reducedMotionRef.current,
+        lensIntro: lensIntroRef.current,
       };
 
       try {

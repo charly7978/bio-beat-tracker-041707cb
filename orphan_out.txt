@@ -1,0 +1,2 @@
+❌ Repository hygiene check failed:
+  ORPHAN      C:\Users\carlo.ROLITO\.antigravity-ide\Nueva carpeta\bio-beat-tracker-041707cb\src\lib\ui\lensGuideRenderer.ts

@@ -1,0 +1,5 @@
+
+> bio-beat-tracker@1.0.0 typecheck
+> tsc -p tsconfig.app.json --noEmit
+
+src/lib/ui/ppgCanvasRenderer.ts(565,15): error TS2304: Cannot find name 'LensIntroClock'.

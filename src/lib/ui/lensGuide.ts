@@ -1,0 +1,402 @@
+/**
+ * GUÍA DACTILAR DE LA LENTE ÓPTICA — lógica pura, sin canvas.
+ *
+ * QUÉ RESUELVE. La huella dibujada marca el centro óptico objetivo dentro de
+ * la preview. El centroide del clasificador es solo una posición aproximada
+ * del ROI, no una segmentación del contorno anatómico de la yema. Por eso la
+ * interfaz orienta la colocación, pero no afirma que conozca una posición
+ * anatómica perfecta.
+ *
+ * POR QUÉ SE PARTA EN DOS ARCHIVOS. Todo lo de aquí es determinista y se
+ * testea sin canvas: relojes de animación, geometría de las crestas, mapeo del
+ * centroide REAL del dedo al sistema de la lente y resolución del tono
+ * clínico. El pintado vive en `lensGuideRenderer.ts`.
+ *
+ * HONESTIDAD. Cada entrada es una medida real del pipeline (contacto, presión
+ * IEC, progreso de adquisición, cobertura del ROI por teselas «dedo» y
+ * centroide del dedo). Cuando un dato no existe se omite su guía en vez de
+ * inventarla: `coverage` indefinido apaga los indicadores de cobertura.
+ *
+ * RENDIMIENTO Y ACCESIBILIDAD. Las animaciones dependen del reloj de pared
+ * (`now`), nunca del número de frame, así que son independientes de los FPS; y
+ * con `reducedMotion` (WCAG 2.3.3) cada fase se congela en un valor estático.
+ * MDN «Optimizing canvas»: nada de `shadowBlur`, nada de gradientes nuevos por
+ * fotograma, coordenadas enteras.
+ */
+
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+
+export type LensPhase = 'CALIBRATION' | 'LIVE_MONITORING';
+export type FingerPressure = 'LIGHT' | 'IDEAL' | 'HEAVY';
+
+/** Estado real que alimenta la guía. Todo opcional salvo lo esencial. */
+export interface LensGuideReadout {
+  detected: boolean;
+  pressure?: FingerPressure;
+  /** Cobertura del ROI por teselas «dedo» (0–1). Indefinida = sin medida. */
+  coverage?: number;
+  /** Progreso monótono de estabilización de adquisición (0–1). */
+  progress?: number;
+  /** Centroide estimado del ROI, normalizado al fotograma. No es el contorno
+   * anatómico de la yema. Indefinido = no dibujar marcador.
+   */
+  fingerCenter?: { x: number; y: number };
+}
+
+export function clamp01(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+export function clamp(v: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return min;
+  return v < min ? min : v > max ? max : v;
+}
+
+/** Desaceleración cúbica: entra rápido, frena al final. */
+export function easeOutCubic(t: number): number {
+  const x = clamp01(t);
+  return 1 - (1 - x) ** 3;
+}
+
+/**
+ * Desaceleración con sobreimpulso (Robert Penner, `c1 = 1.32`): la lente
+ * «rebota» 1–2 % al aparecer, que es lo que hace legible una entrada de
+ * menos de un segundo sin texto.
+ */
+export function easeOutBack(t: number): number {
+  const x = clamp01(t);
+  const c1 = 1.32;
+  const c3 = c1 + 1;
+  return 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2;
+}
+
+// ─── Geometría de la lente (una sola fuente para 2D y 3D) ───────────────────
+
+/**
+ * Radio de la lente en calibración. Antes era `min(56, plot.h·0.20)` — 112 px
+ * de diámetro como MUCHO, y en pantallas cortas bastante menos: el dedo no se
+ * veía. Ahora se dimensiona contra el ancho y el alto del trazado (0.50 / 0.42)
+ * con un tope de 168 px de radio (336 px de diámetro) para no invadir los ejes.
+ */
+export const CALIBRATION_W_FRAC = 0.50;
+export const CALIBRATION_H_FRAC = 0.42;
+export const CALIBRATION_MAX_RADIUS = 168;
+export const CALIBRATION_MIN_RADIUS = 72;
+
+/** Radio del PIP en monitorización continua: el doble del anterior. */
+export const PIP_RADIUS_SMALL = 44;
+export const PIP_RADIUS_LARGE = 56;
+export const PIP_NARROW_PLOT_W = 380;
+
+export function calibrationLensRadius(plotW: number, plotH: number): number {
+  const byW = plotW * CALIBRATION_W_FRAC;
+  const byH = plotH * CALIBRATION_H_FRAC;
+  return Math.max(
+    CALIBRATION_MIN_RADIUS,
+    Math.min(byW, byH, CALIBRATION_MAX_RADIUS),
+  );
+}
+
+export function pipLensRadius(plotW: number): number {
+  return plotW < PIP_NARROW_PLOT_W ? PIP_RADIUS_SMALL : PIP_RADIUS_LARGE;
+}
+
+// ─── Relojes de animación ───────────────────────────────────────────────────
+
+export const INTRO_APPEAR_MS = 620;
+export const INTRO_LOCK_MS = 520;
+export const SCAN_PERIOD_MS = 2600;
+export const BREATH_PERIOD_MS = 2200;
+
+/**
+ * Reloj de la intro. MUTA en sitio a propósito: corre en el lazo de dibujo y
+ * no puede asignar por fotograma (misma razón que `sweepPulse` en el renderer).
+ */
+export interface LensIntroClock {
+  phase: LensPhase | null;
+  appearAt: number;
+  lockAt: number;
+  wasDetected: boolean;
+}
+
+export interface LensIntro {
+  clock: LensIntroClock;
+  /** 0→1 aparición de la lente (cambio de fase). */
+  appear: number;
+  /** 0→1 enganche cuando el dedo aparece por primera vez en esta fase. */
+  lock: number;
+}
+
+export function createLensIntroClock(): LensIntroClock {
+  return { phase: null, appearAt: 0, lockAt: -1, wasDetected: false };
+}
+
+/**
+ * Avanza el reloj y devuelve los dos progresos de la intro.
+ *
+ * DOS RELOJES, NO UNO. `appear` es la entrada de la lente (cambio de fase:
+ * calibrar → medir); `lock` es el instante en que el dedo se detecta, que es
+ * el momento en que el usuario necesita saber «sí, es aquí». Se separan porque
+ * ocurren en momentos distintos y cada uno tiene su propia animación.
+ */
+export function advanceLensIntro(
+  clock: LensIntroClock,
+  phase: LensPhase,
+  detected: boolean,
+  now: number,
+  reducedMotion: boolean,
+): LensIntro {
+  if (clock.phase !== phase) {
+    clock.phase = phase;
+    clock.appearAt = now;
+    clock.lockAt = -1;
+    clock.wasDetected = false;
+  }
+  if (detected && !clock.wasDetected) clock.lockAt = now;
+  clock.wasDetected = detected;
+
+  if (reducedMotion) {
+    // Sin movimiento: la lente aparece ya montada y el enganche, resuelto.
+    return { clock, appear: 1, lock: 1 };
+  }
+
+  const appear = clamp01((now - clock.appearAt) / INTRO_APPEAR_MS);
+  const lock = clock.lockAt >= 0 ? clamp01((now - clock.lockAt) / INTRO_LOCK_MS) : 0;
+  return { clock, appear, lock };
+}
+
+/** Ángulo del barrido del lector de huellas, en radianes. */
+export function scanAngle(now: number, reducedMotion: boolean): number {
+  if (reducedMotion) return -Math.PI / 2;
+  const phase = ((now % SCAN_PERIOD_MS) + SCAN_PERIOD_MS) % SCAN_PERIOD_MS;
+  return (phase / SCAN_PERIOD_MS) * Math.PI * 2;
+}
+
+/** Fase de respiración 0→1 del aro (movimiento continuo durante la medida). */
+export function breathPhase(now: number, reducedMotion: boolean): number {
+  if (reducedMotion) return 0;
+  const phase = ((now % BREATH_PERIOD_MS) + BREATH_PERIOD_MS) % BREATH_PERIOD_MS;
+  return phase / BREATH_PERIOD_MS;
+}
+
+// ─── Crestas de la huella (dactilograma) ────────────────────────────────────
+
+export interface RidgeArc {
+  rx: number;
+  ry: number;
+  start: number;
+  end: number;
+}
+
+export const RIDGE_COUNT = 9;
+export const RIDGE_INNER_FRAC = 0.30;
+export const RIDGE_OUTER_FRAC = 0.84;
+export const RIDGE_ASPECT = 0.94;
+
+/**
+ * Construye las crestas como arcos concéntricos abiertos por abajo.
+ *
+ * POR QUÉ ABIERTOS. Una huella real no es una diana: el patrón de la yema se
+ * cierra en el núcleo y se abre hacia el pliegue de flexión. Ese hueco
+ * inferior es lo que hace que el dibujo se lea como huella dactilar y no como
+ * un blanco de tiro, y además deja sitio a la etiqueta de progreso.
+ *
+ * Devuelve «descriptores» y no un `Path2D`: así es testeable sin DOM y el
+ * pintor decide si reutiliza un path cacheado.
+ */
+export function buildFingerprintRidges(
+  radius: number,
+  count: number = RIDGE_COUNT,
+): RidgeArc[] {
+  const arcs: RidgeArc[] = [];
+  if (!(radius > 0) || count <= 0) return arcs;
+  const inner = radius * RIDGE_INNER_FRAC;
+  const outer = radius * RIDGE_OUTER_FRAC;
+  const gapCenter = Math.PI / 2; // abajo: hacia la muñeca
+  for (let i = 0; i < count; i++) {
+    const t = count === 1 ? 0 : i / (count - 1);
+    const r = inner + (outer - inner) * t;
+    // El hueco crece hacia fuera: denso en el núcleo, abierto en el borde.
+    const gapHalf = 0.32 + 0.42 * t;
+    arcs.push({
+      rx: r,
+      ry: r * RIDGE_ASPECT,
+      start: gapCenter + gapHalf,
+      end: gapCenter - gapHalf + Math.PI * 2,
+    });
+  }
+  return arcs;
+}
+
+// ─── Mapeo del dedo real al sistema de la lente ─────────────────────────────
+
+/**
+ * Convierte el centroide del dedo (coordenadas normalizadas del FOTOGRAMA) a
+ * coordenadas normalizadas del RECORTE que muestra la lente.
+ *
+ * QUÉ MAPEA. La lente dibuja un cuadrado centrado de lado `min(sw, sh)` del
+ * frame, así que un punto a la derecha del frame no es «media lente a la
+ * derecha»: depende del recorte. Sin esta corrección el indicador mentiría en
+ * toda cámara no cuadrada.
+ */
+export function mapFrameToLens(
+  fx: number,
+  fy: number,
+  frameW: number,
+  frameH: number,
+): { u: number; v: number } | null {
+  if (
+    !Number.isFinite(fx) || !Number.isFinite(fy) ||
+    !Number.isFinite(frameW) || !Number.isFinite(frameH) ||
+    !(frameW > 0) || !(frameH > 0) ||
+    fx < 0 || fx > 1 || fy < 0 || fy > 1
+  ) return null;
+  const size = Math.min(frameW, frameH);
+  const sx = (frameW - size) / 2;
+  const sy = (frameH - size) / 2;
+  return {
+    u: (fx * frameW - sx) / size,
+    v: (fy * frameH - sy) / size,
+  };
+}
+
+// ─── Tono clínico de la guía ────────────────────────────────────────────────
+
+/** Criterio de cobertura del ROI para el feedback; no mide el área del lente. */
+export const COVERAGE_MIN_FOR_GUIDE = VITAL_THRESHOLDS.PLACEMENT.PAD_COVERAGE_MIN;
+
+export const GUIDE_TONE_COLORS = {
+  SEARCH: '#fde047',   // TEXT_WARN  — falta el dedo
+  COVER: '#fde047',    // TEXT_WARN  — dedo presente pero no cubre
+  RELEASE: '#FF3333',  // ALARM_HIGH — presión excesiva
+  CONTACT: '#00FF41',  // SIGNAL     — contacto con cobertura suficiente del ROI
+} as const;
+
+export type GuideToneId = 'SEARCH' | 'COVER' | 'RELEASE' | 'CONTACT';
+
+export interface GuideTone {
+  id: GuideToneId;
+  accent: string;
+  /** Una palabra para el PIP, donde el héroe verbal DOM ya está oculto. */
+  micro: string;
+  /** true = contacto y cobertura del ROI suficientes; no certifica alineación anatómica. */
+  locked: boolean;
+}
+
+/**
+ * Resuelve el tono a partir de medidas REALES. El orden importa: la causa
+ * antes que el síntoma (misma regla que `resolveAcquisitionStatus`), de modo
+ * que «suelta presión» nunca se enmascara como «cubre el lente».
+ */
+export function resolveGuideTone(readout: LensGuideReadout): GuideTone {
+  if (readout.pressure === 'HEAVY') {
+    return { id: 'RELEASE', accent: GUIDE_TONE_COLORS.RELEASE, micro: 'SUELTA', locked: false };
+  }
+  if (!readout.detected) {
+    return { id: 'SEARCH', accent: GUIDE_TONE_COLORS.SEARCH, micro: 'COLOCA', locked: false };
+  }
+  if (
+    typeof readout.coverage !== 'number' || !Number.isFinite(readout.coverage) ||
+    readout.coverage < 0 || readout.coverage > 1
+  ) {
+    return { id: 'COVER', accent: GUIDE_TONE_COLORS.COVER, micro: 'AJUSTA', locked: false };
+  }
+  if (readout.coverage < COVERAGE_MIN_FOR_GUIDE) {
+    return { id: 'COVER', accent: GUIDE_TONE_COLORS.COVER, micro: 'CUBRE', locked: false };
+  }
+  return { id: 'CONTACT', accent: GUIDE_TONE_COLORS.CONTACT, micro: 'CONTACTO', locked: true };
+}
+
+/** Opacidad de las crestas: guían cuando hay que colocar, se retiran al lograrlo. */
+export const RIDGE_ALPHA_GUIDING = 0.85;
+export const RIDGE_ALPHA_LOCKED = 0.20;
+
+export function ridgeAlpha(locked: boolean): number {
+  return locked ? RIDGE_ALPHA_LOCKED : RIDGE_ALPHA_GUIDING;
+}
+
+/**
+ * Fuerza de las flechas de cobertura (0–1). Solo se enciende cuando hay una
+ * medida de cobertura por debajo del umbral: sin dato, no se acusa al usuario
+ * de algo que no se ha medido.
+ */
+export function coverageHintStrength(readout: LensGuideReadout): number {
+  if (!readout.detected) return 1;
+  if (typeof readout.coverage !== 'number') return 0;
+  if (readout.coverage >= COVERAGE_MIN_FOR_GUIDE) return 0;
+  const deficit = (COVERAGE_MIN_FOR_GUIDE - readout.coverage) / COVERAGE_MIN_FOR_GUIDE;
+  return clamp01(deficit);
+}
+
+/**
+ * Fracción del aro de progreso (0–1) que procede pintar. Se aísla aquí porque
+ * la usan el 2D y el 3D y debe ser idéntica en ambos: el mismo dato, el mismo
+ * arco.
+ */
+export function progressFraction(readout: LensGuideReadout): number {
+  return clamp01(readout.progress ?? 0);
+}
+
+/**
+ * Fuente minima de la que se deriva la lectura. Es estructural a proposito:
+ * `lensGuide` no importa el estado del renderer (seria un ciclo), solo exige
+ * la forma de los campos que consume.
+ */
+export interface LensReadoutSource {
+  isFingerDetected: boolean;
+  faceDetected?: boolean;
+  measurementMode?: 'finger' | 'gym';
+  diagnostics?: {
+    fingerPressure?: FingerPressure;
+    coverageRatio?: number;
+    acquisitionProgress?: number;
+    fingerCenter?: { x: number; y: number };
+  };
+}
+
+/**
+ * Unico mapeo de "estado real del pipeline" a "lectura de la guia".
+ *
+ * POR QUE EXISTE. El 2D y el 3D tienen que resolver EXACTAMENTE el mismo
+ * estado a partir del mismo dato; dos mapeos paralelos serian dos fuentes de
+ * verdad que acaban divergiendo (la lente diria "CUBRE" en 2D y "OPTIMO" en
+ * 3D con la misma senal). Aqui esta el unico mapeo y es testeable sin canvas.
+ *
+ * HONESTIDAD: ningun campo se inventa. Lo que el pipeline no mide llega
+ * `undefined` y el pintor apaga esa senal en vez de rellenarla.
+ */
+export function resolveLensReadout(p: LensReadoutSource): LensGuideReadout {
+  const isGym = p.measurementMode === 'gym';
+  const d = p.diagnostics;
+  return {
+    detected: isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected,
+    pressure: d?.fingerPressure,
+    coverage: d?.coverageRatio,
+    progress: d?.acquisitionProgress,
+    fingerCenter: d?.fingerCenter,
+  };
+}
+
+/**
+ * Desviacion del centroide real respecto del centro optico, en fraccion del
+ * radio util. Devuelve `null` si no hay dato: el indicador se apaga en vez de
+ * colocarse en un punto inventado.
+ */
+export function fingerOffsetFromCenter(
+  readout: LensGuideReadout,
+  frameW: number,
+  frameH: number,
+): { u: number; v: number; distance: number } | null {
+  const center = readout.fingerCenter;
+  if (!center || !readout.detected) return null;
+  const mapped = mapFrameToLens(center.x, center.y, frameW, frameH);
+  if (!mapped || mapped.u < 0 || mapped.u > 1 || mapped.v < 0 || mapped.v > 1) return null;
+  const { u, v } = mapped;
+  const du = u - 0.5;
+  const dv = v - 0.5;
+  return { u, v, distance: Math.hypot(du, dv) };
+}
+
+/** Desviación a partir de la cual se dibuja el vector hacia el centro. */
+export const OFFSET_HINT_MIN_DISTANCE = 0.14;
