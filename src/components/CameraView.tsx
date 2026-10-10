@@ -203,8 +203,18 @@ async function stabilizeTrack(track: MediaStreamTrack, isGym = false): Promise<v
     constraints.push({ frameRate: targetFps });
   }
 
-  // Exposición y WB en CONTINUO: el AE/AWB deben ADAPTARSE dinámicamente a la iluminación
-  if (caps.exposureMode?.includes("continuous") && isConstraintSupported('exposureMode')) {
+  // Exposición en gym (frontal): la literatura rPPG manda FIJARLA para que el
+  // AE no module la señal (Wang 2017: la normalización temporal cancela DC,
+  // pero un AE cazando luz mete escalones que ni POS filtra del todo).
+  // Best-effort honesto: 'manual' congela el tiempo vigente (sin tocar
+  // exposureTime: fijar un valor a ciegas quemaría u oscurecería la escena).
+  // La mayoría de móviles no expone 'manual' → se mantiene continuous y la
+  // compensación queda en software (baselines + POS por ventana). Se registra
+  // el resultado: nunca se promete un lock que no existe.
+  if (isGym && caps.exposureMode?.includes("manual") && isConstraintSupported('exposureMode')) {
+    constraints.push({ exposureMode: "manual" });
+  } else if (caps.exposureMode?.includes("continuous") && isConstraintSupported('exposureMode')) {
+    // Exposición y WB en CONTINUO: el AE/AWB deben ADAPTARSE dinámicamente a la iluminación
     constraints.push({ exposureMode: "continuous" });
   }
 
@@ -230,6 +240,10 @@ async function stabilizeTrack(track: MediaStreamTrack, isGym = false): Promise<v
   if (constraints.length > 0) {
     try {
       await track.applyConstraints({ advanced: constraints });
+      if (isGym) {
+        const locked = constraints.some((c) => c.exposureMode === "manual");
+        log.info(`Cámara frontal estabilizada (exposición ${locked ? "FIJA/manual" : "continua/software"})`);
+      }
     } catch (e) {
       log.warn("No se pudieron estabilizar parámetros de cámara", e);
     }

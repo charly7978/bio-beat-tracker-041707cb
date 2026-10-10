@@ -107,6 +107,12 @@ export interface ProcessedSignal {
       posAlpha?: number;
       /** Magnitud OLA canónica (diagnóstico, escala ~L×instant). */
       posOlaMagnitude?: number;
+      /** AFE-PWF: true si la fusión usó el respaldo global (<2 sub-ROIs válidas). */
+      fusionDegraded?: boolean;
+      /** AFE-PWF: true si la caja publicada es la congelada (medición estable). */
+      frozenRoi?: boolean;
+      /** AFE-PWF: nº de sub-regiones válidas este frame (0..5). */
+      validSubRoi?: number;
     };
   };
 }

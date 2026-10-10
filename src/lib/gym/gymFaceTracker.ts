@@ -35,12 +35,33 @@ export type GymIlluminationStatus =
   | 'WARM_LIGHT'
   | 'HIGH_CONTRAST';
 
+/** Sub-región facial con su peso de fusión inteligente y validez por frame. */
+export interface GymSubRoi {
+  /** Identificador anatómico estable. */
+  id: 'foreheadLeft' | 'foreheadRight' | 'glabella' | 'cheekLeft' | 'cheekRight';
+  box: FaceBoundingBox;
+  /** Peso de fusión del frame (suman 1 entre las válidas; 0 si inválida). */
+  weight: number;
+  /** Píxeles de piel realmente promediados (máscara cromática, no caja ciega). */
+  skinPixels: number;
+  valid: boolean;
+}
+
 export interface GymFaceTrackingResult {
   faceDetected: boolean;
   confidence: number;
   faceBox: FaceBoundingBox;
   foreheadBox: FaceBoundingBox;
   cheeksBox: FaceBoundingBox;
+  /** Banda glabelar (entrecejo): la sub-región más robusta ante movimiento
+   *  (npj Cardiovasc Health 2024: mejor MAE/PCC/SNR en movimiento y cognitivo). */
+  glabellaBox?: FaceBoundingBox;
+  /** Las 5 sub-regiones con sus pesos (auditable por frame). */
+  subRoi?: GymSubRoi[];
+  /** true si la caja publicada es la congelada (medición estabilizada). */
+  frozen?: boolean;
+  /** true si se usó el respaldo global de piel (<2 sub-ROIs válidas). */
+  fusionDegraded?: boolean;
   rawRed: number;
   rawGreen: number;
   rawBlue: number;
@@ -79,6 +100,24 @@ export class GymFaceTracker {
   private ambientLuxEma = 128;
   private currentIllumination: GymIlluminationStatus = 'OPTIMAL';
 
+  // ── AFE-PWF: congelación espacial adaptativa + fusión por pulsátilidad ──
+  // Caja congelada publicada (la medición no tiembla con el centroide crudo).
+  private frozenBox: FaceBoundingBox | null = null;
+  // Anillos de verde por sub-región para pulsátilidad (24 muestras ≈ 1 s).
+  private static readonly PULSE_RING = 24;
+  private readonly greenRings: Float32Array[] = [
+    new Float32Array(GymFaceTracker.PULSE_RING),
+    new Float32Array(GymFaceTracker.PULSE_RING),
+    new Float32Array(GymFaceTracker.PULSE_RING),
+    new Float32Array(GymFaceTracker.PULSE_RING),
+    new Float32Array(GymFaceTracker.PULSE_RING),
+  ];
+  private ringIdx = 0;
+  private ringFilled = 0;
+  private readonly scratchSort = new Float32Array(GymFaceTracker.PULSE_RING);
+  // Pesos EMA por sub-región (orden: frenteIzq, frenteDer, glabela, pomIzq, pomDer).
+  private readonly smoothWeights = new Float32Array([0.2, 0.2, 0.26, 0.17, 0.17]);
+
   /**
    * Resetea el estado del rastreador al cambiar de sesión o de cámara.
    */
@@ -100,6 +139,74 @@ export class GymFaceTracker {
     this.isSkinCalibrated = false;
     this.ambientLuxEma = 128;
     this.currentIllumination = 'OPTIMAL';
+    this.frozenBox = null;
+    this.ringIdx = 0;
+    this.ringFilled = 0;
+    for (const ring of this.greenRings) ring.fill(0);
+    this.smoothWeights[0] = 0.2;
+    this.smoothWeights[1] = 0.2;
+    this.smoothWeights[2] = 0.26;
+    this.smoothWeights[3] = 0.17;
+    this.smoothWeights[4] = 0.17;
+  }
+
+  /**
+   * Test cromático de piel de un píxel (MISMA regla del barrido global:
+   * elipse adaptativa + cromático normalizado, o fallback Kovac/Peer).
+   * Extraído a helper para usarlo también DENTRO de cada sub-ROI: el promedio
+   * ciego incluía ojos, gafas, barba y fondo en la "señal".
+   */
+  private isSkinPixel(
+    r: number, g: number, b: number,
+    centerCb: number, centerCr: number, sigmaCb: number, sigmaCr: number,
+    yMin: number, yMax: number,
+  ): boolean {
+    // Puerta de luminancia PRIMERO (idéntica al barrido global): sin ella el
+    // negro grisáceo (gafas, pelo, fondo oscuro) supera el test cromático.
+    const Y = (77 * r + 150 * g + 29 * b) >> 8;
+    if (Y < yMin || Y > yMax) return false;
+    const sumRGB = r + g + b + 0.0001;
+    const rn = r / sumRGB;
+    const gn = g / sumRGB;
+    const bn = b / sumRGB;
+    const isSkinChromatic =
+      rn > 0.28 &&
+      rn >= bn * 0.90 &&
+      gn > 0.18 &&
+      Math.abs(rn - gn) < 0.38;
+    // Cb/Cr enteros (idéntica aritmética que el barrido global).
+    const Cb = ((-43 * r - 85 * g + 128 * b) >> 8) + 128;
+    const Cr = ((128 * r - 107 * g - 21 * b) >> 8) + 128;
+    const dCb = (Cb - centerCb) / sigmaCb;
+    const dCr = (Cr - centerCr) / sigmaCr;
+    const ellipDist = dCb * dCb + dCr * dCr;
+    if (ellipDist <= 1.45 && isSkinChromatic) return true;
+    return (
+      Cb >= 72 && Cb <= 140 &&
+      Cr >= 126 && Cr <= 180 &&
+      r > g * 0.85 && r > b * 0.75
+    );
+  }
+
+  /**
+   * Pulsatilidad de un anillo de verde con detrend por media, MISMA métrica
+   * que `tileFusion` del path de dedo ((p90−p10)/media): coherencia de
+   * criterio entre ambas modalidades.
+   */
+  private ringPulsatility(ring: Float32Array, filled: number): number {
+    const n = Math.min(filled, GymFaceTracker.PULSE_RING);
+    if (n < 8) return 0;
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += ring[i];
+    mean /= n;
+    if (mean < 1) return 0;
+    const s = this.scratchSort;
+    for (let i = 0; i < n; i++) s[i] = ring[i] - mean;
+    const sub = s.subarray(0, n);
+    sub.sort();
+    const p10 = sub[Math.floor(n * 0.10)];
+    const p90 = sub[Math.min(n - 1, Math.floor(n * 0.90))];
+    return Math.max(0, (p90 - p10) / mean);
   }
 
   /**
@@ -192,6 +299,11 @@ export class GymFaceTracker {
     let sumY = 0;
     let sumX2 = 0;
     let sumY2 = 0;
+    // Media global de piel (respaldo honesto de la fusión: si <2 sub-ROIs son
+    // válidas, se usa esta media —piel segmentada, nunca promedio ciego—).
+    let skinRSum = 0;
+    let skinGSum = 0;
+    let skinBSum = 0;
 
     const sigmaCb = this.isSkinCalibrated ? 28 : 34;
     const sigmaCr = this.isSkinCalibrated ? 26 : 32;
@@ -240,6 +352,9 @@ export class GymFaceTracker {
           sumY += y;
           sumX2 += x * x;
           sumY2 += y * y;
+          skinRSum += r;
+          skinGSum += g;
+          skinBSum += b;
         }
       }
     }
@@ -254,6 +369,9 @@ export class GymFaceTracker {
       this.consecutiveMisses++;
       if (this.consecutiveMisses > 10) {
         this.consecutiveDetections = 0;
+        // Sin rostro sostenido la caja congelada caduca: el reenganche
+        // arranca del centroide fresco, no de una pose rancia.
+        this.frozenBox = null;
       }
       return {
         faceDetected: false,
@@ -324,92 +442,229 @@ export class GymFaceTracker {
     const headVelocityNorm = Math.min(1.0, speed / (width * 0.8));
     const motionScore = Math.min(1.0, headVelocityNorm * 1.5);
 
-    const faceLeft = Math.max(0, Math.min(width - 20, Math.round(this.cx - this.bw / 2)));
-    const faceTop = Math.max(0, Math.min(height - 20, Math.round(this.cy - this.bh / 2)));
-    const faceW = Math.max(20, Math.min(width - faceLeft, Math.round(this.bw)));
-    const faceH = Math.max(20, Math.min(height - faceTop, Math.round(this.bh)));
+    // Caja cruda del filtro Alpha-Beta (el tracking sigue vivo: la velocidad
+    // y el motionScore aguas abajo usan el centroide CRUDO, nunca el
+    // congelado — el notch debe ver el movimiento real).
+    const rawLeft = Math.max(0, Math.min(width - 20, Math.round(this.cx - this.bw / 2)));
+    const rawTop = Math.max(0, Math.min(height - 20, Math.round(this.cy - this.bh / 2)));
+    const rawW = Math.max(20, Math.min(width - rawLeft, Math.round(this.bw)));
+    const rawH = Math.max(20, Math.min(height - rawTop, Math.round(this.bh)));
 
-    const faceBox: FaceBoundingBox = {
-      x: faceLeft,
-      y: faceTop,
-      width: faceW,
-      height: faceH,
-    };
+    // === PASO 5b: CONGELACIÓN ESPACIAL ADAPTATIVA ===
+    // El wobble frame-a-frame del centroide modulaba el promedio RGB e
+    // inyectaba micro-movimiento COMO señal. La caja publicada se congela
+    // salvo desplazamiento real (>max(2px, 1.5% del ancho)) o cambio de
+    // tamaño >6%; al actualizar, slew-rate ≤12%/frame (sin saltos por
+    // parpadeos parciales). Con frames idénticos la caja es bit-exacta.
+    const freezeTol = Math.max(2, width * 0.015);
+    let frozen = false;
+    let faceBox: FaceBoundingBox;
+    if (this.frozenBox) {
+      const f = this.frozenBox;
+      const dx = (rawLeft + rawW / 2) - (f.x + f.width / 2);
+      const dy = (rawTop + rawH / 2) - (f.y + f.height / 2);
+      const dw = f.width > 0 ? Math.abs(rawW - f.width) / f.width : 1;
+      const dh = f.height > 0 ? Math.abs(rawH - f.height) / f.height : 1;
+      if (Math.abs(dx) < freezeTol && Math.abs(dy) < freezeTol && dw < 0.06 && dh < 0.06) {
+        faceBox = { x: f.x, y: f.y, width: f.width, height: f.height };
+        frozen = true;
+      } else {
+        const slew = (prev: number, next: number): number => {
+          const delta = next - prev;
+          const cap = Math.max(2, Math.abs(prev) * 0.12);
+          return prev + Math.max(-cap, Math.min(cap, delta));
+        };
+        const nx = Math.round(slew(f.x, rawLeft));
+        const ny = Math.round(slew(f.y, rawTop));
+        const nw = Math.round(slew(f.width, rawW));
+        const nh = Math.round(slew(f.height, rawH));
+        faceBox = {
+          x: Math.max(0, Math.min(width - 20, nx)),
+          y: Math.max(0, Math.min(height - 20, ny)),
+          width: Math.max(20, Math.min(width - Math.max(0, nx), nw)),
+          height: Math.max(20, Math.min(height - Math.max(0, ny), nh)),
+        };
+        this.frozenBox = { x: faceBox.x, y: faceBox.y, width: faceBox.width, height: faceBox.height };
+      }
+    } else {
+      faceBox = { x: rawLeft, y: rawTop, width: rawW, height: rawH };
+      this.frozenBox = { x: rawLeft, y: rawTop, width: rawW, height: rawH };
+    }
 
-    // === PASO 6: SEGMENTACIÓN DE SUB-ROIs BIOMÉTRICAS ===
-    // A) Frente (Forehead)
-    const fhX = Math.round(faceLeft + faceW * 0.22);
-    const fhY = Math.round(faceTop + faceH * 0.08);
-    const fhW = Math.round(faceW * 0.56);
-    const fhH = Math.round(faceH * 0.20);
-    const foreheadBox: FaceBoundingBox = {
-      x: Math.max(0, Math.min(width - 10, fhX)),
-      y: Math.max(0, Math.min(height - 10, fhY)),
-      width: Math.max(10, Math.min(width - fhX, fhW)),
-      height: Math.max(10, Math.min(height - fhY, fhH)),
-    };
+    const faceLeft = faceBox.x;
+    const faceTop = faceBox.y;
+    const faceW = faceBox.width;
+    const faceH = faceBox.height;
 
-    // B) Pómulos (Malar region)
-    const chX = Math.round(faceLeft + faceW * 0.15);
-    const chY = Math.round(faceTop + faceH * 0.38);
-    const chW = Math.round(faceW * 0.70);
-    const chH = Math.round(faceH * 0.28);
-    const cheeksBox: FaceBoundingBox = {
-      x: Math.max(0, Math.min(width - 10, chX)),
-      y: Math.max(0, Math.min(height - 10, chY)),
-      width: Math.max(10, Math.min(width - chX, chW)),
-      height: Math.max(10, Math.min(height - chY, chH)),
-    };
+    // === PASO 6: CINCO SUB-ROIs ANATÓMICAS SOBRE LA CAJA CONGELADA ===
+    // Frente izq/der + glabela (entrecejo, la más robusta en movimiento: npj
+    // Cardiovasc Health 2024) + pómulos izq/der. >3 parches mejora la
+    // exactitud (Bondarenko 2025); 5 es el punto sobrio sin coste móvil.
+    const clampBox = (
+      fx: number, fy: number, fw: number, fh: number,
+    ): FaceBoundingBox => ({
+      x: Math.max(0, Math.min(width - 8, Math.round(fx))),
+      y: Math.max(0, Math.min(height - 8, Math.round(fy))),
+      width: Math.max(8, Math.min(width - Math.round(fx), Math.round(fw))),
+      height: Math.max(8, Math.min(height - Math.round(fy), Math.round(fh))),
+    });
+    const subBoxes: FaceBoundingBox[] = [
+      clampBox(faceLeft + faceW * 0.22, faceTop + faceH * 0.08, faceW * 0.27, faceH * 0.20),
+      clampBox(faceLeft + faceW * 0.51, faceTop + faceH * 0.08, faceW * 0.27, faceH * 0.20),
+      clampBox(faceLeft + faceW * 0.42, faceTop + faceH * 0.10, faceW * 0.16, faceH * 0.20),
+      clampBox(faceLeft + faceW * 0.15, faceTop + faceH * 0.38, faceW * 0.32, faceH * 0.28),
+      clampBox(faceLeft + faceW * 0.53, faceTop + faceH * 0.38, faceW * 0.32, faceH * 0.28),
+    ];
+    // Contrato histórico (tests + procesador): frente y pómulos globales.
+    const foreheadBox: FaceBoundingBox = clampBox(
+      faceLeft + faceW * 0.22, faceTop + faceH * 0.08, faceW * 0.56, faceH * 0.20,
+    );
+    const cheeksBox: FaceBoundingBox = clampBox(
+      faceLeft + faceW * 0.15, faceTop + faceH * 0.38, faceW * 0.70, faceH * 0.28,
+    );
+    const glabellaBox: FaceBoundingBox = subBoxes[2];
 
-    // === PASO 7: EXTRACCIÓN CROMÁTICA Y AUTOCALIBRACIÓN EN LÍNEA ===
-    let rSumFh = 0, gSumFh = 0, bSumFh = 0, countFh = 0;
-    let cbSumFh = 0, crSumFh = 0;
-    const fhYEnd = foreheadBox.y + foreheadBox.height;
-    const fhXEnd = foreheadBox.x + foreheadBox.width;
-
-    for (let y = foreheadBox.y; y < fhYEnd; y++) {
-      const rOff = y * width * 4;
-      for (let x = foreheadBox.x; x < fhXEnd; x++) {
-        const idx = rOff + x * 4;
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-        rSumFh += r;
-        gSumFh += g;
-        bSumFh += b;
-        cbSumFh += ((-43 * r - 85 * g + 128 * b) >> 8) + 128;
-        crSumFh += ((128 * r - 107 * g - 21 * b) >> 8) + 128;
-        countFh++;
+    // === PASO 7: EXTRACCIÓN CON MÁSCARA DE PIEL + FUSIÓN INTELIGENTE ===
+    // Cada sub-ROI promedia SOLO píxeles-piel (mismo test del PASO 2): ojos,
+    // gafas, barba, pelo y fondo dejan de contaminar la señal. Mínimo 12 px
+    // de piel o la sub-región se declara inválida ese frame (honesto: se
+    // excluye, no se inventa).
+    const SUB_MIN_SKIN = 12;
+    const subR = [0, 0, 0, 0, 0];
+    const subG = [0, 0, 0, 0, 0];
+    const subB = [0, 0, 0, 0, 0];
+    const subValid = [false, false, false, false, false];
+    const subSkinCount = [0, 0, 0, 0, 0];
+    let calibCbSum = 0;
+    let calibCrSum = 0;
+    let calibSkinCount = 0;
+    for (let s = 0; s < 5; s++) {
+      const box = subBoxes[s];
+      const yEnd = box.y + box.height;
+      const xEnd = box.x + box.width;
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      let cbSum = 0;
+      let crSum = 0;
+      let n = 0;
+      for (let y = box.y; y < yEnd; y++) {
+        const rOff = y * width * 4;
+        for (let x = box.x; x < xEnd; x++) {
+          const idx = rOff + x * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+          if (this.isSkinPixel(r, g, b, centerCb, centerCr, sigmaCb, sigmaCr, yMin, yMax)) {
+            rSum += r;
+            gSum += g;
+            bSum += b;
+            cbSum += ((-43 * r - 85 * g + 128 * b) >> 8) + 128;
+            crSum += ((128 * r - 107 * g - 21 * b) >> 8) + 128;
+            n++;
+          }
+        }
+      }
+      subSkinCount[s] = n;
+      if (n >= SUB_MIN_SKIN) {
+        subValid[s] = true;
+        subR[s] = rSum / n;
+        subG[s] = gSum / n;
+        subB[s] = bSum / n;
+        // La autocalibración se alimenta de piel pura (no del promedio ciego).
+        calibCbSum += cbSum;
+        calibCrSum += crSum;
+        calibSkinCount += n;
       }
     }
 
-    let rSumCh = 0, gSumCh = 0, bSumCh = 0, countCh = 0;
-    let cbSumCh = 0, crSumCh = 0;
-    const chYEnd = cheeksBox.y + cheeksBox.height;
-    const chXEnd = cheeksBox.x + cheeksBox.width;
+    // Anillos de verde: la sub-región inválida repite su último valor
+    // (tramo plano ⇒ su pulsátilidad colapsa y pierde peso: castigo natural).
+    for (let s = 0; s < 5; s++) {
+      const ring = this.greenRings[s];
+      const v = subValid[s] ? subG[s] : (this.ringFilled > 0 ? ring[(this.ringIdx + GymFaceTracker.PULSE_RING - 1) % GymFaceTracker.PULSE_RING] : 0);
+      ring[this.ringIdx] = v;
+    }
+    this.ringIdx = (this.ringIdx + 1) % GymFaceTracker.PULSE_RING;
+    this.ringFilled++;
 
-    for (let y = cheeksBox.y; y < chYEnd; y++) {
-      const rOff = y * width * 4;
-      for (let x = cheeksBox.x; x < chXEnd; x++) {
-        const idx = rOff + x * 4;
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-        rSumCh += r;
-        gSumCh += g;
-        bSumCh += b;
-        cbSumCh += ((-43 * r - 85 * g + 128 * b) >> 8) + 128;
-        crSumCh += ((128 * r - 107 * g - 21 * b) >> 8) + 128;
-        countCh++;
+    // Pesos base adaptados al movimiento: en movimiento pesan las zonas
+    // rígidas (glabela+frente); en quietud, reparto completo (Haugg: cada
+    // movimiento tiene su región óptima; pómulos sufren habla/sonrisa).
+    const moving = motionScore > 0.45;
+    const baseW = moving
+      ? [0.24, 0.24, 0.34, 0.09, 0.09]
+      : [0.20, 0.20, 0.26, 0.17, 0.17];
+    // Sustitución por simetría (Maki 2020): un pómulo ocluido cede su peso
+    // base al gemelo visible antes de normalizar.
+    if (subValid[3] !== subValid[4]) {
+      if (subValid[3]) baseW[3] += baseW[4];
+      else baseW[4] += baseW[3];
+    }
+    let baseSum = 0;
+    for (let s = 0; s < 5; s++) if (subValid[s]) baseSum += baseW[s];
+    const pulseRaw = [0, 0, 0, 0, 0];
+    let pulseSum = 0;
+    for (let s = 0; s < 5; s++) {
+      if (!subValid[s]) continue;
+      pulseRaw[s] = this.ringPulsatility(this.greenRings[s], this.ringFilled);
+      pulseSum += pulseRaw[s];
+    }
+    // Fusión 65% anatomía + 35% evidencia pulsátil (Duan 2023 en versión
+    // causal y barata), EMA 0.88/0.12 para no saltar entre frames.
+    let validCount = 0;
+    for (let s = 0; s < 5; s++) if (subValid[s]) validCount++;
+    const frameW = [0, 0, 0, 0, 0];
+    if (validCount > 0 && baseSum > 0) {
+      for (let s = 0; s < 5; s++) {
+        if (!subValid[s]) continue;
+        const bShare = baseW[s] / baseSum;
+        const pShare = pulseSum > 1e-9 ? pulseRaw[s] / pulseSum : bShare;
+        frameW[s] = 0.65 * bShare + 0.35 * pShare;
       }
+      for (let s = 0; s < 5; s++) {
+        this.smoothWeights[s] = subValid[s]
+          ? this.smoothWeights[s] * 0.88 + frameW[s] * 0.12
+          : 0;
+      }
+    } else {
+      this.smoothWeights.fill(0);
+    }
+    let wSum = 0;
+    for (let s = 0; s < 5; s++) if (subValid[s]) wSum += this.smoothWeights[s];
+    // Si la EMA aún no converge (primeros frames), reparto del frame.
+    const useFrame = wSum < 1e-9;
+    if (useFrame) {
+      wSum = 0;
+      for (let s = 0; s < 5; s++) if (subValid[s]) wSum += frameW[s];
     }
 
-    // Actualización de la autocalibración de piel con los píxeles reales del usuario
-    const totalRoiCount = countFh + countCh;
-    if (totalRoiCount > 40) {
-      const sampleCb = (cbSumFh + cbSumCh) / totalRoiCount;
-      const sampleCr = (crSumFh + crSumCh) / totalRoiCount;
+    let rawRed = 0;
+    let rawGreen = 0;
+    let rawBlue = 0;
+    let fusionDegraded = false;
+    if (validCount >= 2 && wSum > 1e-9) {
+      for (let s = 0; s < 5; s++) {
+        if (!subValid[s]) continue;
+        const w = (useFrame ? frameW[s] : this.smoothWeights[s]) / wSum;
+        rawRed += subR[s] * w;
+        rawGreen += subG[s] * w;
+        rawBlue += subB[s] * w;
+      }
+      if (validCount < 5) fusionDegraded = true;
+    } else {
+      // Respaldo honesto: media global de piel segmentada (sin ojos/fondo),
+      // nunca promedio ciego ni valor retenido.
+      rawRed = skinRSum / skinCount;
+      rawGreen = skinGSum / skinCount;
+      rawBlue = skinBSum / skinCount;
+      fusionDegraded = true;
+    }
 
+    // Autocalibración con piel pura de las sub-regiones (o global si degradado).
+    if (!fusionDegraded && calibSkinCount > 40) {
+      const sampleCb = calibCbSum / calibSkinCount;
+      const sampleCr = calibCrSum / calibSkinCount;
       if (sampleCb >= 70 && sampleCb <= 145 && sampleCr >= 120 && sampleCr <= 185) {
         if (!this.isSkinCalibrated) {
           this.calibratedCb = sampleCb;
@@ -425,34 +680,19 @@ export class GymFaceTracker {
       }
     }
 
-    const fhR = countFh > 0 ? rSumFh / countFh : 0;
-    const fhG = countFh > 0 ? gSumFh / countFh : 0;
-    const fhB = countFh > 0 ? bSumFh / countFh : 0;
-
-    const chR = countCh > 0 ? rSumCh / countCh : 0;
-    const chG = countCh > 0 ? gSumCh / countCh : 0;
-    const chB = countCh > 0 ? bSumCh / countCh : 0;
-
-    let rawRed = 0;
-    let rawGreen = 0;
-    let rawBlue = 0;
-
-    if (countFh > 0 && countCh > 0) {
-      rawRed = fhR * 0.60 + chR * 0.40;
-      rawGreen = fhG * 0.60 + chG * 0.40;
-      rawBlue = fhB * 0.60 + chB * 0.40;
-    } else if (countFh > 0) {
-      rawRed = fhR;
-      rawGreen = fhG;
-      rawBlue = fhB;
-    } else if (countCh > 0) {
-      rawRed = chR;
-      rawGreen = chG;
-      rawBlue = chB;
-    }
-
     const faceLuminance = Math.round((77 * rawRed + 150 * rawGreen + 29 * rawBlue) >> 8);
     const confidence = Math.min(1.0, (this.consecutiveDetections / 8) * (1 - motionScore * 0.4));
+
+    const subIds = ['foreheadLeft', 'foreheadRight', 'glabella', 'cheekLeft', 'cheekRight'] as const;
+    const subRoi: GymSubRoi[] = subIds.map((id, s) => ({
+      id,
+      box: subBoxes[s],
+      weight: subValid[s] && wSum > 1e-9
+        ? (useFrame ? frameW[s] : this.smoothWeights[s]) / wSum
+        : 0,
+      skinPixels: subSkinCount[s],
+      valid: subValid[s],
+    }));
 
     return {
       faceDetected: this.consecutiveDetections >= 3,
@@ -460,6 +700,10 @@ export class GymFaceTracker {
       faceBox,
       foreheadBox,
       cheeksBox,
+      glabellaBox,
+      subRoi,
+      frozen,
+      fusionDegraded,
       rawRed,
       rawGreen,
       rawBlue,

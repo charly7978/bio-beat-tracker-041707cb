@@ -796,6 +796,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           posConfidence,
           posAlpha,
           posOlaMagnitude: posOla,
+          // AFE-PWF: telemetría de la fusión inteligente (solo informa).
+          fusionDegraded: face.fusionDegraded ?? false,
+          frozenRoi: face.frozen ?? false,
+          validSubRoi: face.subRoi ? face.subRoi.filter((s) => s.valid).length : 0,
         },
       },
     });
