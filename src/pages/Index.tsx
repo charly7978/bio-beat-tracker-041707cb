@@ -882,10 +882,13 @@ const Index = () => {
       nowMs: now,
       lastBeatMs: frontLastBeatMsRef.current,
     });
-    // frontLastBeatMsRef/beatSeq cambian sin render: se re-evalúa cuando la
-    // señal o el marcador cambian (cada frame del pipeline en medición).
+    // frontLastBeatMsRef cambia sin render: en el flanco, el efecto fija el
+    // ref y luego llama setFrontBeatSeq — con frontBeatSeq como dep, el memo
+    // se re-calcula en ese mismo re-render con age≈0 y el anillo POPA en el
+    // frame del latido (sin él, el pulso quedaba cacheado hasta el siguiente
+    // frame del pipeline: ~33 ms de retraso fantasma del edge).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [measurementMode, session.isMonitoring, beatIsPeak, lastSignal?.quality, gymStatus?.coherence, gymStatus?.coherenceWarm, gymStatus?.kalmanBpm, reducedMotionFront, lastSignal?.timestamp]);
+  }, [measurementMode, session.isMonitoring, beatIsPeak, frontBeatSeq, lastSignal?.quality, gymStatus?.coherence, gymStatus?.coherenceWarm, gymStatus?.kalmanBpm, reducedMotionFront, lastSignal?.timestamp]);
 
   // CONTROL DE CALIBRACIÓN
   useEffect(() => {
@@ -1120,6 +1123,8 @@ const Index = () => {
             frontPulse={frontPulse}
             beatSeq={frontBeatSeq}
             feedbackLatencyMs={frontLatencyMs}
+            trackedBpm={frontTrackerRef.current?.getTrackedBpm() ?? 0}
+            pulseBeatCount={frontTrackerRef.current?.getCount() ?? 0}
             hideGuide={session.isMonitoring && (lastSignal?.quality ?? 0) > 60}
           />
         </div>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FEEDBACK_LATENCY_BUDGET_MS,
+  FRONT_BPM_TRACK_MIN_BEATS,
   FRONT_PREVIEW_LENS_RADIUS,
   FRONT_PREVIEW_OVAL_H,
   FRONT_PREVIEW_OVAL_W,
@@ -9,7 +10,9 @@ import {
   FRONT_RR_MAX_MS,
   FRONT_RR_MIN_MS,
   FrontPulseTracker,
+  formatLatencyChip,
   measureFeedbackLatency,
+  resolveFrontBpmDisplay,
   resolveFrontPreviewGeometry,
   resolveLatencyVerdict,
   resolveSmartPulseAnim,
@@ -72,14 +75,14 @@ describe('frontPreview — animación inteligente (solo latido real)', () => {
     expect(out.scale).toBe(1);
   });
 
-  it('con SQI bajo no se anima (puerta SQI>=30)', () => {
-    const out = resolveSmartPulseAnim({ ...base, sqi: 18 });
+  it('con SQI bajo y sin marcador de pico no se anima (puerta SQI>=30)', () => {
+    const out = resolveSmartPulseAnim({ ...base, sqi: 18, hasRealBeat: false });
     expect(out.shouldAnimate).toBe(false);
     expect(out.pulse).toBe(0);
   });
 
-  it('con SQI no creíble (NaN) no se anima', () => {
-    const out = resolveSmartPulseAnim({ ...base, sqi: Number.NaN });
+  it('con SQI no creíble (NaN) y sin marcador no se anima', () => {
+    const out = resolveSmartPulseAnim({ ...base, sqi: Number.NaN, hasRealBeat: false });
     expect(out.shouldAnimate).toBe(false);
   });
 
@@ -101,6 +104,29 @@ describe('frontPreview — animación inteligente (solo latido real)', () => {
     const warm = resolveSmartPulseAnim(base);
     expect(cold.shouldAnimate).toBe(true);
     expect(cold.pulse).toBeLessThan(warm.pulse);
+  });
+
+  it('el marcador de pico sostiene la puerta SQI durante un dip de un frame (anti-parpadeo)', () => {
+    const dippedWithMarker = resolveSmartPulseAnim({ ...base, sqi: 12, hasRealBeat: true });
+    expect(dippedWithMarker.shouldAnimate).toBe(true);
+    const dippedNoMarker = resolveSmartPulseAnim({ ...base, sqi: 12, hasRealBeat: false });
+    expect(dippedNoMarker.shouldAnimate).toBe(false);
+    const garbageWithMarker = resolveSmartPulseAnim({ ...base, sqi: Number.NaN, hasRealBeat: true });
+    expect(garbageWithMarker.shouldAnimate).toBe(true);
+  });
+
+  it('el pico activo NUNCA salta las barreras anti-lectura-falsa', () => {
+    expect(resolveSmartPulseAnim({ ...base, hasRealBeat: true, reducedMotion: true }).shouldAnimate).toBe(false);
+    expect(resolveSmartPulseAnim({ ...base, hasRealBeat: true, kalmanBpm: 250 }).shouldAnimate).toBe(false);
+    expect(resolveSmartPulseAnim({ ...base, hasRealBeat: true, kalmanBpm: 20 }).shouldAnimate).toBe(false);
+    expect(resolveSmartPulseAnim({ ...base, hasRealBeat: true, lastBeatMs: 0 }).shouldAnimate).toBe(false);
+    expect(resolveSmartPulseAnim({ ...base, hasRealBeat: true, nowMs: Number.NaN }).shouldAnimate).toBe(false);
+  });
+
+  it('en el instante del latido (age 0) el pulso es máximo: el edge popa a plena escala', () => {
+    const edge = resolveSmartPulseAnim({ ...base, nowMs: base.lastBeatMs });
+    expect(edge.pulse).toBeCloseTo(1, 6);
+    expect(edge.scale).toBeCloseTo(1.045, 6);
   });
 });
 
@@ -173,5 +199,80 @@ describe('frontPreview — seguimiento de pulso (tracker)', () => {
     // Acelera a ~120 bpm (500 ms).
     for (let i = 0; i < 5; i++) { t.pushBeat(now, 120); now += 500; }
     expect(t.getTrackedBpm()).toBeGreaterThan(80);
+  });
+});
+
+describe('frontPreview — chip de latencia con veredicto (formatLatencyChip)', () => {
+  it('sin medición aún no pinta nada (sin dato no hay promesa)', () => {
+    expect(formatLatencyChip(null)).toBeNull();
+    expect(formatLatencyChip(undefined)).toBeNull();
+  });
+
+  it('dentro del presupuesto: texto corto en verde', () => {
+    const chip = formatLatencyChip(87);
+    expect(chip).not.toBeNull();
+    expect(chip!.ok).toBe(true);
+    expect(chip!.text).toBe('87 ms');
+    expect(chip!.color).toContain('16, 185, 129');
+    expect(chip!.ariaLabel).toContain('87 ms');
+  });
+
+  it('por encima del presupuesto avisa en ámbar con la palabra ALTA', () => {
+    const chip = formatLatencyChip(148);
+    expect(chip!.ok).toBe(false);
+    expect(chip!.text).toContain('ALTA');
+    expect(chip!.text).toContain('148');
+    expect(chip!.color).toContain('245, 158, 11');
+  });
+
+  it('por encima de 200 ms pide reiniciar en rojo CRÍTICA', () => {
+    const chip = formatLatencyChip(231);
+    expect(chip!.ok).toBe(false);
+    expect(chip!.text).toContain('CRÍTICA');
+    expect(chip!.color).toContain('239, 68, 68');
+  });
+
+  it('el borde del presupuesto es exacto: 100 OK, 101 ALTA', () => {
+    expect(formatLatencyChip(FEEDBACK_LATENCY_BUDGET_MS)!.ok).toBe(true);
+    expect(formatLatencyChip(FEEDBACK_LATENCY_BUDGET_MS + 1)!.ok).toBe(false);
+  });
+
+  it('reloj inválido (−1/NaN/Infinity) se muestra como inválido, nunca como OK', () => {
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const chip = formatLatencyChip(bad);
+      expect(chip).not.toBeNull();
+      expect(chip!.ok).toBe(false);
+      expect(chip!.text).toBe('MS ?');
+      expect(chip!.color).toContain('148, 163, 184');
+    }
+  });
+});
+
+describe('frontPreview — BPM mostrado (resolveFrontBpmDisplay)', () => {
+  it('con latidos suficientes la mediana de RR tiene precedencia sobre Kalman', () => {
+    const d = resolveFrontBpmDisplay(72, 75, 6);
+    expect(d).toEqual({ bpm: 75, source: 'RR_MEDIAN' });
+  });
+
+  it('sin latidos suficientes (o tracked inválido) usa Kalman', () => {
+    expect(resolveFrontBpmDisplay(72, 75, 3)).toEqual({ bpm: 72, source: 'KALMAN' });
+    expect(resolveFrontBpmDisplay(72, 300, 10)).toEqual({ bpm: 72, source: 'KALMAN' });
+    expect(resolveFrontBpmDisplay(72, undefined, 10)).toEqual({ bpm: 72, source: 'KALMAN' });
+  });
+
+  it('el umbral de robustez exige 4 latidos (3 RR): la mediana de 1–2 no protege contra un espurio', () => {
+    expect(FRONT_BPM_TRACK_MIN_BEATS).toBe(4);
+    expect(resolveFrontBpmDisplay(72, 75, 4)!.source).toBe('RR_MEDIAN');
+  });
+
+  it('todo fuera del rango fisiológico ⇒ null (se rechaza, no se ajusta)', () => {
+    expect(resolveFrontBpmDisplay(undefined, undefined, 0)).toBeNull();
+    expect(resolveFrontBpmDisplay(25, 300, 10)).toBeNull();
+    expect(resolveFrontBpmDisplay(Number.NaN, Number.NaN, 10)).toBeNull();
+  });
+
+  it('acepta los extremos fisiológicos exactos (30 y 220)', () => {
+    expect(resolveFrontBpmDisplay(30, undefined, 0)).toEqual({ bpm: 30, source: 'KALMAN' });
+    expect(resolveFrontBpmDisplay(220, undefined, 0)).toEqual({ bpm: 220, source: 'KALMAN' });
   });
 });

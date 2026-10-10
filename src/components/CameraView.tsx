@@ -10,6 +10,8 @@ import {
 } from '@/lib/optics/exposureGovernor';
 import { resolveGymGuide, type GymPreviewStatus } from '@/lib/gym/gymGuide';
 import {
+  formatLatencyChip,
+  resolveFrontBpmDisplay,
   resolveFrontPreviewGeometry,
   type SmartPulseOutput,
 } from '@/lib/gym/frontPreview';
@@ -103,9 +105,21 @@ interface CameraViewProps {
   beatSeq?: number;
   /**
    * Latencia detección→presentación del último latido (ms, mismo reloj).
-   * Solo informativa; `null`/ausente = aún sin latido medido.
+   * Se muestra como chip con veredicto y color (`formatLatencyChip`).
+   * `null`/ausente = aún sin latido medido: no se pinta nada.
    */
   feedbackLatencyMs?: number | null;
+  /**
+   * Cadencia rastreada por mediana de RR (`FrontPulseTracker.getTrackedBpm`).
+   * Con latidos suficientes es más robusta que Kalman; la precedencia la
+   * decide `resolveFrontBpmDisplay`, no este componente.
+   */
+  trackedBpm?: number;
+  /**
+   * Latidos reales aceptados por el tracker (umbral de robustez: 4 latidos
+   * ⇒ 3 intervalos RR para que la mediana tolera un espurio).
+   */
+  pulseBeatCount?: number;
   /**
    * Oculta la guía DOM cuando la señal ya es estable (M3 lista): la guía se
    * retira y el héroe pasa a ser el número de pulso (un solo héroe).
@@ -350,7 +364,7 @@ async function getBestEnvironmentCameraDeviceId(): Promise<string | undefined> {
 }
 
 const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
-  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, gymStatus, frontPulse, beatSeq = 0, feedbackLatencyMs = null, hideGuide = false, onInterrupted },
+  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, gymStatus, frontPulse, beatSeq = 0, feedbackLatencyMs = null, trackedBpm = 0, pulseBeatCount = 0, hideGuide = false, onInterrupted },
   ref
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -1047,9 +1061,13 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             const coh = typeof gymStatus?.coherence === 'number' ? gymStatus.coherence : 0;
             const cohWarm = gymStatus?.coherenceWarm === true;
             const cohPct = Math.max(0, Math.min(100, Math.round(coh * 100)));
-            const kalman = typeof gymStatus?.kalmanBpm === 'number' && gymStatus.kalmanBpm > 0
-              ? Math.round(gymStatus.kalmanBpm)
-              : 0;
+            // PPM mostradas: mediana de RR real (con latidos suficientes)
+            // tiene precedencia sobre Kalman; fuera de 30–220 se rechaza.
+            const bpmDisplay = resolveFrontBpmDisplay(
+              typeof gymStatus?.kalmanBpm === 'number' ? gymStatus.kalmanBpm : undefined,
+              trackedBpm,
+              pulseBeatCount,
+            );
             const illum = (gymStatus?.illuminationStatus ?? 'OPTIMAL').toUpperCase();
             const illumWord = illum === 'OPTIMAL' ? 'LUZ ÓPTIMA'
               : illum === 'LOW_LIGHT' ? 'POCA LUZ'
@@ -1069,9 +1087,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             const glowColor = guide.locked
               ? `0 0 ${Math.round(24 + pulseGlow * 60)}px rgba(16, 185, 129, ${(0.35 + pulseGlow).toFixed(3)}), inset 0 0 20px rgba(16, 185, 129, 0.15)`
               : "0 0 24px rgba(245, 158, 11, 0.30)";
-            const latencyTxt = typeof feedbackLatencyMs === 'number' && Number.isFinite(feedbackLatencyMs) && feedbackLatencyMs >= 0
-              ? ` · ${Math.round(feedbackLatencyMs)} ms`
-              : '';
+            // Chip de latencia con veredicto y color: un móvil lento avisa
+            // (ALTA/CRÍTICA), no muestra un número gris neutro.
+            const latencyChip = formatLatencyChip(feedbackLatencyMs);
             return (
             <div
               role="status"
@@ -1233,14 +1251,17 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                   }}
                 >
                   {guide.hint}
-                  {(kalman > 0 || cohWarm) && (
+                  {(bpmDisplay !== null || cohWarm) && (
                     <span style={{ color: "rgba(147, 197, 253, 0.95)", fontWeight: 700 }}>
-                      {` · ${kalman > 0 ? `${kalman} BPM` : ''}${kalman > 0 && cohWarm ? ' · ' : ''}${cohWarm ? illumWord : ''}`}
+                      {`${bpmDisplay !== null ? `${bpmDisplay.bpm} BPM` : ''}${bpmDisplay !== null && cohWarm ? ' · ' : ''}${cohWarm ? illumWord : ''}`}
                     </span>
                   )}
-                  {latencyTxt && (
-                    <span style={{ color: "rgba(148, 163, 184, 0.9)", fontWeight: 400 }}>
-                      {latencyTxt}
+                  {latencyChip !== null && (
+                    <span
+                      title={latencyChip.ariaLabel}
+                      style={{ color: latencyChip.color, fontWeight: latencyChip.ok ? 400 : 700 }}
+                    >
+                      {` · ${latencyChip.text}`}
                     </span>
                   )}
                 </div>

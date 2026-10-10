@@ -11,13 +11,16 @@
  *      procesando el canvas fijo de 320×240 (el downsample lo hace drawImage
  *      en GPU, no la CPU).
  *   2. Animación inteligente: el anillo/glow de pulso SOLO responde a latidos
- *      reales del pipeline (`hasRealBeat` = flanco de `isPeak` de
+ *      reales del pipeline (`hasRealBeat` = nivel del marcador de pico de
  *      HeartBeatProcessor, o pulso Kalman con SQI válido). Sin latido real no
  *      hay animación — esa es la frontera con la lectura falsa, igual que en
  *      `hapticPolicy.decideBeatHaptic`. Respeta `prefers-reduced-motion`.
- *   3. Latencia + seguimiento de pulso: mide el retardo detección→presentación
- *      y rastrea la cadencia real (Kalman) dentro del rango fisiológico
- *      30–220 bpm. Lecturas fuera de rango se rechazan, nunca se ajustan.
+ *   3. Latencia + seguimiento de pulso: mide el retardo detección→presentación,
+ *      lo convierte en veredicto con color (`formatLatencyChip`), y rastrea la
+ *      cadencia real (mediana de RR) dentro del rango fisiológico 30–220 bpm.
+ *      La píldora de BPM prefiere la mediana de RR sobre Kalman cuando hay
+ *      latidos suficientes (`resolveFrontBpmDisplay`). Lecturas fuera de rango
+ *      se rechazan, nunca se ajustan.
  *
  * Evidencia:
  * - Banda útil PPG 0.5–4 Hz; HR 30–220 bpm (ver `references/rppg-knowledge-base.md`).
@@ -89,7 +92,12 @@ export function resolveFrontPreviewGeometry(
 }
 
 export interface SmartPulseInput {
-  /** Flanco de latido real del pipeline (NO nivel: solo el frame del pico). */
+  /**
+   * Marcador de pico ACTIVO en este frame — nivel, no edge (el router lo
+   * mantiene ~300 ms: `VITAL_THRESHOLDS.ROUTER.BEAT_MARKER_MS`). Solo se
+   * levanta cuando el pipeline confirmó el latido con contacto/SQI creíbles
+   * en el borde, así que sostiene la puerta SQI del frame actual.
+   */
   hasRealBeat: boolean;
   /** SQI 0–100 publicado por el pipeline. */
   sqi: number;
@@ -132,8 +140,13 @@ function smartOff(reason: string): SmartPulseOutput {
  * Reglas (en orden, la primera que falla manda):
  *  1. `reducedMotion` → todo a 0 (WCAG 2.3.3: lo rítmico se congela).
  *  2. Sin `lastBeatMs` válido → 0 (nunca animar sin latido real medido).
- *  3. SQI no creíble o < 30 → 0 (misma puerta que el pulso háptico).
- *  4. Kalman fuera de 30–220 → 0 (se rechaza, no se ajusta).
+ *  3. SQI no creíble o < 30 → 0 (misma puerta que el pulso háptico), salvo
+ *     que el marcador de pico esté activo: el pipeline ya validó el latido
+ *     al emitirlo, y un dip de SQI de un frame no apaga el anillo a mitad
+ *     de latido (anti-parpadeo). La puerta SQI vuelve a aplicar en el
+ *     siguiente latido, donde se evalúa de cero.
+ *  4. Kalman fuera de 30–220 → 0 (se rechaza, no se ajusta; NUNCA se salta,
+ *     ni con marcador activo: es barrera anti-lectura-falsa).
  *  5. Decaimiento exponencial desde el último latido: tau = mitad del
  *     intervalo cardíaco vigente (más rápido a FC alta, más lento en reposo),
  *     acotado a 120–600 ms. A los ~3·tau el pulso es ~0.
@@ -147,11 +160,14 @@ export function resolveSmartPulseAnim(input: SmartPulseInput): SmartPulseOutput 
   if (!Number.isFinite(lastBeatMs) || lastBeatMs <= 0) {
     return smartOff('sin latido real medido: sin animación');
   }
-  if (!Number.isFinite(sqi) || sqi < 0 || sqi > 100) {
-    return smartOff(`SQI no creíble (${String(sqi)}): se trata como ausencia de señal`);
-  }
-  if (sqi < FRONT_PULSE_SQI_MIN) {
-    return smartOff(`SQI ${Math.round(sqi)} por debajo de ${FRONT_PULSE_SQI_MIN}`);
+  // Puerta SQI: sostenida por el marcador de pico activo (ver regla 3).
+  if (input.hasRealBeat !== true) {
+    if (!Number.isFinite(sqi) || sqi < 0 || sqi > 100) {
+      return smartOff(`SQI no creíble (${String(sqi)}): se trata como ausencia de señal`);
+    }
+    if (sqi < FRONT_PULSE_SQI_MIN) {
+      return smartOff(`SQI ${Math.round(sqi)} por debajo de ${FRONT_PULSE_SQI_MIN}`);
+    }
   }
   const bpm = input.kalmanBpm;
   if (typeof bpm === 'number' && Number.isFinite(bpm) && bpm > 0) {
@@ -178,7 +194,6 @@ export function resolveSmartPulseAnim(input: SmartPulseInput): SmartPulseOutput 
       : 0.55;
   const pulse = Math.max(0, Math.min(1, raw * cohAtten));
   if (pulse < 0.02) return smartOff('pulso atenuado bajo el umbral visible');
-  void input.hasRealBeat;
   return {
     pulse,
     scale: 1 + pulse * 0.045,
@@ -241,6 +256,109 @@ export function resolveLatencyVerdict(latencyMs: number): LatencyVerdict {
     marginMs: FEEDBACK_LATENCY_BUDGET_MS - latencyMs,
     label: 'LATENCIA CRÍTICA · REINICIA LA MEDICIÓN',
   };
+}
+
+/** Colores del chip de latencia (mismo lenguaje cromático que la guía gym). */
+const LATENCY_CHIP_OK = 'rgba(16, 185, 129, 0.95)';
+const LATENCY_CHIP_HIGH = 'rgba(245, 158, 11, 0.95)';
+const LATENCY_CHIP_CRITICAL = 'rgba(239, 68, 68, 0.95)';
+const LATENCY_CHIP_INVALID = 'rgba(148, 163, 184, 0.9)';
+
+export interface LatencyChip {
+  /** Texto ya formateado para la pastilla ("87 ms", "ALTA 148 ms", …). */
+  text: string;
+  /** Color CSS del texto (verde/ámbar/rojo/gris según veredicto). */
+  color: string;
+  /** ¿Dentro del presupuesto de 100 ms? */
+  ok: boolean;
+  /** Etiqueta completa para `title`/`aria-label` (auditable por el usuario). */
+  ariaLabel: string;
+}
+
+/**
+ * Chip de latencia para la pastilla de guía gym: convierte la medición en
+ * veredicto CON COLOR — un móvil lento debe advertirlo, no mostrar un número
+ * gris neutro. `null`/ausente = aún sin medición: no se pinta nada (sin dato
+ * no hay promesa). Relojes no creíbles (-1/NaN/Infinity) se muestran como
+ * "MS ?" en gris: nunca como OK.
+ */
+export function formatLatencyChip(
+  latencyMs: number | null | undefined,
+): LatencyChip | null {
+  if (latencyMs === null || latencyMs === undefined) return null;
+  const verdict = resolveLatencyVerdict(latencyMs);
+  if (!Number.isFinite(latencyMs) || latencyMs < 0) {
+    return {
+      text: 'MS ?',
+      color: LATENCY_CHIP_INVALID,
+      ok: false,
+      ariaLabel: verdict.label,
+    };
+  }
+  const ms = `${Math.round(latencyMs)} ms`;
+  if (verdict.ok) {
+    return {
+      text: ms,
+      color: LATENCY_CHIP_OK,
+      ok: true,
+      ariaLabel: `${ms} — ${verdict.label}`,
+    };
+  }
+  const critical = verdict.label.includes('CRÍTICA');
+  return {
+    text: `${critical ? 'CRÍTICA' : 'ALTA'} ${ms}`,
+    color: critical ? LATENCY_CHIP_CRITICAL : LATENCY_CHIP_HIGH,
+    ok: false,
+    ariaLabel: `${ms} — ${verdict.label}`,
+  };
+}
+
+/**
+ * Intervalos RR mínimos para que la mediana proteja contra un espurio:
+ * con n=3 la mediana tolera 1 ectópico (punto de desglose 50 %); con 1–2
+ * un solo RR determina el valor entero.
+ */
+export const FRONT_BPM_TRACK_MIN_INTERVALS = 3;
+/** Latidos mínimos del tracker = intervalos + 1 (el primer latido no genera RR). */
+export const FRONT_BPM_TRACK_MIN_BEATS = FRONT_BPM_TRACK_MIN_INTERVALS + 1;
+
+export interface FrontBpmDisplay {
+  /** PPM redondeadas para mostrar. */
+  bpm: number;
+  /** De dónde sale el número (auditable): mediana de RR real o Kalman. */
+  source: 'RR_MEDIAN' | 'KALMAN';
+}
+
+function physiologicBpm(value: number | undefined): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  if (value < FRONT_PULSE_BPM_MIN || value > FRONT_PULSE_BPM_MAX) return null;
+  return Math.round(value);
+}
+
+/**
+ * Resuelve qué PPM muestra la píldora frontal y de qué fuente salen.
+ *
+ * Precedencia de la mediana de RR sobre Kalman SOLO con latidos suficientes
+ * (≥4 aceptados ⇒ ≥3 intervalos): la mediana es la cadencia medida de flancos
+ * reales confirmados, más robusta que la estimación cinemática ante un pico
+ * espurio. Con menos datos, o con valores fuera de 30–220 (se rechazan, no se
+ * ajustan), se usa Kalman; si nada es creíble, `null` — sin promesa.
+ */
+export function resolveFrontBpmDisplay(
+  kalmanBpm: number | undefined,
+  trackedBpm: number | undefined,
+  acceptedBeats: number | undefined,
+): FrontBpmDisplay | null {
+  const beats = typeof acceptedBeats === 'number' && Number.isFinite(acceptedBeats)
+    ? Math.max(0, Math.floor(acceptedBeats))
+    : 0;
+  const tracked = physiologicBpm(trackedBpm);
+  if (tracked !== null && beats >= FRONT_BPM_TRACK_MIN_BEATS) {
+    return { bpm: tracked, source: 'RR_MEDIAN' };
+  }
+  const kalman = physiologicBpm(kalmanBpm);
+  if (kalman !== null) return { bpm: kalman, source: 'KALMAN' };
+  return null;
 }
 
 export interface PulseTrackResult {
