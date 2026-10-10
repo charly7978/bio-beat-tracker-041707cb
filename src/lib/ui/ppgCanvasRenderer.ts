@@ -13,7 +13,6 @@ import {
 } from './ppgMonitorClinical';
 import { drawWaveRibbon3D } from './ppg3dProjection';
 import {
-  advanceLensIntro,
   calibrationLensRadius,
   pipLensRadius,
   resolveLensReadout,
@@ -571,6 +570,10 @@ export interface PpgRenderState {
   threeD?: { enabled: boolean; intensity?: number };
   /** Reloj mutable de intro, creado una vez por instancia y avanzado al dibujar. */
   lensIntro?: LensIntroClock;
+  /** 0→1 aparición de la lente (cambio de fase). */
+  lensIntroAppear?: number;
+  /** 0→1 enganche cuando el dedo aparece por primera vez. */
+  lensIntroLock?: number;
   /** 0.42→1 fundido suave idle→midiendo (M3: sin corte seco, 400ms). */
   traceFade?: number;
   /** prefers-reduced-motion real también en canvas (WCAG 2.3.3 / 2.2.2). */
@@ -1896,8 +1899,9 @@ export function drawLiveFingerOpticalLens(
   const isGym = p.measurementMode === 'gym';
   const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
   const phase = mode === 'CALIBRATION' ? 'CALIBRATION' : 'LIVE_MONITORING';
-  const intro = !isGym && state.lensIntro
-    ? advanceLensIntro(state.lensIntro, phase, isDetected, state.now, state.reducedMotion ?? false)
+  // El reloj se avanza en PPGSignalMeter; aquí usamos los valores ya calculados
+  const intro = !isGym && typeof state.lensIntroAppear === 'number'
+    ? { appear: state.lensIntroAppear, lock: state.lensIntroLock ?? 0 }
     : { appear: 1, lock: 1 };
   const innerRad = radius * 0.90;
 
@@ -2051,10 +2055,15 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
     return;
   }
 
-  // Si la señal está estabilizada (traceRevealed), la lente se sitúa como PIP
+  // Determinar el modo de lente basado en acquisitionStage
+  const diag = p.diagnostics as { acquisitionStage?: AcquisitionStage } | undefined;
+  const acqStage = diag?.acquisitionStage;
+  const isReady = acqStage === 'READY';
+
+  // Si la señal está estabilizada (READY), la lente se sitúa como PIP
   // bajo la cápsula de telemetría (sin solaparla) para dejar el trazo despejado.
   // En pantallas estrechas la cápsula es mini (36px): el PIP baja en consecuencia.
-  if (state.traceRevealed) {
+  if (isReady) {
     const pipRadius = p.measurementMode === 'gym'
       ? (plot.w < 380 ? 20 : 24)
       : pipLensRadius(plot.w);
@@ -2075,8 +2084,8 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
 
   drawPersistentError();
 
-  // Durante la calibración: solo lente + % grande. Los textos los pone la guía
-  // DOM accesible (un solo héroe verbal): el canvas no triplica palabras.
+  // Durante la calibración (SEARCHING/STABILIZING): lente grande + % grande.
+  // Los textos los pone la guía DOM accesible (un solo héroe verbal): el canvas no triplica palabras.
   const cx = plot.x + plot.w / 2;
   const cy = plot.centerY;
   const radius = p.measurementMode === 'gym'

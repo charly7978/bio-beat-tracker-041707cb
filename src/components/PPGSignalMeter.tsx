@@ -32,10 +32,10 @@ import { createLogger } from '@/utils/logger';
 import { useHapticTick } from '@/feedback/useHapticTick';
 import { createAudioEngine, type AudioEngine } from '@/feedback/audioEngine';
 import { useFeedbackSettings } from '@/store/feedbackSettings';
-import { derivePhase } from '@/design/phaseModel';
+import { derivePhase, type MeasurementPhase } from '@/design/phaseModel';
 import { toPhaseInput } from '@/design/phaseAdapter';
 import type { AcquisitionStage } from '@/lib/acquisition/AcquisitionStabilizer';
-import { createLensIntroClock } from '@/lib/ui/lensGuide';
+import { createLensIntroClock, type LensPhase, advanceLensIntro } from '@/lib/ui/lensGuide';
 
 const log = createLogger('PPGSignalMeter');
 
@@ -99,6 +99,8 @@ export interface PPGSignalMeterProps {
 export interface PPGSignalMeterHandle {
   pushSignal: (value: number, timestamp: number) => void;
   clearBuffer: () => void;
+  /** Estado de revelación de la traza: true cuando la onda es visible (READY). */
+  getTraceRevealed: () => boolean;
 }
 
 let cachedSafeAreaBottom: number | null = null;
@@ -178,6 +180,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const sweepPulseRef = useRef(0);
   const lensIntroRef = useRef(createLensIntroClock());
   const previousMonitoringRef = useRef(false);
+  const previousPhaseRef = useRef<MeasurementPhase>('M0_IDLE');
   const lastPeakProcessedRef = useRef(0);
   const arrActiveUntilRef = useRef(0);
   /** Latch: la onda se revela solo cuando la adquisición llega a READY (señal estable). */
@@ -231,6 +234,30 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   );
   const phaseRef = useRef(phaseDescriptor.phase);
   phaseRef.current = phaseDescriptor.phase;
+
+  // ─── RELOJ DE INTRO DE LENTE ───
+  // Reinicia el reloj cuando cambia la fase para que la animación se reproduzca
+  // en cada transición (M0→M1, M1→M2, M2→M3, M3→M1/M2 por pérdida de contacto)
+  useEffect(() => {
+    const currentPhase = phaseDescriptor.phase;
+    if (currentPhase !== previousPhaseRef.current) {
+      previousPhaseRef.current = currentPhase;
+      // Mapear MeasurementPhase a LensPhase
+      let lensPhase: LensPhase | null = null;
+      if (currentPhase === 'M1_PLACING' || currentPhase === 'M2_STABILIZING') {
+        lensPhase = 'CALIBRATION';
+      } else if (currentPhase === 'M3_MEASURING' || currentPhase === 'M4_RESULT') {
+        lensPhase = 'LIVE_MONITORING';
+      }
+      // Reiniciar reloj si cambia la fase de lente
+      if (lensIntroRef.current.phase !== lensPhase) {
+        lensIntroRef.current.phase = lensPhase;
+        lensIntroRef.current.appearAt = performance.now();
+        lensIntroRef.current.lockAt = -1;
+        lensIntroRef.current.wasDetected = false;
+      }
+    }
+  }, [phaseDescriptor.phase]);
 
   const hapticsEnabled = useFeedbackSettings((s) => s.hapticsEnabled);
   const audioEnabled = useFeedbackSettings((s) => s.audioEnabled);
@@ -390,7 +417,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     },
     clearBuffer: () => {
       dataBufferRef.current?.clear();
-    }
+    },
+    getTraceRevealed: () => traceRevealedRef.current,
   }));
 
   const layoutRef = useRef<PpgLayout>({
@@ -686,6 +714,17 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       previousMonitoringRef.current = p.isMonitoring;
       const fingerOn = p.measurementMode === 'gym' ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
       const preserve = p.preserveResults;
+
+      // ─── Avanzar reloj de intro de lente ───
+      const currentLensPhase = lensIntroRef.current.phase ?? 'CALIBRATION';
+      const lensIntro = advanceLensIntro(
+        lensIntroRef.current,
+        currentLensPhase,
+        fingerOn,
+        now,
+        reducedMotionRef.current,
+      );
+
       const targetBpm = !fingerOn && !preserve ? 0 : Math.max(0, p.bpm ?? 0);
       const targetSpo2 = fingerOn || preserve ? p.spo2 ?? 0 : 0;
       const targetSys = fingerOn || preserve ? p.pressure?.systolic ?? 0 : 0;
@@ -793,6 +832,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         traceFade: traceFadeRef.current,
         reducedMotion: reducedMotionRef.current,
         lensIntro: lensIntroRef.current,
+        lensIntroAppear: lensIntro.appear,
+        lensIntroLock: lensIntro.lock,
       };
 
       try {

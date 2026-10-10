@@ -997,7 +997,7 @@ const Index = () => {
 
         {/* CÁMARA */}
         <div className="absolute inset-0">
-          <CameraView 
+          <CameraView
             ref={cameraRef}
             onStreamReady={session.handleStreamReady}
             isMonitoring={session.isCameraOn}
@@ -1006,7 +1006,7 @@ const Index = () => {
             hideGuide={
               measurementMode !== 'gym' &&
               session.isMonitoring &&
-              router.currentDiagnostics?.acquisitionStage === 'READY'
+              ppgMeterRef.current?.getTraceRevealed?.() === true
             }
           />
         </div>
