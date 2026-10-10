@@ -2083,7 +2083,14 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
     ? Math.min(56, Math.floor(plot.h * 0.20))
     : calibrationLensRadius(plot.w, plot.h);
 
+  // La lente llena el plot; el halo, el barrido y el arco de progreso se
+  // recortan al plot para no invadir métricas (arriba) ni la tendencia (abajo).
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plot.x, plot.y, plot.w, plot.h);
+  ctx.clip();
   drawLiveFingerOpticalLens(ctx, cx, cy, radius, state, 'CALIBRATION');
+  ctx.restore();
 }
 
 /**

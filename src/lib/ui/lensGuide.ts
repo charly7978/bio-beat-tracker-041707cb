@@ -74,14 +74,19 @@ export function easeOutBack(t: number): number {
 // ─── Geometría de la lente (una sola fuente para 2D y 3D) ───────────────────
 
 /**
- * Radio de la lente en calibración. Antes era `min(56, plot.h·0.20)` — 112 px
- * de diámetro como MUCHO, y en pantallas cortas bastante menos: el dedo no se
- * veía. Ahora se dimensiona contra el ancho y el alto del trazado (0.50 / 0.42)
- * con un tope de 168 px de radio (336 px de diámetro) para no invadir los ejes.
+ * Aire entre el aro de la lente y el borde del plot. Escala con el alto para
+ * que en plots grandes la lente llene sin besar las tarjetas de métricas
+ * (arriba) ni la tira de tendencia (abajo).
  */
-export const CALIBRATION_W_FRAC = 0.50;
-export const CALIBRATION_H_FRAC = 0.42;
-export const CALIBRATION_MAX_RADIUS = 168;
+export const LENS_EDGE_MARGIN_FRAC = 0.02;
+export const LENS_EDGE_MARGIN_MIN = 6;
+
+/**
+ * Tope de cordura para tablets/pantallas muy grandes: por encima de esto el
+ * cristal taparía la grilla y el contexto del monitor (diámetro ≤ 2·MAX).
+ */
+export const CALIBRATION_MAX_RADIUS = 216;
+/** Suelo: por debajo de esto la lente deja de ser útil para colocar el dedo. */
 export const CALIBRATION_MIN_RADIUS = 72;
 
 /** Radio del PIP en monitorización continua: el doble del anterior. */
@@ -89,12 +94,26 @@ export const PIP_RADIUS_SMALL = 44;
 export const PIP_RADIUS_LARGE = 56;
 export const PIP_NARROW_PLOT_W = 380;
 
+/**
+ * Radio de la lente en CALIBRACIÓN = el mayor que cabe en el plot.
+ *
+ * Antes eran dos fracciones fijas (0.50/0.42) que dejaban aire de más en
+ * pantallas altas y ahogaban la lente en las anchas. Ahora el cristal ocupa
+ * TODO el semiancho/semialto del plot menos un margen de aire proporcional.
+ * El halo, el barrido y el arco de progreso se recortan al plot en el
+ * renderer, así que el único límite real es el propio plot: la lente —y por
+ * tanto el dedo— se ve lo más grande posible sin invadir métricas ni ejes.
+ */
 export function calibrationLensRadius(plotW: number, plotH: number): number {
-  const byW = plotW * CALIBRATION_W_FRAC;
-  const byH = plotH * CALIBRATION_H_FRAC;
+  if (!Number.isFinite(plotW) || !Number.isFinite(plotH) || plotW <= 0 || plotH <= 0) {
+    return CALIBRATION_MIN_RADIUS;
+  }
+  const margin = Math.max(LENS_EDGE_MARGIN_MIN, plotH * LENS_EDGE_MARGIN_FRAC);
+  const fitW = plotW * 0.5 - margin;
+  const fitH = plotH * 0.5 - margin;
   return Math.max(
     CALIBRATION_MIN_RADIUS,
-    Math.min(byW, byH, CALIBRATION_MAX_RADIUS),
+    Math.min(fitW, fitH, CALIBRATION_MAX_RADIUS),
   );
 }
 

@@ -37,9 +37,28 @@ describe('lens guide geometry', () => {
   });
 
   it('keeps the calibration guide within the available plot bounds', () => {
+    // Llena el plot menos un margen de aire proporcional al alto.
     expect(calibrationLensRadius(296, 150)).toBe(72);
-    expect(calibrationLensRadius(700, 500)).toBe(168);
+    // Plot grande: el tope de cordura manda (antes 168).
+    expect(calibrationLensRadius(700, 500)).toBe(216);
+    // Plot diminuto: nunca baja del suelo útil.
+    expect(calibrationLensRadius(100, 100)).toBe(72);
     expect(calibrationLensRadius(100, 100)).toBeLessThanOrEqual(100);
+  });
+
+  it('fills the plot instead of leaving wasted air on tall/wide screens', () => {
+    // Antes (fracciones 0.50/0.42) un plot 360x400 daba 151; ahora llena.
+    const tall = calibrationLensRadius(360, 400);
+    expect(tall).toBeGreaterThan(151);
+    expect(tall).toBeLessThanOrEqual(200 - 6); // semialto menos margen
+    // El ancho manda cuando el plot es más estrecho que alto.
+    expect(calibrationLensRadius(200, 400)).toBeLessThanOrEqual(100 - 6);
+  });
+
+  it('falls back to the minimum radius on invalid plot sizes', () => {
+    expect(calibrationLensRadius(0, 480)).toBe(72);
+    expect(calibrationLensRadius(Number.NaN, 480)).toBe(72);
+    expect(calibrationLensRadius(-10, -10)).toBe(72);
   });
 });
 

@@ -385,27 +385,60 @@ function drawCoverageChevrons(
 }
 
 /**
- * Barrido del lector de huellas: movimiento continuo durante la medición, y a
- * la vez la metáfora que explica que la lente está «leyendo» la yema.
+ * Barrido del lector de huellas: un haz con CABEZA brillante y cola que «lee»
+ * la yema en círculo. Es la metáfora de que la lente está adquiriendo la señal.
+ *
+ * INTELIGENTE: escanea a plena intensidad mientras BUSCAS o COLOCAS el dedo, y
+ * se CALMA (una respiración tenue) cuando ya está en la posición óptima
+ * (`locked`). Así el barrido deja de distraer justo cuando la lectura es buena.
  */
 function drawScanSweep(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
   if (f.reducedMotion) return;
   const head = scanAngle(f.now, f.reducedMotion);
-  const slack = 0.42;
+  const r = f.radius * 0.93;
+  const locked = resolveGuideTone(f.readout).locked;
+  // Al lograr la posición óptima el haz se atenúa; antes lee a tope.
+  const drive = locked ? 0.34 : 1;
   ctx.save();
-  ctx.globalAlpha = 0.30;
+  beginTilt(ctx, f);
   ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = Math.max(1, f.radius * 0.022);
+
+  // Cola lejana: estela muy tenue y ancha.
+  ctx.globalAlpha = 0.12 * drive;
+  ctx.lineWidth = Math.max(1, f.radius * 0.030);
   ctx.beginPath();
-  ctx.ellipse(f.cx, f.cy, f.radius * 0.93, f.radius * 0.93 * f.tilt, 0, head - slack, head);
+  ctx.ellipse(f.cx, f.cy, r, r * f.tilt, 0, head - 0.95, head);
   ctx.stroke();
-  ctx.globalAlpha = 0.16;
+
+  // Cola cercana: el barrido principal.
+  ctx.globalAlpha = 0.28 * drive;
+  ctx.lineWidth = Math.max(1, f.radius * 0.024);
   ctx.beginPath();
-  ctx.ellipse(
-    f.cx, f.cy, f.radius * 0.93, f.radius * 0.93 * f.tilt, 0,
-    head - slack * 1.9, head - slack,
-  );
+  ctx.ellipse(f.cx, f.cy, r, r * f.tilt, 0, head - 0.42, head);
   ctx.stroke();
+
+  // CABEZA del haz: arco corto y brillante en el frente + punto líder.
+  ctx.globalAlpha = 0.85 * drive;
+  ctx.lineWidth = Math.max(1.4, f.radius * 0.020);
+  ctx.beginPath();
+  ctx.ellipse(f.cx, f.cy, r, r * f.tilt, 0, head - 0.14, head);
+  ctx.stroke();
+
+  if (!locked) {
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(
+      f.cx + Math.cos(head) * r,
+      f.cy + Math.sin(head) * r * f.tilt,
+      Math.max(1.6, f.radius * 0.028),
+      Math.max(1.6, f.radius * 0.028 * f.tilt),
+      0, 0, Math.PI * 2,
+    );
+    ctx.fill();
+  }
+
+  endTilt(ctx);
   ctx.restore();
 }
 
