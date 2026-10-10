@@ -20,7 +20,7 @@
  * (`PPGSignalMeter`), no aquí: el store no debe adivinar la cadencia.
  */
 import { create } from 'zustand';
-import type { FingerPressure, PlacementArrows, GuideToneId } from './lensGuide';
+import type { FingerPressure, PlacementArrows, GuideToneId } from '@/lib/ui/lensGuide';
 
 /** Geometría de la lente en píxeles CSS del contenedor (misma escala que canvas). */
 export interface PlacementLensGeometry {

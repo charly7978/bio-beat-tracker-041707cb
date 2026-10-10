@@ -70,7 +70,7 @@ export function buildPlacementSnapshot(state: PpgRenderState, now: number): Plac
   return {
     active: true,
     lens,
-    tone: tone.tone,
+    tone: tone.id,
     accent: tone.accent,
     detected: readout.detected,
     ready: guidance.ready,
