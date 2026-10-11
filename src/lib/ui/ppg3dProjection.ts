@@ -483,7 +483,7 @@ function drawGridReferences3D(
  * se agranda al buscar, se compacta al monitorear y destella ante alertas.
  * `prefers-reduced-motion` congela todo a valores fijos (ver animEase).
  */
-type LensPhase = 'SEARCHING' | 'ACQUIRING' | 'MONITORING' | 'ALERT';
+type LensPhase = 'SEARCHING' | 'ACQUIRING' | 'MONITORING' | 'ALERT' | 'MOTION';
 let ANIM_LAST_NOW = 0;
 let LENS_RX_SMOOTH = 0;
 let LENS_ALPHA_SMOOTH = 0;
@@ -492,6 +492,8 @@ let GUIDE_CY_SMOOTH = 0;
 let GUIDE_INIT = false;
 let WAS_DETECTED = false;
 let RING_BIRTHS: number[] = [];
+let RIPPLE_BIRTHS: number[] = [];
+let RIPPLE_LAST = 0;
 let GUIDE_LAST_NOW = 0;
 
 function animReset(): void {
@@ -502,6 +504,8 @@ function animReset(): void {
   GUIDE_LAST_NOW = 0;
   WAS_DETECTED = false;
   RING_BIRTHS = [];
+  RIPPLE_BIRTHS = [];
+  RIPPLE_LAST = 0;
 }
 
 /** Factor de easing del frame para el centro de la guía (timestamp propio). */
@@ -519,17 +523,48 @@ function animEase(target: number, current: number, now: number, reduced: boolean
   return current + (target - current) * k;
 }
 
-function resolveLensPhase(
+/**
+ * Fase de la lente desde señales REALES del pipeline (nada inventado):
+ * veredictos del modelo óptico de contacto, estado de adquisición y reveal.
+ * Exportada para tests y para que la retroalimentación háptica/sonora
+ * futura comparta la misma fuente.
+ */
+export function resolveLensPhase(
   isDetected: boolean,
   traceRevealed: boolean,
   acquisitionStatus: string | undefined,
   contactState: string | undefined,
 ): LensPhase {
   const acq = (acquisitionStatus ?? '').toUpperCase();
-  if (acq === 'SATURATED' || (isDetected && contactState === 'UNSTABLE_CONTACT')) return 'ALERT';
+  // LOW_FPS primero: si el móvil se mueve, ninguna otra lectura es confiable.
+  if (acq === 'LOW_FPS') return 'MOTION';
+  if (acq === 'SATURATED'
+    || acq === 'CONTACT_TOO_FIRM'
+    || acq === 'CONTACT_TOO_LIGHT'
+    || (isDetected && contactState === 'UNSTABLE_CONTACT')) return 'ALERT';
   if (!isDetected) return 'SEARCHING';
   if (!traceRevealed) return 'ACQUIRING';
   return 'MONITORING';
+}
+
+export type PressureZone = 'LIGHT' | 'IDEAL' | 'HEAVY' | 'UNKNOWN';
+
+/**
+ * Zona de presión REAL: primero la estimación directa del procesador,
+ * después el veredicto del modelo óptico. Sin datos → UNKNOWN (nunca se
+ * inventa una presión).
+ */
+export function resolvePressureZone(
+  fingerPressure: 'LIGHT' | 'IDEAL' | 'HEAVY' | undefined,
+  acquisitionStatus: string | undefined,
+): PressureZone {
+  if (fingerPressure === 'LIGHT' || fingerPressure === 'IDEAL' || fingerPressure === 'HEAVY') {
+    return fingerPressure;
+  }
+  const acq = (acquisitionStatus ?? '').toUpperCase();
+  if (acq === 'CONTACT_TOO_FIRM') return 'HEAVY';
+  if (acq === 'CONTACT_TOO_LIGHT') return 'LIGHT';
+  return 'UNKNOWN';
 }
 
 /**
@@ -581,13 +616,16 @@ export function drawFloorOpticalLens3D(
   }
   WAS_DETECTED = isDetected;
 
-  // Objetivos por fase: grande+brillante al buscar, compacto al monitorear.
+  // Objetivos por fase: grande al buscar, presencia media al monitorear
+  // (nunca mínima: la ventana vive toda la medición), compacto en alerta.
   const base = elevatedLensGeom(state);
   const rxTarget = phase === 'SEARCHING' ? base.rx * 1.12
-    : phase === 'MONITORING' ? base.rx * 0.68
-    : phase === 'ALERT' ? base.rx * 0.90 : base.rx;
+    : phase === 'MONITORING' ? base.rx * 0.85
+    : phase === 'ALERT' ? base.rx * 0.90
+    : phase === 'MOTION' ? base.rx * 0.95 : base.rx;
   const alphaTarget = phase === 'SEARCHING' ? 0.62
-    : phase === 'MONITORING' ? 0.88 : 0.80;
+    : phase === 'MONITORING' ? 0.88
+    : phase === 'MOTION' ? 0.75 : 0.80;
   const rx = animEase(rxTarget, LENS_RX_SMOOTH, now, reduced);
   LENS_RX_SMOOTH = rx;
   const videoAlpha = animEase(alphaTarget, LENS_ALPHA_SMOOTH, now, reduced);
@@ -638,6 +676,22 @@ export function drawFloorOpticalLens3D(
       ctx.ellipse(cx, cy, ringR, ringR * tiltRatio, 0, 0, Math.PI * 2);
       ctx.strokeStyle = `rgba(0, 242, 255, ${((1 - age) * 0.55).toFixed(3)})`;
       ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    // 1.6. Ondas de movimiento: en MOTION emiten cada 600ms (llamado a quietud).
+    if (phase === 'MOTION' && now - RIPPLE_LAST > 600) {
+      RIPPLE_LAST = now;
+      RIPPLE_BIRTHS.push(now);
+      if (RIPPLE_BIRTHS.length > 3) RIPPLE_BIRTHS.shift();
+    }
+    RIPPLE_BIRTHS = RIPPLE_BIRTHS.filter((t0) => now - t0 < 1200);
+    for (let r = 0; r < RIPPLE_BIRTHS.length; r++) {
+      const age = (now - RIPPLE_BIRTHS[r]) / 1200;
+      const ringR = innerRx * (0.7 + age * 1.1);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, ringR, ringR * tiltRatio, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(251, 191, 36, ${((1 - age) * 0.45).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
     }
   }
@@ -737,24 +791,32 @@ export function drawFloorOpticalLens3D(
   ctx.lineWidth = 0.8;
   ctx.stroke();
 
-  // 3 Arcos espectrales periféricos de absorción óptica tisular
-  const specRx = innerRx * 0.94;
-  const specRy = innerRy * 0.94;
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, specRx, specRy, 0, -Math.PI * 0.85, -Math.PI * 0.55);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(34, 197, 94, 0.45)';
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, specRx, specRy, 0, -Math.PI * 0.45, -Math.PI * 0.15);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(6, 182, 212, 0.40)';
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, specRx, specRy, 0, Math.PI * 0.25, Math.PI * 0.75);
-  ctx.stroke();
+  // 3. Medidor de presión REAL (3 zonas abajo: FLOJO · IDEAL · FUERTE).
+  // Lee estimateFingerPressure + veredicto del modelo óptico. Sin datos,
+  // las 3 zonas quedan tenues (nunca se inventa una presión).
+  {
+    const zone = resolvePressureZone(diag?.fingerPressure, p.acquisitionStatus);
+    const segStart = Math.PI * 0.22;
+    const segSpan = Math.PI * 0.56;
+    const gap = 0.05;
+    const segW = (segSpan - gap * 2) / 3;
+    const zones: { key: PressureZone; color: string }[] = [
+      { key: 'LIGHT', color: '251, 191, 36' },
+      { key: 'IDEAL', color: '34, 197, 94' },
+      { key: 'HEAVY', color: '248, 113, 113' },
+    ];
+    for (let zi = 0; zi < 3; zi++) {
+      const active = zone === zones[zi].key;
+      ctx.lineWidth = active ? 3.4 : 1.6;
+      ctx.strokeStyle = `rgba(${zones[zi].color}, ${active ? 0.9 : 0.18})`;
+      ctx.beginPath();
+      ctx.ellipse(
+        cx, cy, innerRx * 0.98, innerRy * 0.98, 0,
+        segStart + zi * (segW + gap), segStart + zi * (segW + gap) + segW,
+      );
+      ctx.stroke();
+    }
+  }
 
   // Retícula táctica 3D acostada (+)
   ctx.strokeStyle = isDetected ? 'rgba(0, 242, 255, 0.45)' : 'rgba(245, 158, 11, 0.50)';
@@ -906,6 +968,16 @@ export function drawFloorOpticalLens3D(
   ctx.fillStyle = isDetected ? '#ffffff' : '#fde68a';
   ctx.textAlign = 'center';
   ctx.fillText(badgeText, cx + 7, badgeY + 15.5);
+
+  // Consejo del pipeline (texto REAL de la guía de adquisición, no inventado).
+  const hint = (diag?.placementHint ?? '').trim();
+  const hintY = badgeY + badgeH + 13;
+  if (hint && hintY < state.layout.plot.y + state.layout.plot.h - 4) {
+    const hintText = hint.length > 42 ? `${hint.slice(0, 41)}…` : hint;
+    ctx.font = `11px ${FONT}`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+    ctx.fillText(hintText, cx, hintY);
+  }
 
   ctx.restore();
 }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { drawGrid3D, drawVisionGuidance3D, elevatedLensGeom } from '../ppg3dProjection';
+import {
+  drawGrid3D,
+  drawVisionGuidance3D,
+  elevatedLensGeom,
+  resolveLensPhase,
+  resolvePressureZone,
+} from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 
 /** Mock de ctx que registra llamadas sin dibujar nada. */
@@ -136,6 +142,38 @@ describe('guía visual 3D (evidencia de dibujo real)', () => {
     const c2: string[] = [];
     const sRm = baseState({ isFingerDetected: true, reducedMotion: true });
     expect(() => drawGrid3D(mockCtx(c2), sRm)).not.toThrow();
+  });
+
+  it('las fases salen de señales reales (nada inventado)', () => {
+    expect(resolveLensPhase(false, false, undefined, 'NO_CONTACT')).toBe('SEARCHING');
+    expect(resolveLensPhase(true, false, undefined, 'STABLE_CONTACT')).toBe('ACQUIRING');
+    expect(resolveLensPhase(true, false, undefined, 'UNSTABLE_CONTACT')).toBe('ALERT');
+    expect(resolveLensPhase(true, true, undefined, 'STABLE_CONTACT')).toBe('MONITORING');
+    expect(resolveLensPhase(true, true, 'SATURATED', 'STABLE_CONTACT')).toBe('ALERT');
+    expect(resolveLensPhase(true, false, 'CONTACT_TOO_FIRM', 'UNSTABLE_CONTACT')).toBe('ALERT');
+    expect(resolveLensPhase(true, false, 'CONTACT_TOO_LIGHT', 'UNSTABLE_CONTACT')).toBe('ALERT');
+    expect(resolveLensPhase(true, false, 'LOW_FPS', 'UNSTABLE_CONTACT')).toBe('MOTION');
+  });
+
+  it('la zona de presión sale de datos reales (sin datos → UNKNOWN)', () => {
+    expect(resolvePressureZone('IDEAL', undefined)).toBe('IDEAL');
+    expect(resolvePressureZone('HEAVY', undefined)).toBe('HEAVY');
+    expect(resolvePressureZone(undefined, 'CONTACT_TOO_FIRM')).toBe('HEAVY');
+    expect(resolvePressureZone(undefined, 'CONTACT_TOO_LIGHT')).toBe('LIGHT');
+    expect(resolvePressureZone(undefined, undefined)).toBe('UNKNOWN');
+  });
+
+  it('MOTION emite ondas de llamado a quietud', () => {
+    const c1: string[] = [];
+    const sMotion = baseState({ isFingerDetected: true, acquisitionStatus: 'LOW_FPS' });
+    sMotion.now = 400000;
+    drawGrid3D(mockCtx(c1), sMotion);
+    const c2: string[] = [];
+    const sMotion2 = baseState({ isFingerDetected: true, acquisitionStatus: 'LOW_FPS' });
+    sMotion2.now = 400700;
+    drawGrid3D(mockCtx(c2), sMotion2);
+    expect(c2.filter((c) => c === 'ellipse').length)
+      .toBeGreaterThanOrEqual(c1.filter((c) => c === 'ellipse').length);
   });
 
   it('el radio se compacta al revelar el trazo (SEARCHING → MONITORING)', () => {
