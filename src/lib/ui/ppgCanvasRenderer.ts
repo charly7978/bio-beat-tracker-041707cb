@@ -12,7 +12,7 @@ import {
   levelColor,
 } from './ppgMonitorClinical';
 import { drawWaveRibbon3D } from './ppg3dProjection';
-import { traceCatmullRom } from './catmullRom';
+import { traceCatmullRom, traceCatmullRomGrouped } from './catmullRom';
 import { acquireVideoFrame } from './videoFrame';
 import { persistentAcquisitionError as getPersistentAcquisitionError } from './acquisitionStatus';
 
@@ -1606,37 +1606,13 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     /**
      * Traza la onda con Catmull-Rom centripeto C1 para la pasada indicada.
      * Batch por grupo de color (normal / arritmia) — máx 2 beginPath por pasada.
+     * La matemática vive en traceCatmullRomGrouped (cero copias locales).
      */
     const tracePass = (isArr: boolean, width: number, color: string): void => {
       ctx.lineWidth = width;
       ctx.strokeStyle = color;
       ctx.beginPath();
-      let started = false;
-      const factor = 1 / 6; // Catmull-Rom tension = 0.5 → control point factor
-      for (let i = 0; i < coordCount; i++) {
-        if (coords[i].isArr !== isArr) { started = false; continue; }
-        const cx = coords[i].x;
-        const cy = coords[i].y;
-        if (!started) {
-          ctx.moveTo(cx, cy);
-          started = true;
-        } else {
-          // Catmull-Rom centripeto: p0-p1-p2-p3
-          const p0x = i > 1 && coords[i - 2].isArr === isArr ? coords[i - 2].x : 2 * coords[i - 1].x - coords[i].x;
-          const p0y = i > 1 && coords[i - 2].isArr === isArr ? coords[i - 2].y : 2 * coords[i - 1].y - coords[i].y;
-          const p1x = coords[i - 1].x;
-          const p1y = coords[i - 1].y;
-          const p2x = cx;
-          const p2y = cy;
-          const p3x = i < coordCount - 1 && coords[i + 1].isArr === isArr ? coords[i + 1].x : 2 * cx - p1x;
-          const p3y = i < coordCount - 1 && coords[i + 1].isArr === isArr ? coords[i + 1].y : 2 * cy - p1y;
-          const cp1x = p1x + (p2x - p0x) * factor;
-          const cp1y = p1y + (p2y - p0y) * factor;
-          const cp2x = p2x - (p3x - p1x) * factor;
-          const cp2y = p2y - (p3y - p1y) * factor;
-          ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2x, p2y);
-        }
-      }
+      traceCatmullRomGrouped(ctx, coords, isArr, 0, coordCount);
       ctx.stroke();
     };
 
@@ -2117,22 +2093,7 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.beginPath();
     ctx.moveTo(coords[0].x, innerY + innerH);
     ctx.lineTo(coords[0].x, coords[0].y);
-    const factor = 1 / 6;
-    for (let i = 1; i < coords.length; i++) {
-      const p0x = i > 1 ? coords[i - 2].x : 2 * coords[i - 1].x - coords[i].x;
-      const p0y = i > 1 ? coords[i - 2].y : 2 * coords[i - 1].y - coords[i].y;
-      const p1x = coords[i - 1].x;
-      const p1y = coords[i - 1].y;
-      const p2x = coords[i].x;
-      const p2y = coords[i].y;
-      const p3x = i < coords.length - 1 ? coords[i + 1].x : 2 * coords[i].x - coords[i - 1].x;
-      const p3y = i < coords.length - 1 ? coords[i + 1].y : 2 * coords[i].y - coords[i - 1].y;
-      const cp1x = p1x + (p2x - p0x) * factor;
-      const cp1y = p1y + (p2y - p0y) * factor;
-      const cp2x = p2x - (p3x - p1x) * factor;
-      const cp2y = p2y - (p3y - p1y) * factor;
-      ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2x, p2y);
-    }
+    traceCatmullRom(ctx, coords);
     ctx.lineTo(coords[coords.length - 1].x, innerY + innerH);
     ctx.closePath();
     const areaGrad = ctx.createLinearGradient(0, innerY, 0, innerY + innerH);
@@ -2148,24 +2109,8 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   ctx.lineCap = 'round';
   ctx.lineWidth = 1.8;
   for (const arrGroup of [false, true]) {
-    let started = false;
     ctx.beginPath();
-    const factor = 1 / 6;
-    for (let i = 0; i < coords.length; i++) {
-      if (coords[i].isArr !== arrGroup) { started = false; continue; }
-      if (!started) { ctx.moveTo(coords[i].x, coords[i].y); started = true; }
-      else {
-        const p0x = i > 1 && coords[i - 2].isArr === arrGroup ? coords[i - 2].x : 2 * coords[i - 1].x - coords[i].x;
-        const p0y = i > 1 && coords[i - 2].isArr === arrGroup ? coords[i - 2].y : 2 * coords[i - 1].y - coords[i].y;
-        const p1x = coords[i - 1].x; const p1y = coords[i - 1].y;
-        const p2x = coords[i].x; const p2y = coords[i].y;
-        const p3x = i < coords.length - 1 && coords[i + 1].isArr === arrGroup ? coords[i + 1].x : 2 * p2x - p1x;
-        const p3y = i < coords.length - 1 && coords[i + 1].isArr === arrGroup ? coords[i + 1].y : 2 * p2y - p1y;
-        const cp1x = p1x + (p2x - p0x) * factor; const cp1y = p1y + (p2y - p0y) * factor;
-        const cp2x = p2x - (p3x - p1x) * factor; const cp2y = p2y - (p3y - p1y) * factor;
-        ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2x, p2y);
-      }
-    }
+    const started = traceCatmullRomGrouped(ctx, coords, arrGroup);
     if (!started) continue;
     ctx.strokeStyle = arrGroup ? CLINICAL_PALETTE.SIGNAL_ARR : CLINICAL_PALETTE.HR;
     ctx.stroke();

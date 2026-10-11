@@ -659,9 +659,28 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     const mountedRef = { current: true };
 
     /**
+     * Apaga el torch de UN track (best-effort, nunca lanza). ÚNICO lugar del
+     * repo con esta lógica: sync y async comparten el helper, solo cambia
+     * si se espera o no la promesa.
+     */
+    const torchOff = async (track: MediaStreamTrack, awaited: boolean): Promise<void> => {
+      let attempt: Promise<void> | undefined;
+      try {
+        attempt = track.applyConstraints({
+          advanced: [{ torch: false } as TorchCapableConstraint],
+        }).catch(() => undefined);
+      } catch { log.debug('Torch off sync failed (expected if unsupported)'); return; }
+      if (!awaited || !attempt) return;
+      try { await attempt; }
+      catch { log.debug('Torch off (advanced) failed — trying direct'); }
+      try {
+        await track.applyConstraints({ torch: false } as MediaTrackConstraints);
+      } catch { log.debug('Torch off (direct) failed — expected if unsupported'); }
+    };
+
+    /**
      * Liberación SÍNCRONA de pistas (sin await): usada en visibilitychange /
-     * pagehide, donde los await pueden no completarse. Apaga el torch de forma
-     * best-effort (sin esperar) y detiene cada track de inmediato. O(n_tracks).
+     * pagehide, donde los await pueden no completarse. O(n_tracks).
      */
     const releaseTracksSync = () => {
       torchActiveRef.current = false;
@@ -669,11 +688,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       streamRef.current = null;
       if (stream) {
         for (const track of stream.getVideoTracks()) {
-          try {
-            track.applyConstraints({
-              advanced: [{ torch: false } as TorchCapableConstraint],
-            }).catch(() => undefined);
-          } catch { log.debug('Torch off sync failed (expected if unsupported)'); }
+          void torchOff(track, false);
           try { track.stop(); } catch { log.debug('track.stop() failed'); }
         }
       }
@@ -687,14 +702,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       const stream = streamRef.current;
       if (stream) {
         for (const track of stream.getVideoTracks()) {
-          try {
-            await track.applyConstraints({
-              advanced: [{ torch: false } as TorchCapableConstraint],
-            });
-          } catch { log.debug('Torch off (advanced) failed — trying direct'); }
-          try {
-            await track.applyConstraints({ torch: false } as MediaTrackConstraints);
-          } catch { log.debug('Torch off (direct) failed — expected if unsupported'); }
+          await torchOff(track, true);
           track.stop();
         }
         streamRef.current = null;

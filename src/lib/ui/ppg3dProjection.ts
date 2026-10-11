@@ -428,7 +428,8 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     drawVisionGuidance3D(ctx, state, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
   }
 
-  // 9. Referencias de Ejes
+  // 9. Referencias de Ejes (DESPUÉS del panel: los labels temporales quedan
+  // legibles encima, nunca tapados a medias por la lente).
   drawGridReferences3D(ctx, proj, plot, state.amplitudeStats);
 
   ctx.restore();
@@ -545,7 +546,9 @@ export function elevatedLensGeom(state: PpgRenderState): {
   const plot = state.layout.plot;
   const cx = plot.x + plot.w * 0.5;
   const cy = plot.y + plot.h * 0.52;
-  const rx = Math.max(56, plot.w * 0.19);
+  // Acotado en ambos ejes: en pantallas anchas el 19% del ancho sería un
+  // panel gigante que saca el badge del clip (invisible). El alto manda.
+  const rx = Math.min(Math.max(56, plot.w * 0.19), plot.h * 0.48);
   const tiltRatio = 0.62;
   const ry = rx * tiltRatio;
   return { cx, cy, rx, ry, innerRx: rx * 0.86, innerRy: ry * 0.86, tiltRatio };
@@ -672,7 +675,17 @@ export function drawFloorOpticalLens3D(
     ctx.restore();
     ctx.globalAlpha = 1.0;
   } else {
-    ctx.fillStyle = '#030814';
+    // Sin video: fondo TRANSLÚCIDO (la grilla se intuye detrás) + aurora
+    // interior viva. Negro opaco = panel muerto; eso no vuelve a pasar.
+    ctx.fillStyle = 'rgba(3, 8, 20, 0.55)';
+    ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
+    const innerGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, innerRx);
+    const glowPulse = reduced ? 0.10 : 0.08 + pulse * 0.12 + (phase === 'SEARCHING' ? 0.06 : 0);
+    innerGlow.addColorStop(0, isDetected
+      ? `rgba(6, 182, 212, ${glowPulse.toFixed(3)})`
+      : `rgba(245, 158, 11, ${(glowPulse * 0.8).toFixed(3)})`);
+    innerGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = innerGlow;
     ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
   }
 
@@ -696,12 +709,12 @@ export function drawFloorOpticalLens3D(
     ctx.fillText(`${Math.round(progress * 100)}%`, cx, cy + 7);
   }
 
-  // Capa de cristal zafiro translúcida sobre el piso 3D
+  // Capa de cristal zafiro translúcida (la grilla respira detrás del video).
   const lensGrad = ctx.createRadialGradient(cx, cy, innerRx * 0.08, cx, cy, innerRx);
-  lensGrad.addColorStop(0, 'rgba(4, 12, 24, 0.12)');
-  lensGrad.addColorStop(0.60, 'rgba(2, 8, 18, 0.28)');
-  lensGrad.addColorStop(0.85, 'rgba(2, 6, 14, 0.50)');
-  lensGrad.addColorStop(1, 'rgba(1, 4, 10, 0.72)');
+  lensGrad.addColorStop(0, 'rgba(4, 12, 24, 0.06)');
+  lensGrad.addColorStop(0.60, 'rgba(2, 8, 18, 0.15)');
+  lensGrad.addColorStop(0.85, 'rgba(2, 6, 14, 0.30)');
+  lensGrad.addColorStop(1, 'rgba(1, 4, 10, 0.50)');
   ctx.fillStyle = lensGrad;
   ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
 
@@ -797,8 +810,12 @@ export function drawFloorOpticalLens3D(
   ctx.ellipse(cx, cy, innerRx + 1, innerRy + 1 * tiltRatio, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = isDetected ? 'rgba(0, 242, 255, 0.40)' : 'rgba(245, 158, 11, 0.40)';
+  // Anillo exterior con RESPIRACIÓN propia: el borde del panel está vivo.
+  const rimBreathe = reduced ? 0 : 0.15 * Math.sin(now * (Math.PI * 2 / 3000));
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = isDetected
+    ? `rgba(0, 242, 255, ${(0.45 + rimBreathe).toFixed(3)})`
+    : `rgba(245, 158, 11, ${(0.45 + rimBreathe).toFixed(3)})`;
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   ctx.stroke();
@@ -857,8 +874,9 @@ export function drawFloorOpticalLens3D(
     sqm?.saturationRatio
   );
 
-  ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
-  const maxBadgeW = 200;
+  // Badge LEGIBLE a distancia de brazo: 12px mínimo.
+  ctx.font = `bold 12px ${FONT}`;
+  const maxBadgeW = 220;
   let badgeText = badge.text;
   const textW = ctx.measureText(badgeText).width;
   if (textW > maxBadgeW - 24) {
@@ -867,24 +885,27 @@ export function drawFloorOpticalLens3D(
     }
     badgeText += '…';
   }
-  const badgeW = Math.max(isDetected ? 122 : 94, Math.min(maxBadgeW, Math.ceil(ctx.measureText(badgeText).width + 24)));
-  const badgeH = 13;
-  const badgeY = cy + ry + 4;
-  ctx.fillStyle = 'rgba(6, 14, 28, 0.88)';
+  const badgeW = Math.max(isDetected ? 142 : 114, Math.min(maxBadgeW, Math.ceil(ctx.measureText(badgeText).width + 34)));
+  const badgeH = 22;
+  // Sujeto dentro del plot: fuera del clip rectangular el badge es invisible.
+  const plotBottom = state.layout.plot.y + state.layout.plot.h;
+  const badgeY = Math.min(cy + ry + 10, plotBottom - badgeH - 4);
+  ctx.fillStyle = 'rgba(6, 14, 28, 0.94)';
   ctx.beginPath();
-  ctx.roundRect(cx - badgeW / 2, badgeY, badgeW, badgeH, 6);
+  ctx.roundRect(cx - badgeW / 2, badgeY, badgeW, badgeH, 11);
   ctx.fill();
-  ctx.strokeStyle = `rgba(${badge.rgb}, 0.40)`;
+  ctx.strokeStyle = `rgba(${badge.rgb}, 0.65)`;
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.arc(cx - badgeW / 2 + 7, badgeY + 6.5, 2.0, 0, Math.PI * 2);
+  ctx.arc(cx - badgeW / 2 + 12, badgeY + 11, 3.6, 0, Math.PI * 2);
   ctx.fillStyle = badge.color;
   ctx.fill();
 
   ctx.fillStyle = isDetected ? '#ffffff' : '#fde68a';
   ctx.textAlign = 'center';
-  ctx.fillText(badgeText, cx + 4, badgeY + 9.5);
+  ctx.fillText(badgeText, cx + 7, badgeY + 15.5);
 
   ctx.restore();
 }
@@ -1518,21 +1539,22 @@ function drawFingerGuide3D(
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
 
-  // Huella dactilar estilizada: arcos concéntricos que RESPIRAN (2.5s, desfasados).
+  // Huella dactilar: GRANDE (72% del radio), GRUESA y brillante. Se lee a
+  // distancia de brazo. Arcos concéntricos que RESPIRAN (2.5s, desfasados).
   const rings = 5;
   for (let i = 0; i < rings; i++) {
     const t = (i + 1) / rings;
-    const breathe = reducedMotion ? 0 : 0.025 * Math.sin(now * (Math.PI * 2 / 2500) + i * 0.9);
-    const ringRx = rx * 0.55 * t * (1 + breathe);
-    const ringRy = ry * 0.55 * t * (1 + breathe);
-    const alpha = guideAlpha * (1 - t * 0.6);
+    const breathe = reducedMotion ? 0 : 0.03 * Math.sin(now * (Math.PI * 2 / 2500) + i * 0.9);
+    const ringRx = rx * 0.72 * t * (1 + breathe);
+    const ringRy = ry * 0.72 * t * (1 + breathe);
+    const alpha = Math.min(0.85, guideAlpha * (1 - t * 0.45) + 0.12);
 
     ctx.beginPath();
     ctx.ellipse(cx, cy, ringRx, ringRy, 0, 0, Math.PI * 2);
     ctx.strokeStyle = isDetected
-      ? `rgba(56, 189, 248, ${alpha})`
-      : `rgba(245, 158, 11, ${alpha})`;
-    ctx.lineWidth = 1.2;
+      ? `rgba(56, 189, 248, ${alpha.toFixed(3)})`
+      : `rgba(245, 158, 11, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = 2;
     ctx.stroke();
   }
 
