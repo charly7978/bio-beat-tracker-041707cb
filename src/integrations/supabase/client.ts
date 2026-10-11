@@ -2,17 +2,36 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { brokeredPreviewStorage } from './previewAuthStorage';
+import { logWarn } from '@/utils/logger';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
+
+// NUNCA reventar en import: sin env (p. ej. deploy sin variables), createClient
+// lanzaría "supabaseUrl is required" antes de que React pinte → pantalla negra.
+// Con placeholder, la app arranca en modo local y cada llamada real falla de
+// forma controlada (los call-sites ya usan try/catch + fallback local).
+export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
+
+if (!isSupabaseConfigured && typeof window !== 'undefined') {
+  logWarn(
+    'supabase',
+    'Sin VITE_SUPABASE_URL/VITE_SUPABASE_PUBLISHABLE_KEY: modo local. ' +
+      'Configura las variables en el hosting y redespliega para activar la nube.',
+  );
+}
 
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
 
-export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: {
-    storage: brokeredPreviewStorage(),
-    persistSession: true,
-    autoRefreshToken: true,
-  }
-});
+export const supabase = createClient<Database>(
+  SUPABASE_URL ?? 'https://placeholder.supabase.co',
+  SUPABASE_PUBLISHABLE_KEY ?? 'placeholder-publishable-key',
+  {
+    auth: {
+      storage: brokeredPreviewStorage(),
+      persistSession: true,
+      autoRefreshToken: true,
+    },
+  },
+);

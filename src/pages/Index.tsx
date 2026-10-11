@@ -437,8 +437,14 @@ const Index = () => {
   }, []);
 
   useEffect(() => {
+    // Sin .catch, un backend caído (o sin configurar) deja la promesa
+    // rechazada, el historial nunca carga y el usuario queda en limbo.
     supabase.auth.getSession().then(({ data: { session } }) => {
       setCurrentUser(session?.user ?? null);
+      fetchHistory();
+    }).catch((err) => {
+      log.warn('Sesión no disponible (modo local):', err);
+      setCurrentUser(null);
       fetchHistory();
     });
 
