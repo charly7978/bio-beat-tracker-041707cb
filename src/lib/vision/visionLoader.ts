@@ -27,23 +27,26 @@ export function getFaceDetector(): unknown {
 }
 
 export async function loadVisionAssets(opts?: { delegate?: VisionDelegate }): Promise<VisionStatus> {
-  if (status === 'READY' || status === 'LOADING') return status;
+  if (status === 'READY' || status === 'DEGRADED' || status === 'LOADING') return status;
 
   status = 'LOADING';
   degradation = null;
 
   try {
     const requestedDelegate = opts?.delegate ?? 'GPU';
+    const hasWebGL = typeof WebGL2RenderingContext !== 'undefined';
     const vision = await import('@mediapipe/tasks-vision');
 
     const wasmUrl = `${import.meta.env.BASE_URL}wasm`;
     const fileset = await vision.FilesetResolver.forVisionTasks(wasmUrl);
 
-    const modelDelegate = requestedDelegate === 'GPU' && typeof WebGL2RenderingContext !== 'undefined'
+    const modelDelegate = requestedDelegate === 'GPU' && hasWebGL
       ? 'GPU'
       : 'CPU';
 
     activeDelegate = modelDelegate as VisionDelegate;
+    // Degradación honesta: se pidió GPU pero no hay WebGL → CPU funcional.
+    const fellBack = requestedDelegate === 'GPU' && !hasWebGL;
 
     handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
       baseOptions: {
@@ -67,7 +70,13 @@ export async function loadVisionAssets(opts?: { delegate?: VisionDelegate }): Pr
       minSuppressionThreshold: 0.3,
     });
 
-    status = 'READY';
+    status = fellBack ? 'DEGRADED' : 'READY';
+    if (fellBack) {
+      degradation = {
+        reason: 'NO_WEBGL',
+        detail: 'WebGL2 no disponible: inferencia en CPU con el mismo modelo local.',
+      };
+    }
   } catch (err) {
     status = 'DEGRADED';
     degradation = {

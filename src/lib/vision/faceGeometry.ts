@@ -34,9 +34,14 @@ export function scoreFaceGeometry(
   if (keypoints.length >= 6) {
     const leftEye = keypoints[0];
     const rightEye = keypoints[1];
+    // Distancia interocular normalizada por el ancho de la cara: la
+    // frontalidad mide simetría/nivel, no tamaño (el tamaño ya vive en
+    // boxFill). Sin normalizar, una cara frontal pequeña puntuaría como
+    // perfil, que es justo lo que rompía el test con eyeDist 0.2.
     const eyeDist = Math.abs(rightEye.x - leftEye.x);
     const eyeLevel = Math.abs(rightEye.y - leftEye.y);
-    frontality = Math.max(0, Math.min(1, 1 - eyeLevel * 3)) * Math.min(1, eyeDist * 2);
+    const eyeDistNorm = box.w > 1e-4 ? eyeDist / box.w : eyeDist * 2;
+    frontality = Math.max(0, Math.min(1, 1 - eyeLevel * 3)) * Math.min(1, eyeDistNorm * 1.2);
   }
 
   const stability = 0.75;
@@ -60,7 +65,8 @@ export function scoreFaceGeometry(
 
 export function faceRoisFromDetection(
   box: { x: number; y: number; w: number; h: number },
-  _keypoints: readonly NormalizedPoint[]
+  _keypoints: readonly NormalizedPoint[],
+  timestampMs = 0
 ): VisionRoiSeed[] {
   const foreheadH = box.h * 0.35;
   const foreheadY = box.y;
@@ -75,7 +81,7 @@ export function faceRoisFromDetection(
       nw: box.w,
       nh: foreheadH,
       confidence: 0.6,
-      timestampMs: Date.now(),
+      timestampMs,
     },
     {
       kind: 'face-cheeks',
@@ -84,7 +90,7 @@ export function faceRoisFromDetection(
       nw: box.w,
       nh: cheeksH,
       confidence: 0.4,
-      timestampMs: Date.now(),
+      timestampMs,
     },
   ];
 }

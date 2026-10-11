@@ -112,7 +112,7 @@ export function useVisionTracker(options: VisionTrackerOptions): VisionTracker {
   // ── Pump de inferencia (llamado por el frame loop, throttled por tracker) ──
   const onFrame = useCallback(
     (video: HTMLVideoElement, nowMs: number) => {
-      if (!enabled || status !== 'READY') return;
+      if (!enabled || (status !== 'READY' && status !== 'DEGRADED')) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       const ts = typeof performance !== 'undefined' ? performance.now() : nowMs;
 

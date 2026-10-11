@@ -34,7 +34,10 @@ export function scoreFingerGeometry(lm: readonly NormalizedPoint[]): FingerGeome
   const pinkyTip = lm[20];
   const pulpFacing = (indexTip.z + pinkyTip.z) / 2 < 0 ? 0.7 : 0.4;
 
-  const stability = 0.8;
+  // Sin historia temporal en esta función pura no se puede medir estabilidad
+  // real: se devuelve prior neutro 0.5 (no 0.8 optimista). La estabilidad viva
+  // la aporta el filtro 1€ + IoU del tracker, no este score.
+  const stability = 0.5;
 
   const overall = (
     coverage * 0.25 +
@@ -47,7 +50,10 @@ export function scoreFingerGeometry(lm: readonly NormalizedPoint[]): FingerGeome
   return { coverage, centering, spread, stability, pulpFacing, overall };
 }
 
-export function fingerRoiFromLandmarks(lm: readonly NormalizedPoint[]): VisionRoiSeed | null {
+export function fingerRoiFromLandmarks(
+  lm: readonly NormalizedPoint[],
+  timestampMs = 0
+): VisionRoiSeed | null {
   if (lm.length < 21) return null;
 
   let minX = 1, maxX = 0, minY = 1, maxY = 0;
@@ -69,6 +75,6 @@ export function fingerRoiFromLandmarks(lm: readonly NormalizedPoint[]): VisionRo
     nw: Math.min(1, maxX - minX + padX * 2),
     nh: Math.min(1, maxY - minY + padY * 2),
     confidence: 0.8,
-    timestampMs: Date.now(),
+    timestampMs,
   };
 }
