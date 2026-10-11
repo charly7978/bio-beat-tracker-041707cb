@@ -28,6 +28,43 @@ function mockCtx(calls: string[]): CanvasRenderingContext2D {
   }) as unknown as CanvasRenderingContext2D;
 }
 
+/**
+ * Mock que además captura TEXTO (`fillText`) y el signo de `scale` (para
+ * verificar el espejo selfie). Mismo espíritu que `mockCtx`: cero dibujo.
+ */
+function mockCtxText(calls: string[], texts: string[], scales: number[]): CanvasRenderingContext2D {
+  const grad = { addColorStop: () => undefined };
+  return new Proxy({}, {
+    get: (_t, prop: string) => {
+      if (prop === 'createRadialGradient' || prop === 'createLinearGradient') {
+        return (..._a: unknown[]) => { calls.push(String(prop)); return grad; };
+      }
+      if (prop === 'measureText') {
+        return (..._a: unknown[]) => { calls.push('measureText'); return { width: 40 }; };
+      }
+      if (prop === 'roundRect') {
+        return (..._a: unknown[]) => { calls.push('roundRect'); };
+      }
+      if (prop === 'fillText') {
+        return (t: unknown) => { calls.push('fillText'); texts.push(String(t)); };
+      }
+      if (prop === 'scale') {
+        return (sx: unknown) => { calls.push('scale'); scales.push(Number(sx)); };
+      }
+      return (..._a: unknown[]) => { calls.push(String(prop)); };
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+}
+
+/** Vídeo cuadrado válido para `acquireVideoFrame` (recorte = identidad). */
+function fakeVideo(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 480;
+  c.height = 480;
+  return c;
+}
+
 function baseState(overrides: Partial<PpgRenderState['props']> = {}): PpgRenderState {
   return {
     layout: {
@@ -187,5 +224,135 @@ describe('guía visual 3D (evidencia de dibujo real)', () => {
     drawGrid3D(mockCtx(after), sMon);
     // Ambas fases dibujan sin error; el suavizado converge sin saltos.
     expect(after.filter((c) => c === 'ellipse').length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * VENTANA PREVISUALIZADORA REDISEÑADA — la guía debe COMUNICAR con texto real
+ * (no solo color): presión exacta, instrucción de colocación y espejo selfie.
+ */
+describe('ventana previsualizadora 3D — instrucción textual real', () => {
+  it('presión HEAVY real → "SUELTA UN POCO" + etiqueta "PRESIÓN · FUERTE"', () => {
+    const calls: string[] = [];
+    const texts: string[] = [];
+    const scales: number[] = [];
+    const s = baseState({
+      isFingerDetected: true,
+      reducedMotion: true,
+      diagnostics: {
+        fingerPressure: 'HEAVY',
+        acquisitionProgress: 0.5,
+      },
+    });
+    const g = elevatedLensGeom(s);
+    drawVisionGuidance3D(mockCtxText(calls, texts, scales), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
+    expect(texts).toContain('SUELTA UN POCO');
+    expect(texts.join(' ')).toMatch(/PRESIÓN · FUERTE/);
+  });
+
+  it('presión LIGHT real → "APOYA LA YEMA COMPLETA" + "PRESIÓN · FLOJA"', () => {
+    const calls: string[] = [];
+    const texts: string[] = [];
+    const scales: number[] = [];
+    const s = baseState({
+      isFingerDetected: true,
+      reducedMotion: true,
+      diagnostics: { fingerPressure: 'LIGHT' },
+    });
+    const g = elevatedLensGeom(s);
+    drawVisionGuidance3D(mockCtxText(calls, texts, scales), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
+    expect(texts).toContain('APOYA LA YEMA COMPLETA');
+    expect(texts.join(' ')).toMatch(/PRESIÓN · FLOJA/);
+  });
+
+  it('sin detección la ventana pide cubrir el lente (no dibuja presión inventada)', () => {
+    const calls: string[] = [];
+    const texts: string[] = [];
+    const scales: number[] = [];
+    const s = baseState({ reducedMotion: true });
+    const g = elevatedLensGeom(s);
+    drawVisionGuidance3D(mockCtxText(calls, texts, scales), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
+    expect(texts).toContain('CUBRE EL LENTE CON LA YEMA');
+    // Sin dato real de presión, la etiqueta es el guion honesto.
+    expect(texts.join(' ')).toMatch(/PRESIÓN · —/);
+  });
+
+  it('en gym el vídeo se ESPEJA (selfie); en modo dedo, no', () => {
+    const callsA: string[] = [];
+    const texts: string[] = [];
+    const scalesA: number[] = [];
+    const sGym = baseState({
+      measurementMode: 'gym',
+      faceDetected: true,
+      getVideoElement: () => fakeVideo(),
+    });
+    drawGrid3D(mockCtxText(callsA, texts, scalesA), sGym);
+    expect(scalesA).toContain(-1);
+
+    const callsB: string[] = [];
+    const scalesB: number[] = [];
+    const sFinger = baseState({
+      isFingerDetected: true,
+      getVideoElement: () => fakeVideo(),
+    });
+    drawGrid3D(mockCtxText(callsB, texts, scalesB), sFinger);
+    expect(scalesB).not.toContain(-1);
+    expect(scalesB.some((v) => v > 0)).toBe(true);
+  });
+
+  it('la máscara gym se posa sobre la caja REAL y avisa al descentrar', () => {
+    const calls: string[] = [];
+    const texts: string[] = [];
+    const scales: number[] = [];
+    const s = baseState({
+      measurementMode: 'gym',
+      faceDetected: true,
+      reducedMotion: true, // snap al objetivo real (sin suavizado entre frames)
+      visionFaceBox: { x: 0.02, y: 0.1, w: 0.5, h: 0.6 },
+      getVideoElement: () => fakeVideo(),
+    });
+    const g = elevatedLensGeom(s);
+    drawVisionGuidance3D(mockCtxText(calls, texts, scales), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
+    // Caja real fuera del centro del objetivo → instrucción de centrado.
+    expect(texts).toContain('CENTRA TU ROSTRO EN LA MÁSCARA');
+  });
+
+  it('rostro gym pequeño en el encuadre → "ACÉRCATE UN POCO"', () => {
+    const calls: string[] = [];
+    const texts: string[] = [];
+    const scales: number[] = [];
+    const s = baseState({
+      measurementMode: 'gym',
+      faceDetected: true,
+      reducedMotion: true,
+      // Caja centrada pero pequeña (la mitad del objetivo): faltan píxeles de ROI.
+      visionFaceBox: { x: 0.25, y: 0.18, w: 0.3, h: 0.35 },
+      getVideoElement: () => fakeVideo(),
+    });
+    const g = elevatedLensGeom(s);
+    drawVisionGuidance3D(mockCtxText(calls, texts, scales), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
+    expect(texts).toContain('ACÉRCATE UN POCO');
+  });
+
+  it('la retícula marca el eje óptico con el landmark REAL de la yema', () => {
+    const calls: string[] = [];
+    const texts: string[] = [];
+    const scales: number[] = [];
+    const lm = Array.from({ length: 21 }, (_, i) => ({
+      x: 0.5, y: 0.5, z: 0,
+    }));
+    // Landmark 8 (yema del índice) desplazado a la derecha del eje.
+    lm[8] = { x: 0.72, y: 0.5, z: 0 };
+    const s = baseState({
+      isFingerDetected: true,
+      reducedMotion: true,
+      visionHandLandmarks: lm,
+      diagnostics: { fingerPressure: 'IDEAL' },
+      getVideoElement: () => fakeVideo(),
+    });
+    const g = elevatedLensGeom(s);
+    drawVisionGuidance3D(mockCtxText(calls, texts, scales), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
+    expect(texts).toContain('CENTRA LA YEMA EN LA RETÍCULA');
+    expect(texts.join(' ')).toMatch(/PRESIÓN · IDEAL/);
   });
 });
