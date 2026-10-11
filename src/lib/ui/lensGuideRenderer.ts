@@ -29,6 +29,10 @@ import {
   buildFingerprintRidges,
   breathPhase,
   clamp01,
+  crownOffset,
+  CROWN_ARC_OFFSET,
+  CROWN_BRACKET_OFFSET,
+  CROWN_NOMINAL_MAX,
   easeOutBack,
   easeOutCubic,
   fingerOffsetFromCenter,
@@ -64,6 +68,10 @@ export interface LensGuideFrame {
   appear: number;
   /** 0→1 enganche al detectar el dedo. */
   lock: number;
+  /** 0–1: compresión de la corona (1 = nominal). Lo calcula la sala. */
+  crown: number;
+  /** Alcance libre desde el centro al borde de la sala (px): tope absoluto. */
+  reach: number;
 }
 
 /**
@@ -87,6 +95,10 @@ export interface LensFrameParams {
   pulse?: number;
   appear: number;
   lock: number;
+  /** 0–1: compresión de la corona (1 = nominal). La sala la calcula. */
+  crown?: number;
+  /** Alcance libre hasta el borde de la sala (px). Por defecto, el nominal. */
+  reach?: number;
 }
 
 /**
@@ -95,10 +107,11 @@ export interface LensFrameParams {
  * 3D dejaria de obedecer al mismo dato que la del 2D sin que nada avise.
  */
 export function lensGuideFrame(p: LensFrameParams): LensGuideFrame {
+  const radius = p.radius;
   return {
     cx: p.cx,
     cy: p.cy,
-    radius: p.radius,
+    radius,
     tilt: p.tilt ?? 1,
     phase: p.phase,
     readout: p.readout,
@@ -109,6 +122,8 @@ export function lensGuideFrame(p: LensFrameParams): LensGuideFrame {
     pulse: p.pulse ?? 0,
     appear: p.appear,
     lock: p.lock,
+    crown: p.crown ?? 1,
+    reach: p.reach ?? radius * (1 + CROWN_NOMINAL_MAX),
   };
 }
 
@@ -289,19 +304,23 @@ export function drawLensChrome(ctx: CanvasRenderingContext2D, f: LensGuideFrame)
 
   const breath = breathPhase(f.now, f.reducedMotion);
   const breathe = f.reducedMotion ? 0 : Math.sin(breath * Math.PI * 2) * 0.5 + 0.5;
+  const progress = progressFraction(f.readout);
 
   ctx.save();
   ctx.globalAlpha = alpha;
 
   drawIntroIris(ctx, f);
   drawLockFlash(ctx, f);
+  drawBeatWaves(ctx, f);
 
   // Aro del cristal: en calibración es muy grueso y visible
   const calibrating = f.phase === 'CALIBRATION';
   ctx.strokeStyle = tone.accent;
   // Aumentado significativamente el grosor del aro
   ctx.lineWidth = calibrating ? 2.5 : 1.5;
-  ctx.globalAlpha = clamp01(alpha * (calibrating ? 0.65 : 0.5 + breathe * 0.12));
+  // INTELIGENTE: el aro gana brillo con el progreso REAL de adquisición. No es
+  // un adorno: es la medida de que la ventana está enganchando la señal.
+  ctx.globalAlpha = clamp01(alpha * (calibrating ? 0.65 + 0.35 * progress : 0.5 + breathe * 0.12));
   ellipsePath(ctx, f, f.radius);
   ctx.stroke();
 
@@ -329,9 +348,10 @@ export function drawLensChrome(ctx: CanvasRenderingContext2D, f: LensGuideFrame)
   // Destello por LATIDO REAL: el aro crece significativamente con el pulso medido.
   if (f.pulse > 0.02 && !f.reducedMotion) {
     const p = clamp01(f.pulse);
+    const flashR = crownOffset(0.04, f.radius, f.crown, f.reach);
     ctx.globalAlpha = clamp01(alpha * p * 0.25);
     ctx.lineWidth = 1.5;
-    ellipsePath(ctx, f, f.radius * (1 + 0.04 * p));
+    ellipsePath(ctx, f, flashR);
     ctx.stroke();
   }
 
@@ -345,17 +365,107 @@ export function drawLensChrome(ctx: CanvasRenderingContext2D, f: LensGuideFrame)
   drawMicroLabel(ctx, f, tone.accent, tone.micro, calibrating);
 }
 
+// ─── Onda de latido REAL ────────────────────────────────────────────────────
+//
+// Cada pico NUEVO del pipeline expande un anillo desde el borde del cristal.
+// El disparo es el flanco de subida del pulso medido (`sweepPulse`), que el
+// detector de picos alimenta: nunca un temporizador. Sin picos, no hay ondas.
+
+/** Duración de la onda (ms): suficiente para leerse, corta para no estorbar. */
+export const BEAT_WAVE_MS = 620;
+/** Ondas simultáneas como máximo: el lazo no inunda el lienzo. */
+export const BEAT_WAVES_MAX = 3;
+/** Umbral de disparo sobre el pulso medido (0..1). */
+export const BEAT_WAVE_TRIGGER = 0.45;
+
+/** Piscina preasignada: cero allocations por fotograma (regla del renderer). */
+const BEAT_WAVES: number[] = new Array(BEAT_WAVES_MAX).fill(-1);
+let beatWaveCursor = 0;
+let lastPulseForWave = 0;
+
+/** Registra el flanco de subida del pulso real. Devuelve false si ya hay 3. */
+function pushBeatWave(pulse: number, now: number): boolean {
+  const rising = lastPulseForWave < BEAT_WAVE_TRIGGER && pulse >= BEAT_WAVE_TRIGGER;
+  lastPulseForWave = pulse;
+  if (!rising) return false;
+  BEAT_WAVES[beatWaveCursor] = now;
+  beatWaveCursor = (beatWaveCursor + 1) % BEAT_WAVES_MAX;
+  return true;
+}
+
+/** Ondas activas (edad 0→1). Reutiliza el buffer de salida: sin basura. */
+function beatWaveAges(now: number, out: number[]): number {
+  let n = 0;
+  for (let i = 0; i < BEAT_WAVES_MAX; i++) {
+    const born = BEAT_WAVES[i];
+    if (born < 0) continue;
+    const age = (now - born) / BEAT_WAVE_MS;
+    if (age >= 1) {
+      BEAT_WAVES[i] = -1;
+      continue;
+    }
+    out[n++] = age;
+  }
+  return n;
+}
+
+/** Reinicia la piscina (cambio de fase / medición nueva). */
+export function resetBeatWaves(): void {
+  for (let i = 0; i < BEAT_WAVES_MAX; i++) BEAT_WAVES[i] = -1;
+  beatWaveCursor = 0;
+  lastPulseForWave = 0;
+}
+
+const BEAT_AGE_SCRATCH: number[] = new Array(BEAT_WAVES_MAX).fill(0);
+
+function drawBeatWaves(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
+  if (f.reducedMotion || f.phase !== 'CALIBRATION') return;
+  pushBeatWave(f.pulse, f.now);
+  const n = beatWaveAges(f.now, BEAT_AGE_SCRATCH);
+  if (n === 0) return;
+
+  // La onda nace en el borde del cristal y se topa con la sala: donde no hay
+  // sitio, la onda no se dibuja a medias —simplemente no cabe, y el destello
+  // del aro (más corto) ya comunica el latido.
+  const from = f.radius + 1;
+  const to = Math.min(f.radius * 1.36, f.reach - 2);
+  if (to <= from + 2) return;
+
+  ctx.save();
+  beginTilt(ctx, f);
+  ctx.strokeStyle = resolveGuideTone(f.readout).accent;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    const age = BEAT_AGE_SCRATCH[i];
+    const eased = easeOutCubic(age);
+    const r = from + (to - from) * eased;
+    ctx.globalAlpha = clamp01((1 - age) * 0.5);
+    ctx.lineWidth = Math.max(1, f.radius * 0.022 * (1 - age) + 0.6);
+    ctx.beginPath();
+    ctx.ellipse(f.cx, f.cy, r, r * f.tilt, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  endTilt(ctx);
+  ctx.restore();
+}
+
 /**
  * Cuatro escuadras de visor en el borde del cristal (cuando el cálculo lo
  * pide). Es la señal «ESTA es la ventana»: la referencia es un objeto con
  * esquinas, no un círculo perdido entre la instrumentación clínica.
+ *
+ * La punta de la escuadra usa la MISMA compresión de corona que el arco: la
+ * sala manda, así que en pantallas estrechas las escuadras se pegan al aro en
+ * lugar de desaparecer recortadas por el borde.
  */
 function drawLensBrackets(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
   const r = f.radius;
   if (r <= 8) return;
   const gap = Math.PI / 5;          // apertura de cada escuadra
   const arm = Math.max(6, r * 0.17); // largo del brazo
-  const inset = r * 1.045;
+  // Punta: nominal 1.045·R + brazo, comprimida por la corona y topada a la sala.
+  const tip = crownOffset(CROWN_BRACKET_OFFSET, r, f.crown, f.reach);
+  const rr = Math.max(r + 1, tip - arm * 0.18);
   const tone = resolveGuideTone(f.readout);
   const breath = breathPhase(f.now, f.reducedMotion);
   // Respiración mínima: la retícula está viva sin distraer (0.4 % del radio).
@@ -369,14 +479,14 @@ function drawLensBrackets(ctx: CanvasRenderingContext2D, f: LensGuideFrame): voi
   ctx.lineCap = 'round';
   for (let k = 0; k < 4; k++) {
     const a = k * Math.PI / 2 - Math.PI / 4; // 4 diagonales: NO tapa las flechas
-    const rr = inset + wobble;
+    const rad = rr + wobble;
     ctx.beginPath();
-    ctx.ellipse(f.cx, f.cy, rr, rr * f.tilt, 0, a - gap, a);
+    ctx.ellipse(f.cx, f.cy, rad, rad * f.tilt, 0, a - gap, a);
     ctx.stroke();
     // Brazo radial hacia fuera: la escuadra se lee como esquina de encuadre.
     ctx.beginPath();
-    ctx.moveTo(f.cx + Math.cos(a - gap) * rr, f.cy + Math.sin(a - gap) * rr * f.tilt);
-    ctx.lineTo(f.cx + Math.cos(a - gap) * (rr + arm * 0.18), f.cy + Math.sin(a - gap) * (rr + arm * 0.18) * f.tilt);
+    ctx.moveTo(f.cx + Math.cos(a - gap) * rad, f.cy + Math.sin(a - gap) * rad * f.tilt);
+    ctx.lineTo(f.cx + Math.cos(a - gap) * tip, f.cy + Math.sin(a - gap) * tip * f.tilt);
     ctx.stroke();
   }
   endTilt(ctx);
@@ -388,10 +498,16 @@ function drawIntroIris(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
   const t = clamp01(f.appear);
   if (t >= 1 || f.reducedMotion) return;
   const eased = easeOutCubic(t);
+  // El iris nace más ancho que la corona, pero se topa con la sala: recortar
+  // la entrada de la lente sería el primer fotograma roto.
+  const irisR = Math.min(
+    f.radius * (1.42 - 0.42 * eased),
+    Math.max(f.radius + 2, f.reach - 2),
+  );
   ctx.globalAlpha = clamp01((1 - eased) * 0.85);
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 1.6 + (1 - eased) * 2.4;
-  ellipsePath(ctx, f, f.radius * (1.42 - 0.42 * eased));
+  ellipsePath(ctx, f, irisR);
   ctx.stroke();
 }
 
@@ -473,6 +589,10 @@ function drawScanSweep(ctx: CanvasRenderingContext2D, f: LensGuideFrame): void {
 /**
  * Arco de progreso de adquisición REAL, por fuera del aro para no confundirse
  * con él, con el porcentaje grande dentro de la lente.
+ *
+ * La posición del arco se comprime con la corona (la sala manda) y lleva una
+ * CABEZA luminosa en su extremo: el progreso se lee como algo que avanza, no
+ * como una barra quieta.
  */
 function drawProgressArc(
   ctx: CanvasRenderingContext2D,
@@ -482,6 +602,9 @@ function drawProgressArc(
   const progress = progressFraction(f.readout);
   if (f.phase !== 'CALIBRATION' || progress <= 0.01) return;
 
+  const arcR = crownOffset(CROWN_ARC_OFFSET, f.radius, f.crown, f.reach);
+  const endAngle = -Math.PI / 2 + progress * Math.PI * 2;
+
   ctx.save();
   ctx.globalAlpha = 0.95;
   ctx.strokeStyle = accent;
@@ -489,10 +612,30 @@ function drawProgressArc(
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.ellipse(
-    f.cx, f.cy, f.radius * 1.12, f.radius * 1.12 * f.tilt, 0,
-    -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2,
+    f.cx, f.cy, arcR, arcR * f.tilt, 0,
+    -Math.PI / 2, endAngle,
   );
   ctx.stroke();
+
+  // Cometa: segmento corto de alta intensidad + punta en el frente.
+  const head = Math.min(0.5, Math.max(0.06, progress * Math.PI * 2));
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = Math.max(2, f.radius * 0.03);
+  ctx.beginPath();
+  ctx.ellipse(f.cx, f.cy, arcR, arcR * f.tilt, 0, endAngle - head, endAngle);
+  ctx.stroke();
+
+  ctx.globalAlpha = 0.95;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(
+    f.cx + Math.cos(endAngle) * arcR,
+    f.cy + Math.sin(endAngle) * arcR * f.tilt,
+    Math.max(1.8, f.radius * 0.018),
+    Math.max(1.8, f.radius * 0.018 * f.tilt),
+    0, 0, Math.PI * 2,
+  );
+  ctx.fill();
   ctx.restore();
 
   // El porcentaje es jerarquía de progreso: sólo cuando hay contacto real.

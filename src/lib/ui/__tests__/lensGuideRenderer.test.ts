@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BEAT_WAVES_MAX,
   drawFingerGuide,
   drawLensChrome,
   lensGuideFrame,
   lensViewAlpha,
   lensViewScale,
+  resetBeatWaves,
   type LensFrameParams,
 } from '../lensGuideRenderer';
 
@@ -17,6 +19,7 @@ interface CtxRec {
   lineTos: Array<[number, number]>;
   scales: Array<[number, number]>;
   fillTexts: string[];
+  ellipseCalls: Array<{ cx: number; cy: number; rx: number; ry: number }>;
 }
 
 /** Proxy-ctx que registra geometría sin canvas real (jsdom no tiene 2D). */
@@ -30,6 +33,7 @@ function recCtx(): { ctx: CanvasRenderingContext2D; rec: CtxRec } {
     lineTos: [],
     scales: [],
     fillTexts: [],
+    ellipseCalls: [],
   };
   const target: Record<string, unknown> = {
     measureText: (t: string) => ({ width: t.length * 6 }),
@@ -37,7 +41,10 @@ function recCtx(): { ctx: CanvasRenderingContext2D; rec: CtxRec } {
     createLinearGradient: () => ({ addColorStop: () => undefined }),
     stroke: () => { rec.strokes++; },
     fill: () => { rec.fills++; },
-    ellipse: () => { rec.ellipses++; },
+    ellipse: (cx: number, cy: number, rx: number, ry: number) => {
+      rec.ellipses++;
+      rec.ellipseCalls.push({ cx, cy, rx, ry });
+    },
     arc: () => { rec.arcs++; },
     moveTo: (x: number, y: number) => { rec.moveTos.push([x, y]); },
     lineTo: (x: number, y: number) => { rec.lineTos.push([x, y]); },
@@ -203,5 +210,66 @@ describe('drawLensChrome', () => {
       readout: { detected: true, progress: 1, coverage: 0.9 },
     })));
     expect(locked.rec.fillTexts).toContain('CONTACTO');
+  });
+
+  it('expande una onda por cada latido REAL y ninguna con el pulso quieto', () => {
+    resetBeatWaves();
+    const quiet = recCtx();
+    drawLensChrome(quiet.ctx, lensGuideFrame(frame({ pulse: 0 })));
+
+    // Flanco de subida del pulso medido = pico nuevo: una onda más.
+    const beat = recCtx();
+    drawLensChrome(beat.ctx, lensGuideFrame(frame({ pulse: 0.9, now: 1_200 })));
+    expect(beat.rec.strokes).toBeGreaterThan(quiet.rec.strokes);
+    const wave = beat.rec.ellipseCalls.find((e) => e.rx > 61 && e.rx < 76);
+    expect(wave).toBeDefined();
+
+    // El mismo pulso sostenido NO genera ondas nuevas: no es un temporizador.
+    const held = recCtx();
+    drawLensChrome(held.ctx, lensGuideFrame(frame({ pulse: 0.9, now: 1_300 })));
+    expect(held.rec.strokes).toBe(beat.rec.strokes);
+
+    // Y la onda caduca con el reloj (620 ms): no se queda pintada para siempre.
+    const expired = recCtx();
+    drawLensChrome(expired.ctx, lensGuideFrame(frame({ pulse: 0.9, now: 3_000 })));
+    expect(expired.rec.strokes).toBe(quiet.rec.strokes);
+    resetBeatWaves();
+  });
+
+  it('nunca dibuja ondas de latido con reduced motion', () => {
+    resetBeatWaves();
+    const { ctx, rec } = recCtx();
+    drawLensChrome(ctx, lensGuideFrame(frame({
+      reducedMotion: true,
+      pulse: 1,
+      now: 1_400,
+    })));
+    const baseline = recCtx();
+    drawLensChrome(baseline.ctx, lensGuideFrame(frame({ reducedMotion: true, pulse: 0 })));
+    expect(rec.strokes).toBe(baseline.rec.strokes);
+    resetBeatWaves();
+  });
+
+  it('comprime la corona dentro del alcance de la sala en vez de recortarla', () => {
+    // Sin sala apretada el arco conserva su sitio nominal (1.12·R).
+    const wide = recCtx();
+    drawLensChrome(wide.ctx, lensGuideFrame(frame({
+      readout: { detected: true, progress: 0.75 },
+      crown: 1,
+      reach: 60 * 1.6,
+    })));
+    const wideArc = wide.rec.ellipseCalls.find((e) => e.rx > 60 * 1.1 && e.rx < 60 * 1.2);
+    expect(wideArc).toBeDefined();
+
+    // Sala sin sitio: el arco se pega al cristal y nunca pasa del alcance.
+    const tight = recCtx();
+    drawLensChrome(tight.ctx, lensGuideFrame(frame({
+      readout: { detected: true, progress: 0.75 },
+      crown: 0.1,
+      reach: 60 + 3,
+    })));
+    for (const e of tight.rec.ellipseCalls) {
+      if (e.cx === 100 && e.cy === 100) expect(e.rx).toBeLessThanOrEqual(60 + 3);
+    }
   });
 });

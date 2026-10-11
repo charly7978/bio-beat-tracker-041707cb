@@ -1,3 +1,9 @@
 {
-  "$schema": "https://app.kilo.ai/config.json"
+  "$schema": "https://app.kilo.ai/config.json",
+  "mcp": {
+    "astronomer-docs-mcp": {
+      "type": "remote",
+      "url": "https://www.astronomer.io/docs/_mcp/server"
+    }
+  }
 }

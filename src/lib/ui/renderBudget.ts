@@ -34,7 +34,9 @@ export type RenderSection =
   | 'chromeMetrics'
   | 'trend'
   | 'footer'
-  | 'overlay';
+  | 'overlay'
+  /** Velo de foco de la etapa de colocación (un fillRect con degradado cacheado). */
+  | 'focus';
 
 /** Orden canónico de secciones. El índice en este array es el índice interno. */
 export const RENDER_SECTIONS: readonly RenderSection[] = Object.freeze([
@@ -48,6 +50,7 @@ export const RENDER_SECTIONS: readonly RenderSection[] = Object.freeze([
   'trend',
   'footer',
   'overlay',
+  'focus',
 ] as const);
 
 /** Índice por sección para evitar búsquedas lineales en el hot path. */
@@ -66,7 +69,7 @@ export const RENDER_BUDGET = Object.freeze({
   /** Techo de una muestra: por encima es ruido del profiler, no coste real. */
   MAX_SAMPLE_MS: 250,
   /**
-   * Presupuesto por sección en ms. Suman 13.0 ms, dejando ~3.6 ms de holgura
+   * Presupuesto por sección en ms. Suman 13.3 ms, dejando ~3.4 ms de holgura
    * dentro del frame de 16.67 ms a 60 Hz para el trabajo de React y el resto.
    */
   BUDGET_MS: Object.freeze({
@@ -80,6 +83,7 @@ export const RENDER_BUDGET = Object.freeze({
     trend: 1.5,
     footer: 0.8,
     overlay: 0.6,
+    focus: 0.3,
   } as Record<RenderSection, number>),
 });
 

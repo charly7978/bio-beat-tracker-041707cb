@@ -87,13 +87,13 @@ export const LENS_EDGE_MARGIN_MIN = 6;
  * Aumentado significativamente para que la lente sea verdaderamente útil para
  * el posicionamiento preciso del dedo.
  */
-export const CALIBRATION_MAX_RADIUS = 216;
+export const CALIBRATION_MAX_RADIUS = 236;
 /** Radio de referencia para plots de tamaño normal; nunca fuerza un desbordamiento. */
 export const CALIBRATION_MIN_RADIUS = 72;
 
 /** Radio del PIP en monitorización continua: el doble del anterior. */
-export const PIP_RADIUS_SMALL = 44;
-export const PIP_RADIUS_LARGE = 56;
+export const PIP_RADIUS_SMALL = 48;
+export const PIP_RADIUS_LARGE = 60;
 export const PIP_NARROW_PLOT_W = 380;
 
 /**
@@ -183,11 +183,18 @@ export function advanceLensIntro(
   return { clock, appear, lock };
 }
 
-/** Ángulo del barrido del lector de huellas, en radianes. */
-export function scanAngle(now: number, reducedMotion: boolean): number {
+/**
+ * Ángulo del barrido del lector de huellas, en radianes.
+ *
+ * El periodo lo manda el estado REAL (`scanPeriodMsFor`): mientras hay algo
+ * que corregir el barrido corre; cuando la lectura ya es buena, se calma. Sin
+ * ese tercer argumento el ángulo usa el periodo nominal de 2.6 s.
+ */
+export function scanAngle(now: number, reducedMotion: boolean, periodMs: number = SCAN_PERIOD_MS): number {
   if (reducedMotion) return -Math.PI / 2;
-  const phase = ((now % SCAN_PERIOD_MS) + SCAN_PERIOD_MS) % SCAN_PERIOD_MS;
-  return (phase / SCAN_PERIOD_MS) * Math.PI * 2;
+  const period = Number.isFinite(periodMs) && periodMs > 0 ? periodMs : SCAN_PERIOD_MS;
+  const phase = ((now % period) + period) % period;
+  return (phase / period) * Math.PI * 2;
 }
 
 /** Fase de respiración 0→1 del aro (movimiento continuo durante la medida). */
@@ -573,3 +580,164 @@ export const PRESSURE_LABELS: Readonly<Record<FingerPressure, string>> = Object.
   IDEAL: 'PRESIÓN IDEAL',
   HEAVY: 'PRESIÓN EXCESIVA',
 });
+
+// ─── Sala de la ventana de referencia (geometría de la colocación) ───────────
+//
+// La lente clásica se calcula contra el plot: cabe, pero su corona (el arco de
+// progreso a 1.12·R, las escuadras, el halo) sobresale y ACABA RECORTADA por
+// el clip del plot —en móvil, el extremo del arco desaparecía en el borde—.
+//
+// La sala corrige eso con dos ideas, ninguna decorativa:
+//
+//  1. LA SALA. Durante la colocación manda la ventana de referencia: la banda
+//     de métricas está vacía (el héroe DOM la ocupa) y la tira de tendencia no
+//     tiene dato que mostrar. Ese espacio libre es la sala; la ventana crece
+//     dentro de ella EN VEZ de recortarse contra el plot.
+//  2. LA CORONA. Lo que sobresale del cristal se comprime proporcionalmente
+//     (nunca se recorta): un arco de progreso cortado es información perdida,
+//     y aquí el progreso ES la lectura.
+//
+// INVARIANTE DE SEGURIDAD. El borde superior del cristal se queda EXACTAMENTE
+// donde estaba el clásico: el héroe DOM se posiciona desde esa geometría y el
+// diseño actual ya garantiza su despeje. La sala sólo crece hacia abajo y
+// hacia los lados.
+
+/** Aire mínimo entre la ventana y los bordes de la sala (px CSS). */
+export const PLACEMENT_ROOM_INSET = 8;
+
+/**
+ * Crecimiento sutil máximo sobre el encaje clásico (+14 %). Es un techo a
+ * propósito: la ventana debe notarse, no convertirse en otra pantalla.
+ */
+export const PLACEMENT_GROWTH_MAX = 1.14;
+
+/** Desplazamientos nominales de la corona, en fracción del radio del cristal. */
+export const CROWN_ARC_OFFSET = 0.12;      // arco de progreso
+export const CROWN_BRACKET_OFFSET = 0.076; // punta de las escuadras (1.045 + brazo)
+export const CROWN_BEAT_OFFSET = 0.20;     // anillo de latido (DOM)
+export const CROWN_SPIN_OFFSET = 0.30;     // aro giro (DOM) — el más externo
+/** Desplazamiento nominal máximo de la corona: la referencia de compresión. */
+export const CROWN_NOMINAL_MAX = CROWN_SPIN_OFFSET;
+
+/** Rectángulo de la sala, en px CSS. */
+export interface PlacementRoom {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+/** Geometría completa de la ventana dentro de la sala. */
+export interface PlacementLensWindow {
+  cx: number;
+  cy: number;
+  /** Radio del cristal (borde interior). */
+  radius: number;
+  /** Sala disponible. */
+  room: PlacementRoom;
+  /** Radio clásico contra el plot: la referencia desde la que crece la sala. */
+  classicRadius: number;
+  /** Alcance libre desde el centro hasta el borde de la sala (px). */
+  reach: number;
+  /** 0–1: compresión de la corona (1 = nominal). */
+  crown: number;
+}
+
+/** Lo que la sala necesita saber del layout (sin importar el tipo del renderer). */
+export interface PlacementRoomInput {
+  /** Ancho del lienzo en px CSS. */
+  width: number;
+  plot: { x: number; y: number; w: number; h: number; centerY: number };
+  /** Borde superior del pie HRV (y): la sala no lo atraviesa. */
+  footerY: number;
+}
+
+/**
+ * Radio absoluto de un elemento de la corona.
+ *
+ * La parte que sobresale del cristal se comprime con `crown` (0 = todo pegado
+ * al aro) y nunca pasa de `reach` menos el grosor: la sala manda. Un elemento
+ * recortado sería información desaparecida; uno comprimido sigue diciendo lo
+ * mismo, sólo más junto.
+ */
+export function crownOffset(
+  offset: number,
+  radius: number,
+  crown: number,
+  reach: number,
+): number {
+  const off = Number.isFinite(offset) ? Math.max(0, offset) : 0;
+  const nominal = radius * (1 + off * clamp01(crown));
+  // Alcance desconocido (NaN): la corona se pega al cristal. Es el lado
+  // conservador —nunca se dibuja más allá de lo que se sabe que cabe—.
+  const limit = Math.max(
+    radius + 0.5,
+    Number.isFinite(reach) ? reach - 1.5 : radius + 0.5,
+  );
+  return Math.min(nominal, limit);
+}
+
+/**
+ * Geometría de la ventana de referencia en la sala de colocación.
+ *
+ * PURA Y SIN CANVAS a propósito: la pinta el canvas, la retícula DOM se
+ * posiciona con ella y el snapshot la publica. Un solo cálculo para los tres.
+ */
+export function placementLensWindow(input: PlacementRoomInput): PlacementLensWindow {
+  const { plot, width } = input;
+  const classic = calibrationLensRadius(plot.w, plot.h);
+  const cx = plot.x + plot.w / 2;
+  const room: PlacementRoom = {
+    top: plot.y - PLACEMENT_ROOM_INSET,
+    bottom: (Number.isFinite(input.footerY) ? input.footerY : width) - PLACEMENT_ROOM_INSET,
+    left: PLACEMENT_ROOM_INSET,
+    right: width - PLACEMENT_ROOM_INSET,
+  };
+
+  const fallback: PlacementLensWindow = {
+    cx,
+    cy: plot.centerY,
+    radius: classic,
+    room,
+    classicRadius: classic,
+    reach: classic * (1 + CROWN_NOMINAL_MAX),
+    crown: 1,
+  };
+
+  // Layout degenerado: se responde con la geometría clásica, nunca con una
+  // ventana inventada en un sitio que no existe.
+  if (
+    !Number.isFinite(width) || width <= 0 ||
+    !Number.isFinite(plot.w) || plot.w <= 0 || !Number.isFinite(plot.h) || plot.h <= 0 ||
+    !(room.bottom > room.top)
+  ) {
+    return fallback;
+  }
+
+  // El borde superior del cristal NO se mueve (invariante del héroe DOM).
+  const glassTop = plot.centerY - classic;
+  // El cristal sólo puede crecer si la sala empieza en su borde o más abajo.
+  const roomTop = Math.min(room.top, glassTop);
+
+  const sideRoom = Math.min(cx - room.left, room.right - cx);
+  // Doble de cristal + la corona que cabe detrás, con su aire.
+  const belowRoom = (room.bottom - PLACEMENT_ROOM_INSET - glassTop) / (2 + CROWN_ARC_OFFSET);
+  const radius = clamp(
+    Math.min(classic * PLACEMENT_GROWTH_MAX, sideRoom - PLACEMENT_ROOM_INSET, belowRoom),
+    CALIBRATION_MIN_RADIUS,
+    classic * PLACEMENT_GROWTH_MAX,
+  );
+
+  const cy = glassTop + radius;
+
+  // Alcance real desde el centro de la ventana hasta el borde de la sala: lo
+  // usa el pintor como tope absoluto de la corona.
+  const reach = Math.max(1, Math.min(cx - room.left, room.right - cx, cy - roomTop, room.bottom - cy));
+
+  // La corona se comprime para caber en la banda MÁS ESTRECHA alrededor del
+  // cristal, manteniendo sus proporciones nominales.
+  const band = Math.max(0, Math.min(glassTop - roomTop, room.bottom - cy, sideRoom - radius) - 1);
+  const crown = clamp01(band / (CROWN_NOMINAL_MAX * radius));
+
+  return { cx, cy, radius, room: { ...room, top: roomTop }, classicRadius: classic, reach, crown };
+}

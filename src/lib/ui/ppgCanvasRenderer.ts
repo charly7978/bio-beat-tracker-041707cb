@@ -15,8 +15,10 @@ import { drawWaveRibbon3D } from './ppg3dProjection';
 import {
   calibrationLensRadius,
   pipLensRadius,
+  placementLensWindow,
   resolveLensReadout,
   resolveGuideTone,
+  CROWN_NOMINAL_MAX,
   type LensIntroClock,
   type LensGuideReadout,
 } from './lensGuide';
@@ -26,6 +28,8 @@ import {
   lensGuideFrame,
   lensViewAlpha,
 } from './lensGuideRenderer';
+
+import type { PlacementLensGeometry } from '@/store/placementStage';
 
 export const FONT_MONO = 'ui-monospace, "SF Mono", "Roboto Mono", "JetBrains Mono", Consolas, monospace';
 /** Tipografía humana premium para números héroe (Outfit/Inter ya cargadas en index.css). */
@@ -1907,24 +1911,49 @@ export function drawLiveFingerOpticalLens(
     : { appear: 1, lock: 1 };
   const innerRad = radius * 0.90;
 
+  // Medidas REALES que modulan la ventana (misma fórmula que la lente 3D):
+  // el halo responde a la perfusión medida y el velo del cristal a la
+  // cobertura del ROI. Sin medida, el factor es neutro: nada se inventa.
+  const diagLens = p.diagnostics as
+    | { coverageRatio?: number; acquisitionProgress?: number }
+    | undefined;
+  const piMeasured = Math.max(0, p.perfusionIndex ?? 0);
+  const piFactor = Math.min(1, piMeasured * 50);
+  const coverageMeasured = typeof diagLens?.coverageRatio === 'number' && Number.isFinite(diagLens.coverageRatio)
+    ? Math.max(0, Math.min(1, diagLens.coverageRatio))
+    : null;
+  const coverageNorm = coverageMeasured === null ? 0 : Math.min(1, coverageMeasured / 0.4);
+  const progressMeasured = typeof diagLens?.acquisitionProgress === 'number' && Number.isFinite(diagLens.acquisitionProgress)
+    ? Math.max(0, Math.min(1, diagLens.acquisitionProgress))
+    : 0;
+
   // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame)
   if (mode === 'CALIBRATION') {
     const pulse = Math.max(state.sweepPulse, 0.05);
-    const auraRad = radius * (1.08 + pulse * 0.12);
+    // INTELIGENTE: el halo crece y se enciende con la perfusión MEDIDA (PI) y
+    // con el latido real. No es ambiente: es la sangre que el sensor está
+    // viendo, expresada como luz alrededor de la ventana.
+    const drive = state.reducedMotion ? 0.5 : 0.5 + 0.5 * piFactor;
+    const auraRad = radius * (1.08 + pulse * 0.12 + piFactor * 0.03);
     const aura = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraRad);
+    const a0 = (0.10 + 0.10 * piFactor).toFixed(3);
+    const a7 = (0.03 + 0.06 * piFactor).toFixed(3);
     if (isDetected) {
-      aura.addColorStop(0, 'rgba(0, 255, 65, 0.15)');
-      aura.addColorStop(0.7, 'rgba(0, 255, 65, 0.05)');
+      aura.addColorStop(0, `rgba(0, 255, 65, ${a0})`);
+      aura.addColorStop(0.7, `rgba(0, 255, 65, ${a7})`);
       aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
     } else {
-      aura.addColorStop(0, 'rgba(253, 224, 71, 0.15)');
-      aura.addColorStop(0.7, 'rgba(253, 224, 71, 0.03)');
+      aura.addColorStop(0, `rgba(253, 224, 71, ${a0})`);
+      aura.addColorStop(0.7, `rgba(253, 224, 71, ${a7})`);
       aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
     }
+    ctx.save();
+    ctx.globalAlpha = drive;
     ctx.fillStyle = aura;
     ctx.beginPath();
     ctx.arc(cx, cy, auraRad, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
   }
 
   // 2. Video en vivo con recorte circular
@@ -1967,12 +1996,21 @@ export function drawLiveFingerOpticalLens(
   }
 
   // Velo periférico tenue: conserva el vídeo legible en el centro.
+  // INTELIGENTE: el velo se aclara con la cobertura MEDIDA del ROI —cuando la
+  // yema cubre bien, la imagen se ve mejor— y nunca inventa cobertura.
+  const veilEdge = (0.30 - 0.16 * coverageNorm).toFixed(2);
   const lensGrad = ctx.createRadialGradient(cx, cy, innerRad * 0.3, cx, cy, innerRad);
   lensGrad.addColorStop(0, 'rgba(2, 6, 18, 0.02)');
   lensGrad.addColorStop(0.8, 'rgba(2, 6, 18, 0.10)');
-  lensGrad.addColorStop(1, 'rgba(1, 4, 12, 0.30)');
+  lensGrad.addColorStop(1, `rgba(1, 4, 12, ${veilEdge})`);
   ctx.fillStyle = lensGrad;
   ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
+
+  // Geometría de la sala (cuando manda la etapa) para que la corona del
+  // cristal se comprima en vez de recortarse. Fuera de la sala, nominal.
+  const win = mode === 'CALIBRATION' && placementFocusActive(state)
+    ? placementLensWindow({ width: state.layout.width, plot: state.layout.plot, footerY: state.layout.footer.y })
+    : null;
 
   const guide = isGym ? null : lensGuideFrame({
     cx,
@@ -1992,6 +2030,8 @@ export function drawLiveFingerOpticalLens(
     pulse: state.sweepPulse,
     appear: intro.appear,
     lock: intro.lock,
+    crown: win ? win.crown : 1,
+    reach: win ? win.reach : radius * (1 + CROWN_NOMINAL_MAX),
   });
   if (guide) drawFingerGuide(ctx, guide);
 
@@ -2063,9 +2103,29 @@ export function placementFocusActive(state: PpgRenderState): boolean {
  * con ella y el snapshot de la etapa la publica. Si el cálculo viviera
  * duplicado, la retícula acabaría desalineada con el cristal en cuanto alguien
  * cambiara un margen.
+ *
+ * DOS GEOMETRÍAS, UNA SOLA. Cuando manda la etapa de colocación, la ventana
+ * usa la SALA (crece dentro del espacio que la colocación deja libre y su
+ * corona se comprime en vez de recortarse). En cualquier otro estado —reposo,
+ * resultados conservados— mantiene el encaje clásico contra el plot, porque ahí
+ * las métricas SÍ están en pantalla y no hay sitio que robar.
  */
-export function placementLensGeometry(state: PpgRenderState): { cx: number; cy: number; radius: number } {
-  const { plot } = state.layout;
+export function placementLensGeometry(state: PpgRenderState): PlacementLensGeometry {
+  const { plot, width, footer } = state.layout;
+  if (placementFocusActive(state)) {
+    const win = placementLensWindow({
+      width,
+      plot,
+      footerY: footer.y,
+    });
+    return {
+      cx: win.cx,
+      cy: win.cy,
+      radius: win.radius,
+      reach: win.reach,
+      crown: win.crown,
+    };
+  }
   return {
     cx: plot.x + plot.w / 2,
     cy: plot.centerY,
@@ -2199,14 +2259,30 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   // Durante la calibración (SEARCHING/STABILIZING): lente grande + % grande.
   // Los textos los pone la etapa DOM accesible (un solo héroe verbal): el
   // canvas no triplica palabras.
+  const gym = p.measurementMode === 'gym';
   const cx = plot.x + plot.w / 2;
   const cy = plot.centerY;
-  const radius = p.measurementMode === 'gym'
+  const radius = gym
     ? Math.min(56, Math.floor(plot.h * 0.20))
     : calibrationLensRadius(plot.w, plot.h);
 
-  // La lente llena el plot; el halo, el barrido y el arco de progreso se
-  // recortan al plot para no invadir métricas (arriba) ni la tendencia (abajo).
+  // Con la etapa al mando, el recorte es la SALA (el rectángulo que la
+  // colocación deja libre), no el plot: la ventana crece dentro de ella y su
+  // corona se conserva entera. Recortar la lente al plot era lo que cortaba el
+  // extremo del arco de progreso en el borde de la pantalla.
+  if (focus) {
+    const win = placementLensWindow({ width: state.layout.width, plot, footerY: state.layout.footer.y });
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(win.room.left, win.room.top, win.room.right - win.room.left, win.room.bottom - win.room.top);
+    ctx.clip();
+    drawLiveFingerOpticalLens(ctx, win.cx, win.cy, win.radius, state, 'CALIBRATION');
+    ctx.restore();
+    return;
+  }
+
+  // Fuera de la sala (reposo), la lente se recorta al plot: ahí SÍ están las
+  // métricas arriba y la tendencia abajo, y no hay sitio que robar.
   ctx.save();
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);

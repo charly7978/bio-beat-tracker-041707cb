@@ -27,6 +27,18 @@ export interface PlacementLensGeometry {
   cx: number;
   cy: number;
   radius: number;
+  /**
+   * Alcance libre desde el centro hasta el borde de la sala de colocación (px).
+   * La corona del cristal nunca pasa de aquí: se comprime antes de recortarse.
+   * Presente cuando la etapa manda (sala activa).
+   */
+  reach?: number;
+  /**
+   * Compresión de la corona (0–1; 1 = nominal). Los anillos DOM la usan para
+   * mantener las mismas proporciones que el cristal pintado en canvas.
+   * Presente cuando la etapa manda (sala activa).
+   */
+  crown?: number;
 }
 
 export interface PlacementSnapshot {

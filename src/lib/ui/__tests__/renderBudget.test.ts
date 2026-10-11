@@ -15,8 +15,9 @@ function feed(budget: ReturnType<typeof createRenderBudget>, name: RenderSection
 
 describe('renderBudget (presupuesto por sección)', () => {
   it('define un presupuesto para cada sección, sin huecos ni duplicados', () => {
-    expect(RENDER_SECTIONS.length).toBe(10);
+    expect(RENDER_SECTIONS.length).toBe(11);
     expect(new Set(RENDER_SECTIONS).size).toBe(RENDER_SECTIONS.length);
+    expect(RENDER_SECTIONS).toContain('focus');
     for (const name of RENDER_SECTIONS) {
       expect(RENDER_BUDGET.BUDGET_MS[name]).toBeGreaterThan(0);
     }

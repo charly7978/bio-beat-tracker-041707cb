@@ -9,7 +9,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   calibrationLensRadius,
+  CALIBRATION_MAX_RADIUS,
   pipLensRadius,
+  PIP_RADIUS_LARGE,
+  PIP_RADIUS_SMALL,
   mapFrameToLens,
   resolveLensReadout,
   type LensGuideReadout,
@@ -26,7 +29,7 @@ describe('lensGuideIntegration', () => {
 
     it('debe respetar radio máximo en plots grandes', () => {
       const radius = calibrationLensRadius(1920, 1080);
-      expect(radius).toBeLessThanOrEqual(216); // CALIBRATION_MAX_RADIUS
+      expect(radius).toBeLessThanOrEqual(CALIBRATION_MAX_RADIUS);
     });
 
     it('debe limitarse por ancho en plots estrechos', () => {
@@ -45,12 +48,12 @@ describe('lensGuideIntegration', () => {
   describe('pipLensRadius', () => {
     it('debe usar radio pequeño en plots estrechos', () => {
       const radius = pipLensRadius(350);
-      expect(radius).toBe(44); // PIP_RADIUS_SMALL
+      expect(radius).toBe(PIP_RADIUS_SMALL);
     });
 
     it('debe usar radio grande en plots anchos', () => {
       const radius = pipLensRadius(400);
-      expect(radius).toBe(56); // PIP_RADIUS_LARGE
+      expect(radius).toBe(PIP_RADIUS_LARGE);
     });
   });
 
@@ -229,13 +232,13 @@ describe('lensGuideIntegration', () => {
     it('debe usar pipLensRadius en READY', () => {
       const plotW = 380;
       const radius = pipLensRadius(plotW);
-      expect(radius).toBe(56); // PIP_RADIUS_LARGE para plot ancho
+      expect(radius).toBe(PIP_RADIUS_LARGE); // PIP_RADIUS_LARGE para plot ancho
     });
 
     it('debe usar pipRadius pequeño en plot estrecho', () => {
       const plotW = 350;
       const radius = pipLensRadius(plotW);
-      expect(radius).toBe(44); // PIP_RADIUS_SMALL
+      expect(radius).toBe(PIP_RADIUS_SMALL); // PIP_RADIUS_SMALL
     });
   });
 

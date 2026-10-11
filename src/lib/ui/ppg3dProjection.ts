@@ -592,8 +592,10 @@ export function drawFloorOpticalLens3D(
     : { appear: 1, lock: 1 };
 
   // Tamaño dinámico de la lente en 3D según fase (igual que 2D)
+  // Ligero aumento sobre el encaje anterior (0.30 → 0.32, gym 0.24 → 0.26):
+  // la ventana de referencia gana presencia sin tapar la grilla.
   const worldRadius = proj.plotW * (
-    isFingerMode ? (state.traceRevealed ? 0.30 : 0.40) : 0.24
+    isFingerMode ? (state.traceRevealed ? 0.32 : 0.40) : 0.26
   );
   const readout = isFingerMode
     ? resolveLensReadout({

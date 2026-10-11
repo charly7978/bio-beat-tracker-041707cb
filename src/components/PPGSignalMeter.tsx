@@ -21,6 +21,7 @@ import {
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
+import { resetBeatWaves } from '@/lib/ui/lensGuideRenderer';
 import { createRenderPacingState, updateRenderPacing } from '@/lib/ui/renderPacing';
 import { createRenderBudget, timed } from '@/lib/ui/renderBudget';
 import { detectRenderBackend } from '@/lib/ui/renderBackend';
@@ -723,10 +724,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
       const p = propsRef.current;
       if (p.isMonitoring && !previousMonitoringRef.current) {
+        // Medición nueva: la intro de la lente y las ondas de latido arrancan
+        // de cero (nunca heredan ondas de la sesión anterior).
         lensIntroRef.current.phase = null;
         lensIntroRef.current.appearAt = now;
         lensIntroRef.current.lockAt = -1;
         lensIntroRef.current.wasDetected = false;
+        resetBeatWaves();
       }
       previousMonitoringRef.current = p.isMonitoring;
       const fingerOn = p.measurementMode === 'gym' ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
@@ -880,7 +884,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         timed(budget, 'lens', () => drawAcquisitionOverlay(ctx, renderState));
         // Ondas cardíacas en primer plano, por encima de la lente.
         timed(budget, 'traceStroke', () => drawSignal(ctx, renderState));
-        timed(budget, 'trend', () => drawTrendStrip(ctx, renderState));
+        // La tira de tendencia CEDE su banda en la sala de colocación: todavía
+        // no hay nada medido que mostrar («Registrando tendencia…») y ese sitio
+        // es el que la ventana de referencia usa para crecer entera, sin tapar
+        // información viva. Al estabilizarse, la tendencia vuelve con el dato.
+        if (!focusRoom) {
+          timed(budget, 'trend', () => drawTrendStrip(ctx, renderState));
+        }
         timed(budget, 'footer', () => drawFooter(ctx, renderState));
         // Velo de foco de la etapa de colocación: se dibuja al FINAL para que
         // ni la tendencia ni el pie se pinten por encima a brillo completo. Un

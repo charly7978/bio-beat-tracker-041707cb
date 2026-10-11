@@ -327,12 +327,15 @@ export function FingerPlacementStage({ onHaptic }: FingerPlacementStageProps): R
       {/* ─── Aros vivos alrededor del cristal (fuera del foco oscuro) ─── */}
       {lens && (
         <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
-          {/* Anillo discontinuo girando: la ventana está activa, no es un marco. */}
+          {/* Anillo discontinuo girando: la ventana está activa, no es marco.
+              Los radios usan la MISMA compresión de corona que calcula la sala
+              para el cristal (lens.crown): donde no hay sitio, los anillos se
+              pegan al aro en lugar de salirse de la pantalla. */}
           {!reducedMotion && (
             <circle
               cx={lens.cx}
               cy={lens.cy}
-              r={lens.radius * 1.3}
+              r={lens.radius * (1 + 0.30 * (lens.crown ?? 1))}
               fill="none"
               stroke={accent}
               strokeWidth={1}
@@ -346,7 +349,7 @@ export function FingerPlacementStage({ onHaptic }: FingerPlacementStageProps): R
           <circle
             cx={lens.cx}
             cy={lens.cy}
-            r={lens.radius * 1.2}
+            r={lens.radius * (1 + 0.20 * (lens.crown ?? 1))}
             fill="none"
             stroke={toneIsOk ? accent : 'rgba(255,255,255,0.16)'}
             strokeWidth={toneIsOk ? 2 : 1}
