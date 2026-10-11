@@ -1882,7 +1882,7 @@ function drawFingerGuide3D(
     // ROI viva: región que el medidor usaría con esta mano (semilla derivada
     // del bbox real de los 21 landmarks). Guía al usuario sobre QUÉ se mide,
     // no solo DÓNDE apoyar.
-    const seed = fingerRoiFromLandmarks(lm);
+    const seed = lm ? fingerRoiFromLandmarks(lm) : null;
     if (seed) {
       const seedCrop = frameToCropNorm(
         { x: seed.nx, y: seed.ny, w: seed.nw, h: seed.nh },
