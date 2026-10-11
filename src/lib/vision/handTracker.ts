@@ -45,6 +45,7 @@ export function pumpHandVideo(
         worldScale: 0,
         detectionConfidence: 0,
         trackingConfidence: 0,
+        predicted: false,
         timestampMs: nowMs,
       };
     }
@@ -64,6 +65,7 @@ export function pumpHandVideo(
       worldScale,
       detectionConfidence: handedness?.score ?? 0,
       trackingConfidence: handedness?.score ?? 0,
+      predicted: false,
       timestampMs: nowMs,
     };
   } catch {

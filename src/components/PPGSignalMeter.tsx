@@ -489,7 +489,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     isPeak, bpm, spo2, rrIntervals, rawArrhythmiaData, elapsedTime,
     perfusionIndex, pressure, bpStatus, arrhythmiaCount, isMonitoring,
     contactState, acquisitionStatus, diagnostics, getVideoElement,
-    visionHandLandmarks, visionFaceBox,
+    visionHandLandmarks, visionFaceBox, visionFaceKeypoints,
   ]);
 
 

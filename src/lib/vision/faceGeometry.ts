@@ -1,4 +1,28 @@
-import type { FaceGeometryScore, NormalizedPoint, VisionRoiSeed } from './visionTypes';
+import type { FaceGeometryScore, HeadPose, NormalizedPoint, VisionRoiSeed } from './visionTypes';
+
+export function estimateHeadPose(keypoints: readonly NormalizedPoint[]): HeadPose {
+  if (!keypoints || keypoints.length < 6) {
+    return { yaw: 0, pitch: 0, roll: 0, confidence: 0 };
+  }
+  const rightEye = keypoints[0];
+  const leftEye = keypoints[1];
+  const nose = keypoints[2];
+
+  const dx = leftEye.x - rightEye.x;
+  const dy = leftEye.y - rightEye.y;
+  const roll = (Math.atan2(dy, dx) * 180) / Math.PI;
+
+  const eyeMidX = (rightEye.x + leftEye.x) / 2;
+  const eyeDist = Math.max(1e-4, Math.hypot(dx, dy));
+  const yaw = ((nose.x - eyeMidX) / eyeDist) * 45;
+
+  const eyeMidY = (rightEye.y + leftEye.y) / 2;
+  const pitch = ((nose.y - eyeMidY) / eyeDist) * 45;
+
+  const confidence = Math.min(1, Math.max(0, 1 - Math.abs(yaw) / 60));
+
+  return { yaw, pitch, roll, confidence };
+}
 
 export function scoreFaceGeometry(
   box: { x: number; y: number; w: number; h: number },

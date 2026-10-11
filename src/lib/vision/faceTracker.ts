@@ -1,19 +1,21 @@
 import type { FaceVisionFrame, NormalizedPoint } from './visionTypes';
 import { getFaceDetector } from './visionLoader';
+import { createOneEuro } from './oneEuroFilter';
+import { estimateHeadPose } from './faceGeometry';
 
 const KEYPOINT_COUNT = 6;
-const SMOOTHING_ALPHA = 0.30;
+
+const boxFilter = createOneEuro(4, { minCutoff: 1.0, beta: 0.007, dCutoff: 1.0 });
+const kpFilter = createOneEuro(KEYPOINT_COUNT * 3, { minCutoff: 1.0, beta: 0.007, dCutoff: 1.0 });
 
 let lastInferenceMs = 0;
-let lastBox = { x: 0, y: 0, w: 0, h: 0 };
-let lastKeypoints: NormalizedPoint[] = [];
-let hasLastFrame = false;
+let lastPumpMs = 0;
 
 export function resetFaceTracker(): void {
   lastInferenceMs = 0;
-  hasLastFrame = false;
-  lastBox = { x: 0, y: 0, w: 0, h: 0 };
-  lastKeypoints = [];
+  lastPumpMs = 0;
+  boxFilter.reset();
+  kpFilter.reset();
 }
 
 export function pumpFaceVideo(
@@ -22,7 +24,9 @@ export function pumpFaceVideo(
   throttleMs = 150
 ): FaceVisionFrame | null {
   if (nowMs - lastInferenceMs < throttleMs) return null;
+  const dtMs = lastPumpMs > 0 ? nowMs - lastPumpMs : 33.3;
   lastInferenceMs = nowMs;
+  lastPumpMs = nowMs;
 
   const detector = getFaceDetector() as {
     detectForVideo: (video: HTMLVideoElement, timestampMs: number) => {
@@ -40,55 +44,71 @@ export function pumpFaceVideo(
     const result = detector.detectForVideo(video, nowMs);
     const detection = result.detections[0];
     if (!detection) {
-      hasLastFrame = false;
+      boxFilter.reset();
+      kpFilter.reset();
       return {
         present: false,
         score: 0,
         box: { x: 0, y: 0, w: 0, h: 0 },
         keypoints: [],
+        pose: { yaw: 0, pitch: 0, roll: 0, confidence: 0 },
+        predicted: false,
         timestampMs: nowMs,
       };
     }
 
     const bb = detection.boundingBox;
-    const rawBox = {
-      x: bb.originX / video.videoWidth,
-      y: bb.originY / video.videoHeight,
-      w: bb.width / video.videoWidth,
-      h: bb.height / video.videoHeight,
+    const rawBox = [
+      bb.originX / video.videoWidth,
+      bb.originY / video.videoHeight,
+      bb.width / video.videoWidth,
+      bb.height / video.videoHeight,
+    ];
+
+    boxFilter.filter(rawBox, dtMs);
+    const bOut = boxFilter.output;
+    const smoothedBox = {
+      x: bOut[0] ?? 0,
+      y: bOut[1] ?? 0,
+      w: bOut[2] ?? 0,
+      h: bOut[3] ?? 0,
     };
 
-    const smoothedBox = hasLastFrame ? {
-      x: lastBox.x + SMOOTHING_ALPHA * (rawBox.x - lastBox.x),
-      y: lastBox.y + SMOOTHING_ALPHA * (rawBox.y - lastBox.y),
-      w: lastBox.w + SMOOTHING_ALPHA * (rawBox.w - lastBox.w),
-      h: lastBox.h + SMOOTHING_ALPHA * (rawBox.h - lastBox.h),
-    } : rawBox;
-
-    lastBox = smoothedBox;
     const score = detection.categories[0]?.score ?? 0;
-
     const rawKp = detection.keypoints.slice(0, KEYPOINT_COUNT);
-    const smoothedKp = hasLastFrame && lastKeypoints.length === rawKp.length
-      ? rawKp.map((kp, i) => ({
-          x: lastKeypoints[i].x + SMOOTHING_ALPHA * (kp.x - lastKeypoints[i].x),
-          y: lastKeypoints[i].y + SMOOTHING_ALPHA * (kp.y - lastKeypoints[i].y),
-          z: lastKeypoints[i].z + SMOOTHING_ALPHA * (kp.z - lastKeypoints[i].z),
-        }))
-      : rawKp;
+    const flatKp = new Float64Array(rawKp.length * 3);
+    for (let i = 0; i < rawKp.length; i++) {
+      const kp = rawKp[i]!;
+      flatKp[i * 3] = kp.x;
+      flatKp[i * 3 + 1] = kp.y;
+      flatKp[i * 3 + 2] = kp.z ?? 0;
+    }
 
-    lastKeypoints = smoothedKp;
-    hasLastFrame = true;
+    kpFilter.filter(flatKp, dtMs);
+    const kOut = kpFilter.output;
+    const smoothedKp: NormalizedPoint[] = [];
+    for (let i = 0; i < rawKp.length; i++) {
+      smoothedKp.push({
+        x: kOut[i * 3] ?? 0,
+        y: kOut[i * 3 + 1] ?? 0,
+        z: kOut[i * 3 + 2] ?? 0,
+      });
+    }
+
+    const pose = estimateHeadPose(smoothedKp);
 
     return {
       present: true,
       score,
       box: smoothedBox,
       keypoints: smoothedKp,
+      pose,
+      predicted: false,
       timestampMs: nowMs,
     };
   } catch {
-    hasLastFrame = false;
+    boxFilter.reset();
+    kpFilter.reset();
     return null;
   }
 }

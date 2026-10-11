@@ -3,6 +3,7 @@ import { createLogger } from "@/utils/logger";
 import { clamp } from "@/utils/math";
 import { Camera } from '@capacitor/camera';
 import { isNative } from "@/lib/device/platform";
+import { createExposureGovernorState, decideExposure, type ExposureGovernorState } from '@/lib/optics/exposureGovernor';
 
 const log = createLogger("CameraView");
 
@@ -49,7 +50,7 @@ type AdvancedConstraint = MediaTrackConstraintSet & {
 type ExtendedCapabilities = MediaTrackCapabilities & {
   torch?: boolean;
   exposureMode?: string[];
-  exposureCompensation?: { min?: number; max?: number };
+  exposureCompensation?: { min?: number; max?: number; step?: number };
   exposureTime?: { min?: number; max?: number };
   whiteBalanceMode?: string[];
   iso?: { min?: number; max?: number };
@@ -66,35 +67,6 @@ type ExtendedSettings = MediaTrackSettings & {
   exposureCompensation?: number;
   exposureTime?: number;
 };
-
-interface SkinGuidePID {
-  prevError: number;
-  integral: number;
-}
-
-/**
- * PID controller for smooth skin-guided ISO/exposure adjustment.
- * Prevents frame-to-frame jumps; gradual convergence to target.
- * Output: EV correction factor (approx).
- */
-function computeSkinGuidePID(
-  state: SkinGuidePID,
-  targetRed: number,
-  measuredRed: number,
-): { output: number; newState: SkinGuidePID } {
-  const error = targetRed - measuredRed;
-  state.integral += error;
-  // Anti-windup
-  if (state.integral > 100) state.integral = 100;
-  if (state.integral < -100) state.integral = -100;
-  const derivative = error - state.prevError;
-  state.prevError = error;
-  const Kp = 0.4;
-  const Ki = 0.015;
-  const Kd = 0.12;
-  const output = Kp * error + Ki * state.integral + Kd * derivative;
-  return { output, newState: state };
-}
 
 async function requestCameraPermission(): Promise<boolean> {
   if (!isNative()) return true;
@@ -251,7 +223,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   const streamRef = useRef<MediaStream | null>(null);
   const isStartingRef = useRef(false);
   const torchActiveRef = useRef(false);
-  const skinGuidePIDRef = useRef<SkinGuidePID>({ prevError: 0, integral: 0 });
+  const exposureGovernorStateRef = useRef<ExposureGovernorState>(createExposureGovernorState());
   const onStreamReadyRef = useRef(onStreamReady);
   onStreamReadyRef.current = onStreamReady;
   const onInterruptedRef = useRef(onInterrupted);
@@ -311,7 +283,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       if (!track) return;
       void (async () => {
         try {
-          const pidResult: { output: number } = { output: 0 };
           const caps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
           const settings = (track.getSettings?.() ?? {}) as ExtendedSettings;
           const constraints: AdvancedConstraint[] = [];
@@ -330,12 +301,22 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           }
           if (caps.exposureMode?.includes("manual") && redLevel > 0) {
             constraints.push({ exposureMode: "manual" });
-            const TARGET = 180;
-            const ratio = clamp(TARGET / redLevel, 0.45, 2.2);
-            // PID skin-guided correction (smooth over frames)
-            const SKIN_RED_TARGET = 180;
-            pidResult.output = computeSkinGuidePID(skinGuidePIDRef.current, SKIN_RED_TARGET, redLevel).output;
-            const pidFactor = clamp(1 + pidResult.output * 0.005, 0.5, 2.2);
+            const decision = decideExposure(
+              exposureGovernorStateRef.current,
+              redLevel,
+              180,
+              {
+                compensation: !!caps.exposureCompensation,
+                min: caps.exposureCompensation?.min ?? -2,
+                max: caps.exposureCompensation?.max ?? 2,
+                step: caps.exposureCompensation?.step ?? 1,
+                manualMode: true,
+                currentCompensation: settings.exposureCompensation ?? 0,
+              },
+              performance.now()
+            );
+            const ratio = clamp(180 / redLevel, 0.45, 2.2);
+            const pidFactor = clamp(1 + decision.delta * 0.05, 0.5, 2.2);
             const effectiveRatio = ratio * pidFactor;
             if (caps.iso && typeof caps.iso.max === "number") {
               const isoMin = caps.iso.min ?? 25;
@@ -347,7 +328,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
               const evMax = caps.exposureCompensation.max ?? 2;
               const curEv = settings.exposureCompensation ?? 0;
               constraints.push({
-                exposureCompensation: clamp(curEv + clamp(Math.log2(effectiveRatio), -1, 1), evMin, evMax),
+                exposureCompensation: clamp(curEv + decision.delta, evMin, evMax),
               });
             } else if (caps.exposureTime && typeof settings.exposureTime === "number") {
               const etMin = caps.exposureTime.min ?? settings.exposureTime;
@@ -366,7 +347,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             } catch {
               log.debug('Torch re-verification unavailable after optimizeForFinger');
             }
-            log.info(`Camera optimizada al dedo (red=${redLevel.toFixed(0)}, ${constraints.length} ajustes, pid=${pidResult?.output?.toFixed(2) ?? "0"})`);
+            log.info(`Camera optimizada al dedo (red=${redLevel.toFixed(0)}, ${constraints.length} ajustes via exposureGovernor)`);
           }
         } catch (e) {
           log.warn("optimizeForFinger falló (best-effort)", e);
@@ -679,14 +660,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
   return (
     <>
-      {/* Vídeo de cámara: trasera directa o frontal para rPPG.
-          Se mantiene a 2×2 px a propósito. `drawImage` consume el frame **intrínseco**,
-          no el tamaño CSS, así que un elemento diminuto sigue siendo una fuente válida y
-          se evita el coste del composite fullscreen de la GPU. Los frames intrínsecos
-          alimentan tanto la captura/RVFC como la bahía óptica del monitor
-          (`src/lib/ui/opticalBay.ts`), que es ahora la previsualización visible.
-          El espejo `scaleX(-1)` de `gym` es sólo DOM: el canvas lo aplica por su cuenta
-          en `drawBayScene`, de modo que ambos coinciden. */}
       <video
         ref={videoRef}
         playsInline
@@ -704,25 +677,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           transform: measurementMode === 'gym' ? "scaleX(-1)" : "none",
         }}
       />
-/**
- * Sustituye los overlays DOM de `CameraView` por una única región `aria-live`.
- *
- * MOTIVO (verificado): `PPGSignalMeter` monta un `fixed inset-0 bg-black` opaco con
- * `z-index: 10`, y el contenedor de `CameraView` entra en el mismo contexto de apilado
- * sin `z-index` propio. El canvas se pinta por encima, así que la retícula de rostro
- * (220×280), el rótulo "ROI rPPG", la píldora "ROSTRO BLOQUEADO" y la guía de dedo
- * —con su texto explicativo de 3 líneas— eran **completamente invisibles** en ejecución,
- * y aun así seguían ahí: dos canales muertos que competían con la nueva bahía óptica y
- * obligaban a buscar el mismo dato en dos sitios (`docs/optical-bay-design.md` §4).
- *
- * Ahora la misma información vive en una sola superficie visible —la bahía, que dibuja
- * el óvalo de rostro, las bandas de ROIs de POS y la placa de estado— y aquí queda sólo
- * la capa accesible, visualmente oculta pero leída por lectores de pantalla.
- */
-      {/*
-       * Región viva para tecnología asistiva: reproduce el estado de encuadre y la guía
-       * de colocación, que antes sólo existían como texto dentro de overlays invisibles.
-       */}
       <div
         role="status"
         aria-live="polite"
