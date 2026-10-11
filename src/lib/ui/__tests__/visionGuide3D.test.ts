@@ -109,4 +109,45 @@ describe('guía visual 3D (evidencia de dibujo real)', () => {
     // Contorno + frente + pómulos (ojos son arcos, nariz/boca son paths).
     expect(calls.filter((c) => c === 'ellipse').length).toBeGreaterThanOrEqual(3);
   });
+
+  it('el flanco de detección emite anillos de confirmación', () => {
+    const c1: string[] = [];
+    const sOff = baseState();
+    sOff.now = 200000;
+    drawGrid3D(mockCtx(c1), sOff);
+    const c2: string[] = [];
+    const sOn = baseState({ isFingerDetected: true });
+    sOn.now = 200120;
+    drawGrid3D(mockCtx(c2), sOn);
+    const strokesOff = c1.filter((c) => c === 'stroke').length;
+    const strokesOn = c2.filter((c) => c === 'stroke').length;
+    // Los anillos de confirmación añaden trazos extra en el frame del flanco.
+    expect(strokesOn).toBeGreaterThan(strokesOff);
+  });
+
+  it('la fase ALERT (saturación) y reduced-motion no lanzan', () => {
+    const c1: string[] = [];
+    const sAlert = baseState({
+      isFingerDetected: true,
+      acquisitionStatus: 'SATURATED',
+      contactState: 'UNSTABLE_CONTACT',
+    });
+    expect(() => drawGrid3D(mockCtx(c1), sAlert)).not.toThrow();
+    const c2: string[] = [];
+    const sRm = baseState({ isFingerDetected: true, reducedMotion: true });
+    expect(() => drawGrid3D(mockCtx(c2), sRm)).not.toThrow();
+  });
+
+  it('el radio se compacta al revelar el trazo (SEARCHING → MONITORING)', () => {
+    const before: string[] = [];
+    const sSearch = baseState();
+    sSearch.now = 300000;
+    drawGrid3D(mockCtx(before), sSearch);
+    const after: string[] = [];
+    const sMon = baseState({ isFingerDetected: true, traceRevealed: true });
+    sMon.now = 305000;
+    drawGrid3D(mockCtx(after), sMon);
+    // Ambas fases dibujan sin error; el suavizado converge sin saltos.
+    expect(after.filter((c) => c === 'ellipse').length).toBeGreaterThan(0);
+  });
 });

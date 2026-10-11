@@ -477,6 +477,61 @@ function drawGridReferences3D(
 }
 
 /**
+ * Estado de animación del panel (scope de módulo, cero asignaciones por
+ * frame). La lente es un organismo con fases: respira, late con el pulso,
+ * se agranda al buscar, se compacta al monitorear y destella ante alertas.
+ * `prefers-reduced-motion` congela todo a valores fijos (ver animEase).
+ */
+type LensPhase = 'SEARCHING' | 'ACQUIRING' | 'MONITORING' | 'ALERT';
+let ANIM_LAST_NOW = 0;
+let LENS_RX_SMOOTH = 0;
+let LENS_ALPHA_SMOOTH = 0;
+let GUIDE_CX_SMOOTH = 0;
+let GUIDE_CY_SMOOTH = 0;
+let GUIDE_INIT = false;
+let WAS_DETECTED = false;
+let RING_BIRTHS: number[] = [];
+let GUIDE_LAST_NOW = 0;
+
+function animReset(): void {
+  ANIM_LAST_NOW = 0;
+  LENS_RX_SMOOTH = 0;
+  LENS_ALPHA_SMOOTH = 0;
+  GUIDE_INIT = false;
+  GUIDE_LAST_NOW = 0;
+  WAS_DETECTED = false;
+  RING_BIRTHS = [];
+}
+
+/** Factor de easing del frame para el centro de la guía (timestamp propio). */
+function guideK(now: number, reduced: boolean, speed = 6): number {
+  if (reduced) return 1;
+  const dt = Math.min(0.1, Math.max(0.001, (now - GUIDE_LAST_NOW) / 1000));
+  return 1 - Math.exp(-dt * speed);
+}
+
+/** Paso de suavizado exponencial por frame; con reduced-motion salta al objetivo. */
+function animEase(target: number, current: number, now: number, reduced: boolean, speed = 5): number {
+  if (reduced || current === 0) return target;
+  const dt = Math.min(0.1, Math.max(0.001, (now - ANIM_LAST_NOW) / 1000));
+  const k = 1 - Math.exp(-dt * speed);
+  return current + (target - current) * k;
+}
+
+function resolveLensPhase(
+  isDetected: boolean,
+  traceRevealed: boolean,
+  acquisitionStatus: string | undefined,
+  contactState: string | undefined,
+): LensPhase {
+  const acq = (acquisitionStatus ?? '').toUpperCase();
+  if (acq === 'SATURATED' || (isDetected && contactState === 'UNSTABLE_CONTACT')) return 'ALERT';
+  if (!isDetected) return 'SEARCHING';
+  if (!traceRevealed) return 'ACQUIRING';
+  return 'MONITORING';
+}
+
+/**
  * Geometría del panel de lente elevado, ÚNICA fuente para la lente y la guía
  * (cero duplicación de coordenadas). Espacio de pantalla —no proyectado al
  * piso— porque "grande + arriba" es imposible en el plano del suelo (lo
@@ -507,27 +562,60 @@ export function drawFloorOpticalLens3D(
 ): void {
   const p = state.props;
   if (p.preserveResults) return;
+  if (!p.isMonitoring) animReset();
 
   const isDetected = p.isFingerDetected;
   const diag = p.diagnostics;
   const progress = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));
+  const reduced = state.reducedMotion ?? false;
+  const now = state.now;
+  const phase = resolveLensPhase(isDetected, state.traceRevealed, p.acquisitionStatus, p.contactState);
 
-  const { cx, cy, rx, ry, innerRx, innerRy, tiltRatio } = elevatedLensGeom(state);
+  // Anillos de confirmación: nacen en el flanco de detección, se expanden y mueren en 900ms.
+  if (isDetected && !WAS_DETECTED && !reduced) {
+    RING_BIRTHS.push(now);
+    if (RING_BIRTHS.length > 3) RING_BIRTHS.shift();
+  }
+  WAS_DETECTED = isDetected;
 
-  // 1. Halo acústico vascular bioluminiscente en el piso
+  // Objetivos por fase: grande+brillante al buscar, compacto al monitorear.
+  const base = elevatedLensGeom(state);
+  const rxTarget = phase === 'SEARCHING' ? base.rx * 1.12
+    : phase === 'MONITORING' ? base.rx * 0.68
+    : phase === 'ALERT' ? base.rx * 0.90 : base.rx;
+  const alphaTarget = phase === 'SEARCHING' ? 0.62
+    : phase === 'MONITORING' ? 0.88 : 0.80;
+  const rx = animEase(rxTarget, LENS_RX_SMOOTH, now, reduced);
+  LENS_RX_SMOOTH = rx;
+  const videoAlpha = animEase(alphaTarget, LENS_ALPHA_SMOOTH, now, reduced);
+  LENS_ALPHA_SMOOTH = videoAlpha;
+  ANIM_LAST_NOW = now;
+
+  const tiltRatio = base.tiltRatio;
+  const ry = rx * tiltRatio;
+  const innerRx = rx * 0.86;
+  const innerRy = ry * 0.86;
+  // Sacudida sutil ante alerta (quieto = sin movimiento): ±2px a ~11Hz.
+  const shakeX = phase === 'ALERT' && !reduced ? Math.sin(now * 0.07) * 2 : 0;
+  const cx = base.cx + shakeX;
+  const cy = base.cy;
+
+  // 1. Halo que RESPIRA (ciclo 3s) + late con el pulso cardíaco real.
   const pi = p.perfusionIndex ?? 0;
   const piFactor = Math.min(1.0, pi * 50);
   const pulse = Math.max(state.sweepPulse, 0.04);
-  const auraRx = rx * (1.20 + pulse * (0.24 + piFactor * 0.16));
-  const auraRy = ry * (1.20 + pulse * (0.24 + piFactor * 0.16));
+  const breath = reduced ? 0 : Math.sin(now * (Math.PI * 2 / 3000)) * 0.06;
+  const auraBoost = phase === 'SEARCHING' ? 0.12 : 0;
+  const auraRx = rx * (1.20 + pulse * (0.24 + piFactor * 0.16) + breath + auraBoost);
+  const auraRy = ry * (1.20 + pulse * (0.24 + piFactor * 0.16) + breath + auraBoost);
   const aura = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraRx);
   if (isDetected) {
-    aura.addColorStop(0, `rgba(6, 182, 212, ${0.22 + pulse * 0.25})`);
-    aura.addColorStop(0.55, `rgba(34, 197, 94, ${0.10 + pulse * 0.14})`);
+    aura.addColorStop(0, `rgba(6, 182, 212, ${0.30 + pulse * 0.30})`);
+    aura.addColorStop(0.55, `rgba(34, 197, 94, ${0.14 + pulse * 0.16})`);
     aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
   } else {
-    aura.addColorStop(0, 'rgba(245, 158, 11, 0.18)');
-    aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.05)');
+    aura.addColorStop(0, `rgba(245, 158, 11, ${0.24 + breath})`);
+    aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.07)');
     aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
   }
   ctx.save();
@@ -536,6 +624,20 @@ export function drawFloorOpticalLens3D(
   ctx.fillStyle = aura;
   ctx.fill();
   ctx.restore();
+
+  // 1.5. Anillos de confirmación expansivos (nacimiento → 900ms → muerte).
+  if (!reduced) {
+    RING_BIRTHS = RING_BIRTHS.filter((t0) => now - t0 < 900);
+    for (let r = 0; r < RING_BIRTHS.length; r++) {
+      const age = (now - RING_BIRTHS[r]) / 900;
+      const ringR = innerRx * (0.6 + age * 0.9);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, ringR, ringR * tiltRatio, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(0, 242, 255, ${((1 - age) * 0.55).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
 
   // 2. Video en vivo del dedo ACOSTADO EN PERSPECTIVA 3D sobre el piso
   const frame = acquireVideoFrame(p.getVideoElement);
@@ -555,7 +657,7 @@ export function drawFloorOpticalLens3D(
     ctx.scale(1.0, tiltRatio);
     ctx.translate(-cx, -cy);
 
-    ctx.globalAlpha = isDetected ? 0.88 : 0.62;
+    ctx.globalAlpha = videoAlpha;
     ctx.drawImage(
       frame.source,
       sx,
@@ -572,6 +674,26 @@ export function drawFloorOpticalLens3D(
   } else {
     ctx.fillStyle = '#030814';
     ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
+  }
+
+  // Partículas flotantes de ambiente vivo (6, deriva orbital lenta, cero allocs).
+  if (!reduced) {
+    ctx.fillStyle = isDetected ? 'rgba(103, 232, 249, 0.16)' : 'rgba(251, 191, 36, 0.14)';
+    for (let pi2 = 0; pi2 < 6; pi2++) {
+      const ang = pi2 * 1.047 + now * 0.00021 * (1 + (pi2 % 2));
+      const rad = 0.55 + 0.10 * Math.sin(pi2 * 2.3 + now * 0.001);
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(ang) * innerRx * rad, cy + Math.sin(ang) * innerRy * rad, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // % de adquisición en calibración (misma jerarquía que la lente 2D).
+  if (!state.traceRevealed && isDetected && progress > 0.01) {
+    ctx.font = `bold 20px ${FONT}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${Math.round(progress * 100)}%`, cx, cy + 7);
   }
 
   // Capa de cristal zafiro translúcida sobre el piso 3D
@@ -680,6 +802,16 @@ export function drawFloorOpticalLens3D(
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   ctx.stroke();
+
+  // Destello de alerta (4Hz) cuando la señal pide corrección.
+  if (phase === 'ALERT') {
+    const flash = reduced ? 0.45 : 0.35 + 0.25 * Math.sin(now * 0.025);
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = `rgba(248, 113, 113, ${flash.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx + 3, ry + 3 * tiltRatio, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   // En calibración: Arco de progreso elíptico en el piso (0% - 100%)
   if (!state.traceRevealed) {
@@ -1378,19 +1510,21 @@ function drawFingerGuide3D(
   isDetected: boolean,
   pulse: number,
   now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  presence = 1
 ): void {
-  const guideAlpha = isDetected ? 0.55 : 0.34 + pulse * 0.12;
+  const guideAlpha = (isDetected ? 0.55 : 0.34 + pulse * 0.12) * presence;
 
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
 
-  // Huella dactilar estilizada: arcos concéntricos
+  // Huella dactilar estilizada: arcos concéntricos que RESPIRAN (2.5s, desfasados).
   const rings = 5;
   for (let i = 0; i < rings; i++) {
     const t = (i + 1) / rings;
-    const ringRx = rx * 0.55 * t;
-    const ringRy = ry * 0.55 * t;
+    const breathe = reducedMotion ? 0 : 0.025 * Math.sin(now * (Math.PI * 2 / 2500) + i * 0.9);
+    const ringRx = rx * 0.55 * t * (1 + breathe);
+    const ringRy = ry * 0.55 * t * (1 + breathe);
     const alpha = guideAlpha * (1 - t * 0.6);
 
     ctx.beginPath();
@@ -1402,14 +1536,15 @@ function drawFingerGuide3D(
     ctx.stroke();
   }
 
-  // Núcleo central pulsante
-  const corePulse = reducedMotion ? 0.5 : 0.3 + pulse * 0.2;
-  const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx * 0.25);
+  // Núcleo central que LATE con el pulso cardíaco real.
+  const corePulse = (reducedMotion ? 0.5 : 0.3 + pulse * 0.25) * presence;
+  const coreScale = reducedMotion ? 1 : 1 + pulse * 0.3;
+  const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx * 0.25 * coreScale);
   coreGrad.addColorStop(0, `rgba(56, 189, 248, ${corePulse})`);
   coreGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
   ctx.fillStyle = coreGrad;
   ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 0.25, ry * 0.25, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, rx * 0.25 * coreScale, ry * 0.25 * coreScale, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Zona óptima: rectángulo con gradiente radial pulsante
@@ -1444,16 +1579,18 @@ function drawFaceGuide3D(
   isDetected: boolean,
   pulse: number,
   now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  presence = 1
 ): void {
-  const guideAlpha = isDetected ? 0.50 : 0.30 + pulse * 0.10;
+  const guideAlpha = (isDetected ? 0.50 : 0.30 + pulse * 0.10) * presence;
 
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
 
-  // Contorno facial estilizado
+  // Contorno facial estilizado (respira levemente, 3s).
+  const faceBreathe = reducedMotion ? 0 : 0.02 * Math.sin(now * (Math.PI * 2 / 3000));
   ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 0.65, ry * 0.75, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, rx * 0.65 * (1 + faceBreathe), ry * 0.75 * (1 + faceBreathe), 0, 0, Math.PI * 2);
   ctx.strokeStyle = isDetected
     ? `rgba(56, 189, 248, ${guideAlpha})`
     : `rgba(245, 158, 11, ${guideAlpha})`;
@@ -1496,7 +1633,7 @@ function drawFaceGuide3D(
   // Zona ROI Frente (60%) — glow más brillante
   const foreheadY = cy - ry * 0.35;
   const foreheadH = ry * 0.35;
-  const foreheadPulse = reducedMotion ? 0.25 : 0.15 + pulse * 0.10;
+  const foreheadPulse = (reducedMotion ? 0.25 : 0.15 + pulse * 0.10) * presence;
   const foreheadGrad = ctx.createRadialGradient(cx, foreheadY, 0, cx, foreheadY, rx * 0.4);
   foreheadGrad.addColorStop(0, isDetected
     ? `rgba(34, 197, 94, ${foreheadPulse})`
@@ -1509,7 +1646,7 @@ function drawFaceGuide3D(
 
   // Zona ROI Pómulos (40%) — glow más tenue
   const cheekY = cy + ry * 0.15;
-  const cheekPulse = reducedMotion ? 0.15 : 0.08 + pulse * 0.05;
+  const cheekPulse = (reducedMotion ? 0.15 : 0.08 + pulse * 0.05) * presence;
   const cheekGrad = ctx.createRadialGradient(cx, cheekY, 0, cx, cheekY, rx * 0.35);
   cheekGrad.addColorStop(0, isDetected
     ? `rgba(34, 197, 94, ${cheekPulse})`
@@ -1579,9 +1716,25 @@ export function drawVisionGuidance3D(
     guideRy = Math.max(ry * 0.35, fb.h * ry * 0.8);
   }
 
-  if (isGym) {
-    drawFaceGuide3D(ctx, guideCx, guideCy, guideRx, guideRy, tiltRatio, isDetected, pulse, state.now, state.reducedMotion ?? false);
+  // Deslizamiento del centro: la guía planea hacia el objetivo, nunca salta.
+  const reduced = state.reducedMotion ?? false;
+  if (!GUIDE_INIT || reduced) {
+    GUIDE_CX_SMOOTH = guideCx;
+    GUIDE_CY_SMOOTH = guideCy;
+    GUIDE_INIT = true;
   } else {
-    drawFingerGuide3D(ctx, guideCx, guideCy, guideRx, guideRy, tiltRatio, isDetected, pulse, state.now, state.reducedMotion ?? false);
+    const k = guideK(state.now, reduced);
+    GUIDE_CX_SMOOTH += (guideCx - GUIDE_CX_SMOOTH) * k;
+    GUIDE_CY_SMOOTH += (guideCy - GUIDE_CY_SMOOTH) * k;
+  }
+  GUIDE_LAST_NOW = state.now;
+
+  // En monitoreo la guía baja a presencia mínima (nunca desaparece).
+  const presence = state.traceRevealed ? 0.35 : 1;
+
+  if (isGym) {
+    drawFaceGuide3D(ctx, GUIDE_CX_SMOOTH, GUIDE_CY_SMOOTH, guideRx, guideRy, tiltRatio, isDetected, pulse, state.now, reduced, presence);
+  } else {
+    drawFingerGuide3D(ctx, GUIDE_CX_SMOOTH, GUIDE_CY_SMOOTH, guideRx, guideRy, tiltRatio, isDetected, pulse, state.now, reduced, presence);
   }
 }
