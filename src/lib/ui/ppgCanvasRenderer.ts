@@ -495,6 +495,8 @@ export interface PpgRenderProps {
   visionHandLandmarks?: readonly { x: number; y: number; z: number }[];
   /** Bounding-box facial real de MediaPipe, normalizado [0,1]. */
   visionFaceBox?: { x: number; y: number; w: number; h: number };
+  /** Keypoints faciales reales (ojos) para medir frontalidad. */
+  visionFaceKeypoints?: readonly { x: number; y: number; z: number }[];
   diagnostics?: {
     status?: string;
     message?: string;

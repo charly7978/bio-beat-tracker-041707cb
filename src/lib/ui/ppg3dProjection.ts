@@ -63,6 +63,8 @@ import {
   type WindowGeom,
   type WindowPressureZone,
 } from './previewWindow';
+import { scoreFaceGeometry } from '@/lib/vision/faceGeometry';
+import { fingerRoiFromLandmarks } from '@/lib/vision/fingerGeometry';
 
 const FONT = '"SF Mono", Consolas, "Roboto Mono", "JetBrains Mono", monospace';
 
@@ -1876,6 +1878,28 @@ function drawFingerGuide3D(
     ctx.arc(tipX, tipY, tipR, 0, Math.PI * 2);
     ctx.fillStyle = '#e0f2fe';
     ctx.fill();
+
+    // ROI viva: región que el medidor usaría con esta mano (semilla derivada
+    // del bbox real de los 21 landmarks). Guía al usuario sobre QUÉ se mide,
+    // no solo DÓNDE apoyar.
+    const seed = fingerRoiFromLandmarks(lm);
+    if (seed) {
+      const seedCrop = frameToCropNorm(
+        { x: seed.nx, y: seed.ny, w: seed.nw, h: seed.nh },
+        frame.sw,
+        frame.sh,
+      );
+      if (seedCrop) {
+        const roi = normBoxToWindow(seedCrop, geom, false);
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = `rgba(56, 189, 248, ${(0.35 + pulse * 0.2).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(roi.cx, roi.cy, roi.rx, roi.ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
   }
 
   // ── 3. Chevrones de presión (campana fisiológica hecha instrucción) ──
@@ -2014,7 +2038,6 @@ function drawFaceGuide3D(
 ): void {
   const p = state.props;
   const now = state.now;
-  const { cx, cy, rx, ry } = geom;
 
   // Caja real del rostro → coordenadas de ventana (con espejo selfie).
   // MediaPipe entrega coordenadas de FRAME COMPLETO; la ventana muestra el
@@ -2048,6 +2071,13 @@ function drawFaceGuide3D(
     facePresent,
     faceBoxNorm: live ? { x: FACE_SX, y: FACE_SY, w: FACE_SW, h: FACE_SH } : null,
     sqi: p.quality,
+    // Frontalidad REAL medida sobre los keypoints (ojos nivelados y a
+    // distancia): la rama "mira de frente" se activa con dato, no con texto
+    // fijo. `scoreFaceGeometry` es la única fuente (antes vivía huérfana).
+    geometryOverall:
+      raw && p.visionFaceKeypoints
+        ? scoreFaceGeometry(raw, p.visionFaceKeypoints).overall
+        : undefined,
   });
   const cueRgb = toneRgb(cue.tone);
   const maskRgb = cue.tone === 'ok' ? '34, 197, 94' : cueRgb;

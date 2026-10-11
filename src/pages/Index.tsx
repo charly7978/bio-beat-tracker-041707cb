@@ -144,7 +144,6 @@ const Index = () => {
   // para la ventana previsualizadora 3D. Se bombea desde el frame loop y solo
   // vive mientras el pipeline de señal está activo (mismo ciclo que la medición).
   const vision = useVisionTracker({
-    cameraRef,
     enabled: isProcessing,
     mode: measurementMode,
   });

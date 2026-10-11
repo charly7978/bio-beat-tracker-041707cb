@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MeasurementMode } from '../types/signal';
 import {
   disposeVision,
@@ -32,8 +32,6 @@ const log = createLogger('useVisionTracker');
  *      libera al terminarla.
  */
 export interface VisionTrackerOptions {
-  /** Handle de cámara del que leer el vídeo (mismo que usa el pipeline). */
-  cameraRef: MutableRefObject<{ getVideoElement: () => HTMLVideoElement | null } | null>;
   /** Solo corre con la medición activa. */
   enabled: boolean;
   /** Modo de medición: 'gym' → rostro; 'finger' → mano. */
@@ -61,7 +59,7 @@ const SNAPSHOT_INTERVAL_MS = 100;
 const MAX_CONSECUTIVE_ERRORS = 5;
 
 export function useVisionTracker(options: VisionTrackerOptions): VisionTracker {
-  const { cameraRef, enabled, mode } = options;
+  const { enabled, mode } = options;
 
   const latestRef = useRef<{ hand: HandVisionFrame | null; face: FaceVisionFrame | null }>({
     hand: null,
@@ -138,7 +136,7 @@ export function useVisionTracker(options: VisionTrackerOptions): VisionTracker {
           framesRef.current += 1;
         }
         errorsRef.current = 0;
-      } catch (e) {
+      } catch {
         errorsRef.current += 1;
         if (errorsRef.current >= MAX_CONSECUTIVE_ERRORS) {
           setStatus('DEGRADED');
