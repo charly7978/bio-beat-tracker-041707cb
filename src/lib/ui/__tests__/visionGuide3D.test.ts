@@ -115,10 +115,12 @@ function baseState(overrides: Partial<PpgRenderState['props']> = {}): PpgRenderS
 }
 
 describe('guía visual 3D (evidencia de dibujo real)', () => {
-  it('el panel elevado vive a media altura y con ancho protagonista', () => {
+  it('el panel elevado vive ARRIBA (fuera del sector de ondas) y es ancho', () => {
     const g = elevatedLensGeom(baseState());
-    expect(g.cy).toBeCloseTo(112 + 380 * 0.52, 0);
-    expect(g.rx).toBeCloseTo(374 * 0.19, 0);
+    // 33% del alto del plot: sale del sector neurálgico de la onda y se sitúa
+    // cerca de los displays, sin tapar la lectura del trazado.
+    expect(g.cy).toBeCloseTo(112 + 380 * 0.33, 0);
+    expect(g.rx).toBeCloseTo(374 * 0.23, 0);
     expect(g.cx).toBeCloseTo(8 + 374 / 2, 0);
   });
 
