@@ -25,6 +25,11 @@ import { createRenderPacingState, updateRenderPacing } from '@/lib/ui/renderPaci
 import { createRenderBudget, timed } from '@/lib/ui/renderBudget';
 import { detectRenderBackend } from '@/lib/ui/renderBackend';
 import { drawGrid3D } from '@/lib/ui/ppg3dProjection';
+import { resolvePressureZone } from '@/lib/ui/ppg3dProjection';
+import {
+  resolveFacePlacementCue,
+  resolveFingerPlacementCue,
+} from '@/lib/ui/previewWindow';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { ActionButtons } from './ActionButtons';
@@ -75,6 +80,8 @@ export interface PPGSignalMeterProps {
     status?: string;
     message?: string;
     placementHint?: string;
+    /** Zona de presión REAL estimada por el procesador (motor óptico). */
+    fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY';
     hasPulsatility?: boolean;
     acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
     acquisitionProgress?: number;
@@ -326,8 +333,24 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     const now = Date.now();
     const last = lastAnnounceRef.current;
     const lastRec = last as { bpm?: number; quality?: number; contactState?: string; isMonitoring?: boolean };
+    // Instrucción de la ventana 3D: MISMA función pura que dibuja el canvas
+    // (`previewWindow.ts`). El lector de pantalla recibe la guía de colocación
+    // real (cubrir/soltar/colocar rostro) que el usuario ve en la ventana.
+    const windowCue = measurementMode === 'gym'
+      ? resolveFacePlacementCue({
+          facePresent: isFingerDetected,
+          faceBoxNorm: null,
+          sqi: quality,
+        })
+      : resolveFingerPlacementCue({
+          detected: isFingerDetected,
+          pressureZone: resolvePressureZone(diagnostics?.fingerPressure, acquisitionStatus),
+          hasLandmarks: false,
+          tipOffset: null,
+          acquisitionStage: diagnostics?.acquisitionStage,
+        });
     const next = isMonitoring
-      ? `Midiendo. Pulso ${bpm != null && bpm > 0 ? `${Math.round(bpm)} por minuto` : 'aún sin valor'}. Calidad ${Math.round(quality)} por ciento. ${contactState === 'NO_CONTACT' ? 'Cubre el lente trasero con la yema.' : ''}`
+      ? `Midiendo. Pulso ${bpm != null && bpm > 0 ? `${Math.round(bpm)} por minuto` : 'aún sin valor'}. Calidad ${Math.round(quality)} por ciento. ${contactState === 'NO_CONTACT' ? 'Cubre el lente trasero con la yema.' : ''} ${windowCue.action}.`
       : 'En espera. Cubre el lente trasero con la yema sin presionar.';
     // Cambio grande = anuncio inmediato (sin esperar los 5s): aparece/desaparece
     // el pulso, salto ≥5 BPM, cambio de contacto, cruce de umbral SQI 30/60 o
@@ -352,7 +375,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       rec.isMonitoring = isMonitoring;
       setAnnouncedText(next);
     }
-  }, [bpm, quality, contactState, isMonitoring]);
+  }, [bpm, quality, contactState, isMonitoring, measurementMode, acquisitionStatus, diagnostics, isFingerDetected]);
 
   useImperativeHandle(ref, () => ({
     pushSignal: (val: number, ts?: number) => {

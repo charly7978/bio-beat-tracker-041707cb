@@ -38,12 +38,31 @@ import {
   CLINICAL_PALETTE,
   WINDOW_MS,
   detectPhysiologicalFiducials,
+  trimToWidth,
   type PpgRenderState,
   type WaveCoord as WaveCoordRT,
 } from './ppgCanvasRenderer';
 import { acquireVideoFrame } from './videoFrame';
 import { resolveStatusBadge } from './acquisitionStatus';
 import { TYPE } from '@/design/tokens';
+import {
+  FACE_ROI,
+  IDEAL_FACE_TARGET,
+  frameToCropNorm,
+  normBoxToWindow,
+  normToWindow,
+  pressureZoneLabel,
+  pressureZoneRgb,
+  resolveFacePlacementCue,
+  resolveFingerPlacementCue,
+  faceAlignVector,
+  toneRgb,
+  type PlacementCue,
+  type NormBox,
+  type NormPoint,
+  type WindowGeom,
+  type WindowPressureZone,
+} from './previewWindow';
 
 const FONT = '"SF Mono", Consolas, "Roboto Mono", "JetBrains Mono", monospace';
 
@@ -479,33 +498,46 @@ function drawGridReferences3D(
 
 /**
  * Estado de animación del panel (scope de módulo, cero asignaciones por
- * frame). La lente es un organismo con fases: respira, late con el pulso,
+ * frame). La ventana es un organismo con fases: respira, late con el pulso,
  * se agranda al buscar, se compacta al monitorear y destella ante alertas.
  * `prefers-reduced-motion` congela todo a valores fijos (ver animEase).
+ *
+ * El suavizado de la MÁSCARA FACIAL y de la YEMA vive aquí también: la
+ * detección de MediaPipe llega a 10 Hz con jitter de píxeles; la ventana la
+ * sigue con amortiguación exponencial (nunca con salto). Son números sueltos,
+ * no objetos: el camino caliente no asigna.
  */
 type LensPhase = 'SEARCHING' | 'ACQUIRING' | 'MONITORING' | 'ALERT' | 'MOTION';
 let ANIM_LAST_NOW = 0;
 let LENS_RX_SMOOTH = 0;
 let LENS_ALPHA_SMOOTH = 0;
-let GUIDE_CX_SMOOTH = 0;
-let GUIDE_CY_SMOOTH = 0;
-let GUIDE_INIT = false;
 let WAS_DETECTED = false;
 let RING_BIRTHS: number[] = [];
 let RIPPLE_BIRTHS: number[] = [];
 let RIPPLE_LAST = 0;
 let GUIDE_LAST_NOW = 0;
+/** Máscara facial suavizada en píxeles de ventana (x, y, w, h) + bandera de inicialización. */
+let FACE_SX = 0;
+let FACE_SY = 0;
+let FACE_SW = 0;
+let FACE_SH = 0;
+let FACE_INIT = false;
+/** Yema (landmark real) suavizada en píxeles de ventana + bandera. */
+let TIP_SX = 0;
+let TIP_SY = 0;
+let TIP_INIT = false;
 
 function animReset(): void {
   ANIM_LAST_NOW = 0;
   LENS_RX_SMOOTH = 0;
   LENS_ALPHA_SMOOTH = 0;
-  GUIDE_INIT = false;
   GUIDE_LAST_NOW = 0;
   WAS_DETECTED = false;
   RING_BIRTHS = [];
   RIPPLE_BIRTHS = [];
   RIPPLE_LAST = 0;
+  FACE_INIT = false;
+  TIP_INIT = false;
 }
 
 /** Factor de easing del frame para el centro de la guía (timestamp propio). */
@@ -590,9 +622,14 @@ export function elevatedLensGeom(state: PpgRenderState): {
 }
 
 /**
- * Dibuja la lente óptica biométrica como PANEL ELEVADO recostado sobre la
- * grilla 3D. Se renderiza DESPUÉS de la grilla (nada la tapa) y ANTES de la
- * onda cardíaca (el muro siempre queda delante).
+ * VENTANA PREVISUALIZADORA 3D — chasis: sombra de apoyo, halo por fase,
+ * vídeo en vivo (espejado en selfie), cristal, bisel de titanio con marcas
+ * cardinales, badge de estado y consejo REAL del pipeline.
+ *
+ * Se renderiza DESPUÉS de la grilla (nada la tapa) y ANTES de la onda
+ * cardíaca (el muro siempre queda delante): la ventana queda recostada sobre
+ * la grilla, DETRÁS de las ondas, a media altura del plot. La capa de guía
+ * (`drawVisionGuidance3D`) pinta encima del cristal.
  */
 export function drawFloorOpticalLens3D(
   ctx: CanvasRenderingContext2D,
@@ -602,7 +639,8 @@ export function drawFloorOpticalLens3D(
   if (p.preserveResults) return;
   if (!p.isMonitoring) animReset();
 
-  const isDetected = p.isFingerDetected;
+  const isGym = p.measurementMode === 'gym';
+  const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
   const diag = p.diagnostics;
   const progress = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));
   const reduced = state.reducedMotion ?? false;
@@ -641,6 +679,22 @@ export function drawFloorOpticalLens3D(
   const cx = base.cx + shakeX;
   const cy = base.cy;
 
+  // ── 0. Sombra de contacto: la ventana se RECUESTA sobre la grilla ──
+  // Elipse oscura desplazada hacia el frente (abajo): ancla la ventana al
+  // piso 3D sin línea dura. Es la lectura de "apoyada en la grilla" que hace
+  // que el panel no flote sobre el fondo.
+  {
+    const shY = cy + ry * 0.18;
+    const contact = ctx.createRadialGradient(cx, shY, innerRx * 0.25, cx, shY, rx * 1.3);
+    contact.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+    contact.addColorStop(0.6, 'rgba(0, 0, 0, 0.28)');
+    contact.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = contact;
+    ctx.beginPath();
+    ctx.ellipse(cx, shY, rx * 1.24, ry * 1.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   // 1. Halo que RESPIRA (ciclo 3s) + late con el pulso cardíaco real.
   const pi = p.perfusionIndex ?? 0;
   const piFactor = Math.min(1.0, pi * 50);
@@ -650,7 +704,17 @@ export function drawFloorOpticalLens3D(
   const auraRx = rx * (1.20 + pulse * (0.24 + piFactor * 0.16) + breath + auraBoost);
   const auraRy = ry * (1.20 + pulse * (0.24 + piFactor * 0.16) + breath + auraBoost);
   const aura = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraRx);
-  if (isDetected) {
+  // Color del aura por FASE (redundancia forma+color, IEC 60601-1-8):
+  // alerta roja, movimiento ámbar, presencia cian→verde, búsqueda ámbar.
+  if (phase === 'ALERT') {
+    aura.addColorStop(0, `rgba(248, 113, 113, ${0.32 + pulse * 0.26})`);
+    aura.addColorStop(0.55, 'rgba(248, 113, 113, 0.10)');
+    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  } else if (phase === 'MOTION') {
+    aura.addColorStop(0, `rgba(245, 158, 11, ${0.30 + breath})`);
+    aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.09)');
+    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  } else if (isDetected) {
     aura.addColorStop(0, `rgba(6, 182, 212, ${0.30 + pulse * 0.30})`);
     aura.addColorStop(0.55, `rgba(34, 197, 94, ${0.14 + pulse * 0.16})`);
     aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -711,7 +775,11 @@ export function drawFloorOpticalLens3D(
 
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.scale(1.0, tiltRatio);
+    // Selfie espejado en modo gym: el DOM ya voltea el <video> con scaleX(-1),
+    // pero drawImage consume el frame INTRÍNSECO (sin voltear). Sin este
+    // scale(-1) el usuario se vería no espejado dentro de la ventana y la
+    // máscara facial (mapeada con mirror) no coincidiría con su imagen.
+    ctx.scale(isGym ? -1.0 : 1.0, tiltRatio);
     ctx.translate(-cx, -cy);
 
     ctx.globalAlpha = videoAlpha;
@@ -791,42 +859,9 @@ export function drawFloorOpticalLens3D(
   ctx.lineWidth = 0.8;
   ctx.stroke();
 
-  // 3. Medidor de presión REAL (3 zonas abajo: FLOJO · IDEAL · FUERTE).
-  // Lee estimateFingerPressure + veredicto del modelo óptico. Sin datos,
-  // las 3 zonas quedan tenues (nunca se inventa una presión).
-  {
-    const zone = resolvePressureZone(diag?.fingerPressure, p.acquisitionStatus);
-    const segStart = Math.PI * 0.22;
-    const segSpan = Math.PI * 0.56;
-    const gap = 0.05;
-    const segW = (segSpan - gap * 2) / 3;
-    const zones: { key: PressureZone; color: string }[] = [
-      { key: 'LIGHT', color: '251, 191, 36' },
-      { key: 'IDEAL', color: '34, 197, 94' },
-      { key: 'HEAVY', color: '248, 113, 113' },
-    ];
-    for (let zi = 0; zi < 3; zi++) {
-      const active = zone === zones[zi].key;
-      ctx.lineWidth = active ? 3.4 : 1.6;
-      ctx.strokeStyle = `rgba(${zones[zi].color}, ${active ? 0.9 : 0.18})`;
-      ctx.beginPath();
-      ctx.ellipse(
-        cx, cy, innerRx * 0.98, innerRy * 0.98, 0,
-        segStart + zi * (segW + gap), segStart + zi * (segW + gap) + segW,
-      );
-      ctx.stroke();
-    }
-  }
-
-  // Retícula táctica 3D acostada (+)
-  ctx.strokeStyle = isDetected ? 'rgba(0, 242, 255, 0.45)' : 'rgba(245, 158, 11, 0.50)';
-  ctx.lineWidth = 0.8;
-  const crossLenX = 8;
-  const crossLenY = crossLenX * tiltRatio;
-  ctx.beginPath();
-  ctx.moveTo(cx - crossLenX, cy); ctx.lineTo(cx + crossLenX, cy);
-  ctx.moveTo(cx, cy - crossLenY); ctx.lineTo(cx, cy + crossLenY);
-  ctx.stroke();
+  // 3. (El manómetro de presión y la retícula óptica viven en la capa de guía
+  //    —`drawVisionGuidance3D`— encima del cristal, con etiqueta textual: un
+  //    gauge sin texto es invisible para daltonismos y para lectores de pantalla.)
 
   // Escáner láser 3D de grado quirúrgico
   const scanZOffset = Math.sin(state.now * 0.0028) * (innerRy * 0.72);
@@ -907,22 +942,21 @@ export function drawFloorOpticalLens3D(
     }
   }
 
-  // Dial colimador de 24 divisiones con marcas de azimut cardinal en el piso
-  const rot = (state.now * 0.0008) % (Math.PI * 2);
-  ctx.strokeStyle = 'rgba(103, 232, 249, 0.32)';
-  ctx.lineWidth = 0.8;
-  for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
-    const isCardinal = a % (Math.PI / 2) === 0;
-    const tickLen = isCardinal ? 5.5 : 3.0;
-    const cos = Math.cos(a + rot);
-    const sin = Math.sin(a + rot);
-    const p1x = cx + cos * (innerRx + 2);
-    const p1y = cy + sin * (innerRy + 2 * tiltRatio);
-    const p2x = cx + cos * (innerRx + 2 + tickLen);
-    const p2y = cy + sin * (innerRy + (2 + tickLen) * tiltRatio);
+  // Marcas cardinales del bisel (arriba/abajo/izq/der). ESTÁTICAS: el dial
+  // giraba indefinidamente sin codificar nada — movimiento continuo sin
+  // significado es ruido, y además ignoraba prefers-reduced-motion.
+  ctx.strokeStyle = 'rgba(103, 232, 249, 0.45)';
+  ctx.lineWidth = 1;
+  const cardLen = 4.5;
+  for (let q = 0; q < 4; q++) {
+    const ang = q * (Math.PI / 2);
+    const cos = Math.cos(ang);
+    const sin = Math.sin(ang);
+    const r0x = innerRx + 3;
+    const r0y = innerRy + 3 * tiltRatio;
     ctx.beginPath();
-    ctx.moveTo(p1x, p1y);
-    ctx.lineTo(p2x, p2y);
+    ctx.moveTo(cx + cos * r0x, cy + sin * r0y);
+    ctx.lineTo(cx + cos * (r0x + cardLen), cy + sin * (r0y + cardLen * tiltRatio));
     ctx.stroke();
   }
 
@@ -1585,179 +1619,19 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// GUÍA VISUAL DINÁMICA 3D — Huella dactilar y máscara facial bioluminiscentes
+// GUÍA VISUAL DINÁMICA 3D — Retícula óptima (dedo) y máscara facial (rPPG)
+//
+// REGLA CENTRAL: la guía es HONESTA. Con datos reales (MediaPipe mano/rostro +
+// telemetría del pipeline) dibuja la posición REAL y la instrucción que corresponde.
+// Sin datos, dibuja el objetivo estático y lo dice — nunca inventa una posición.
+// Toda la decisión vive en `previewWindow.ts` (funciones puras, testeadas);
+// aquí solo se pinta.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /**
- * Dibuja la guía de huella dactilar bioluminiscente sobre la ventana PiP.
- * La guía es HONESTA: muestra la zona óptima real donde el dedo debe estar.
- * Usa globalCompositeOperation 'lighter' para efecto aditivo tipo bioluminiscencia.
- */
-function drawFingerGuide3D(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  tiltRatio: number,
-  isDetected: boolean,
-  pulse: number,
-  now: number,
-  reducedMotion: boolean,
-  presence = 1
-): void {
-  const guideAlpha = (isDetected ? 0.55 : 0.34 + pulse * 0.12) * presence;
-
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-
-  // Huella dactilar: GRANDE (72% del radio), GRUESA y brillante. Se lee a
-  // distancia de brazo. Arcos concéntricos que RESPIRAN (2.5s, desfasados).
-  const rings = 5;
-  for (let i = 0; i < rings; i++) {
-    const t = (i + 1) / rings;
-    const breathe = reducedMotion ? 0 : 0.03 * Math.sin(now * (Math.PI * 2 / 2500) + i * 0.9);
-    const ringRx = rx * 0.72 * t * (1 + breathe);
-    const ringRy = ry * 0.72 * t * (1 + breathe);
-    const alpha = Math.min(0.85, guideAlpha * (1 - t * 0.45) + 0.12);
-
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, ringRx, ringRy, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = isDetected
-      ? `rgba(56, 189, 248, ${alpha.toFixed(3)})`
-      : `rgba(245, 158, 11, ${alpha.toFixed(3)})`;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
-
-  // Núcleo central que LATE con el pulso cardíaco real.
-  const corePulse = (reducedMotion ? 0.5 : 0.3 + pulse * 0.25) * presence;
-  const coreScale = reducedMotion ? 1 : 1 + pulse * 0.3;
-  const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx * 0.25 * coreScale);
-  coreGrad.addColorStop(0, `rgba(56, 189, 248, ${corePulse})`);
-  coreGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-  ctx.fillStyle = coreGrad;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 0.25 * coreScale, ry * 0.25 * coreScale, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Zona óptima: rectángulo con gradiente radial pulsante
-  const zoneW = rx * 0.7;
-  const zoneH = ry * 0.7;
-  const zonePulse = reducedMotion ? 0.3 : 0.2 + pulse * 0.15;
-  const zoneGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, zoneW * 0.5);
-  zoneGrad.addColorStop(0, isDetected
-    ? `rgba(34, 197, 94, ${zonePulse})`
-    : `rgba(245, 158, 11, ${zonePulse})`);
-  zoneGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = zoneGrad;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, zoneW * 0.5, zoneH * 0.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
-}
-
-/**
- * Dibuja la guía de máscara facial sutil sobre la ventana PiP.
- * La guía es HONESTA: muestra las zonas ROI reales (frente/pómulos).
- * Usa globalCompositeOperation 'screen' para transparencia suave.
- */
-function drawFaceGuide3D(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  tiltRatio: number,
-  isDetected: boolean,
-  pulse: number,
-  now: number,
-  reducedMotion: boolean,
-  presence = 1
-): void {
-  const guideAlpha = (isDetected ? 0.50 : 0.30 + pulse * 0.10) * presence;
-
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-
-  // Contorno facial estilizado (respira levemente, 3s).
-  const faceBreathe = reducedMotion ? 0 : 0.02 * Math.sin(now * (Math.PI * 2 / 3000));
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 0.65 * (1 + faceBreathe), ry * 0.75 * (1 + faceBreathe), 0, 0, Math.PI * 2);
-  ctx.strokeStyle = isDetected
-    ? `rgba(56, 189, 248, ${guideAlpha})`
-    : `rgba(245, 158, 11, ${guideAlpha})`;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Ojos (círculos)
-  const eyeY = cy - ry * 0.15;
-  const eyeOffsetX = rx * 0.22;
-  const eyeR = rx * 0.08;
-
-  ctx.beginPath();
-  ctx.arc(cx - eyeOffsetX, eyeY, eyeR, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(56, 189, 248, ${guideAlpha * 0.8})`;
-  ctx.lineWidth = 1.0;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(cx + eyeOffsetX, eyeY, eyeR, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Nariz (triángulo sutil)
-  const noseY = cy + ry * 0.05;
-  ctx.beginPath();
-  ctx.moveTo(cx, noseY - ry * 0.08);
-  ctx.lineTo(cx - rx * 0.06, noseY + ry * 0.08);
-  ctx.lineTo(cx + rx * 0.06, noseY + ry * 0.08);
-  ctx.closePath();
-  ctx.strokeStyle = `rgba(56, 189, 248, ${guideAlpha * 0.6})`;
-  ctx.stroke();
-
-  // Boca (línea)
-  const mouthY = cy + ry * 0.25;
-  ctx.beginPath();
-  ctx.moveTo(cx - rx * 0.15, mouthY);
-  ctx.lineTo(cx + rx * 0.15, mouthY);
-  ctx.strokeStyle = `rgba(56, 189, 248, ${guideAlpha * 0.5})`;
-  ctx.stroke();
-
-  // Zona ROI Frente (60%) — glow más brillante
-  const foreheadY = cy - ry * 0.35;
-  const foreheadH = ry * 0.35;
-  const foreheadPulse = (reducedMotion ? 0.25 : 0.15 + pulse * 0.10) * presence;
-  const foreheadGrad = ctx.createRadialGradient(cx, foreheadY, 0, cx, foreheadY, rx * 0.4);
-  foreheadGrad.addColorStop(0, isDetected
-    ? `rgba(34, 197, 94, ${foreheadPulse})`
-    : `rgba(245, 158, 11, ${foreheadPulse})`);
-  foreheadGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = foreheadGrad;
-  ctx.beginPath();
-  ctx.ellipse(cx, foreheadY, rx * 0.4, foreheadH, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Zona ROI Pómulos (40%) — glow más tenue
-  const cheekY = cy + ry * 0.15;
-  const cheekPulse = (reducedMotion ? 0.15 : 0.08 + pulse * 0.05) * presence;
-  const cheekGrad = ctx.createRadialGradient(cx, cheekY, 0, cx, cheekY, rx * 0.35);
-  cheekGrad.addColorStop(0, isDetected
-    ? `rgba(34, 197, 94, ${cheekPulse})`
-    : `rgba(245, 158, 11, ${cheekPulse})`);
-  cheekGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = cheekGrad;
-  ctx.beginPath();
-  ctx.ellipse(cx, cheekY, rx * 0.35, ry * 0.25, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
-}
-
-/**
- * Dibuja la guía visual dinámica sobre la ventana PiP.
- * Selecciona automáticamente entre huella dactilar (modo dedo) o máscara facial (modo gym).
- * Si hay landmarks reales de MediaPipe, la guía se deforma según la posición real.
+ * Capa de guía de la ventana previsualizadora: DESPUÉS del chasis (encima del
+ * cristal) y recortada a la elipse interior. `rx`/`ry` son los radios INTERIORES
+ * de la ventana (lo que llaman `elevatedLensGeom` innerRx/innerRy).
  */
 export function drawVisionGuidance3D(
   ctx: CanvasRenderingContext2D,
@@ -1771,64 +1645,518 @@ export function drawVisionGuidance3D(
   const p = state.props;
   const isGym = p.measurementMode === 'gym';
   const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
-  const pulse = Math.max(state.sweepPulse, 0.04);
-
-  const visionLandmarks = p.visionHandLandmarks;
-  const visionFaceBox = p.visionFaceBox;
-
-  let guideCx = cx;
-  let guideCy = cy;
-  let guideRx = rx;
-  let guideRy = ry;
-
-  if (!isGym && visionLandmarks && visionLandmarks.length >= 21) {
-    let minX = 1, maxX = 0, minY = 1, maxY = 0;
-    for (let i = 0; i < 21; i++) {
-      const lm = visionLandmarks[i];
-      if (lm.x < minX) minX = lm.x;
-      if (lm.x > maxX) maxX = lm.x;
-      if (lm.y < minY) minY = lm.y;
-      if (lm.y > maxY) maxY = lm.y;
-    }
-    const lmCx = (minX + maxX) / 2;
-    const lmCy = (minY + maxY) / 2;
-    const lmRx = (maxX - minX) * 0.6;
-    const lmRy = (maxY - minY) * 0.6;
-
-    guideCx = cx + (lmCx - 0.5) * rx * 1.2;
-    guideCy = cy + (lmCy - 0.5) * ry * 1.2;
-    guideRx = Math.max(rx * 0.4, lmRx * rx);
-    guideRy = Math.max(ry * 0.4, lmRy * ry);
-  } else if (isGym && visionFaceBox) {
-    const fb = visionFaceBox;
-    const fbCx = fb.x + fb.w / 2;
-    const fbCy = fb.y + fb.h / 2;
-
-    guideCx = cx + (fbCx - 0.5) * rx * 1.2;
-    guideCy = cy + (fbCy - 0.5) * ry * 1.2;
-    guideRx = Math.max(rx * 0.35, fb.w * rx * 0.8);
-    guideRy = Math.max(ry * 0.35, fb.h * ry * 0.8);
-  }
-
-  // Deslizamiento del centro: la guía planea hacia el objetivo, nunca salta.
   const reduced = state.reducedMotion ?? false;
-  if (!GUIDE_INIT || reduced) {
-    GUIDE_CX_SMOOTH = guideCx;
-    GUIDE_CY_SMOOTH = guideCy;
-    GUIDE_INIT = true;
-  } else {
-    const k = guideK(state.now, reduced);
-    GUIDE_CX_SMOOTH += (guideCx - GUIDE_CX_SMOOTH) * k;
-    GUIDE_CY_SMOOTH += (guideCy - GUIDE_CY_SMOOTH) * k;
-  }
-  GUIDE_LAST_NOW = state.now;
-
+  const pulse = Math.max(state.sweepPulse, 0.04);
+  const geom: WindowGeom = { cx, cy, rx, ry, innerRx: rx, innerRy: ry };
   // En monitoreo la guía baja a presencia mínima (nunca desaparece).
-  const presence = state.traceRevealed ? 0.35 : 1;
+  const presence = state.traceRevealed ? 0.5 : 1;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.clip();
 
   if (isGym) {
-    drawFaceGuide3D(ctx, GUIDE_CX_SMOOTH, GUIDE_CY_SMOOTH, guideRx, guideRy, tiltRatio, isDetected, pulse, state.now, reduced, presence);
+    drawFaceGuide3D(ctx, state, geom, tiltRatio, isDetected, pulse, presence, reduced);
   } else {
-    drawFingerGuide3D(ctx, GUIDE_CX_SMOOTH, GUIDE_CY_SMOOTH, guideRx, guideRy, tiltRatio, isDetected, pulse, state.now, reduced, presence);
+    drawFingerGuide3D(ctx, state, geom, tiltRatio, isDetected, pulse, presence, reduced);
   }
+
+  ctx.restore();
+}
+
+/** Etiqueta de modo + LED de estado en la banda superior de la ventana. */
+function drawWindowHeader(
+  ctx: CanvasRenderingContext2D,
+  geom: WindowGeom,
+  tiltRatio: number,
+  isGym: boolean,
+  isDetected: boolean,
+  presence: number,
+): void {
+  const { cx, cy, rx, ry } = geom;
+  const label = isGym ? 'rPPG FACIAL' : 'PPG ÓPTICO';
+  const ledRgb = isDetected ? '34, 197, 94' : '245, 158, 11';
+  const y = cy - ry * 0.74;
+  ctx.save();
+  ctx.globalAlpha = presence;
+  ctx.beginPath();
+  ctx.arc(cx - rx * 0.62, y - 4, 3, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(${ledRgb}, 0.95)`;
+  ctx.fill();
+  // Anillo de presencia: redundancia de forma (no solo color).
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(${ledRgb}, 0.55)`;
+  ctx.stroke();
+  ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+  ctx.textAlign = 'left';
+  ctx.fillText(label, cx - rx * 0.54, y);
+  void tiltRatio;
+  ctx.restore();
+}
+
+/** Línea de instrucción única (la misma que anuncia la accesibilidad). */
+function drawCueText(
+  ctx: CanvasRenderingContext2D,
+  geom: WindowGeom,
+  cue: PlacementCue,
+  yFrac: number,
+  presence: number,
+): void {
+  const { cx, cy, ry } = geom;
+  const rgb = toneRgb(cue.tone);
+  ctx.save();
+  ctx.globalAlpha = presence;
+  ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = `rgba(${rgb}, 0.96)`;
+  ctx.fillText(trimToWidth(ctx, cue.action, geom.rx * 1.72), cx, cy + ry * yFrac);
+  ctx.restore();
+}
+
+/**
+ * GUÍA DE DEDO (cámara trasera): retícula óptima + yema viva + manómetro.
+ *
+ * La retícula marca el eje óptico: el punto exacto donde la yema debe
+ * asentarse. Con landmarks reales de MediaPipe, la yema se dibuja en su
+ * posición REAL y el vector la guía hacia el centro; sin landmarks, la
+ * retícula es el objetivo estático honesto.
+ */
+function drawFingerGuide3D(
+  ctx: CanvasRenderingContext2D,
+  state: PpgRenderState,
+  geom: WindowGeom,
+  tiltRatio: number,
+  isDetected: boolean,
+  pulse: number,
+  presence: number,
+  reduced: boolean,
+): void {
+  const p = state.props;
+  const now = state.now;
+  const { cx, cy, rx, ry } = geom;
+  const diag = p.diagnostics;
+  const zone = resolvePressureZone(diag?.fingerPressure, p.acquisitionStatus);
+
+  // Recorte central cuadrado del vídeo: la ventana muestra el cuadrado central
+  // del frame, así que los landmarks (coordenadas de frame completo) deben
+  // transformarse antes de mapear a la ventana.
+  const frame = acquireVideoFrame(p.getVideoElement);
+  const lm = p.visionHandLandmarks;
+  const hasLm = !!lm && lm.length >= 21;
+
+  // ── Yema viva: landmark 8 (yema del índice) suavizado ──
+  let tipVisible = false;
+  let tipX = TIP_SX;
+  let tipY = TIP_SY;
+  if (hasLm && lm) {
+    const raw = lm[8];
+    const crop = frameToCropNorm({ x: raw.x, y: raw.y, w: 0, h: 0 }, frame.sw, frame.sh);
+    const src = crop ?? { x: raw.x, y: raw.y };
+    const pt = normToWindow({ x: src.x, y: src.y }, geom, false);
+    if (!TIP_INIT || reduced) {
+      TIP_SX = pt.x;
+      TIP_SY = pt.y;
+      TIP_INIT = true;
+    } else {
+      const k = guideK(now, reduced, 10);
+      TIP_SX += (pt.x - TIP_SX) * k;
+      TIP_SY += (pt.y - TIP_SY) * k;
+      GUIDE_LAST_NOW = now;
+    }
+    tipVisible = true;
+    tipX = TIP_SX;
+    tipY = TIP_SY;
+  } else {
+    TIP_INIT = false;
+  }
+
+  const tipOffset: NormPoint | null = tipVisible
+    ? { x: (tipX - cx) / (2 * rx), y: (tipY - cy) / (2 * ry) }
+    : null;
+  const cue = resolveFingerPlacementCue({
+    detected: isDetected,
+    pressureZone: zone,
+    hasLandmarks: tipVisible,
+    tipOffset,
+    acquisitionStage: diag?.acquisitionStage,
+  });
+
+  const zoneRgb = pressureZoneRgb(zone);
+  const reticleRgb = !isDetected
+    ? '245, 158, 11'
+    : zone === 'HEAVY'
+      ? '248, 113, 113'
+      : zone === 'LIGHT'
+        ? '251, 191, 36'
+        : '0, 242, 255';
+
+  ctx.save();
+  ctx.globalAlpha = presence;
+
+  // ── 1. Retícula óptima: el eje óptico, marcado con precisión ──
+  const outer = Math.min(rx, ry) * 0.36;
+  const core = outer * 0.30;
+  const breathe = reduced ? 0 : 0.05 * Math.sin(now * (Math.PI * 2 / 2600));
+  // Aro exterior que respira.
+  ctx.strokeStyle = `rgba(${reticleRgb}, ${(0.55 + breathe).toFixed(3)})`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, outer, outer * tiltRatio, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  // Núcleo de fijación (glow radial).
+  const corePulse = reduced ? 0.4 : 0.3 + pulse * 0.3;
+  const coreR = core * (reduced ? 1 : 1 + pulse * 0.25);
+  const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
+  coreGrad.addColorStop(0, `rgba(${reticleRgb}, ${corePulse.toFixed(3)})`);
+  coreGrad.addColorStop(1, `rgba(${reticleRgb}, 0)`);
+  ctx.fillStyle = coreGrad;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, coreR, coreR * tiltRatio, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Cuatro marcas cardinales (la retícula se lee como instrumento).
+  const tickLen = outer * 0.5;
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = `rgba(${reticleRgb}, 0.8)`;
+  for (let q = 0; q < 4; q++) {
+    const ang = q * (Math.PI / 2);
+    const cos = Math.cos(ang);
+    const sin = Math.sin(ang);
+    ctx.beginPath();
+    ctx.moveTo(cx + cos * (outer + 2), cy + sin * ((outer + 2) * tiltRatio));
+    ctx.lineTo(cx + cos * (outer + 2 + tickLen), cy + sin * ((outer + 2 + tickLen) * tiltRatio));
+    ctx.stroke();
+  }
+  // Anillo de bloqueo: centrado + detectado = verde sólido (confirmación).
+  if (isDetected && tipVisible && cue.kind === 'HOLD' && state.traceRevealed) {
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, outer + 3, (outer + 3) * tiltRatio, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // ── 2. Yema viva + vector de recentrado ──
+  if (tipVisible) {
+    // Línea del centro óptico a la yema real.
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Chevón hacia la yema (en el aro de la retícula): indica el sentido.
+    const dx = tipX - cx;
+    const dy = (tipY - cy) / Math.max(1e-3, tiltRatio);
+    const len = Math.hypot(dx, dy);
+    if (len > outer * 0.5) {
+      const ux = dx / len;
+      const uy = dy / len;
+      const chX = cx + ux * (outer + 8);
+      const chY = cy + uy * ((outer + 8) * tiltRatio);
+      const size = 4;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(chX - ux * size - uy * size * 0.6, chY - uy * size * tiltRatio + ux * size * 0.6 * tiltRatio);
+      ctx.lineTo(chX, chY);
+      ctx.lineTo(chX - ux * size + uy * size * 0.6, chY - uy * size * tiltRatio - ux * size * 0.6 * tiltRatio);
+      ctx.stroke();
+    }
+    // Punto de la yema (late con el pulso real).
+    const tipR = 3.2 + pulse * 1.6;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, tipR + 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, tipR, 0, Math.PI * 2);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fill();
+  }
+
+  // ── 3. Chevrones de presión (campana fisiológica hecha instrucción) ──
+  // FLOJA: flechas hacia dentro (cubre más). FUERTE: hacia fuera (suelta).
+  if (!reduced && cue.kind === 'COVER_MORE') {
+    drawPressureChevrons(ctx, cx, cy, outer, tiltRatio, 1, '251, 191, 36', now);
+  } else if (!reduced && cue.kind === 'RELEASE') {
+    drawPressureChevrons(ctx, cx, cy, outer, tiltRatio, -1, '248, 113, 113', now);
+  }
+
+  // ── 4. Manómetro de 3 zonas con etiqueta textual (accesible) ──
+  drawPressureGauge(ctx, geom, zone, zoneRgb, presence, reduced, now);
+
+  // ── 5. Instrucción (la misma que anuncia el lector de pantalla) ──
+  drawCueText(ctx, geom, cue, 0.60, presence);
+
+  // ── 6. Cabecera de modo (LED + etiqueta) ──
+  drawWindowHeader(ctx, geom, tiltRatio, false, isDetected, presence);
+
+  ctx.restore();
+}
+
+/** Tres pares de flechas horizontales apuntando hacia dentro (1) o fuera (-1). */
+function drawPressureChevrons(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outer: number,
+  tiltRatio: number,
+  dir: 1 | -1,
+  rgb: string,
+  now: number,
+): void {
+  const t = (Math.sin(now * 0.006) + 1) / 2; // 0..1 pulso de llamado
+  const dist = outer + 12 + t * 4;
+  ctx.strokeStyle = `rgba(${rgb}, ${(0.45 + t * 0.4).toFixed(3)})`;
+  ctx.lineWidth = 1.6;
+  for (const side of [-1, 1]) {
+    const bx = cx + side * dist;
+    const by = cy;
+    const s = 4.5 * dir * side;
+    ctx.beginPath();
+    ctx.moveTo(bx + s, by - s * 0.7 * tiltRatio);
+    ctx.lineTo(bx, by);
+    ctx.lineTo(bx + s, by + s * 0.7 * tiltRatio);
+    ctx.stroke();
+  }
+}
+
+/**
+ * Manómetro de presión: arco segmentado en el borde inferior interior
+ * (FLOJA · IDEAL · FUERTE) + marcador en la zona activa + etiqueta TEXTUAL.
+ * La etiqueta no es opcional: un gauge solo de color es inutilizable con
+ * daltonismo y no llega a los lectores de pantalla.
+ */
+function drawPressureGauge(
+  ctx: CanvasRenderingContext2D,
+  geom: WindowGeom,
+  zone: WindowPressureZone,
+  zoneRgb: string,
+  presence: number,
+  reduced: boolean,
+  now: number,
+): void {
+  const { cx, cy, rx, ry } = geom;
+  const segStart = Math.PI * 0.18;
+  const segSpan = Math.PI * 0.64;
+  const gap = 0.055;
+  const segW = (segSpan - gap * 2) / 3;
+  const zones: { key: WindowPressureZone; rgb: string }[] = [
+    { key: 'LIGHT', rgb: '251, 191, 36' },
+    { key: 'IDEAL', rgb: '34, 197, 94' },
+    { key: 'HEAVY', rgb: '248, 113, 113' },
+  ];
+  ctx.save();
+  ctx.globalAlpha = presence;
+  for (let zi = 0; zi < 3; zi++) {
+    const z = zones[zi];
+    const active = zone === z.key;
+    const a0 = segStart + zi * (segW + gap);
+    ctx.lineWidth = active ? 3.4 : 1.6;
+    ctx.strokeStyle = `rgba(${z.rgb}, ${active ? 0.95 : 0.20})`;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx * 0.97, ry * 0.97, 0, a0, a0 + segW);
+    ctx.stroke();
+    if (active) {
+      // Marcador en el centro del segmento activo.
+      const am = a0 + segW / 2;
+      const mx = cx + Math.cos(am) * rx * 0.97;
+      const my = cy + Math.sin(am) * ry * 0.97;
+      ctx.beginPath();
+      ctx.arc(mx, my, 3, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${z.rgb}, 0.95)`;
+      ctx.fill();
+    }
+  }
+  // Etiqueta textual de la zona activa (una sola, sin % inventado).
+  ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = zone === 'UNKNOWN' ? 'rgba(148, 163, 184, 0.75)' : `rgba(${zoneRgb}, 0.96)`;
+  const label = `PRESIÓN · ${pressureZoneLabel(zone)}`;
+  ctx.fillText(trimToWidth(ctx, label, rx * 1.7), cx, cy + ry * 0.88);
+  // Pulso de la etiqueta cuando la presión está fuera de rango (llamado).
+  if (!reduced && (zone === 'LIGHT' || zone === 'HEAVY')) {
+    const t = (Math.sin(now * 0.008) + 1) / 2;
+    ctx.fillStyle = `rgba(${zoneRgb}, ${(t * 0.25).toFixed(3)})`;
+    ctx.fillText(trimToWidth(ctx, label, rx * 1.7), cx, cy + ry * 0.88);
+  }
+  ctx.restore();
+}
+
+/**
+ * GUÍA FACIAL (cámara frontal): máscara sutil + ROIs fisiológicas vivas.
+ *
+ * MARCO CIENTÍFICO (por qué frente y pómulos): la amplitud rPPG depende de la
+ * vascularización superficial y del ángulo de reflexión. Frente y pómulos
+ * concentran ambos (Haugg et al. 2022 — frente + mejillas bilaterales como
+ * mejor ROI; Wong et al. CVPRW 2022 — ángulos de reflexión pequeños junto a
+ * mejillas y frente; Verkruysse et al. Optics Express 2008 — ROI original).
+ * Ojos y boca quedan FUERA de las ROIs a propósito: no aportan pulso y su
+ * movimiento (párpados, labios) inyecta ruido.
+ *
+ * La máscara objetivo (fantasma) marca DÓNDE debe estar el rostro; con
+ * detección real, la máscara viva se posa sobre la caja real del rostro y las
+ * ROIs laten con el pulso medido.
+ */
+function drawFaceGuide3D(
+  ctx: CanvasRenderingContext2D,
+  state: PpgRenderState,
+  geom: WindowGeom,
+  tiltRatio: number,
+  isDetected: boolean,
+  pulse: number,
+  presence: number,
+  reduced: boolean,
+): void {
+  const p = state.props;
+  const now = state.now;
+  const { cx, cy, rx, ry } = geom;
+
+  // Caja real del rostro → coordenadas de ventana (con espejo selfie).
+  // MediaPipe entrega coordenadas de FRAME COMPLETO; la ventana muestra el
+  // recorte central cuadrado del vídeo, así que hay que transformar antes.
+  const frame = acquireVideoFrame(p.getVideoElement);
+  const raw = p.visionFaceBox;
+  const crop = raw ? frameToCropNorm(raw, frame.sw, frame.sh) : null;
+  const facePresent = isDetected || !!crop;
+
+  // Suavizado exponencial de la máscara viva (jitter de detección 10 Hz).
+  let live: { cx: number; cy: number; rx: number; ry: number } | null = null;
+  if (crop && (crop.w > 0.02 || crop.h > 0.02)) {
+    const box: NormBox = { x: crop.x, y: crop.y, w: Math.max(crop.w, 0.02), h: Math.max(crop.h, 0.02) };
+    if (!FACE_INIT || reduced) {
+      FACE_SX = box.x; FACE_SY = box.y; FACE_SW = box.w; FACE_SH = box.h;
+      FACE_INIT = true;
+    } else {
+      const k = guideK(now, reduced, 8);
+      FACE_SX += (box.x - FACE_SX) * k;
+      FACE_SY += (box.y - FACE_SY) * k;
+      FACE_SW += (box.w - FACE_SW) * k;
+      FACE_SH += (box.h - FACE_SH) * k;
+      GUIDE_LAST_NOW = now;
+    }
+    live = normBoxToWindow({ x: FACE_SX, y: FACE_SY, w: FACE_SW, h: FACE_SH }, geom, true);
+  } else {
+    FACE_INIT = false;
+  }
+
+  const cue = resolveFacePlacementCue({
+    facePresent,
+    faceBoxNorm: live ? { x: FACE_SX, y: FACE_SY, w: FACE_SW, h: FACE_SH } : null,
+    sqi: p.quality,
+  });
+  const cueRgb = toneRgb(cue.tone);
+  const maskRgb = cue.tone === 'ok' ? '34, 197, 94' : cueRgb;
+
+  ctx.save();
+  ctx.globalAlpha = presence;
+
+  // ── 1. Máscara objetivo (fantasma): dónde DEBE estar el rostro ──
+  const target = normBoxToWindow(IDEAL_FACE_TARGET, geom, false);
+  const ghostPulse = reduced ? 0.5 : 0.45 + pulse * 0.25;
+  ctx.setLineDash([4, 3]);
+  ctx.strokeStyle = live
+    ? `rgba(56, 189, 248, ${(facePresent ? 0.30 : ghostPulse).toFixed(3)})`
+    : `rgba(245, 158, 11, ${ghostPulse.toFixed(3)})`;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(target.cx, target.cy, target.rx, target.ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Franja de frente + pómulos del objetivo (ROIs declaradas).
+  for (const roi of FACE_ROI) {
+    const r = normBoxToWindow(
+      {
+        x: IDEAL_FACE_TARGET.x + roi.box.x * IDEAL_FACE_TARGET.w,
+        y: IDEAL_FACE_TARGET.y + roi.box.y * IDEAL_FACE_TARGET.h,
+        w: roi.box.w * IDEAL_FACE_TARGET.w,
+        h: roi.box.h * IDEAL_FACE_TARGET.h,
+      },
+      geom,
+      false,
+    );
+    ctx.strokeStyle = `rgba(56, 189, 248, ${(facePresent ? 0.18 : 0.30).toFixed(3)})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // ── 2. Máscara viva sobre el rostro REAL + ROIs fisiológicas ──
+  if (live) {
+    // Contorno del rostro real.
+    ctx.strokeStyle = `rgba(${maskRgb}, 0.9)`;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(live.cx, live.cy, live.rx, live.ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // ROIs: frente + pómulos, latiendo con el pulso cardíaco real. Son las
+    // zonas de las que se extrae la señal (documentadas en FACE_ROI).
+    const beat = reduced ? 0.35 : 0.25 + pulse * 0.35;
+    for (const roi of FACE_ROI) {
+      const r = normBoxToWindow(
+        {
+          x: FACE_SX + roi.box.x * FACE_SW,
+          y: FACE_SY + roi.box.y * FACE_SH,
+          w: roi.box.w * FACE_SW,
+          h: roi.box.h * FACE_SH,
+        },
+        geom,
+        true,
+      );
+      const g = ctx.createRadialGradient(r.cx, r.cy, 0, r.cx, r.cy, Math.max(r.rx, r.ry));
+      g.addColorStop(0, `rgba(34, 197, 94, ${(beat * 0.55).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(34, 197, 94, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(34, 197, 94, ${(0.35 + pulse * 0.3).toFixed(3)})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // ── 3. Vector de recentrado rostro → objetivo ──
+    const v = faceAlignVector({ x: FACE_SX, y: FACE_SY, w: FACE_SW, h: FACE_SH });
+    const vlen = Math.hypot(v.x, v.y);
+    if (vlen > 0.06) {
+      const toTarget = normToWindow({ x: 0.5 + v.x, y: 0.5 + v.y }, geom, false);
+      const fromCenter = normToWindow({ x: 0.5, y: 0.5 }, geom, false);
+      const dxT = toTarget.x - fromCenter.x;
+      const dyT = toTarget.y - fromCenter.y;
+      ctx.setLineDash([2, 4]);
+      ctx.strokeStyle = `rgba(${cueRgb}, 0.7)`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(fromCenter.x, fromCenter.y);
+      ctx.lineTo(toTarget.x, toTarget.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Punta de flecha en el objetivo.
+      const l = Math.hypot(dxT, dyT) || 1;
+      const ux = dxT / l;
+      const uy = dyT / l;
+      const s = 5;
+      ctx.beginPath();
+      ctx.moveTo(toTarget.x - ux * s - uy * s * 0.6, toTarget.y - uy * s * tiltRatio + ux * s * 0.6 * tiltRatio);
+      ctx.lineTo(toTarget.x, toTarget.y);
+      ctx.lineTo(toTarget.x - ux * s + uy * s * 0.6, toTarget.y - uy * s * tiltRatio - ux * s * 0.6 * tiltRatio);
+      ctx.stroke();
+    }
+  }
+
+  // ── 4. Instrucción textual (única, compartida con accesibilidad) ──
+  drawCueText(ctx, geom, cue, 0.80, presence);
+
+  // ── 5. Cabecera de modo (LED + etiqueta) ──
+  drawWindowHeader(ctx, geom, tiltRatio, true, facePresent, presence);
+
+  ctx.restore();
 }

@@ -7,6 +7,13 @@ interface UseFrameLoopInput {
   canvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
   ctxRef: React.MutableRefObject<CanvasRenderingContext2D | null>;
   processFrame: (imageData: ImageData, timestamp?: number) => void;
+  /**
+   * Sink opcional por frame válido (mismo RVFC que la captura). LO USA LA
+   * VISIÓN ML (`useVisionTracker`) para bombear inferencia SIN abrir un segundo
+   * bucle: un rAF más sería competir por el mismo presupuesto de 16.67 ms.
+   * El sink hace su propio throttle; el frame loop no lo condiciona.
+   */
+  onFrame?: (video: HTMLVideoElement, nowMs: number) => void;
 }
 
 /**
@@ -22,7 +29,7 @@ interface UseFrameLoopInput {
  * - `lastTs` se resetea en cada arranque para no descartar el primer frame
  *   tras un cambio de cámara.
  */
-export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: UseFrameLoopInput) {
+export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFrame }: UseFrameLoopInput) {
   const frameLoopRef = useRef<number | null>(null);
   const videoFrameLoopRef = useRef<number | null>(null);
   /** Vídeo sobre el que se registró el RVFC pendiente (cancelación correcta). */
@@ -65,6 +72,16 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
         return;
       }
       lastFrameTsRef.current = ts;
+      // Sink de visión ML: recibe el frame válido antes de la extracción de
+      // píxeles (mismo vídeo, mismo timestamp). Nunca lanza: el sink interior
+      // protege sus propias llamadas a MediaPipe.
+      if (onFrame) {
+        try {
+          onFrame(video, ts);
+        } catch {
+          logWarn('useFrameLoop', 'onFrame sink threw');
+        }
+      }
       try {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -107,7 +124,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
     };
 
     captureOneFrame(performance.now());
-  }, [cameraRef, canvasRef, ctxRef, processFrame]);
+  }, [cameraRef, canvasRef, ctxRef, processFrame, onFrame]);
 
   const stopFrameLoop = useCallback(() => {
     isProcessingRef.current = false;

@@ -12,6 +12,7 @@ import { toast } from "@/hooks/use-toast";
 import { healthBridge } from "@/lib/capacitor/healthBridge";
 import { useHealthAnalysis } from "@/hooks/useHealthAnalysis";
 import { useFrameLoop } from "@/hooks/useFrameLoop";
+import { useVisionTracker } from "@/hooks/useVisionTracker";
 import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
@@ -63,7 +64,7 @@ const Index = () => {
     stopProcessing, 
     lastSignal, 
     processFrame, 
-    isProcessing: _isProcessing, 
+    isProcessing,
     getRGBStats,
     getBackpressureState,
     getBackpressureConfig,
@@ -139,12 +140,22 @@ const Index = () => {
   });
 
 
+  // Visión ML de colocación (MediaPipe): yema del dedo / caja del rostro REAL
+  // para la ventana previsualizadora 3D. Se bombea desde el frame loop y solo
+  // vive mientras el pipeline de señal está activo (mismo ciclo que la medición).
+  const vision = useVisionTracker({
+    cameraRef,
+    enabled: isProcessing,
+    mode: measurementMode,
+  });
+
   // Frame loop
   const { startFrameLoop, stopFrameLoop } = useFrameLoop({
     cameraRef,
     canvasRef,
     ctxRef,
     processFrame,
+    onFrame: vision.onFrame,
   });
 
   // Session management
@@ -704,6 +715,11 @@ const Index = () => {
       timestampJitterMs: sqm?.timestampJitterMs ?? 0,
       torchActive: measurementMode === 'gym' ? undefined : (cam?.torchActive as boolean | undefined),
       torchSupported: measurementMode === 'gym' ? undefined : (cam?.torchSupported as boolean | undefined),
+      // Veredicto REAL del modelo óptico de contacto (motor óptico del worker):
+      // sin esto, "aprieta de más" y "apoya más" nunca llegaban a
+      // CONTACT_TOO_FIRM / CONTACT_TOO_LIGHT y la ventana no podía alertar.
+      // Solo el camino finger lo produce: en gym se omite (no es su veredicto).
+      contactVerdict: measurementMode === 'finger' ? lastSignal.contactVerdict : undefined,
     });
   }, [lastSignal, measurementMode]);
 
@@ -1119,6 +1135,8 @@ const Index = () => {
               }
               acquisitionStatus={acquisitionStatusLabel}
               getVideoElement={() => cameraRef.current?.getVideoElement() ?? canvasRef.current ?? null}
+              visionHandLandmarks={vision.hand?.present ? vision.hand.landmarks : undefined}
+              visionFaceBox={vision.face?.present ? vision.face.box : undefined}
               webgpuAvail={webgpuAvail}
               encryptionReady={encryptionReady}
               healthAvail={healthAvail}
