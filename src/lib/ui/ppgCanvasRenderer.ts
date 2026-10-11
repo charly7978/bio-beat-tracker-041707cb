@@ -891,23 +891,14 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const metricsDim = traceFade < 0.999;
 
   /**
-   * Celda de métrica premium — rejilla compartida por las tres celdas:
-   *
-   *   ┌───────────────────────────────┐
-   *   │ ▎ETIQUETA        [ESTADO]     │  fila 1: etiqueta + chip (misma base)
-   *   │  98 BPM                  (♥)  │  fila 2: valor hero + unidad pegada
-   *   │  32–152 BPM                  │  fila 3: sublínea atenuada
-   *   └───────────────────────────────┘
-   *
-   * El acento es una barra VERTICAL izquierda (no la tapa superior): alinea
-   * las tres celdas en una sola columna visual y elimina el "corte" duro que
-   * hacía ver la barra burda. Unidad pegada al valor en la MISMA línea base
-   * (jerarquía tipográfica real, no texto suelto). Sin shadowBlur (60 fps).
+   * Dibuja una celda de métrica premium con fondo degradado, borde luminoso
+   * y tipografía hero alineada. Sin save/restore extra por celda: la celda
+   * recibe su propio save/restore para aislar globalAlpha y fillStyle.
    */
   const drawMetricCell = (
     x: number, w: number, accent: string,
     label: string, value: string, valuePx: number,
-    unit: string, status: string, subLeft: string,
+    unit: string, status: string, subLeft: string, subRight: string,
     dimCell = false,
     bgTopColor = 'rgba(255,255,255,0.02)',
     bgBotColor = 'rgba(0,0,0,0.85)',
@@ -915,86 +906,79 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.save();
     if (dimCell) ctx.globalAlpha = traceFade;
 
-    const cellX = Math.round(x);
-    const cellW = Math.round(w);
-    const cellTop = Math.round(cardY);
-    const cellHReal = Math.round(cardH);
-
-    // Fondo glass: degradado vertical tenue + esquinas suaves (8px consistentes).
-    const bgGrad = ctx.createLinearGradient(cellX, cellTop, cellX, cellTop + cellHReal);
+    // Fondo con degradado vertical sutil (glassmorphism clínico)
+    const bgGrad = ctx.createLinearGradient(x, cardY, x, cardY + cardH);
     bgGrad.addColorStop(0, bgTopColor);
     bgGrad.addColorStop(1, bgBotColor);
     ctx.fillStyle = bgGrad;
     ctx.beginPath();
-    ctx.roundRect(cellX, cellTop, cellW, cellHReal, 8);
+    ctx.roundRect(Math.round(x), Math.round(cardY), Math.round(w), Math.round(cardH), 4);
     ctx.fill();
+
+    // Borde perimetral tenue
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Acento vertical izquierdo, redondeado, sin sangrar del borde.
+    // Acento superior luminoso (3px) — IEC 60601-1-8 color-coded
     ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.roundRect(cellX + 3, cellTop + 8, 3, cellHReal - 16, 1.5);
-    ctx.fill();
+    ctx.fillRect(Math.round(x) + 1, Math.round(cardY) + 1, Math.round(w) - 2, 3);
 
-    const padL = cellX + 14;
-    const innerW = cellW - 24;
-    const labelY = cellTop + 20;
-    const valueBase = cellTop + cellHReal - 14;
-    const subBase = cellTop + cellHReal - 5;
-
-    // ── Fila 1: etiqueta (izquierda) + chip de estado (derecha), misma base ──
+    // Label
     ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.9)';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
     ctx.textAlign = 'left';
-    ctx.fillText(trimToWidth(ctx, label, Math.max(32, innerW - 96)), padL, labelY);
+    ctx.fillText(trimToWidth(ctx, label, Math.max(32, w - 16)), x + 8, cardY + 17);
 
-    const cache = getSharedTextMetricsCache();
+    // Valor héroe
+    const px = getSharedTextMetricsCache().fitFontPx(
+      ctx, FONT_HUMAN, 800, value, w - 14, valuePx, 14,
+    );
+    ctx.textAlign = 'left';
+    ctx.font = `800 ${px}px ${FONT_HUMAN}`;
+    const isBlank = value === '--' || value === '--/--';
+    ctx.fillStyle = isBlank ? 'rgba(148,163,184,0.50)' : accent;
+    ctx.fillText(value, x + 8, cardY + 17 + px - 3);
+
+    const fontUnit = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
+    ctx.font = fontUnit;
+    ctx.fillStyle = 'rgba(100, 116, 139, 0.9)';
+    const unitY = cardY + cardH - 8;
+    ctx.fillText(unit, x + 8, unitY);
+
+    if (subLeft) {
+      const cache = getSharedTextMetricsCache();
+      const fontSub = `${TYPE.MICRO}px ${FONT_MONO}`;
+      const unitW = cache.measure(ctx, fontUnit, unit);
+      const subW = cache.measure(ctx, fontSub, subLeft);
+      const statusW = status ? cache.measure(ctx, `bold ${TYPE.LABEL}px ${FONT_MONO}`, status) : 0;
+      if (!status || unitW + 6 + subW + 8 + statusW <= w - 16) {
+        ctx.font = fontSub;
+        ctx.fillStyle = 'rgba(100, 116, 139, 0.85)';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          trimToWidth(ctx, subLeft, Math.max(16, w - 16 - unitW - 6 - (status ? statusW + 8 : 0))),
+          x + 8 + unitW + 6, unitY,
+        );
+      }
+    }
+
     if (status) {
-      const statusFont = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
-      const statusW = cache.measure(ctx, statusFont, status);
-      const chipW = Math.min(innerW - 60, statusW + 16);
-      const chipH = 17;
-      const chipX = cellX + cellW - chipW - 10;
-      const chipY = labelY - chipH + 5;
-      ctx.fillStyle = isBlankColor(status) ? 'rgba(148,163,184,0.12)' : `${accent}22`;
-      ctx.beginPath();
-      ctx.roundRect(Math.round(chipX), Math.round(chipY), Math.round(chipW), chipH, 8.5);
-      ctx.fill();
-      ctx.font = statusFont;
-      ctx.fillStyle = isBlankColor(status) ? '#94a3b8' : accent;
-      ctx.textAlign = 'center';
-      ctx.fillText(trimToWidth(ctx, status, chipW - 10), chipX + chipW / 2, labelY);
+      ctx.font = `bold ${TYPE.LABEL}px ${FONT_MONO}`;
+      ctx.fillStyle = isBlank ? '#94a3b8' : accent;
+      ctx.textAlign = 'right';
+      ctx.fillText(trimToWidth(ctx, status, Math.max(24, w - 16)), x + w - 8, cardY + cardH - 8);
       ctx.textAlign = 'left';
     }
-
-    // ── Fila 2: valor hero + unidad PEGADA (misma línea base) ──
-    const isBlank = value === '--' || value === '--/--';
-    const px = cache.fitFontPx(ctx, FONT_HUMAN, 800, value, innerW - (unit ? 44 : 8), valuePx, 14);
-    ctx.font = `800 ${px}px ${FONT_HUMAN}`;
-    ctx.fillStyle = isBlank ? 'rgba(148,163,184,0.50)' : accent;
-    ctx.textAlign = 'left';
-    ctx.fillText(value, padL, valueBase);
-    if (unit) {
-      const valueW = cache.measure(ctx, `800 ${px}px ${FONT_HUMAN}`, value);
-      const unitPx = Math.max(TYPE.MICRO, Math.round(px * 0.36));
-      ctx.font = `bold ${unitPx}px ${FONT_MONO}`;
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
-      ctx.fillText(unit, padL + valueW + 7, valueBase);
-    }
-
-    // ── Fila 3: sublínea atenuada (min–max / PI / MAP) ──
-    if (subLeft) {
+    if (subRight) {
       ctx.font = `${TYPE.MICRO}px ${FONT_MONO}`;
-      ctx.fillStyle = 'rgba(100, 116, 139, 0.8)';
-      ctx.fillText(trimToWidth(ctx, subLeft, innerW), padL, subBase);
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.8)';
+      ctx.textAlign = 'right';
+      ctx.fillText(trimToWidth(ctx, subRight, Math.max(24, w - 16)), x + w - 8, cardY + 17);
+      ctx.textAlign = 'left';
     }
     ctx.restore();
   };
-
-  // El estado "--" (sin dato) se pinta gris: mismo criterio que el valor.
-  const isBlankColor = (status: string): boolean => status === '--';
 
   // ── HR (45%) ──
   const hrAccent = dispBpm <= 0 ? 'rgba(148, 163, 184, 0.25)'
@@ -1025,12 +1009,11 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   // con el valor héroe (baseline +56 vs +60) y duplicaban los % en pantalla.
   const wide = metrics.w >= 380;
   const hrRange = s.n > 0 && wide ? `${s.min}–${s.max}` : '';
-  drawMetricCell(hrX, hrW, hrAccent, 'HR', dispBpm > 0 ? String(dispBpm) : '--', hrValuePxBeat, 'BPM', hrStatus, hrRange, metricsDim, CLINICAL_PALETTE.CARD_HR_BG_TOP, CLINICAL_PALETTE.CARD_HR_BG_BOT);
+  drawMetricCell(hrX, hrW, hrAccent, '♥ HR', dispBpm > 0 ? String(dispBpm) : '--', hrValuePxBeat, 'BPM', hrStatus, hrRange, '', metricsDim, CLINICAL_PALETTE.CARD_HR_BG_TOP, CLINICAL_PALETTE.CARD_HR_BG_BOT);
   const pulseScale = state.reducedMotion ? 1 : getCardiacPulseScale(state.now, dispBpm);
   if (dispBpm > 0 && phaseReady) {
-    // Corazón PALPITANTE junto a la etiqueta "HR": el latido se lee en la
-    // fila de cabecera (antes flotaba solitario a la derecha, desalineado).
-    const heartX = hrX + 14 + getSharedTextMetricsCache().measure(ctx, `bold ${TYPE.LABEL}px ${FONT_MONO}`, 'HR') + 16;
+    // Corazón separado de la insignia ARR (27px entre centros).
+    const heartX = hrX + hrW - 52;
     drawHeartGlyph(ctx, heartX, cardY + 14, 11 + beatPop * 3, pulseScale, hrAccent);
     // Anillo de latido: redundancia de forma del pulso (visible aun sin color).
     if (beatPop > 0.35) {
@@ -1055,7 +1038,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     else if (dispSpo2 >= 90) spo2Status = 'BAJA (EXP)';
     else spo2Status = 'FUERA RANGO';
   }
-  drawMetricCell(spo2X, spo2W, spo2Accent, 'SpO2 · EXP', dispSpo2 > 0 ? `${dispSpo2}%` : '--', spo2Px, '%', spo2Status, wide && pi > 0 ? `PI ${(pi * 100).toFixed(2)}%` : '', metricsDim, CLINICAL_PALETTE.CARD_SPO2_BG_TOP, CLINICAL_PALETTE.CARD_SPO2_BG_BOT);
+  drawMetricCell(spo2X, spo2W, spo2Accent, 'SpO2 · EXP', dispSpo2 > 0 ? `${dispSpo2}%` : '--', spo2Px, '%', spo2Status, wide && pi > 0 ? `PI ${(pi * 100).toFixed(2)}%` : '', '', metricsDim, CLINICAL_PALETTE.CARD_SPO2_BG_TOP, CLINICAL_PALETTE.CARD_SPO2_BG_BOT);
 
   // ── NIBP (20%) ──
   const sys = dispSys > 0 ? dispSys : pressure?.systolic || 0;
@@ -1080,16 +1063,16 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     else if (sys < 90 || dia < 60) bpStatus = 'BAJA';
     else bpStatus = 'EN RANGO';
   }
-  drawMetricCell(bpX, bpW, bpAccent, 'NIBP · EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 20 : 24, 'mmHg', bpStatus, wide && sys > 0 ? `MAP ${map}` : '', metricsDim, CLINICAL_PALETTE.CARD_BP_BG_TOP, CLINICAL_PALETTE.CARD_BP_BG_BOT);
+  drawMetricCell(bpX, bpW, bpAccent, 'NIBP · EXP', sys > 0 ? `${sys}/${dia}` : bpPending ? '···' : '--/--', bpW < 110 ? 20 : 24, 'mmHg', bpStatus, wide && sys > 0 ? `MAP ${map}` : '', '', metricsDim, CLINICAL_PALETTE.CARD_BP_BG_TOP, CLINICAL_PALETTE.CARD_BP_BG_BOT);
 
-  // ── ARR como insignia dentro de HR (no cuarta tarjeta): LED + conteo, ahora
-  // anclado a la DERECHA DEL VALOR (fila 2), no a la esquina superior: antes
-  // colisionaba con la etiqueta y el estado. Redundancia forma+texto.
+  // ── ARR como insignia dentro de HR (no cuarta tarjeta): LED + conteo en la
+  // esquina superior derecha de HR, con redundancia forma+texto (daltonismo).
+  // Elimina la celda de ~28px que truncaba "VARIACIÓN" a 320px.
   const rhythm = buildRhythmPanel(arr, arrCnt ?? 0, state.props.rrIntervals ?? [], state.hrv);
   if (phaseReady || rhythm.level === 'danger') {
     const badgeR = 9;
-    const badgeX = Math.round(hrX + hrW - badgeR - 12);
-    const badgeY = Math.round(cardY + cardH - 20);
+    const badgeX = Math.round(hrX + hrW - badgeR - 10);
+    const badgeY = Math.round(cardY + badgeR + 8);
     ctx.save();
     if (metricsDim && rhythm.level !== 'danger') ctx.globalAlpha = traceFade;
     ctx.beginPath();

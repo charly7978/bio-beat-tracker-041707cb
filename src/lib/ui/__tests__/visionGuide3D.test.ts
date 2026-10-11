@@ -115,12 +115,10 @@ function baseState(overrides: Partial<PpgRenderState['props']> = {}): PpgRenderS
 }
 
 describe('guía visual 3D (evidencia de dibujo real)', () => {
-  it('el panel elevado vive ARRIBA (fuera del sector de ondas) y es ancho', () => {
+  it('el panel elevado vive a media altura y con ancho protagonista', () => {
     const g = elevatedLensGeom(baseState());
-    // 33% del alto del plot: sale del sector neurálgico de la onda y se sitúa
-    // cerca de los displays, sin tapar la lectura del trazado.
-    expect(g.cy).toBeCloseTo(112 + 380 * 0.33, 0);
-    expect(g.rx).toBeCloseTo(374 * 0.23, 0);
+    expect(g.cy).toBeCloseTo(112 + 380 * 0.52, 0);
+    expect(g.rx).toBeCloseTo(374 * 0.19, 0);
     expect(g.cx).toBeCloseTo(8 + 374 / 2, 0);
   });
 
@@ -275,9 +273,8 @@ describe('ventana previsualizadora 3D — instrucción textual real', () => {
     const g = elevatedLensGeom(s);
     drawVisionGuidance3D(mockCtxText(calls, texts, scales), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
     expect(texts).toContain('CUBRE EL LENTE CON LA YEMA');
-    // Sin dato real de presión NO se pinta ninguna línea de presión: la
-    // honestidad es no inventar, ni siquiera un guion.
-    expect(texts.join(' ')).not.toMatch(/PRESIÓN/);
+    // Sin dato real de presión, la etiqueta es el guion honesto.
+    expect(texts.join(' ')).toMatch(/PRESIÓN · —/);
   });
 
   it('en gym el vídeo se ESPEJA (selfie); en modo dedo, no', () => {

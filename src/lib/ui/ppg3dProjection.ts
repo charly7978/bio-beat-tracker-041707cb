@@ -533,8 +533,6 @@ function animReset(): void {
   ANIM_LAST_NOW = 0;
   LENS_RX_SMOOTH = 0;
   LENS_ALPHA_SMOOTH = 0;
-  LENS_CY_SMOOTH = 0;
-  CY_FRAME_KEY = -1;
   GUIDE_LAST_NOW = 0;
   WAS_DETECTED = false;
   RING_BIRTHS = [];
@@ -542,8 +540,6 @@ function animReset(): void {
   RIPPLE_LAST = 0;
   FACE_INIT = false;
   TIP_INIT = false;
-  ZONE_CONFIRM_AT = -1e9;
-  ZONE_WAS_IDEAL = false;
 }
 
 /** Factor de easing del frame para el centro de la guía (timestamp propio). */
@@ -606,14 +602,11 @@ export function resolvePressureZone(
 }
 
 /**
- * Geometría BASE de la ventana previsualizadora: panel ANCHO, recostado en la
- * parte ALTA del plot — sale del sector neurálgico de la onda (cresta y pie
- * viven en el centro/bajo del plot) y se sitúa cerca de los displays, donde
- * el usuario ya está mirando. El 33% del alto lo deja a ~120 px de la barra de
- * métricas en un móvil de 932 px: presente, sin tapar la lectura de la onda.
- *
- * Acotada en ambos ejes: el 23% del ancho en pantallas anchas sería un panel
- * gigante que saca el badge y las guías del clip (invisible). El alto manda.
+ * Geometría del panel de lente elevado, ÚNICA fuente para la lente y la guía
+ * (cero duplicación de coordenadas). Espacio de pantalla —no proyectado al
+ * piso— porque "grande + arriba" es imposible en el plano del suelo (lo
+ * lejano se achica): el panel vive en pantalla con inclinación elíptica que
+ * sugiere el recostado sobre la grilla.
  */
 export function elevatedLensGeom(state: PpgRenderState): {
   cx: number; cy: number; rx: number; ry: number;
@@ -621,61 +614,13 @@ export function elevatedLensGeom(state: PpgRenderState): {
 } {
   const plot = state.layout.plot;
   const cx = plot.x + plot.w * 0.5;
-  const cy = plot.y + plot.h * 0.33;
-  const rx = Math.min(Math.max(66, plot.w * 0.23), plot.h * 0.50);
+  const cy = plot.y + plot.h * 0.52;
+  // Acotado en ambos ejes: en pantallas anchas el 19% del ancho sería un
+  // panel gigante que saca el badge del clip (invisible). El alto manda.
+  const rx = Math.min(Math.max(56, plot.w * 0.19), plot.h * 0.48);
   const tiltRatio = 0.62;
   const ry = rx * tiltRatio;
   return { cx, cy, rx, ry, innerRx: rx * 0.86, innerRy: ry * 0.86, tiltRatio };
-}
-
-/** Franja del plot donde vive el centro de la ventana, por fase (0..1). */
-const WINDOW_CY_FRAC_SEARCHING = 0.30;
-const WINDOW_CY_FRAC_ACTIVE = 0.34;
-/** Franja de ARRANQUE: la ventana entra desde abajo y ELEVA hasta su sitio. */
-const WINDOW_CY_FRAC_ENTRY = 0.80;
-
-/** Estado del centro vertical animado (módulo: cero allocs por frame). */
-let LENS_CY_SMOOTH = 0;
-let CY_FRAME_KEY = -1;
-let CY_FRAME_VAL = 0;
-/** Anillo de confirmación al ENTRAR en presión IDEAL (flanco LIGHT/UNKNOWN→IDEAL). */
-let ZONE_CONFIRM_AT = -1e9;
-let ZONE_WAS_IDEAL = false;
-
-/**
- * Centro vertical ANIMADO de la ventana: ELEVA con easing desde la franja de
- * arranque (0.80 del plot) hasta su altura por fase — una secuencia de
- * encendido que aparta la ventana del pie de la onda y la acerca a los
- * displays. Idempotente dentro del mismo frame (`state.now` igual → mismo
- * valor): la pintan el chasis y la guía, y ambos deben ver EXACTAMENTE la
- * misma ventana.
- */
-function animatedWindowCenter(state: PpgRenderState): number {
-  const now = state.now;
-  if (now === CY_FRAME_KEY) return CY_FRAME_VAL;
-  const plot = state.layout.plot;
-  const reduced = state.reducedMotion ?? false;
-  const isDetected = state.props.measurementMode === 'gym'
-    ? (state.props.faceDetected ?? state.props.isFingerDetected)
-    : state.props.isFingerDetected;
-  // Al buscar, la ventana sube a invitar; al medir baja levemente (se aparta
-  // del pico de amplitud sin esconderse). Ambas muy por encima del pie de onda.
-  const frac = isDetected ? WINDOW_CY_FRAC_ACTIVE : WINDOW_CY_FRAC_SEARCHING;
-  const target = plot.y + plot.h * frac;
-  if (LENS_CY_SMOOTH <= 0) {
-    // Primer frame tras arranque/reset: nace abajo (elevación de entrada).
-    LENS_CY_SMOOTH = plot.y + plot.h * WINDOW_CY_FRAC_ENTRY;
-  }
-  // Velocidad 2.2/s ≈ 600–800 ms de elevación: se siente, no se espera.
-  const eased = animEase(target, LENS_CY_SMOOTH, now, reduced, 2.2);
-  LENS_CY_SMOOTH = eased;
-  // Flotación sutil incluida en el valor compartido (2px, 7s): chasis y guía
-  // ven EXACTAMENTE la misma ventana. Con reduced-motion se congela.
-  const floatY = reduced ? 0 : Math.sin(now * (Math.PI * 2 / 7000)) * 2;
-  const cy = eased + floatY;
-  CY_FRAME_KEY = now;
-  CY_FRAME_VAL = cy;
-  return cy;
 }
 
 /**
@@ -718,9 +663,9 @@ export function drawFloorOpticalLens3D(
     : phase === 'MONITORING' ? base.rx * 0.85
     : phase === 'ALERT' ? base.rx * 0.90
     : phase === 'MOTION' ? base.rx * 0.95 : base.rx;
-  const alphaTarget = phase === 'SEARCHING' ? 0.78
-    : phase === 'MONITORING' ? 0.96
-    : phase === 'MOTION' ? 0.85 : 0.90;
+  const alphaTarget = phase === 'SEARCHING' ? 0.62
+    : phase === 'MONITORING' ? 0.88
+    : phase === 'MOTION' ? 0.75 : 0.80;
   const rx = animEase(rxTarget, LENS_RX_SMOOTH, now, reduced);
   LENS_RX_SMOOTH = rx;
   const videoAlpha = animEase(alphaTarget, LENS_ALPHA_SMOOTH, now, reduced);
@@ -731,12 +676,10 @@ export function drawFloorOpticalLens3D(
   const ry = rx * tiltRatio;
   const innerRx = rx * 0.86;
   const innerRy = ry * 0.86;
-  // Centro ANIMADO (elevación desde abajo + ajuste por fase + flotación),
-  // compartido con la capa de guía vía `animatedWindowCenter` (idempotente).
-  const cy = animatedWindowCenter(state);
   // Sacudida sutil ante alerta (quieto = sin movimiento): ±2px a ~11Hz.
   const shakeX = phase === 'ALERT' && !reduced ? Math.sin(now * 0.07) * 2 : 0;
   const cx = base.cx + shakeX;
+  const cy = base.cy;
 
   // ── 0. Sombra de contacto: la ventana se RECUESTA sobre la grilla ──
   // Elipse oscura desplazada hacia el frente (abajo): ancla la ventana al
@@ -819,30 +762,6 @@ export function drawFloorOpticalLens3D(
     }
   }
 
-  // 1.7. Confirmación de presión IDEAL: el flanco LIGHT/UNKNOWN→IDEAL emite un
-  // anillo verde que se expande y muere en 900 ms. Es la recompensa visual de
-  // encontrar el punto de la campana fisiológica (la amplitud AC del PPG es
-  // máxima ahí: Sirkiä 2024, Chandrasekhar 2020). Solo hay dato en modo dedo.
-  if (!reduced) {
-    const zone = resolvePressureZone(diag?.fingerPressure, p.acquisitionStatus);
-    if (zone === 'IDEAL') {
-      if (!ZONE_WAS_IDEAL) ZONE_CONFIRM_AT = now;
-      ZONE_WAS_IDEAL = true;
-    } else {
-      ZONE_WAS_IDEAL = false;
-    }
-    const age = now - ZONE_CONFIRM_AT;
-    if (age >= 0 && age < 900) {
-      const t = age / 900;
-      const ringR = innerRx * (0.5 + t * 1.0);
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, ringR, ringR * tiltRatio, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(34, 197, 94, ${((1 - t) * 0.7).toFixed(3)})`;
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-    }
-  }
-
   // 2. Video en vivo del dedo ACOSTADO EN PERSPECTIVA 3D sobre el piso
   const frame = acquireVideoFrame(p.getVideoElement);
 
@@ -914,27 +833,14 @@ export function drawFloorOpticalLens3D(
     ctx.fillText(`${Math.round(progress * 100)}%`, cx, cy + 7);
   }
 
-  // Capa de cristal zafiro: VIÑETA, no velo. El centro queda casi limpio
-  // (0.05) para que el dedo/rostro se vea nítido; el oscurecimiento (0.45)
-  // vive solo en el borde, donde enfoca la mirada sin tapar información.
-  // Velar el centro entero era el error: ocultaba justo lo que hay que ver.
-  const lensGrad = ctx.createRadialGradient(cx, cy, innerRx * 0.55, cx, cy, innerRx);
-  lensGrad.addColorStop(0, 'rgba(4, 12, 24, 0.05)');
-  lensGrad.addColorStop(0.72, 'rgba(2, 8, 18, 0.14)');
-  lensGrad.addColorStop(0.92, 'rgba(1, 4, 10, 0.34)');
-  lensGrad.addColorStop(1, 'rgba(1, 4, 10, 0.48)');
+  // Capa de cristal zafiro translúcida (la grilla respira detrás del video).
+  const lensGrad = ctx.createRadialGradient(cx, cy, innerRx * 0.08, cx, cy, innerRx);
+  lensGrad.addColorStop(0, 'rgba(4, 12, 24, 0.06)');
+  lensGrad.addColorStop(0.60, 'rgba(2, 8, 18, 0.15)');
+  lensGrad.addColorStop(0.85, 'rgba(2, 6, 14, 0.30)');
+  lensGrad.addColorStop(1, 'rgba(1, 4, 10, 0.50)');
   ctx.fillStyle = lensGrad;
   ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
-
-  // Anillo de encuadre interior (focus ring): delimita la zona de lectura
-  // sin peso visual, y late con el pulso real (señal viva, no decoración).
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, innerRx * 0.985, innerRy * 0.985, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = isDetected
-    ? `rgba(0, 242, 255, ${(0.18 + pulse * 0.20).toFixed(3)})`
-    : `rgba(245, 158, 11, ${(0.16 + pulse * 0.16).toFixed(3)})`;
-  ctx.lineWidth = 1;
-  ctx.stroke();
 
   // Micro-scanlines en el piso en perspectiva
   ctx.fillStyle = 'rgba(255, 255, 255, 0.015)';
@@ -1732,8 +1638,8 @@ function clamp(v: number, lo: number, hi: number): number {
 export function drawVisionGuidance3D(
   ctx: CanvasRenderingContext2D,
   state: PpgRenderState,
-  cxIn: number,
-  cyIn: number,
+  cx: number,
+  cy: number,
   rx: number,
   ry: number,
   tiltRatio: number
@@ -1743,10 +1649,6 @@ export function drawVisionGuidance3D(
   const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
   const reduced = state.reducedMotion ?? false;
   const pulse = Math.max(state.sweepPulse, 0.04);
-  // MISMO centro animado que el chasis (idempotente por frame): la guía y la
-  // ventana nunca se desalinean durante la elevación ni la flotación.
-  const cx = cxIn;
-  const cy = animatedWindowCenter(state);
   const geom: WindowGeom = { cx, cy, rx, ry, innerRx: rx, innerRy: ry };
   // En monitoreo la guía baja a presencia mínima (nunca desaparece).
   const presence = state.traceRevealed ? 0.5 : 1;
@@ -1796,69 +1698,22 @@ function drawWindowHeader(
   ctx.restore();
 }
 
-/**
- * Instrucción en PILL (2 o 3 líneas): acción (12px, tono del estado),
- * detalle (11px, atenuado) y —cuando hay dato REAL— la zona de presión
- * (11px, color de zona). Sin pill el texto flota sobre el vídeo y se pierde;
- * con una sola línea se recorta ("CUBRE EL LENTE C…"). La guía es el trabajo
- * de esta ventana: se lee primero que cualquier otro elemento.
- *
- * Vive SIEMPRE en la franja inferior (nunca sobre el objetivo central) y
- * acotada a la elipse: un pill que se sale del clip se ve cortado.
- */
+/** Línea de instrucción única (la misma que anuncia la accesibilidad). */
 function drawCueText(
   ctx: CanvasRenderingContext2D,
   geom: WindowGeom,
   cue: PlacementCue,
+  yFrac: number,
   presence: number,
-  extraLine?: { text: string; rgb: string },
 ): void {
-  const { cx, cy, rx, ry } = geom;
+  const { cx, cy, ry } = geom;
   const rgb = toneRgb(cue.tone);
-  const action = trimToWidth(ctx, cue.action, rx * 1.86);
-  const detail = trimToWidth(ctx, cue.detail, rx * 1.86);
-  const ph = extraLine ? 52 : 36;
-  // Centro fijo en la franja inferior, acotado para caber en la elipse.
-  const py0 = Math.min(cy + ry * 0.42 - ph / 2, cy + ry * 0.88 - ph);
   ctx.save();
   ctx.globalAlpha = presence;
-
   ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
-  const aw = ctx.measureText(action).width;
-  ctx.font = `${TYPE.MICRO}px ${FONT}`;
-  const dw = ctx.measureText(detail).width;
-  const ew = extraLine ? ctx.measureText(extraLine.text).width : 0;
-  const pw = Math.min(rx * 1.98, Math.max(aw, dw, ew) + 34);
-  const px0 = cx - pw / 2;
-
-  // Fondo + borde del tono.
-  ctx.fillStyle = 'rgba(3, 8, 18, 0.86)';
-  ctx.beginPath();
-  ctx.roundRect(px0, py0, pw, ph, 12);
-  ctx.fill();
-  ctx.strokeStyle = `rgba(${rgb}, 0.7)`;
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  // Punto de estado (redundancia forma+color).
-  ctx.beginPath();
-  ctx.arc(px0 + 12, py0 + 15, 3, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(${rgb}, 0.95)`;
-  ctx.fill();
-
-  // Acción + detalle (+ presión real cuando existe).
   ctx.textAlign = 'center';
-  ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
   ctx.fillStyle = `rgba(${rgb}, 0.96)`;
-  ctx.fillText(action, cx + 6, py0 + 19);
-  ctx.font = `${TYPE.MICRO}px ${FONT}`;
-  ctx.fillStyle = 'rgba(203, 213, 225, 0.78)';
-  ctx.fillText(detail, cx + 6, py0 + 33);
-  if (extraLine) {
-    ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
-    ctx.fillStyle = `rgba(${extraLine.rgb}, 0.96)`;
-    ctx.fillText(extraLine.text, cx + 6, py0 + 45);
-  }
+  ctx.fillText(trimToWidth(ctx, cue.action, geom.rx * 1.72), cx, cy + ry * yFrac);
   ctx.restore();
 }
 
@@ -1919,13 +1774,8 @@ function drawFingerGuide3D(
     TIP_INIT = false;
   }
 
-  const zoneRgb = pressureZoneRgb(zone);
-  // El objetivo vive ARRIBA del centro: la franja inferior de la ventana la
-  // ocupa el pill de instrucción (guía primero, adorno después).
-  const gy = cy - Math.min(rx, ry) * 0.16;
-
   const tipOffset: NormPoint | null = tipVisible
-    ? { x: (tipX - cx) / (2 * rx), y: (tipY - gy) / (2 * ry) }
+    ? { x: (tipX - cx) / (2 * rx), y: (tipY - cy) / (2 * ry) }
     : null;
   const cue = resolveFingerPlacementCue({
     detected: isDetected,
@@ -1935,6 +1785,7 @@ function drawFingerGuide3D(
     acquisitionStage: diag?.acquisitionStage,
   });
 
+  const zoneRgb = pressureZoneRgb(zone);
   const reticleRgb = !isDetected
     ? '245, 158, 11'
     : zone === 'HEAVY'
@@ -1950,29 +1801,21 @@ function drawFingerGuide3D(
   const outer = Math.min(rx, ry) * 0.36;
   const core = outer * 0.30;
   const breathe = reduced ? 0 : 0.05 * Math.sin(now * (Math.PI * 2 / 2600));
-  // Aro exterior que RESPIRA y LATE con el pulso cardíaco real (el objetivo
-  // palpitando indica que el sistema está midiendo, no esperando).
-  const ringPulse = reduced ? 0 : 1 + pulse * 0.10;
+  // Aro exterior que respira.
   ctx.strokeStyle = `rgba(${reticleRgb}, ${(0.55 + breathe).toFixed(3)})`;
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.ellipse(cx, gy, outer * ringPulse, outer * ringPulse * tiltRatio, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  // Segundo aro fino (doblete de precisión, como un colimador).
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = `rgba(${reticleRgb}, ${(0.30 + breathe).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.ellipse(cx, gy, outer * 0.78, outer * 0.78 * tiltRatio, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, outer, outer * tiltRatio, 0, 0, Math.PI * 2);
   ctx.stroke();
   // Núcleo de fijación (glow radial).
   const corePulse = reduced ? 0.4 : 0.3 + pulse * 0.3;
   const coreR = core * (reduced ? 1 : 1 + pulse * 0.25);
-  const coreGrad = ctx.createRadialGradient(cx, gy, 0, cx, gy, coreR);
+  const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
   coreGrad.addColorStop(0, `rgba(${reticleRgb}, ${corePulse.toFixed(3)})`);
   coreGrad.addColorStop(1, `rgba(${reticleRgb}, 0)`);
   ctx.fillStyle = coreGrad;
   ctx.beginPath();
-  ctx.ellipse(cx, gy, coreR, coreR * tiltRatio, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, coreR, coreR * tiltRatio, 0, 0, Math.PI * 2);
   ctx.fill();
   // Cuatro marcas cardinales (la retícula se lee como instrumento).
   const tickLen = outer * 0.5;
@@ -1983,8 +1826,8 @@ function drawFingerGuide3D(
     const cos = Math.cos(ang);
     const sin = Math.sin(ang);
     ctx.beginPath();
-    ctx.moveTo(cx + cos * (outer + 2), gy + sin * ((outer + 2) * tiltRatio));
-    ctx.lineTo(cx + cos * (outer + 2 + tickLen), gy + sin * ((outer + 2 + tickLen) * tiltRatio));
+    ctx.moveTo(cx + cos * (outer + 2), cy + sin * ((outer + 2) * tiltRatio));
+    ctx.lineTo(cx + cos * (outer + 2 + tickLen), cy + sin * ((outer + 2 + tickLen) * tiltRatio));
     ctx.stroke();
   }
   // Anillo de bloqueo: centrado + detectado = verde sólido (confirmación).
@@ -1992,7 +1835,7 @@ function drawFingerGuide3D(
     ctx.strokeStyle = 'rgba(34, 197, 94, 0.85)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(cx, gy, outer + 3, (outer + 3) * tiltRatio, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, outer + 3, (outer + 3) * tiltRatio, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 
@@ -2003,19 +1846,19 @@ function drawFingerGuide3D(
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(cx, gy);
+    ctx.moveTo(cx, cy);
     ctx.lineTo(tipX, tipY);
     ctx.stroke();
     ctx.setLineDash([]);
     // Chevón hacia la yema (en el aro de la retícula): indica el sentido.
     const dx = tipX - cx;
-    const dy = (tipY - gy) / Math.max(1e-3, tiltRatio);
+    const dy = (tipY - cy) / Math.max(1e-3, tiltRatio);
     const len = Math.hypot(dx, dy);
     if (len > outer * 0.5) {
       const ux = dx / len;
       const uy = dy / len;
       const chX = cx + ux * (outer + 8);
-      const chY = gy + uy * ((outer + 8) * tiltRatio);
+      const chY = cy + uy * ((outer + 8) * tiltRatio);
       const size = 4;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
       ctx.lineWidth = 1.4;
@@ -2062,22 +1905,16 @@ function drawFingerGuide3D(
   // ── 3. Chevrones de presión (campana fisiológica hecha instrucción) ──
   // FLOJA: flechas hacia dentro (cubre más). FUERTE: hacia fuera (suelta).
   if (!reduced && cue.kind === 'COVER_MORE') {
-    drawPressureChevrons(ctx, cx, gy, outer, tiltRatio, 1, '251, 191, 36', now);
+    drawPressureChevrons(ctx, cx, cy, outer, tiltRatio, 1, '251, 191, 36', now);
   } else if (!reduced && cue.kind === 'RELEASE') {
-    drawPressureChevrons(ctx, cx, gy, outer, tiltRatio, -1, '248, 113, 113', now);
+    drawPressureChevrons(ctx, cx, cy, outer, tiltRatio, -1, '248, 113, 113', now);
   }
 
-  // ── 4. Manómetro de 3 zonas en el borde inferior (arco + marcador) ──
+  // ── 4. Manómetro de 3 zonas con etiqueta textual (accesible) ──
   drawPressureGauge(ctx, geom, zone, zoneRgb, presence, reduced, now);
 
-  // ── 5. Instrucción con presión REAL integrada (misma fuente que el lector
-  // de pantalla): acción + detalle + zona de presión en un solo pill. ──
-  drawCueText(
-    ctx, geom, cue, presence,
-    zone === 'UNKNOWN'
-      ? undefined
-      : { text: `PRESIÓN · ${pressureZoneLabel(zone)}`, rgb: zoneRgb },
-  );
+  // ── 5. Instrucción (la misma que anuncia el lector de pantalla) ──
+  drawCueText(ctx, geom, cue, 0.60, presence);
 
   // ── 6. Cabecera de modo (LED + etiqueta) ──
   drawWindowHeader(ctx, geom, tiltRatio, false, isDetected, presence);
@@ -2114,10 +1951,9 @@ function drawPressureChevrons(
 
 /**
  * Manómetro de presión: arco segmentado en el borde inferior interior
- * (FLOJA · IDEAL · FUERTE) + marcador en la zona activa. La etiqueta TEXTUAL
- * vive integrada en el pill de instrucción (`drawCueText`): un gauge solo de
- * color es inutilizable con daltonismo y no llega a los lectores de pantalla,
- * y duplicar el texto en dos pastillas ocupa la ventana sin aportar.
+ * (FLOJA · IDEAL · FUERTE) + marcador en la zona activa + etiqueta TEXTUAL.
+ * La etiqueta no es opcional: un gauge solo de color es inutilizable con
+ * daltonismo y no llega a los lectores de pantalla.
  */
 function drawPressureGauge(
   ctx: CanvasRenderingContext2D,
@@ -2160,12 +1996,19 @@ function drawPressureGauge(
       ctx.fill();
     }
   }
+  // Etiqueta textual de la zona activa (una sola, sin % inventado).
+  ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = zone === 'UNKNOWN' ? 'rgba(148, 163, 184, 0.75)' : `rgba(${zoneRgb}, 0.96)`;
+  const label = `PRESIÓN · ${pressureZoneLabel(zone)}`;
+  ctx.fillText(trimToWidth(ctx, label, rx * 1.7), cx, cy + ry * 0.88);
+  // Pulso de la etiqueta cuando la presión está fuera de rango (llamado).
+  if (!reduced && (zone === 'LIGHT' || zone === 'HEAVY')) {
+    const t = (Math.sin(now * 0.008) + 1) / 2;
+    ctx.fillStyle = `rgba(${zoneRgb}, ${(t * 0.25).toFixed(3)})`;
+    ctx.fillText(trimToWidth(ctx, label, rx * 1.7), cx, cy + ry * 0.88);
+  }
   ctx.restore();
-  // `now`, `reduced` y `zoneRgb` quedan reservados en la firma: el marcador
-  // activo ya lleva color propio y el latido de alarma vive en el pill.
-  void now;
-  void reduced;
-  void zoneRgb;
 }
 
 /**
@@ -2340,7 +2183,7 @@ function drawFaceGuide3D(
   }
 
   // ── 4. Instrucción textual (única, compartida con accesibilidad) ──
-  drawCueText(ctx, geom, cue, presence);
+  drawCueText(ctx, geom, cue, 0.80, presence);
 
   // ── 5. Cabecera de modo (LED + etiqueta) ──
   drawWindowHeader(ctx, geom, tiltRatio, true, facePresent, presence);
