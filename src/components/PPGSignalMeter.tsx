@@ -72,6 +72,8 @@ export interface PPGSignalMeterProps {
   getVideoElement?: () => HTMLVideoElement | HTMLCanvasElement | null;
   visionHandLandmarks?: readonly { x: number; y: number; z: number }[];
   visionFaceBox?: { x: number; y: number; w: number; h: number };
+  /** Keypoints faciales reales (ojos) para medir frontalidad. */
+  visionFaceKeypoints?: readonly { x: number; y: number; z: number }[];
   webgpuAvail?: 'yes' | 'no' | 'checking';
   encryptionReady?: boolean;
   healthAvail?: 'yes' | 'no' | 'checking';
@@ -179,7 +181,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
     arrhythmiaCount, preserveResults, isPeak, bpm, spo2, rrIntervals,
     rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
-    contactState, acquisitionStatus, getVideoElement, visionHandLandmarks, visionFaceBox, diagnostics,
+    contactState, acquisitionStatus, getVideoElement, visionHandLandmarks, visionFaceBox, visionFaceKeypoints, diagnostics,
   });
 
   const sweepPulseRef = useRef(0);

@@ -1136,6 +1136,7 @@ const Index = () => {
               getVideoElement={() => cameraRef.current?.getVideoElement() ?? canvasRef.current ?? null}
               visionHandLandmarks={vision.hand?.present ? vision.hand.landmarks : undefined}
               visionFaceBox={vision.face?.present ? vision.face.box : undefined}
+              visionFaceKeypoints={vision.face?.present ? vision.face.keypoints : undefined}
               webgpuAvail={webgpuAvail}
               encryptionReady={encryptionReady}
               healthAvail={healthAvail}
