@@ -177,7 +177,7 @@ export const useSaveMeasurement = () => {
       let savedLocally = false;
 
       if (authError || !user) {
-        console.log('⚠️ Guardando medición localmente (ofuscación AES-GCM en dispositivo, no almacenamiento seguro)...');
+        log.info('Guardando medición localmente (ofuscación AES-GCM en dispositivo, no almacenamiento seguro)');
         const localMeasurements = await decryptLocalMeasurements();
 
         const newRecord = {

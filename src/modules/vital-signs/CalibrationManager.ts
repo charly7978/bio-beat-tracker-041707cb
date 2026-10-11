@@ -1,5 +1,6 @@
 import { CalibrationInfo } from '../../types/measurements';
 import type { AnthropometricProfile } from '@/lib/vitals/pwaPhysiologicalBpEngine';
+import { logError } from '@/utils/logger';
 
 export type CalibrationType = 'SPO2' | 'BP' | 'DEVICE' | 'PPG_BASELINE';
 
@@ -45,7 +46,7 @@ export class CalibrationManager {
       }
       this.activeProfileId = localStorage.getItem('active_calibration_id');
     } catch (e) {
-      console.error('Error loading calibrations:', e);
+      logError('CalibrationManager', 'Error loading calibrations:', e);
     }
   }
 
@@ -61,7 +62,7 @@ export class CalibrationManager {
         localStorage.setItem('active_calibration_id', this.activeProfileId);
       }
     } catch (e) {
-      console.error('Error saving calibrations:', e);
+      logError('CalibrationManager', 'Error saving calibrations:', e);
     }
   }
 

@@ -1,3 +1,5 @@
+import { logWarn } from '@/utils/logger';
+
 /**
  * MOTOR DE AUDIO SINTETIZADO — Todo el sonido de la app, sin un solo archivo.
  *
@@ -25,6 +27,10 @@
 export type AudioCue =
   /** Latido: corto y seco. TODO por encima de lo demás. */
   | 'beat'
+  /** Toque/confirmación UI: misma nota del latido, aún más corta. */
+  | 'tap'
+  /** Acción importante aceptada. */
+  | 'commit'
   | 'phaseReady'
   | 'arrhythmia'
   | 'sessionEnd'
@@ -147,7 +153,7 @@ class AudioEngineImpl implements AudioEngine {
   private volume = DEFAULT_VOLUME;
   private enabledFlag = true;
   private maxBeats: number;
-  private breathTimer: ReturnType<typeof setInterval> | null = null;
+  private breathTimer: ReturnType<typeof setTimeout> | null = null;
   private breathPeriodS = 10;
   /** 0 = inhalando, 1 = espirando. */
   private breathPhase: 0 | 1 = 0;
@@ -203,7 +209,7 @@ class AudioEngineImpl implements AudioEngine {
         // exigía `!this.master`, así que NUNCA sonaba: el fallo se
         // manifestaba como "el beep no funciona" en vez de como
         // "el master falló". Se registra y se sigue con salida directa.
-        console.warn('[audioEngine] sin nodo master, se.Connectará directo', err);
+        logWarn('audioEngine', 'sin nodo master, se conectará directo', err);
         this.master = null;
       }
     }
@@ -264,7 +270,7 @@ class AudioEngineImpl implements AudioEngine {
       // El motivo va al log para diagnosticar en dispositivo, pero NO sube el
       // contador: incrementar `cues` por una nota que no se oyó convertiría
       // un sonido ausente en un dato que sí existe.
-      console.warn('[audioEngine] no se pudo reproducir', cue, err);
+      logWarn('audioEngine', 'no se pudo reproducir', cue, err);
       return false;
     }
   }
@@ -332,6 +338,9 @@ class AudioEngineImpl implements AudioEngine {
     if (!this.enabledFlag || this.state !== 'running') return;
     this.stopBreathCue();
     this.breathPeriodS = periodS > 0 ? periodS : 10;
+    // Reiniciar la fase: el primer tono es siempre inhalación y el timer
+    // programa la espiración; sin reset, un reinicio tras stop duplicaba breathIn.
+    this.breathPhase = 0;
     this.play('breathIn');
     // Inhalación = 40 % del ciclo, espiración = 60 %: replica `breathCue.ts`.
     // Cada fase programa su propia pausa, que es la mitad de la duración real
@@ -340,7 +349,14 @@ class AudioEngineImpl implements AudioEngine {
   }
 
   private scheduleBreathPhase(seconds: number): void {
-    this.breathTimer = setInterval(() => {
+    // One-shot: cada fase reprograma la siguiente. Se limpia el timer previo
+    // antes de crear el nuevo para no acumular timers huérfanos.
+    if (this.breathTimer !== null) {
+      clearTimeout(this.breathTimer);
+      this.breathTimer = null;
+    }
+    this.breathTimer = setTimeout(() => {
+      this.breathTimer = null;
       if (this.breathPhase === 0) {
         this.breathPhase = 1;
         this.play('breathOut');
@@ -355,7 +371,7 @@ class AudioEngineImpl implements AudioEngine {
 
   stopBreathCue(): void {
     if (this.breathTimer !== null) {
-      clearInterval(this.breathTimer);
+      clearTimeout(this.breathTimer);
       this.breathTimer = null;
     }
   }

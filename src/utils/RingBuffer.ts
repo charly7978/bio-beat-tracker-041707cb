@@ -1,4 +1,7 @@
 /**
+ * CANÓNICO para series numéricas puras de DSP (Float32Array).
+ * Para puntos PPG con timestamp/isArrhythmia usar CircularBuffer en
+ * ./CircularBuffer.ts. No unificar: tipos y hot-paths distintos.
  * Ring buffer numérico de tamaño fijo basado en Float32Array.
  *
  * Diseñado como reemplazo directo de `number[]` con uso `push` + `shift`
@@ -18,6 +21,9 @@ export class RingF32 {
   private filled = 0;   // muestras válidas (≤ size)
 
   constructor(public readonly size: number) {
+    if (!Number.isInteger(size) || size <= 0) {
+      throw new RangeError(`RingF32 size debe ser entero > 0 (recibido ${size})`);
+    }
     this.buf = new Float32Array(size);
   }
 

@@ -1,6 +1,9 @@
 /**
  * Logger con niveles + métricas de rendimiento.
  * - Niveles configurables vía VITE_LOG_LEVEL ('debug' | 'info' | 'warn' | 'error' | 'silent').
+ * - `silent` = silencio total EXCEPTO `error`: un crash/boundary debe dejar
+ *   rastro incluso en el modo más restrictivo (contrato `silent-except-error`,
+ *   intencional para observabilidad mínima garantizada).
  * - PerfTracker mide latencia por etapa, fps efectivo y jitter de
  *   requestVideoFrameCallback usando metadata.mediaTime cuando está disponible.
  * - No introduce overhead notable: contadores y buffers ring de tamaño fijo.
@@ -37,7 +40,9 @@ export function getLogLevel(): LogLevel {
 }
 
 function emit(level: LogLevel, scope: string, args: unknown[]) {
-  if (ORDER[level] < ORDER[currentLevel]) return;
+  // 'error' nunca se silencia: un crash de render/boundary debe dejar rastro
+  // incluso con VITE_LOG_LEVEL=silent (observabilidad mínima garantizada).
+  if (level !== 'error' && ORDER[level] < ORDER[currentLevel]) return;
   const tag = `[${level.toUpperCase()}][${scope}]`;
   const fn = level === 'error' ? console.error
     : level === 'warn' ? console.warn

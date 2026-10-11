@@ -12,6 +12,7 @@
  */
 
 import React, { Component, ReactNode } from 'react';
+import { logError } from '@/utils/logger';
 import { WifiOff, CloudOff, RefreshCw, Database } from 'lucide-react';
 
 interface Props {
@@ -70,7 +71,7 @@ export class NetworkErrorBoundary extends Component<Props, State> {
         await this.props.onSync();
         this.setState({ pendingOperations: 0 });
       } catch (error) {
-        console.error('[NetworkErrorBoundary] Sync failed:', error);
+        logError('NetworkErrorBoundary', 'Sync failed:', error);
       } finally {
         this.setState({ isSyncing: false });
       }
@@ -88,7 +89,7 @@ export class NetworkErrorBoundary extends Component<Props, State> {
         this.setState({ pendingOperations: parseInt(pending, 10) || 0 });
       }
     } catch (error) {
-      console.error('[NetworkErrorBoundary] Failed to load pending operations:', error);
+      logError('NetworkErrorBoundary', 'Failed to load pending operations:', error);
     }
   }
 
@@ -122,7 +123,7 @@ export class NetworkErrorBoundary extends Component<Props, State> {
       timestamp: new Date().toISOString(),
     };
 
-    console.error('[NetworkErrorBoundary] Network error:', errorContext);
+    logError('NetworkErrorBoundary', 'Network error:', errorContext);
 
     // Enviar a servicio de monitoreo
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

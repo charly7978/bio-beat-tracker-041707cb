@@ -12,6 +12,7 @@
  */
 
 import React, { Component, ReactNode } from 'react';
+import { logError } from '@/utils/logger';
 import { Camera, AlertCircle, RefreshCw, ShieldAlert } from 'lucide-react';
 
 interface Props {
@@ -81,7 +82,7 @@ export class CameraErrorBoundary extends Component<Props, State> {
       retryCount: this.state.retryCount,
     };
 
-    console.error('[CameraErrorBoundary] Camera error:', errorContext);
+    logError('CameraErrorBoundary', 'Camera error:', errorContext);
 
     // Enviar a servicio de monitoreo
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

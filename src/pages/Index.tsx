@@ -281,6 +281,10 @@ const Index = () => {
   const [password, setPassword] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  // Borrado destructivo en dos pasos (sin window.confirm bloqueante):
+  // primer toque arma, segundo confirma; se desarma solo a los 5 s.
+  const [confirmClear, setConfirmClear] = useState(false);
+  const confirmClearTimer = useRef<number | null>(null);
 
   const fetchHistory = useCallback(async () => {
     try {
@@ -317,16 +321,30 @@ const Index = () => {
   }, []);
 
   const handleClearHistory = useCallback(() => {
-    if (window.confirm("¿Estás seguro de que quieres borrar el historial local de este dispositivo?")) {
-      localStorage.removeItem("local_measurements");
-      localStorage.removeItem("bb-crypto-key");
-      fetchHistory();
+    if (!confirmClear) {
+      setConfirmClear(true);
+      toast({ title: "Confirmar borrado", description: "Pulsa LIMPIAR de nuevo para borrar el historial local." });
+      if (confirmClearTimer.current !== null) window.clearTimeout(confirmClearTimer.current);
+      confirmClearTimer.current = window.setTimeout(() => setConfirmClear(false), 5000);
+      return;
     }
-  }, [fetchHistory]);
+    if (confirmClearTimer.current !== null) window.clearTimeout(confirmClearTimer.current);
+    confirmClearTimer.current = null;
+    setConfirmClear(false);
+    localStorage.removeItem("local_measurements");
+    localStorage.removeItem("bb-crypto-key");
+    fetchHistory();
+    toast({ title: "Historial borrado", description: "Historial local de este dispositivo eliminado." });
+  }, [fetchHistory, confirmClear]);
+
+  // Limpieza del timer de confirmación al desmontar (evita setState en desmontado).
+  useEffect(() => () => {
+    if (confirmClearTimer.current !== null) window.clearTimeout(confirmClearTimer.current);
+  }, []);
 
   const handleExportCSV = useCallback(() => {
     if (history.length === 0) {
-      alert("No hay mediciones en el historial para exportar.");
+      toast({ title: "Sin datos", description: "No hay mediciones en el historial para exportar." });
       return;
     }
     // RFC 4180: comillas dobles escapadas como "" y campos siempre entrecomillados.
@@ -377,7 +395,7 @@ const Index = () => {
   const handleAuth = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) {
-      alert("Por favor rellene todos los campos.");
+      toast({ title: "Faltan campos", description: "Por favor rellene todos los campos." });
       return;
     }
     setAuthLoading(true);
@@ -388,20 +406,20 @@ const Index = () => {
           password,
         });
         if (error) throw error;
-        alert("Sesión iniciada correctamente.");
+        toast({ title: "Sesión iniciada", description: "Sesión iniciada correctamente." });
       } else {
         const { error } = await supabase.auth.signUp({
           email,
           password,
         });
         if (error) throw error;
-        alert("Registro completado. Por favor revisa tu correo electrónico para confirmar la cuenta.");
+        toast({ title: "Registro completado", description: "Por favor revisa tu correo electrónico para confirmar la cuenta." });
       }
       setEmail("");
       setPassword("");
     } catch (error: unknown) {
       const err = error as Error;
-      alert(err.message || "Error al procesar la autenticación");
+      toast({ title: "Error de autenticación", description: err.message || "Error al procesar la autenticación" });
     } finally {
       setAuthLoading(false);
     }
@@ -411,10 +429,10 @@ const Index = () => {
     try {
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
-      alert("Sesión cerrada.");
+      toast({ title: "Sesión cerrada", description: "Sesión cerrada." });
     } catch (error: unknown) {
       const err = error as Error;
-      alert(err.message || "Error al cerrar sesión");
+      toast({ title: "Error", description: err.message || "Error al cerrar sesión" });
     }
   }, []);
 
@@ -507,15 +525,15 @@ const Index = () => {
     const weightVal = parseInt(weight, 10);
 
     if (isNaN(ageVal) || ageVal < 1 || ageVal > 120) {
-      alert("Por favor introduce una edad válida");
+      toast({ title: "Edad inválida", description: "Por favor introduce una edad válida" });
       return;
     }
     if (isNaN(heightVal) || heightVal < 50 || heightVal > 250) {
-      alert("Por favor introduce una altura válida");
+      toast({ title: "Altura inválida", description: "Por favor introduce una altura válida" });
       return;
     }
     if (isNaN(weightVal) || weightVal < 10 || weightVal > 300) {
-      alert("Por favor introduce un peso válido");
+      toast({ title: "Peso inválido", description: "Por favor introduce un peso válido" });
       return;
     }
 
@@ -545,7 +563,7 @@ const Index = () => {
 
     if (sysVal && diaVal) {
       if (sysVal < 70 || sysVal > 220 || diaVal < 40 || diaVal > 130) {
-        alert("Los valores de presión arterial están fuera de los rangos lógicos (Sistólica: 70-220, Diastólica: 40-130).");
+        toast({ title: "Rango inválido", description: "Los valores de presión arterial están fuera de los rangos lógicos (Sistólica: 70-220, Diastólica: 40-130)." });
         return;
       }
       
@@ -576,7 +594,7 @@ const Index = () => {
 
     if (spo2Val) {
       if (spo2Val < 70 || spo2Val > 100) {
-        alert("El valor de SpO2 debe estar entre 70 y 100.");
+        toast({ title: "Rango inválido", description: "El valor de SpO2 debe estar entre 70 y 100." });
         return;
       }
 
@@ -603,7 +621,7 @@ const Index = () => {
     }
 
     if (calibratedBP || calibratedSpo2) {
-      alert("Referencia guardada. Se aplicará a las estimaciones experimentales de bienestar (no es validación clínica).");
+      toast({ title: "Referencia guardada", description: "Se aplicará a las estimaciones experimentales de bienestar (no es validación clínica)." });
       setRefSys("");
       setRefDia("");
       setRefSpo2("");
@@ -640,7 +658,7 @@ const Index = () => {
         router.setVitalSigns(newVitals);
       }
     } else {
-      alert("Introduce valores de referencia para calibrar.");
+      toast({ title: "Sin referencia", description: "Introduce valores de referencia para calibrar." });
     }
   }, [refSys, refDia, refSpo2, lastValidResults, router, setLastValidResults]);
 
@@ -1709,7 +1727,7 @@ const Index = () => {
                           onClick={handleClearHistory}
                           className="px-4 py-2 rounded-xl bg-red-950/20 border border-red-900/40 text-red-400 hover:bg-red-950/40 font-bold text-xs transition-all"
                         >
-                          LIMPIAR
+                          {confirmClear ? "CONFIRMAR" : "LIMPIAR"}
                         </button>
                       </div>
 

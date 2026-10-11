@@ -828,9 +828,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         } catch {
           /* sin canvas válido: el próximo rAF lo reintenta */
         }
-        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-          console.warn('[PPGSignalMeter] draw error contenido:', err);
-        }
+        log.warn('draw error contenido:', err);
       }
 
       sweepPulseRef.current = reducedMotionRef.current ? 0 : renderState.sweepPulse;

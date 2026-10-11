@@ -6,6 +6,7 @@
  */
 
 import React, { Component, ReactNode } from 'react';
+import { logError } from '@/utils/logger';
 import { Activity, AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface Props {
@@ -39,8 +40,8 @@ export class VitalSignsErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error('[VitalSignsErrorBoundary] Vital signs error:', error);
-    console.error('Component stack:', errorInfo.componentStack);
+    logError('VitalSignsErrorBoundary', 'Vital signs error:', error);
+    logError('VitalSignsErrorBoundary', 'Component stack:', errorInfo.componentStack);
   }
 
   handleReset = () => {

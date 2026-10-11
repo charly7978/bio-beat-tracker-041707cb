@@ -5,6 +5,9 @@ interface PPGDataPoint {
 }
 
 /**
+ * CANÓNICO para puntos PPG con marca temporal ({time,value,isArrhythmia}).
+ * Para series numéricas puras de DSP usar RingF32 en ./RingBuffer.ts.
+ * No unificar: tipos y hot-paths distintos (objetos vs Float32Array).
  * Ring buffer real O(1) por push.
  * No usa shift(), evita GC churn y latencia en hot path.
  * Internamente mantiene un buffer pre-asignado con cabeza y cola.
@@ -16,6 +19,9 @@ export class CircularBuffer {
   private size = 0;
 
   constructor(size: number) {
+    if (!Number.isInteger(size) || size <= 0) {
+      throw new RangeError(`CircularBuffer size debe ser entero > 0 (recibido ${size})`);
+    }
     this.capacity = size;
     this.buffer = new Array<PPGDataPoint | null>(size).fill(null);
   }

@@ -13,6 +13,7 @@
  */
 
 import React, { Component, ReactNode } from 'react';
+import { logError } from '@/utils/logger';
 import { AlertTriangle, RefreshCw, Activity } from 'lucide-react';
 
 interface Props {
@@ -73,7 +74,7 @@ export class SignalProcessingErrorBoundary extends Component<Props, State> {
       retryCount: this.state.retryCount,
     };
 
-    console.error('[SignalProcessingErrorBoundary] Error caught:', errorContext);
+    logError('SignalProcessingErrorBoundary', 'Error caught:', errorContext);
     
     // Enviar a servicio de monitoreo (ej: Sentry)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

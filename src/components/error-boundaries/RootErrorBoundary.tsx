@@ -1,3 +1,4 @@
+import { logError } from '@/utils/logger';
 import React from 'react';
 
 /**
@@ -24,7 +25,7 @@ export class RootErrorBoundary extends React.Component<RootErrorBoundaryProps, R
   }
 
   componentDidCatch(error: Error) {
-    console.error('ErrorBoundary caught:', error.message);
+    logError('RootErrorBoundary', 'caught:', error.message);
   }
 
   render() {

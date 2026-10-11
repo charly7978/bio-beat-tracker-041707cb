@@ -11,10 +11,9 @@ import { FONT } from "./src/design/tokens";
 export default {
   darkMode: ["class"],
   content: [
-    "./pages/**/*.{ts,tsx}",
-    "./components/**/*.{ts,tsx}",
-    "./app/**/*.{ts,tsx}",
-    "./src/**/*.{ts,tsx}",
+    "./index.html",
+    "./public/**/*.html",
+    "./src/**/*.{ts,tsx,js,jsx,html}",
   ],
   prefix: "",
   theme: {

@@ -154,7 +154,7 @@ export const useSignalProcessor = () => {
           // productor descartaría para siempre esperando un signalReady).
           frameInFlightRef.current = false;
           const err = data as ProcessingError;
-          console.error(`PPGSignalProcessor Web Worker error: ${err.code} ${err.message}`);
+          log.error(`PPGSignalProcessor Web Worker error: ${err.code} ${err.message}`);
         }
       };
 

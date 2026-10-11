@@ -24,8 +24,7 @@ dist-ssr
 *.sln
 *.sw?
 bio-beat-tracker/
-.env
-!.env.example
+# Secretos locales (la plantilla versionada es .env.example, negada al final).
 dev_output.html
 
 # Android build artifacts
@@ -50,3 +49,8 @@ android/capacitor-cordova-android-plugins/.gradle/
 out.txt
 .vercel
 .env*
+diag.tmp.txt
+*.tmp.txt
+.playwright-mcp/
+# La plantilla versionada debe ir DESPUÉS de .env* (el último patrón manda).
+!.env.example
