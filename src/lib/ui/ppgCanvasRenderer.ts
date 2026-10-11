@@ -1915,7 +1915,7 @@ export function drawLiveFingerOpticalLens(
   // el halo responde a la perfusión medida y el velo del cristal a la
   // cobertura del ROI. Sin medida, el factor es neutro: nada se inventa.
   const diagLens = p.diagnostics as
-    | { coverageRatio?: number; acquisitionProgress?: number }
+    | { coverageRatio?: number }
     | undefined;
   const piMeasured = Math.max(0, p.perfusionIndex ?? 0);
   const piFactor = Math.min(1, piMeasured * 50);
@@ -1923,9 +1923,6 @@ export function drawLiveFingerOpticalLens(
     ? Math.max(0, Math.min(1, diagLens.coverageRatio))
     : null;
   const coverageNorm = coverageMeasured === null ? 0 : Math.min(1, coverageMeasured / 0.4);
-  const progressMeasured = typeof diagLens?.acquisitionProgress === 'number' && Number.isFinite(diagLens.acquisitionProgress)
-    ? Math.max(0, Math.min(1, diagLens.acquisitionProgress))
-    : 0;
 
   // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame)
   if (mode === 'CALIBRATION') {
