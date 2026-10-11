@@ -33,7 +33,7 @@ export interface Ppg3DSettings {
 export const usePpg3dSettings = create<Ppg3DSettings>()(
   persist(
     (set) => ({
-      enabled: false,
+      enabled: true,
       intensity: 1,
       toggle: () => set((s) => ({ enabled: !s.enabled })),
       setEnabled: (v) => set({ enabled: v }),
@@ -41,7 +41,11 @@ export const usePpg3dSettings = create<Ppg3DSettings>()(
     }),
     {
       name: 'ppg-3d-settings',
-      version: 1,
+      // v2: el modo 3D (con guía viva) es la experiencia por defecto.
+      // Sin función migrate, un version mismatch descarta el estado
+      // persistido y aplica los defaults: quienes tenían 2D guardado
+      // reciben el 3D una sola vez (el toggle sigue disponible).
+      version: 2,
       storage: createJSONStorage(() => localStorage),
       partialize: (s) => ({ enabled: s.enabled, intensity: s.intensity }),
     },
