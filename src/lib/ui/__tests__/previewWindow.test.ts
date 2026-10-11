@@ -177,11 +177,16 @@ describe('previewWindow — mapeo vídeo → ventana', () => {
   });
 
   it('normBoxToWindow convierte ancho y alto en radios', () => {
-    const e = normBoxToWindow({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, GEOM);
-    expect(e.cx).toBeCloseTo(GEOM.cx, 6);
-    expect(e.cy).toBeCloseTo(GEOM.cy, 6);
-    expect(e.rx).toBeCloseTo(GEOM.innerRx, 6);
-    expect(e.ry).toBeCloseTo(GEOM.innerRy, 6);
+    // Caja de ancho 0.5 → radio = 0.5 × innerRx (la caja ocupa la mitad).
+    const half = normBoxToWindow({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, GEOM);
+    expect(half.cx).toBeCloseTo(GEOM.cx, 6);
+    expect(half.cy).toBeCloseTo(GEOM.cy, 6);
+    expect(half.rx).toBeCloseTo(GEOM.innerRx * 0.5, 6);
+    expect(half.ry).toBeCloseTo(GEOM.innerRy * 0.5, 6);
+    // Caja de ancho 1 → radio = innerRx exacto.
+    const full = normBoxToWindow({ x: 0, y: 0, w: 1, h: 1 }, GEOM);
+    expect(full.rx).toBeCloseTo(GEOM.innerRx, 6);
+    expect(full.ry).toBeCloseTo(GEOM.innerRy, 6);
   });
 
   it('frameToCropNorm mapea el recorte central cuadrado (vídeo apaisado)', () => {
