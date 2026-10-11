@@ -1,4 +1,5 @@
 /**
+<<<<<<< HEAD
  * PPG 3D PROJECTION — Monitor cardíaco ICU premium en perspectiva real.
  *
  * Render en CANVAS 2D PURO con proyección pinhole 1/z (cero Three.js, cero WebGL).
@@ -13,6 +14,17 @@
  *      en 2 strokes), horizonte tenue, marco perimetral, rótulo PLETH real
  *      (25 mm/s · 0.5–4 Hz), ejes con píldoras legibles y ondas de choque
  *      elípticas solo en sístole.
+=======
+ * PPG 3D PROJECTION — Monitor cardíaco profesional en perspectiva real.
+ *
+ * Render en CANVAS 2D PURO con proyección pinhole 1/z (cero Three.js, cero WebGL).
+ * Lenguaje visual clínico equivalente al modo 2D premium (mismas 3 pasadas de
+ * fósforo de `CLINICAL_PALETTE` / `CARDIAC_WAVE_CONFIG`, más una 4ª pasada de
+ * núcleo blanco adicional en 3D), elevado a arquitectura 3D.
+ *
+ *   1) GRILLA-PISO 3D fluida (Z-travel continuo con smoothstep), resplandor
+ *      atmosférico en el horizonte y ondas de choque elípticas en el piso.
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
  *   2) MURO VOLUMÉTRICO DE LA ONDA, DE PIE SOBRE LA GRILLA:
  *      - Su LÍNEA DE PIE vive EXACTAMENTE en el plano del piso (misma
  *        `floorPoint` 1/z que filas y columnas): el extremo antiguo (u=0) yace
@@ -26,6 +38,7 @@
  *        plana y sin aplanar la amplitud en el suelo.
  *      - Cinta volumétrica: extrusión en Z (RIBBON_Z) con cara superior visible
  *        (la cámara mira el piso desde arriba) + reflejo EXACTO sobre el piso
+<<<<<<< HEAD
  *        (espejo del plano: y_refl = 2·groundY − y_cresta) + doble brillo de
  *        contacto a lo largo del pie.
  *      - Cresta con fósforo clínico por LOTES DE COLOR (≤8 strokes: 4 pasadas ×
@@ -43,6 +56,24 @@
  *      (≤ PATH_MAX pts), gradientes cacheados por geometría (el pulso modula
  *      globalAlpha, no reconstruye stops), filas por lotes, dial estático,
  *      cero shadowBlur y cero measureText en bucle por frame.
+=======
+ *        (espejo del plano: y_refl = 2·groundY − y_cresta) + brillo de contacto
+ *        a lo largo del pie.
+ *      - Cresta con fósforo clínico equivalente al modo 2D premium: mismos
+ *        anchos BLOOM/GLOW/CORE de `CARDIAC_WAVE_CONFIG` y `CLINICAL_PALETTE`
+ *        (bloom/glow/core), con una 4ª pasada de núcleo blanco ADICIONAL en 3D
+ *        (el 2D no la tiene); anchura física por bandas 1/z; arritmia en
+ *        carmesí clínico (solo con trazo revelado).
+ *      - Fiduciales SYS/DIA/T/DIC de calibre sobre la cara del muro, tomados
+ *        de la MISMA detección canónica del modo 2D
+ *        (`detectPhysiologicalFiducials`): la detección clínica es compartida,
+ *        el MARCADOR es propio del 3D (calibre cresta→pie + rótulos + anillo
+ *        de impacto; el 2D usa su triángulo y 'ARR'); cursor de cabeza con
+ *        anillos de pulso.
+ *   3) FLUIDEZ MÁXIMA: proyector memoizado, pools TypedArray, math escalar sin
+ *      asignaciones en el camino caliente, decimación adaptativa del camino
+ *      (≤ PATH_MAX pts), caché de gradientes, cero shadowBlur por frame.
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
  */
 import {
   CARDIAC_WAVE_CONFIG,
@@ -138,6 +169,10 @@ const MAX_LIFT_FRAC = 0.65;
  */
 const WAVE_YAW_Z_BASE = 0.62; // profundidad del pie antiguo (u=0), × intensity
 const RIBBON_Z = 0.1; // grosor de cinta volumétrica en Z
+<<<<<<< HEAD
+=======
+const CREST_BANDS = 4; // bandas de escala para el grosor físico de la cresta
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
 const PATH_MAX = 512; // tope de muestras del camino (decimación adaptativa)
 
 // Geometría de la grilla ensanchada — compartida con drawGrid3D para que el
@@ -148,9 +183,13 @@ const GRID_WIDE_FACTOR = 1.45;
 const WAVE_X_DEPTH_CAP =
   (Math.ceil(GRID_TARGET_COLS / 2) * GRID_WIDE_FACTOR * 2) / GRID_TARGET_COLS;
 
+<<<<<<< HEAD
 // Acentos de la escena 3D — familia CLÍNICA (no sci-fi): el verde fósforo es
 // la onda PLETH (IEC 60601-1-8 + Philips/GE); el cyan queda relegado a un
 // único acento frío de profundidad en el horizonte para no competir con ella.
+=======
+// Acentos de la escena 3D (horizonte/láseres): lenguaje de profundidad propio.
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
 const C = {
   cyan: '0, 242, 255',
   horizon: '0, 255, 65',
@@ -295,7 +334,11 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
 
+<<<<<<< HEAD
   // 1. Negro clínico puro + velo tenue de fósforo (gradiente cacheado por tamaño)
+=======
+  // 1. Fondo espacial profundo con viñeta (gradiente cacheado por tamaño)
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   ctx.fillStyle = getGridBackgroundGradient(ctx, plot.y, plot.h);
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
 
@@ -451,6 +494,7 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.restore();
   }
 
+<<<<<<< HEAD
   // 8. Borde frontal (Baseline cero, doble pasada como el baseline 2D: halo
   //    tenue 3px + núcleo 2.2px — la onda se apoya exactamente sobre esta
   //    fila y debe compartir su fósforo)
@@ -464,6 +508,16 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.lineTo(fr.x, fr.y);
   ctx.stroke();
   ctx.strokeStyle = `rgba(${SIGNAL_RGB}, 0.90)`;
+=======
+  // 8. Borde frontal (Baseline cero con resplandor — familia clínica: la onda
+  //    se apoya exactamente sobre esta fila, debe compartir fósforo)
+  const fl = proj.floorPoint(-halfX, proj.zNear);
+  const fr = proj.floorPoint(halfX, proj.zNear);
+  ctx.save();
+  ctx.strokeStyle = `rgba(${SIGNAL_RGB}, 0.90)`;
+  ctx.shadowColor = CLINICAL_PALETTE.SIGNAL;
+  ctx.shadowBlur = 0;
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   ctx.lineWidth = 2.2;
   ctx.beginPath();
   ctx.moveTo(fl.x, fl.y);
@@ -494,8 +548,11 @@ function drawGridReferences3D(
   // Regla de amplitud: invierte EXACTAMENTE el mapeo del render
   // (pct → h = pct^WAVE_SHARPNESS_EXPONENT) para que cada tick marque la
   // altura real a la que el valor se dibuja en la cara del muro (u=0).
+<<<<<<< HEAD
   // Acabado premium: guía discontinua tenue + píldora oscura tras la cifra
   // (legible sobre el muro) + halo oscuro del texto.
+=======
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   const sharpExp = CARDIAC_WAVE_CONFIG.WAVE_SHARPNESS_EXPONENT;
   ctx.textAlign = 'left';
   for (let i = 0; i <= 4; i++) {
@@ -503,12 +560,17 @@ function drawGridReferences3D(
     const val = stats.min + pct * range;
     const h = Math.pow(pct, sharpExp);
     const p = proj.waveCrestPoint(0, h);
+<<<<<<< HEAD
     ctx.strokeStyle = 'rgba(0, 255, 65, 0.45)';
+=======
+    ctx.strokeStyle = 'rgba(255,255,255,0.30)';
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(plot.x + 2, p.y);
     ctx.lineTo(plot.x + 8, p.y);
     ctx.stroke();
+<<<<<<< HEAD
     // Guía discontinua tenue del tick hacia el muro (24px, nunca invade).
     ctx.strokeStyle = 'rgba(0, 255, 65, 0.10)';
     ctx.setLineDash([3, 4]);
@@ -517,11 +579,16 @@ function drawGridReferences3D(
     ctx.lineTo(plot.x + 32, p.y);
     ctx.stroke();
     ctx.setLineDash([]);
+=======
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
     // El tick inferior vive en la zona por la que pasa la línea de pie del
     // muro (extremo u≈0, x≈plot.x+10): su etiqueta sube por encima del tick
     // para no empapelarse con el pie ni con su reflejo.
     const labelDy = i === 0 ? -8 : 3;
+<<<<<<< HEAD
     const label = val.toFixed(0);
+=======
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
     ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
     const labelW = ctx.measureText(label).width;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
@@ -530,7 +597,11 @@ function drawGridReferences3D(
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
     ctx.strokeText(label, plot.x + 10, p.y + labelDy);
     ctx.fillStyle = '#ffffff';
+<<<<<<< HEAD
     ctx.fillText(label, plot.x + 10, p.y + labelDy);
+=======
+    ctx.fillText(val.toFixed(0), plot.x + 10, p.y + labelDy);
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   }
   // Unidad honesta del eje: la onda PPG se grafica en unidades arbitrarias
   // autoadaptativas (rango del buffer), NO en mmHg — nunca fingir presión.
@@ -540,6 +611,7 @@ function drawGridReferences3D(
 
   const seconds = Math.floor(WINDOW_MS / 1000);
   ctx.font = `bold ${TYPE.LABEL}px ${FONT}`;
+<<<<<<< HEAD
   for (let sBack = 0; sBack <= seconds; sBack++) {
     const u = 1 - (sBack * 1000) / WINDOW_MS;
     // Etiquetas temporales colgando de la LÍNEA DE PIE del muro sobre la grilla,
@@ -559,6 +631,17 @@ function drawGridReferences3D(
     ctx.strokeText(label, p.x, p.y + 14);
     ctx.fillStyle = '#ffffff';
     ctx.fillText(label, p.x, p.y + 14);
+=======
+  ctx.fillStyle = '#ffffff';
+  for (let sBack = 0; sBack <= seconds; sBack++) {
+    const u = 1 - (sBack * 1000) / WINDOW_MS;
+    // Etiquetas temporales colgando de la LÍNEA DE PIE del muro sobre la grilla.
+    const p = proj.waveFootPoint(u);
+    // Alineación según el borde: las del extremo se anclan hacia adentro para
+    // no quedar partidas por el clip del plot.
+    ctx.textAlign = sBack === 0 ? 'right' : sBack === seconds ? 'left' : 'center';
+    ctx.fillText(`-${sBack}s`, p.x, p.y + 14);
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   }
   ctx.textAlign = 'center';
 }
@@ -619,9 +702,14 @@ export function drawFloorOpticalLens3D(
   const innerRx = rx * 0.86;
   const innerRy = ry * 0.86;
 
+<<<<<<< HEAD
   // 1. Halo tenue en el piso (aura CACHEADA por geometría; el latido y el PI
   //    solo modulan globalAlpha + escala — cero createRadialGradient variable
   //    por frame). reduced-motion: aura congelada (WCAG 2.3.3).
+=======
+  // 1. Halo acústico vascular bioluminiscente en el piso (Elipse 3D reactiva al latido y PI).
+  //    reduced-motion: aura congelada (WCAG 2.3.3), solo la geometría base.
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   const pi = p.perfusionIndex ?? 0;
   const piFactor = Math.min(1.0, pi * 50);
   const pulse = state.reducedMotion ? 0 : Math.max(state.sweepPulse, 0.04);
@@ -761,6 +849,48 @@ export function drawFloorOpticalLens3D(
   ctx.moveTo(cx, cy - crossLenY); ctx.lineTo(cx, cy + crossLenY);
   ctx.stroke();
 
+<<<<<<< HEAD
+=======
+  // Escáner láser 3D de grado quirúrgico que barre el piso en el eje de profundidad Z.
+  // reduced-motion: haz y dial congelados (WCAG 2.3.3 — la decoración no anima).
+  const animNow = state.reducedMotion ? 0 : state.now;
+  const scanZOffset = Math.sin(animNow * 0.0028) * (innerRy * 0.72);
+  const scanBeamY = cy + scanZOffset;
+  const ribbonDepth = 6 * tiltRatio;
+
+  // Estela Gaussiana luminiscente del láser en el piso en perspectiva
+  const trailGrad = ctx.createLinearGradient(0, scanBeamY - ribbonDepth, 0, scanBeamY + ribbonDepth);
+  trailGrad.addColorStop(0, 'rgba(0, 242, 255, 0)');
+  trailGrad.addColorStop(0.5, isDetected ? 'rgba(0, 242, 255, 0.22)' : 'rgba(245, 158, 11, 0.16)');
+  trailGrad.addColorStop(1, 'rgba(0, 242, 255, 0)');
+  ctx.fillStyle = trailGrad;
+  ctx.fillRect(cx - innerRx * 0.76, scanBeamY - ribbonDepth, innerRx * 1.52, ribbonDepth * 2);
+
+  // Haz láser quirúrgico principal con bloom
+  ctx.strokeStyle = isDetected ? 'rgba(0, 242, 255, 0.85)' : 'rgba(245, 158, 11, 0.75)';
+  ctx.shadowColor = isDetected ? '#00f2ff' : '#f59e0b';
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(cx - innerRx * 0.78, scanBeamY);
+  ctx.lineTo(cx + innerRx * 0.78, scanBeamY);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Marcas axiales de calibración micrométrica sobre el haz láser móvil
+  ctx.strokeStyle = isDetected ? 'rgba(255, 255, 255, 0.75)' : 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 0.8;
+  const tickFractions = [-0.6, -0.3, 0, 0.3, 0.6];
+  for (let k = 0; k < tickFractions.length; k++) {
+    const tx = cx + innerRx * tickFractions[k];
+    const th = (k === 2 ? 3.5 : 2.0) * tiltRatio;
+    ctx.beginPath();
+    ctx.moveTo(tx, scanBeamY - th);
+    ctx.lineTo(tx, scanBeamY + th);
+    ctx.stroke();
+  }
+
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   ctx.restore(); // Fin del clip elíptico 3D
 
   // 3. Bisel elíptico sobrio en el plano de suelo (2 strokes fijos)
@@ -792,9 +922,15 @@ export function drawFloorOpticalLens3D(
     }
   }
 
+<<<<<<< HEAD
   // Cruceta cardinal ESTÁTICA (4 ticks N/S/E/O en un solo stroke — el dial
   // giratorio de 24 divisiones costaba 24 strokes/frame y distraía del trazado).
   ctx.strokeStyle = 'rgba(0, 255, 65, 0.30)';
+=======
+  // Dial colimador de 24 divisiones con marcas de azimut cardinal en el piso
+  const rot = (animNow * 0.0008) % (Math.PI * 2);
+  ctx.strokeStyle = 'rgba(103, 232, 249, 0.32)';
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   ctx.lineWidth = 0.8;
   ctx.beginPath();
   const cardR = innerRx + 2;
@@ -902,11 +1038,17 @@ function getFaceGradient(
   if (key !== FACE_GRAD_KEY || !FACE_GRAD) {
     const g = ctx.createLinearGradient(0, nearY, 0, horizonY);
     if (revealed) {
+<<<<<<< HEAD
       // Cara con presencia premium: base legible que culmina en fósforo junto
       // a la cresta (sin pasarse: el protagonista sigue siendo el trazo).
       g.addColorStop(0, `rgba(${SIGNAL_RGB}, 0.06)`);
       g.addColorStop(0.55, `rgba(${SIGNAL_RGB}, 0.17)`);
       g.addColorStop(1, `rgba(${SIGNAL_RGB}, 0.30)`);
+=======
+      g.addColorStop(0, `rgba(${SIGNAL_RGB}, 0.05)`);
+      g.addColorStop(0.55, `rgba(${SIGNAL_RGB}, 0.15)`);
+      g.addColorStop(1, `rgba(${SIGNAL_RGB}, 0.24)`);
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
     } else {
       g.addColorStop(0, 'rgba(148, 163, 184, 0.03)');
       g.addColorStop(1, 'rgba(148, 163, 184, 0.09)');
@@ -963,18 +1105,26 @@ function getGridBackgroundGradient(
 ): CanvasGradient {
   const key = `${plotY | 0}:${plotH | 0}`;
   if (key !== GRID_BG_KEY || !GRID_BG) {
+<<<<<<< HEAD
     // Negro clínico puro con velo mínimo de fósforo al centro (pantalla
     // caliente ICU, como el halo del grid 2D cacheado).
     const g = ctx.createLinearGradient(0, plotY, 0, plotY + plotH);
     g.addColorStop(0, '#000000');
     g.addColorStop(0.45, '#030805');
     g.addColorStop(1, '#000000');
+=======
+    const g = ctx.createLinearGradient(0, plotY, 0, plotY + plotH);
+    g.addColorStop(0, '#02050e');
+    g.addColorStop(0.45, '#050b18');
+    g.addColorStop(1, '#010307');
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
     GRID_BG = g;
     GRID_BG_KEY = key;
   }
   return GRID_BG;
 }
 
+<<<<<<< HEAD
 // Resplandor del horizonte CACHEADO por geometría: el pulso late con
 // globalAlpha en el caller, nunca reconstruyendo stops por frame.
 let HORIZON_GLOW_KEY = '';
@@ -1000,6 +1150,8 @@ function getHorizonGlowGradient(
   return HORIZON_GLOW;
 }
 
+=======
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
 function getColumnGradients(
   ctx: CanvasRenderingContext2D,
   proj: Projector,
@@ -1014,6 +1166,7 @@ function getColumnGradients(
     const far = proj.floorPoint(k * cellPx, proj.zFar);
     const isCenter = k === 0;
     const isMajor = k % 3 === 0;
+<<<<<<< HEAD
     // Familia clínica: fósforo verde en las tres jerarquías (el cyan frío
     // queda solo para el eje central, un único acento de profundidad).
     const rgb = isCenter ? C.cyan : C.gridMinor;
@@ -1021,6 +1174,11 @@ function getColumnGradients(
     const g = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
     g.addColorStop(0, `rgba(${rgb}, ${a0})`);
     g.addColorStop(0.7, `rgba(${rgb}, 0.06)`);
+=======
+    const g = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
+    g.addColorStop(0, `rgba(${isCenter ? C.cyan : isMajor ? C.horizon : C.gridMinor}, ${isCenter ? 0.65 : isMajor ? 0.40 : 0.18})`);
+    g.addColorStop(0.7, `rgba(${isCenter ? C.cyan : isMajor ? C.horizon : C.gridMinor}, 0.08)`);
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
     g.addColorStop(1, 'rgba(0, 0, 0, 0)');
     arr.push(g);
   }
@@ -1029,6 +1187,7 @@ function getColumnGradients(
   return arr;
 }
 
+<<<<<<< HEAD
 // ── Cachés de la lente de piso (aura + cristal): geometría estable por
 // tamaño; el estado (detectada/no) solo cambia la clave, nunca los stops. ──
 let LENS_AURA_KEY = '';
@@ -1110,6 +1269,8 @@ function getCachedBadgeText(
   return t;
 }
 
+=======
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
 /** Catmull-Rom C1 sobre arrays del pool (asignación cero). */
 function traceSmoothPath(
   ctx: CanvasRenderingContext2D,
@@ -1186,6 +1347,7 @@ export interface FiducialMarks3D {
   diastolicTroughs: Array<{ x: number; y: number; val: number }>;
 }
 
+<<<<<<< HEAD
 /** Fósforo de la cresta por LOTES DE COLOR (como el 2D: máx 2 beginPath por
  *  pasada — normal + arritmia). El grosor usa la escala MEDIA del camino
  *  (determinista por frame, sin flicker de bandas) y el spline se reinicia en
@@ -1275,6 +1437,43 @@ function traceSmoothPathRange(
       p2x, p2y,
     );
   }
+=======
+/** Pasadas de fósforo de un segmento de cresta — mismo estilo clínico que el
+ *  modo 2D (BLOOM/GLOW/CORE de CARDIAC_WAVE_CONFIG + CLINICAL_PALETTE), con
+ *  una 4ª pasada de núcleo blanco adicional en 3D (el 2D no la tiene). */
+function drawCrestSeg3D(
+  ctx: CanvasRenderingContext2D,
+  from: number,
+  to: number,
+  arr: boolean,
+  bandScale: number,
+  revealed: boolean,
+): void {
+  ctx.beginPath();
+  traceSmoothPath(ctx, POOL_CREST_X, POOL_CREST_Y, from, to);
+  if (!revealed) {
+    ctx.strokeStyle = CLINICAL_PALETTE.SIGNAL_IDLE;
+    ctx.lineWidth = 1.6 * bandScale;
+    ctx.stroke();
+    return;
+  }
+  // PASS 1 — Outer bloom (widest, very low alpha)
+  ctx.strokeStyle = arr ? CLINICAL_PALETTE.SIGNAL_ARR_BLOOM : CLINICAL_PALETTE.SIGNAL_BLOOM;
+  ctx.lineWidth = CARDIAC_WAVE_CONFIG.BLOOM_WIDTH * bandScale;
+  ctx.stroke();
+  // PASS 2 — Mid glow halo
+  ctx.strokeStyle = arr ? CLINICAL_PALETTE.SIGNAL_ARR_GLOW : CLINICAL_PALETTE.SIGNAL_GLOW_PASS;
+  ctx.lineWidth = CARDIAC_WAVE_CONFIG.GLOW_WIDTH * bandScale;
+  ctx.stroke();
+  // PASS 3 — Sharp core (clinical width)
+  ctx.strokeStyle = arr ? CLINICAL_PALETTE.SIGNAL_ARR : CLINICAL_PALETTE.SIGNAL;
+  ctx.lineWidth = CARDIAC_WAVE_CONFIG.CORE_STROKE_WIDTH * bandScale;
+  ctx.stroke();
+  // PASS 4 — White phosphor nucleus (EXTRA 3D: el modo 2D no la tiene)
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(0.6, 0.9 * bandScale);
+  ctx.stroke();
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
 }
 
 /**
@@ -1384,6 +1583,7 @@ export function drawWaveRibbon3D(
   // frontal con gradiente cacheado) → arritmia → fósforo clínico → fiduciales
   // → cursor. Cero shadowBlur en el camino caliente.
 
+<<<<<<< HEAD
   // 1) Brillo de CONTACTO en doble pasada (halo + núcleo, como el baseline
   //    2D): la línea de pie emite luz sobre la grilla.
   ctx.lineWidth = 5;
@@ -1393,6 +1593,10 @@ export function drawWaveRibbon3D(
   for (let i = 1; i < pathN; i++) ctx.lineTo(POOL_FOOT_X[i], POOL_FOOT_Y[i]);
   ctx.stroke();
   ctx.lineWidth = 2;
+=======
+  // 1) Brillo de CONTACTO: la línea de pie emite luz sobre la grilla.
+  ctx.lineWidth = 3;
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   ctx.strokeStyle = revealed ? CLINICAL_PALETTE.SIGNAL_DIM : 'rgba(148, 163, 184, 0.18)';
   ctx.beginPath();
   ctx.moveTo(POOL_FOOT_X[0], POOL_FOOT_Y[0]);
@@ -1460,6 +1664,7 @@ export function drawWaveRibbon3D(
     }
   }
 
+<<<<<<< HEAD
   // 6) Cresta con fósforo clínico por LOTES (≤8 strokes): mismos anchos
   //    BLOOM/GLOW/CORE de CARDIAC_WAVE_CONFIG y paleta CLINICAL, más núcleo
   //    blanco adicional en 3D. El grosor usa la escala MEDIA del camino
@@ -1506,6 +1711,45 @@ export function drawWaveRibbon3D(
     ctx.stroke();
   }
 
+=======
+  // 6) Cresta con fósforo clínico equivalente al modo 2D premium: mismos
+  //    anchos BLOOM/GLOW/CORE de CARDIAC_WAVE_CONFIG y paleta CLINICAL, más
+  //    una 4ª pasada de núcleo blanco adicional en 3D; grosor FÍSICO por
+  //    bandas de escala 1/z.
+  let sMin = Infinity;
+  let sMax = -Infinity;
+  for (let i = 0; i < pathN; i++) {
+    const sc = POOL_CREST_SCALE[i];
+    if (sc < sMin) sMin = sc;
+    if (sc > sMax) sMax = sc;
+  }
+  const sRange = sMax - sMin > 1e-6 ? sMax - sMin : 1e-6;
+
+  let s = 0;
+  while (s < pathN - 1) {
+    const arr = POOL_ISARR[s] === 1;
+    const band = Math.max(
+      0,
+      Math.min(CREST_BANDS - 1, Math.floor(((POOL_CREST_SCALE[s] - sMin) / sRange) * CREST_BANDS)),
+    );
+    let e = s;
+    while (e < pathN - 1) {
+      const arrE = POOL_ISARR[e] === 1;
+      const bandE = Math.max(
+        0,
+        Math.min(CREST_BANDS - 1, Math.floor(((POOL_CREST_SCALE[e] - sMin) / sRange) * CREST_BANDS)),
+      );
+      if (arrE !== arr || bandE !== band) break;
+      e++;
+    }
+    // Escala representativa de la banda (su centro) → grosor proporcional real.
+    const bandScale = sMin + ((band + 0.5) / CREST_BANDS) * sRange;
+    drawCrestSeg3D(ctx, s, e, arr, bandScale, revealed);
+    s = e;
+  }
+  ctx.shadowBlur = 0;
+
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   // 7) Fiduciales 3D de calibre — MISMA detección clínica canónica que el modo
   //    2D (`detectPhysiologicalFiducials`, compartida por el renderer): lo
   //    compartido es la DETECCIÓN; el marcador se re-dibuja aquí como calibre
@@ -1598,6 +1842,7 @@ export function drawWaveRibbon3D(
         // Solo el marcador de morfología (SYS/ARR): el valor numérico es PPG
         // en unidades autoadaptativas — imprimirlo junto a SYS/DIA sugeriría
         // mmHg, y no lo es. La amplitud ya se lee en el eje (u.a.).
+<<<<<<< HEAD
         // Halo oscuro para legibilidad premium sobre el muro.
         const sysLabel = isArr ? 'ARR' : 'SYS';
         ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
@@ -1606,6 +1851,11 @@ export function drawWaveRibbon3D(
         ctx.strokeText(sysLabel, px, py - 11);
         ctx.fillStyle = isArr ? CLINICAL_PALETTE.TEXT_DANGER : 'rgba(255, 255, 255, 0.92)';
         ctx.fillText(sysLabel, px, py - 11);
+=======
+        ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
+        ctx.fillStyle = isArr ? CLINICAL_PALETTE.TEXT_DANGER : 'rgba(255, 255, 255, 0.85)';
+        ctx.fillText(isArr ? 'ARR' : 'SYS', px, py - 11);
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
         sysDrawn++;
       }
 
@@ -1639,6 +1889,7 @@ export function drawWaveRibbon3D(
         // Solo el marcador DIA (sin número): el valle es morfología PPG, no
         // presión arterial — ver comentario del pico SYS.
         const below = py + 24 <= fy - 2;
+<<<<<<< HEAD
         const diaY = below ? py + 24 : py - 21;
         ctx.font = `${TYPE.MICRO}px ${FONT}`;
         ctx.lineWidth = 3;
@@ -1646,6 +1897,11 @@ export function drawWaveRibbon3D(
         ctx.strokeText('DIA', px, diaY);
         ctx.fillStyle = CLINICAL_PALETTE.TEXT_SECONDARY;
         ctx.fillText('DIA', px, diaY);
+=======
+        ctx.font = `${TYPE.MICRO}px ${FONT}`;
+        ctx.fillStyle = CLINICAL_PALETTE.TEXT_SECONDARY;
+        ctx.fillText('DIA', px, below ? py + 24 : py - 21);
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
         diaDrawn++;
       }
     }
@@ -1670,9 +1926,12 @@ export function drawWaveRibbon3D(
           tDrawn < 3 && px >= plotLeft && px <= plotRight && canPlaceLabel(px);
         if (canT) {
           ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
+<<<<<<< HEAD
           ctx.lineWidth = 3;
           ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
           ctx.strokeText('T', px, py - 7);
+=======
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
           ctx.fillStyle = CLINICAL_PALETTE.SIGNAL;
           ctx.fillText('T', px, py - 7);
           tDrawn++;
@@ -1699,9 +1958,12 @@ export function drawWaveRibbon3D(
         canPlaceLabel(px);
       if (canDic) {
         ctx.font = `${TYPE.MICRO}px ${FONT}`;
+<<<<<<< HEAD
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
         ctx.strokeText('DIC', px, py - 7);
+=======
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
         ctx.fillStyle = CLINICAL_PALETTE.TEXT_INFO;
         ctx.fillText('DIC', px, py - 7);
         dicDrawn++;
@@ -1731,6 +1993,7 @@ export function drawWaveRibbon3D(
     }
   }
 
+<<<<<<< HEAD
   // Cabeza en 3 capas concéntricas (bloom + glow + núcleo, como el 2D): se
   // lee a distancia de brazo y late con el pulso real.
   const headBloomR = (7 + pulse * 7) * (0.7 + 0.3 * headScale);
@@ -1747,6 +2010,14 @@ export function drawWaveRibbon3D(
   ctx.fillStyle = revealed
     ? headArr ? CLINICAL_PALETTE.SIGNAL_ARR_GLOW : CLINICAL_PALETTE.SIGNAL_GLOW_PASS
     : 'rgba(148, 163, 184, 0.16)';
+=======
+  const headDotR = (6 + pulse * 6) * (0.7 + 0.3 * headScale);
+  ctx.beginPath();
+  ctx.arc(headX, headY, headDotR, 0, Math.PI * 2);
+  ctx.fillStyle = revealed
+    ? headArr ? CLINICAL_PALETTE.SIGNAL_ARR_DIM : CLINICAL_PALETTE.SIGNAL_DIM
+    : 'rgba(148, 163, 184, 0.18)';
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   ctx.fill();
 
   ctx.beginPath();
@@ -1759,6 +2030,11 @@ export function drawWaveRibbon3D(
   ctx.beginPath();
   ctx.arc(headX, headY, 1.1, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
+<<<<<<< HEAD
+=======
+  ctx.shadowColor = headArr ? CLINICAL_PALETTE.SIGNAL_ARR : CLINICAL_PALETTE.SIGNAL;
+  ctx.shadowBlur = 0;
+>>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
   ctx.fill();
 
   ctx.restore();
