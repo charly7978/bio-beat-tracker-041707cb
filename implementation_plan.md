@@ -1,230 +1,390 @@
-# Implementation Plan — Onda cardíaca RECOSTADA sobre la grilla 3D (perspectiva real, punto a punto)
+# Implementation Plan — Guía de colocación con visión on-device (mano + rostro) + monitor cardíaco 60 fps
 
-> **Raíz:** `c:\Users\carlo.ROLITO\.antigravity-ide\Nueva carpeta\bio-beat-tracker-041707cb`
-> **Base:** `dc3705e` ("Ajustó frecuencia de pulso"; hay un `src/lib/ui/ppgCanvasRenderer.ts` modificado sin commitear que NO se toca en este plan).
-> **Alcance:** exclusivamente la capa de render 3D del monitor cardíaco. Nada de detección, pipeline ni UI 2D.
-> **Decisión del usuario (2026-10-08):** geometría "onda recostada" — la onda conserva el eje temporal izquierda→derecha, pero su plano se **inclina hoacia atrás apoyando la base en el borde frontal del piso**, con proyección pinhole real muestra por muestra. La onda queda literalmente recostada sobre la grilla, con encogimiento y desplazamiento hacia el punto de fuga en las crestas.
-> *(Nota: el plan anterior de `implementation_plan.md` (consenso de detectores de latidos, base `7323d27`) fue reemplazado por este; sigue recuperable con `git show HEAD:implementation_plan.md`.)*
+> **Fecha:** 2026-10-11
+> **Estado:** APROBADO para implementación (Act mode). Sustituye al plan 3D anterior, archivado en `docs/plans/2026-10-08-onda-recostada-3d.md`.
+> **Modo de trabajo:** `research-first-software-engineering`. Hallazgos verificados contra el código real y contra el paquete instalado; las afirmaciones no verificables hoy quedan marcadas como tales.
 
 ---
 
-## Overview
+## Fase 0 — Objetivo medible (innegociable)
 
-Hoy el modo 3D del monitor (`src/lib/ui/ppg3dProjection.ts`) dibuja la grilla con proyección pinhole **real** (ley 1/z, punto de fuga, `floorPoint(xWorld, zWorld)`), pero la onda cardíaca se dibuja como una **cortina vertical a profundidad FIJA** (`WAVE_D_FRONT = 0.05` y `WAVE_D_BACK = 0.20` para TODAS las muestras). Todas las muestras comparten la misma escala: la onda es un cartel 2D paralelo a la pantalla, pegado delante de un suelo 3D. Por eso no se ve "recostada sobre la grilla": no comparte su geometría.
+1. **Colocación:** el usuario coloca el dedo (cámara trasera) o el rostro (frontal) en **≤ 3 s**, con guía derivada de **geometría real** de mano/cara (landmarks on-device), no de heurísticas de color.
+2. **Rendimiento:** el monitor sostiene **≥ 58 fps efectivos** con la sección de trazado dentro de presupuesto (`renderBudget.overBudget()` sin secciones del hot path) en hardware capaz.
+3. **Honestidad (invariante duro):** ninguna lectura se publica sin evidencia de señal. La geometría ML **nunca** valida una lectura por sí sola; solo puede **retrasar** un veredicto favorable.
+4. **Anti-duplicación:** cero código reemplazado sobrevive. `check-orphans`, `check-architecture` y `check:no-sim` en verde.
 
-El cambio consiste en dar **profundidad real por muestra** a la onda: cada muestra `(u, h)` —posición horizontal normalizada y altura normalizada— se proyecta sobre un **plano inclinado** cuya base (h=0) yace EXACTAMENTE sobre la fila frontal de la grilla (z = Z_NEAR) y cuya profundidad crece con la altura:
+**Lo que este plan NO hace:** no toca detectores de picos, ensemble, SQI, `VitalSignsProcessor` ni calibración; no genera señales ni overlays decorativos sin evidencia; no introduce dependencia de red en runtime; no crea un segundo pipeline de cámara.
 
-```
-d(h) = h · TILT_Z × intensity        (0 ≤ h ≤ 1, TILT_Z ≈ 0.16)
-punto = project(u, d(h), h)          ← MISMA función pinhole que la grilla
-```
+---
 
-Consecuencias geométricas (todas deseadas y verificables):
-- **Base apoyada en la grilla:** h=0 ⇒ d=0 ⇒ `y = horizonY + floorSpanY`, idéntico a la fila frontal luminosa que ya dibuja `drawGrid3D` (sección 8). La onda nace del borde de la grilla, no flota.
-- **Crestas que se alejan y encogen:** h=1 ⇒ d=TILT_Z ⇒ escala `s = Z_NEAR / z(d)` ≈ 0.55–0.7 según intensidad. La cresta se acerca al punto de fuga en X y en Y con el mismo factor 1/z que las filas de la grilla. Es encogimiento real, no un truco de alpha.
-- **Sombra en el piso con profundidad coherente:** la sombra de cada muestra cae en `floorPoint(u, d(h))`; la sombra de una cresta se hunde más en la grilla que la sombra del valle. Físicamente correcto con luz cenital.
-- **Columnas láser inclinadas:** los fiduciales SYS/DIA/DIC conectan cresta→sombra por una línea que se inclina con el plano; los anillos de impacto quedan *dentro* de la grilla.
+## Hallazgos verificados (Fase 1)
 
-Se conserva TODO lo demás: eje temporal izquierda→derecha, amplitud honesta (`waveHonesty`, `amplitudeStats`), fiduciales fisiológicos, lente óptica del dedo (z=2.45, queda por detrás del máximo alcance de la onda ≈ z 2.0), control de intensidad, pools sin asignaciones GC, `shadowBlur = 0`, y el modo 2D clínico intacto (toggle existente en `ActionButtons` → `usePpg3dSettings`).
+### A. Correcciones al plan base (el plan original describía un repo que no coincide)
 
-**Lo que NO hace este plan:** no cambia la detección de latidos, ni el buffer, ni el barrido erase-ahead del modo 2D, ni añade Three.js (se mantiene Canvas 2D puro con matemática de proyección propia, según la decisión arquitectónica ya documentada en `src/store/ppg3dSettings.ts`).
+| Afirmación del plan base | Realidad verificada en código | Consecuencia |
+|---|---|---|
+| `PPGSignalMeter` debe unificar a `{ alpha: false, desynchronized: true }` | **`alpha: false` YA está** (`recomputeLayout` y el fallback del loop). Falta **solo** `desynchronized: true`. | El trabajo es una propiedad añadida, no una unificación. |
+| `ppgCanvasRenderer` necesita caché offscreen de grilla/ECG | **Ya existe**: `gridCacheCanvas` (clave `${w}_${h}_${dpr}`) y `_bgCache` (clave `${W}x${H}`). | Tarea **ya hecha**; se retira del alcance. |
+| `PPGSignalProcessor` importa `fingerPlacementProfile` (líneas 42–47) | `fingerPlacementProfile` es importado por **`src/lib/finger/fingerSceneClassifier.ts:9`** (`passesUnifiedFingerAcquire`); además `PPGSignalProcessor.ts:46` importa del mismo módulo. | Borrar `fingerPlacementProfile.ts` obliga a migrar `fingerSceneClassifier.ts` y su test. |
+| Retícula oval gym ~líneas 966–1036 | Es **JSX inline** (220×280, `dashed`, `borderRadius 110px`) con bloque "ROI rPPG" y pill de estado; gobernada por la prop **`faceDetected`** que `Index` pasa desde el worker. | Sustituir por `<VisionOverlay>` **y** reconectar `faceDetected` = `present AND señal`. |
+| Worker PPG: añadir `case setVisionHint/setVisionRoiSeed` | El worker ya tiene `setGymReferenceBpm` como molde exacto. | Menos riesgo; hay plantilla. |
+| `useFrameLoop` debe exponer `lastTimestampMs` | Ya descarta duplicados (`lastFrameTsRef`) y garantiza monotonicidad estricta. | El timestamp ya existe: hay que **leerlo**, no crearlo. |
+| `selectRoi(seed?)` / `observeContact(hint?)` | Firmas reales: `selectRoi(tiles, out, smooth = 0.35)`; `observeContact(state, dcLevel, acAmplitude, saturationRatio)` + `updateContact(state, ev)`. | Se respetan las firmas reales. |
+| `renderBudget`: añadir sección `vision` | `RENDER_SECTIONS` es union congelado + array + mapa `BUDGET_MS`. | Toca tres puntos, no uno. |
 
+### B. Hechos del paquete instalado (`@mediapipe/tasks-vision@1.1.0`, pin exacto)
+
+- Versión real publicada: **1.1.0** (el plan base asumía `0.10.x`).
+- `FilesetResolver.forVisionTasks(basePath?: string, useModule?: boolean): Promise<WasmFileset>`.
+- `WasmFileset { wasmLoaderPath, wasmBinaryPath, assetLoaderPath?, assetBinaryPath? }`.
+- `BaseOptions { modelAssetPath?, modelAssetBuffer?, delegate?: "CPU" | "GPU" }`.
+- `HandLandmarkerResult { landmarks: NormalizedLandmark[][]; worldLandmarks: Landmark[][]; handednesses: Category[][] (deprecado); handedness: Category[][] }`.
+- `HandLandmarkerOptions { numHands?, minHandDetectionConfidence?, minHandPresenceConfidence?, minTrackingConfidence? }` (extiende `VisionTaskOptions` → `runningMode`, `canvas`).
+- `FaceDetector.detectForVideo(...) : DetectionResult` (= `FaceDetectorResult`), con `DetectionResult { detections: Detection[] }`.
+- `Detection { categories: Category[]; boundingBox?: BoundingBox; keypoints: NormalizedKeypoint[] }` — **la boundingBox está en PÍXELES** (`originX/originY/width/height/angle`), no normalizada. El plan base la asumía normalizada: hay que normalizar por `videoWidth/videoHeight`.
+- `NormalizedKeypoint { x, y, label?, score? }` (2D normalizado). `NormalizedLandmark { x, y, z, visibility, presence? }` (z: menor = más cerca).
+- `Category { score, index, categoryName, displayName }`.
+- Ambos `detectForVideo(ImageSource, timestamp, imageProcessingOptions?)` son **síncronos**.
+
+### C. Activos vendorizados (offline, con hash)
+
+| Activo | Bytes | SHA-256 |
+|---|---|---|
+| `public/models/hand_landmarker.task` | 7 819 105 | `FBC2A30080C3C557093B5DDFC334698132EB341044CCEE322CCF8BCF3607CDE1` |
+| `public/models/blaze_face_short_range.tflite` | 229 746 | `B4578F35940BF5A1A655214A1CCE5CAB13EBA73C1297CD78E1A04C2380B0152F` |
+| `public/wasm/vision_wasm_internal.js` | 335 393 | `7C652617B5BEF832F42878CE8C5F752B0724BCA6054E4BC1013A37D4B1949723` |
+| `public/wasm/vision_wasm_internal.wasm` | 12 997 248 | `782EDA3EC1F414FDB4F1D66A8B59093EB4D5AB437E06117796ABF05962D68EEF` |
+| `public/wasm/vision_wasm_module_internal.js` | 335 431 | `70EFF3956521B7DE058D7173A4935C95E4A223C26EA624B9F5A936D3A043DCB0` |
+| `public/wasm/vision_wasm_module_internal.wasm` | 12 997 272 | `EE03B14A878E6C3C053A1BFA62E166DC45244BE54DC0BBE61C578F710B771F6A` |
+| `public/wasm/vision_wasm_nosimd_internal.js` | 335 196 | `510FC70A170EB8B46767A7ABAB2AF89A7A8341FA5B3EBFB8A5DE41A79B7FA9DF` |
+| `public/wasm/vision_wasm_nosimd_internal.wasm` | 12 168 316 | `B802041D105876865D6A0806F2FF7C4419A7F1B80BC01340FE36E759C2030011` |
+
+### D. Prácticas avanzadas adoptadas (además de MediaPipe)
+
+1. **One Euro Filter** (Casiez, Roussel & Vogel, CHI 2012) para landmarks, en lugar de EMA plano: adapta la frecuencia de corte a la velocidad (menos latencia al moverse, más suavizado en reposo).
+2. **Gating por IoU + ROI predictivo**: una detección que no solapa con la anterior se rechaza salvo re-enganche; entre inferencias el ROI extrapola con la velocidad del landmark (la guía no va a tirones a 6–10 Hz).
+3. **Pose de cabeza (yaw/pitch/roll) desde 6 keypoints** → guía de frontalidad y **ponderación de la ROI rPPG por frontalidad**.
+4. **Fusión de evidencia log-odds** con regla de asimetría demostrable: la geometría es un *prior* acotado que solo puede *retrasar* OPTIMAL (nunca adelantarlo). Se fija con test de propiedad.
+5. **Predicción conforme** para el intervalo de confianza de HR (cobertura calibrada sobre residuos de la sesión).
+6. **Separación de capas de canvas** (estática vs dinámica) + **caché de gradientes**: el mayor salto real de fps (el chrome se redibuja hoy entero cada frame).
+7. **Guardarraíles nuevos**: prohibición programática de `shadowBlur`/`create*Gradient` en el hot path; prohibición de `getImageData` en el canvas de presentación; tests de propiedad; golden test de la capa estática.
 ---
 
 ## Types
 
-### 1. `Projector` (extendido) — `src/lib/ui/ppg3dProjection.ts`
+### 1. Tipos canónicos de visión — `src/lib/vision/visionTypes.ts` (nuevo)
 
 ```ts
-export interface Projector {
-  horizonY: number;
-  nearY: number;
-  vpX: number;
-  plotX: number;
-  plotW: number;
-  zNear: number;
-  zFar: number;
-  floorSpanY: number;
-  /** Profundidad-base de la onda (= borde frontal de la grilla). */
-  waveDBase: number;          // = 0
-  /** Alcance en profundidad por altura completa (ya clampado × intensity). */
-  waveTiltZ: number;          // TILT_Z_BASE × intensity
-  project: (u: number, d: number, h: number) => ProjPoint;
-  scaleAt: (d: number) => number;
-  floorPoint: (xWorld: number, zWorld: number) => ProjPoint;
-  /**
-   * Punto de la onda en el plano inclinado: base en el borde frontal de la
-   * grilla, profundidad proporcional a la altura. Único dueño de la fórmula
-   * d(h); la onda, la sombra y el eje de amplitud DEBEN usar esta función.
-   */
-  wavePlanePoint: (u: number, h: number) => ProjPoint;
-  /** Sombra en el piso del mismo punto (h=0, misma profundidad d(h)). */
-  waveFloorShadow: (u: number, h: number) => ProjPoint;
+export type VisionDelegate = 'GPU' | 'CPU';
+export type VisionStatus = 'UNLOADED' | 'LOADING' | 'READY' | 'DEGRADED' | 'DISABLED';
+
+export type VisionDegradationReason =
+  | 'NO_WEBGL'
+  | 'MODEL_LOAD_FAIL'
+  | 'CONTEXT_LOST'
+  | 'PERF_BUDGET'
+  | 'OFFLINE_MISSING_ASSET';
+
+export interface VisionDegradation {
+  reason: VisionDegradationReason;
+  detail: string;
+}
+
+/** Punto normalizado [0,1] del frame. `z` con la semántica de MediaPipe (menor = más cerca). */
+export interface NormalizedPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface HandVisionFrame {
+  present: boolean;
+  handedness: 'Left' | 'Right' | 'Unknown';
+  handednessScore: number;
+  /** 21 puntos, orden MediaPipe: 0 = wrist … 4 = thumb_tip … 20 = pinky_tip. */
+  landmarks: readonly NormalizedPoint[];
+  /** Escala de worldLandmarks: proxy adimensional de distancia. */
+  worldScale: number;
+  detectionConfidence: number;
+  trackingConfidence: number;
+  /** true si el frame es extrapolación entre inferencias (no inferencia nueva). */
+  predicted: boolean;
+  timestampMs: number;
+}
+
+export interface FaceVisionFrame {
+  present: boolean;
+  score: number;
+  /** Bounding box NORMALIZADA [0,1] (el paquete la entrega en píxeles). */
+  box: { x: number; y: number; w: number; h: number };
+  /** 6 keypoints BlazeFace: 0=right_eye,1=left_eye,2=nose_tip,3=mouth,4=right_ear,5=left_ear. */
+  keypoints: readonly NormalizedPoint[];
+  pose: HeadPose;
+  predicted: boolean;
+  timestampMs: number;
+}
+
+export interface HeadPose {
+  /** Grados; 0 = frontal. */
+  yaw: number;
+  pitch: number;
+  roll: number;
+  /** 0..1, 1 = pose estimada con alta confianza. */
+  confidence: number;
+}
+
+export interface FingerGeometryScore {
+  coverage: number;
+  centering: number;
+  spread: number;
+  stability: number;
+  pulpFacing: number;
+  overall: number;
+}
+
+export interface FaceGeometryScore {
+  boxFill: number;
+  frontality: number;
+  stability: number;
+  eyeOpenness: number;
+  overall: number;
+}
+
+export interface VisionRoiSeed {
+  kind: 'finger' | 'face-forehead' | 'face-cheeks';
+  nx: number;
+  ny: number;
+  nw: number;
+  nh: number;
+  confidence: number;
+  timestampMs: number;
+}
+
+/** Evidencia débil conjuntiva. NUNCA un veredicto por sí sola. */
+export interface VisionContactHint {
+  geometryOverall: number;
+  status: VisionStatus;
+  timestampMs: number;
+}
+
+/** Resultado de la fusión de evidencia (auditable, no opaco). */
+export interface VisionEvidenceResult {
+  /** Log-odds posterior. */
+  posterior: number;
+  /** ¿La evidencia permite declarar contacto óptimo? */
+  decided: boolean;
+  reason: 'GEOMETRY_ONLY' | 'SIGNAL_ONLY' | 'BOTH' | 'INSUFFICIENT';
+}
+
+/** Intervalo de confianza conforme del HR. */
+export interface HrInterval {
+  low: number;
+  high: number;
+  /** Cobertura empírica objetivo (p. ej. 0.9). */
+  coverage: number;
+  /** Muestras de calibración usadas. 0 = intervalo no calibrado (no mostrar). */
+  calibrated: number;
 }
 ```
 
-### 2. `WaveGeom` (sin cambios de forma) — `src/lib/ui/ppg3dProjection.ts`
+### 2. Umbrales canónicos — `src/config/vitalThresholds.ts` (extender `OPTICS`)
 
 ```ts
-export interface WaveGeom {
-  waveBaseY: number;  // y 2D de la línea base (sigue calculándose en drawSignal)
-  waveH: number;      // altura 2D disponible
-  midValue: number;   // valor medio de amplitud
+OPTICS: {
+  // … existente …
+  VISION: {
+    HAND: {
+      MIN_DETECTION: 0.5, MIN_PRESENCE: 0.5, MIN_TRACKING: 0.5,
+      INFER_INTERVAL_MS: 100, MAX_HANDS: 1,
+      COVERAGE_OK: 0.18, CENTER_OK: 0.75, STABILITY_OK: 0.6, PULP_OK: 0.55,
+      OVERALL_GUIDE_OK: 0.65,
+      IOU_REJECT: 0.25,        // IoU mínimo con la detección previa
+      REACQUIRE_FRAMES: 5,     // frames de re-enganche tras rechazo
+    },
+    FACE: {
+      MIN_DETECTION: 0.5, MIN_SUPPRESSION: 0.3, INFER_INTERVAL_MS: 150,
+      FILL_OK: 0.22, FRONTALITY_OK: 0.7, STABILITY_OK: 0.6,
+      OVERALL_GUIDE_OK: 0.65,
+      IOU_REJECT: 0.20, REACQUIRE_FRAMES: 4,
+    },
+    /** One Euro: valores base; el ROI los usa con dt real. */
+    ONE_EURO: { MIN_CUTOFF: 1.0, BETA: 0.007, D_CUTOFF: 1.0 },
+    /** Fusión de evidencia. */
+    EVIDENCE: {
+      /** Peso máximo del prior geométrico, en log-odds. */
+      GEOMETRY_PRIOR_MAX: 0.6,
+      /** Frames extra exigidos cuando la geometría no llega al umbral. */
+      EXTRA_STABLE_FRAMES: 8,
+      GEOMETRY_FLOOR: 0.5,
+    },
+    /** Predictor conforme de HR. */
+    CONFORMAL: { MIN_SAMPLES: 12, COVERAGE: 0.9, MAX_INTERVAL_BPM: 25 },
+    /** Presupuesto de tiempo por inferencia (ms). Si se excede, se marca DEGRADED. */
+    INFER_BUDGET_MS: 12,
+  },
 }
 ```
-No se añaden campos: `drawSignal` de `ppgCanvasRenderer.ts` no cambia de contrato.
 
-### 3. Constantes nuevas de calibración — `src/lib/ui/ppg3dProjection.ts`
+### 3. Sin cambios de forma en tipos clínicos
 
-```ts
-const WAVE_D_BASE = 0.0;      // la onda se apoya en la fila frontal de la grilla (z = Z_NEAR)
-const TILT_Z_BASE = 0.16;     // profundidad ganada por altura completa (unidades z-normalizadas)
-const RIBBON_DEPTH_Z = 0.15;  // grosor de la cinta en profundidad (antes WAVE_D_BACK - WAVE_D_FRONT)
-const CREST_BANDS = 4;        // bandas de escala para stroke variable de la cresta
-```
-Se **retiran** `WAVE_D_FRONT` y `WAVE_D_BACK` (sus únicos consumidores son las funciones que se reescriben).
+`ProcessedSignal`, `ContactVerdict`, `CoachingResult`, `RoiSelection`, `PpgRenderState` **no cambian de forma**. `ProcessedSignal.diagnostics` recibe campos **opcionales** (`visionStatus?`, `visionGeometryOverall?`), degradables a `undefined`.
 
 ---
 
 ## Files
 
-### Modificados
-
-| Ruta | Cambio |
-|---|---|
-| `src/lib/ui/ppg3dProjection.ts` | (1) `makeProjector` expone `waveDBase`, `waveTiltZ`, `wavePlanePoint`, `waveFloorShadow`. (2) `drawWaveRibbon3D` reescrito sobre el plano inclinado (detalle en Functions). (3) `drawGridReferences3D` se muda al plano inclinado para que la escala de amplitud quede pegada a la onda. (4) Cabecera del archivo actualizada para describir la geometría real. |
-| `src/store/ppg3dSettings.ts` | Solo el comentario del header: documentar que `intensity` escala ahora la **inclinación** (TILT_Z) además del lift. Sin cambios de API ni de persistencia (mismos campos, misma versión). |
-
 ### Nuevos
 
 | Ruta | Propósito |
 |---|---|
-| `src/lib/ui/__tests__/ppg3dProjection.test.ts` | Tests de la matemática del plano inclinado + smoke de dibujo con ctx stub (ver Testing). |
+| `src/lib/vision/visionTypes.ts` | Tipos canónicos (única definición). |
+| `src/lib/vision/visionLoader.ts` | Singleton: `FilesetResolver` + `HandLandmarker`/`FaceDetector` perezosos, GPU→CPU, estado `VisionStatus`, verificación de assets. |
+| `src/lib/vision/oneEuroFilter.ts` | Filtro 1€ n-dimensional, zero-alloc. |
+| `src/lib/vision/landmarkTracker.ts` | Gating IoU + ROI predictivo + puente One Euro (base común mano/rostro). |
+| `src/lib/vision/handTracker.ts` | Adaptador mano: throttle 100 ms, `detectForVideo`, 1€, emite `HandVisionFrame`. |
+| `src/lib/vision/faceTracker.ts` | Adaptador rostro: throttle 150 ms, normalización de bbox, pose, ROI frente/pómulos. |
+| `src/lib/vision/fingerGeometry.ts` | Geometría pura de mano. |
+| `src/lib/vision/faceGeometry.ts` | Geometría pura de rostro + pose. |
+| `src/lib/vision/visionEvidence.ts` | Fusión log-odds + regla de asimetría. |
+| `src/lib/vision/guidanceMapper.ts` | Geometría → vocabulario existente; nunca `ContactVerdict` nuevo. |
+| `src/components/VisionOverlay.tsx` | Única capa visual de guía (canvas propio). |
+| `src/lib/measurement/conformalHr.ts` | Intervalo conforme de HR. |
+| `src/lib/ui/gradientCache.ts` | Caché de gradientes por clave de layout. |
+| `src/lib/vision/__tests__/*` | Suites de geometría, evidencia, loader, 1€. |
+| `docs/vision-guidance.md` | Procedencia de modelos/WASM, hashes, política de degradación. |
+| `docs/adr/*.md` | Decisiones con fuentes. |
 
-### NO se modifican (verificado por import-graph)
+### Modificados
 
-| Ruta | Razón |
+| Archivo | Cambio |
 |---|---|
-| `src/lib/ui/ppgCanvasRenderer.ts` | `drawSignal` ya delega en 3D vía `drawWaveRibbon3D(ctx, state, coords, geom, count)` y en 2D vía su rama propia. La firma no cambia. (Hay cambios sin commitear en este archivo por otra tarea: se respeta su estado actual.) |
-| `src/components/PPGSignalMeter.tsx` | El cableado (`drawGrid3D` antes de `drawSignal`, `state.threeD = { enabled, intensity }`) ya es correcto. |
-| `src/components/ActionButtons.tsx` | El toggle 3D existe y persiste. |
-| Modo 2D (`drawECGGrid`, erase-ahead, phosphor passes) | Intacto por diseño. |
+| `src/components/CameraView.tsx` | Trackers por modo; handle ampliado (`getVisionStatus`, `getLastHandFrame`, `getLastFaceFrame`); sustituir la retícula gym por `<VisionOverlay>`; reset en cambio de cámara/modo. |
+| `src/pages/Index.tsx` | Pasar `present AND señal` a `faceDetected`; alimentar `setVisionHint`/`setVisionRoiSeed`. |
+| `src/components/PPGSignalMeter.tsx` | `desynchronized: true`; sección `vision` en el budget. |
+| `src/lib/ui/ppgCanvasRenderer.ts` | Separación de capas estática/dinámica + caché de gradientes (sin cambio de paleta ni fiduciales). |
+| `src/modules/signal-processing/PPGSignalProcessor.ts` | `setVisionHint`/`setVisionRoiSeed`; `selectRoi` con seed; `observeContact` con hint; **eliminar** imports de `fingerPlacementProfile` y `GymFaceTracker`. |
+| `src/lib/finger/fingerSceneClassifier.ts` | Migrar `passesUnifiedFingerAcquire` al nuevo módulo de geometría. |
+| `src/hooks/useSignalProcessor.ts` | Passthroughs `setVisionHint`/`setVisionRoiSeed`. |
+| `src/workers/ppgSignal.worker.ts` | `case setVisionHint`/`setVisionRoiSeed` (molde `setGymReferenceBpm`). |
+| `src/hooks/useFrameLoop.ts` | Exponer el timestamp monotónico vigente. |
+| `src/lib/optics/roiSelector.ts` | `selectRoi(tiles, out, smooth?, seed?)`. |
+| `src/lib/optics/contactModel.ts` | `observeContact(..., hintGeometry?)`; `updateContact` acepta el hint. |
+| `src/config/vitalThresholds.ts` | Bloque `OPTICS.VISION`. |
+| `scripts/check-architecture.mjs` | `REQUIRED_FILES` de visión; prohibición de `shadowBlur`/`create*Gradient` en hot path; prohibición de `getImageData` en el canvas de presentación. |
+| `docs/ARCHITECTURE.md`, `docs/dependency-audit.md`, `.licenses/` | Documentación y licencia Apache-2.0. |
+
+### Eliminados (con migración)
+
+| Ruta | Destino |
+|---|---|
+| `src/lib/finger/fingerPlacementProfile.ts` | `fingerGeometry.ts` + `guidanceMapper.ts`; `fingerSceneClassifier` migra su import. |
+| `src/lib/finger/__tests__/fingerPlacementProfile.test.ts` | Portado a `fingerGeometry.test.ts`. |
+| `src/lib/gym/gymFaceTracker.ts` | `faceTracker.ts` + `faceGeometry.ts` (pesos 60/40 preservados como aserción). |
+| `src/lib/gym/__tests__/gymFaceTracker.test.ts` | Portado a `faceTracker.test.ts`. |
+| Retícula gym inline en `CameraView.tsx` | `<VisionOverlay>`. |
+
+### Configuración
+
+- `package.json`: `@mediapipe/tasks-vision` fijado a `1.1.0` (exacto). ✔ hecho.
+- `vite.config.ts`: `assetsInclude: ['**/*.task','**/*.tflite']`. Los assets viven en `public/`, se sirven tal cual en dev y se empaquetan en el APK.
+- `android`/`capacitor.config.ts`: sin cambios (assets empaquetados, cero red en runtime).
 
 ---
 
 ## Functions
 
-### Modificadas en `src/lib/ui/ppg3dProjection.ts`
-
-#### `makeProjector(state: PpgRenderState): Projector`
-- Añade `waveDBase = WAVE_D_BASE` y `waveTiltZ = TILT_Z_BASE × intensity` (intensity ya viene clampado 0.6–1.4 como hoy).
-- `wavePlanePoint(u, h)`: `d = waveDBase + clamp(h,0,1) · waveTiltZ; return project(u, d, h)`.
-- `waveFloorShadow(u, h)`: `d = waveDBase + clamp(h,0,1) · waveTiltZ; return floorPoint((u-0.5) · plot.w, Z_NEAR + d · (Z_FAR - Z_NEAR))`.
-- Todo lo demás (horizon, nearY, vpX, floorSpanY, project, scaleAt, floorPoint) queda idéntico: la grilla NO cambia.
-
-#### `drawGridReferences3D(ctx, proj, plot, stats)`
-- Los 5 ticks de amplitud pasan de `proj.project(0, WAVE_D_FRONT, h)` a `proj.wavePlanePoint(0, h)`, de modo que la regla numérica de amplitud queda dibujada SOBRE el plano inclinado, coincidente con el borde izquierdo de la onda.
-- Las etiquetas se alinean a la escala del punto (`p.scale` solo para opacidad; el tamaño de fuente sigue saliendo de `TYPE` — el test D2 de `textMetricsCache.test.ts` exige ≥11 px y `TYPE` importado).
-
-#### `drawWaveRibbon3D(ctx, state, coords, geom, count?)`
-Reescritura interna; firma idéntica. Geometría por muestra i (con `u_i` de `coords[i].x` y `h_i` de `coords[i].y`, ya normalizados como hoy):
-
-| Curva | Fórmula | Uso |
-|---|---|---|
-| Base `B(i)` | `wavePlanePoint(u_i, 0)` | pie de la onda, apoyado en la fila frontal |
-| Cresta frontal `F(i)` | `wavePlanePoint(u_i, h_i)` | trazo brillante + cara frontal |
-| Cresta trasera `K(i)` | `wavePlanePoint(u_i, h_i)` desplazada `+RIBBON_DEPTH_Z` en d | cara superior de la cinta (bisel) |
-| Sombra `S(i)` | `waveFloorShadow(u_i, h_i)` | sombra proyectada en la grilla |
-
-Capas de dibujo (en orden, dentro del clip del plot ya existente):
-1. **Sombra en el piso** `S(i)`: mismo trazo suavizado por segmentos normal/arritmia de hoy, pero con la curva profunda. Alpha 0.16/0.38 como hoy.
-2. **Cara frontal inclinada** `B → F` (cierre por `F` inverso): relleno con gradiente vertical atado a `horizonY..nearY` (el `wallGrad` actual). Es la "pared" que ahora está inclinada: es literalmente el plano de la onda recostado sobre la grilla.
-3. **Cara superior** `F → K`: mismo `topGrad` actual.
-4. **Cresta** sobre `F(i)`: se trocea en `CREST_BANDS` bandas de escala cuantizada (como ya se trocea por color normal/arritmia) para que el `lineWidth` se acerque al grosor físico en cada profundidad. Sin `shadowBlur`, como el resto.
-5. **Fiduciales** SYS/DIA/DIC/T: columna `F(i) → S(i)` (línea inclinada punteada), anillo de impacto elíptico en `S(i)` con radio `× scale de S(i)`, etiquetas sobre `F(i)` con las mismas reglas de colisión ≥48 px y máx 3 por tipo que hoy (esas reglas miden px de pantalla, siguen válidas).
-6. **Cursor de cabeza** en `F(n-1)`: anillos concéntricos con la escala de la muestra (ya no `sFront` constante).
-
-Pools (`POOL_PF_*`, `POOL_PB_*`, `POOL_PFLOOR_*`) se reutilizan con el mismo propósito: `PF` = crestas frontales, `PB` = crestas traseras, `PFLOOR` = sombras; se añade `POOL_PF_SCALE[i]` = escala **por muestra** (antes constante `sFront`), que alimenta bandas y radios. Cero asignaciones nuevas por frame.
-
-#### `drawGrid3D(ctx, state)`
-- Solo la sección 8 (borde frontal) se referencia como la MISMA línea que `wavePlanePoint(u, 0)` por construcción (misma fórmula, mismos operands). Sin cambio visual de la grilla.
-
 ### Nuevas
 
-| Función | Archivo | Propósito |
-|---|---|---|
-| `_bandForScale(s, sMin, sMax)` (interna) | `ppg3dProjection.ts` | Cuantiza la escala de cada muestra a `[0..CREST_BANDS-1]` para el stroke troceado de la cresta. Sin GC: opera sobre índices de los pools. |
+- `loadVisionAssets(opts?): Promise<VisionStatus>` — `visionLoader.ts`. Carga perezosa única; GPU con fallback CPU; registra degradación tipada.
+- `getVisionStatus(): VisionStatus` / `getVisionDegradation(): VisionDegradation | null` / `disposeVision(): void` — `visionLoader.ts`.
+- `createOneEuro(cfg): OneEuroFilter`; `filter(x, dtMs)`; `reset()` — `oneEuroFilter.ts`.
+- `pumpHandVideo(video, nowMs): HandVisionFrame | null` — `handTracker.ts`. `null` = sin inferencia este tick.
+- `pumpFaceVideo(video, nowMs): FaceVisionFrame | null` — `faceTracker.ts`.
+- `scoreFingerGeometry(lm, out): FingerGeometryScore`; `fingerRoiFromLandmarks(lm, out): VisionRoiSeed` — `fingerGeometry.ts` (puras, zero-alloc).
+- `scoreFaceGeometry(box, kp, out): FaceGeometryScore`; `estimateHeadPose(kp, out): HeadPose`; `faceRoisFromDetection(...): VisionRoiSeed[]` — `faceGeometry.ts`.
+- `fuseVisionEvidence(signalLogOdds, geometryOverall, out): VisionEvidenceResult` — `visionEvidence.ts`. Regla: `∂P(OPTIMAL)/∂geometryOverall ≤ 0`.
+- `mapFingerGuidance(geo, verdict): CoachingResult`; `mapFaceGuidance(geo, facePresent): CoachingResult`; `visionHintForProcessor(...): VisionContactHint` — `guidanceMapper.ts`.
+- `createConformalHr()`; `pushResidual(r)`; `interval(bpm): HrInterval` — `conformalHr.ts`.
+- `getGradient(key, w, h, build)` — `gradientCache.ts`.
+
+### Modificadas
+
+- `selectRoi(tiles, out, smooth = 0.35, seed?)` — el seed inicializa pesos con prior gaussiano sobre las celdas intersectadas; **sin seed, bit-idéntico**.
+- `observeContact(state, dcLevel, acAmplitude, saturationRatio, hintGeometry?)` — el hint solo puede exigir más frames para OPTIMAL.
+- `PPGSignalProcessor.setVisionHint(h)` / `setVisionRoiSeed(s)` — reseteados en `resetSession()` y cambio de modo.
+- `PPGSignalProcessor.processGymFrame` — consume `FaceTracker` en lugar de `GymFaceTracker`.
 
 ### Eliminadas
 
-| Símbolo | Motivo | Migración |
-|---|---|---|
-| `WAVE_D_FRONT`, `WAVE_D_BACK` | Profundidad fija de la cortina; el plano inclinado los reemplaza por `WAVE_D_BASE` + `RIBBON_DEPTH_Z` | Solo se usaban dentro de `ppg3dProjection.ts` (verificado con `search_codebase`). |
+- `classifyFingerPlacement`, `smoothPlacementMode`, `passesUnifiedFingerAcquire` (`fingerPlacementProfile.ts`) → geometría + evidencia.
+- `GymFaceTracker.processFrame/reset` → `pumpFaceVideo` + `faceRoisFromDetection`.
 
 ---
 
 ## Classes
 
-**Ninguna.** Toda la capa de render 3D es funcional pura sobre Canvas 2D (convención del proyecto: `ppg3dProjection.ts`, `ppgCanvasRenderer.ts`). No se introducen clases ni se toca la jerarquía existente.
-
+- `VisionAssetLoader` (`visionLoader.ts`): singleton idempotente, reintento determinista (contador, sin `Math.random`), `dispose()`.
+- `OneEuroFilter` (`oneEuroFilter.ts`): estado mut, cero allocs en `filter`.
+- `HandTracker` / `FaceTracker`: envuelven `HandLandmarker`/`FaceDetector`; buffers reutilizados; `pump/reset/close`. Sin estado React.
+- `VisionOverlay` (componente React + canvas propio): props `{ hand, face, mode, quality }`; respeta `prefers-reduced-motion`; `aria-hidden`.
 ---
 
 ## Dependencies
 
-**Ninguna nueva.** Se confirma la decisión ya tomada en el repo: Canvas 2D puro con matemática de proyección propia, sin Three.js/React-Three-Fiber (documentado en el header de `src/store/ppg3dSettings.ts`: más liviano en móvil, sin romper el build). No se toca `package.json`.
+- **Nueva:** `@mediapipe/tasks-vision` **`1.1.0`** (pin exacto, ya instalado; `package.json` sin rango). Provee `HandLandmarker` (mano) y `FaceDetector` (rostro), `delegate` GPU con fallback CPU, `runningMode: 'VIDEO'`.
+- **Modelos vendorizados:** `public/models/hand_landmarker.task` y `public/models/blaze_face_short_range.tflite` (hashes en §C).
+- **WASM vendorizado:** `public/wasm/` (misma versión que el paquete: acopla JS y WASM por construcción).
+- **Sin cambios:** React, Vite, Tailwind, Capacitor, Supabase, Zod, Zustand. Cero dependencias de render nuevas (sin Three.js). Cero red en runtime.
+- **Integración:** import dinámico `await import('@mediapipe/tasks-vision')` solo al arrancar la medición (code-split; el bundle inicial no crece).
+- **Descartado con motivo:** `face_landmarker` (478 pts; coste 3–5× para una ROI que resuelve BlazeFace), modelos rPPG neuronales en este alcance (exigen dataset/GPU y arriesgan el determinismo), CDN de modelos/WASM (rompe el invariante offline), `@tensorflow/tfjs` directo (redundante), y mantener la heurística propia en paralelo (duplicación prohibida por `check-architecture`).
 
 ---
 
 ## Testing
 
-### Nuevo: `src/lib/ui/__tests__/ppg3dProjection.test.ts`
+### Nuevas suites (vitest)
 
-Construcción de un `PpgRenderState` mínimo (mismo patrón que `src/lib/ui/__tests__/visualFeedback.test.ts` y `phaseGuidance.test.ts`: layout fijo, `props` mínimos, `buffer: null`, `threeD: { enabled: true, intensity: 1 }`). Un `ctx` stub tipo Proxy que registra `moveTo/lineTo/bezierCurveTo/ellipse/fill/stroke` sin ejecutar canvas real (jsdom no tiene 2D real).
-
-Aserciones matemáticas (el corazón del plan — la perspectiva es aritmética, se verifica sin dispositivo):
-
-1. **Apoyo en la grilla:** `wavePlanePoint(u, 0).y === horizonY + floorSpanY` (base de la onda == fila frontal de la grilla, tolerancia 1e-9), para todo u.
-2. **Monotonía de encogimiento:** para u fijo, `wavePlanePoint(u, 1).scale < wavePlanePoint(u, 0).scale`; la escala decrece monótonamente con h.
-3. **Recostado real (crestas hacia el punto de fuga):** para u=0.2, `|wavePlanePoint(0.2, 1).x − vpX| < |wavePlanePoint(0.2, 0).x − vpX|` (la cresta está más cerca del punto de fuga que su base — imposible con la cortina de profundidad fija).
-4. **Sombra coherente:** `waveFloorShadow(u, h).y ≤ wavePlanePoint(u, 0).y` (la sombra nunca cae por delante de la base) y avanza hacia el horizonte al crecer h.
-5. **Intensidad:** `intensity 0.6` ⇒ `waveTiltZ = 0.096`; `1.4` ⇒ `0.224`; fuera de rango se clamp igual que hoy.
-6. **Grosor de cinta:** la cresta trasera `K(i)` (RIBBON_DEPTH_Z añadido) siempre tiene `scale` ≤ la frontal `F(i)` para la misma muestra.
-7. **Smoke de dibujo:** `drawWaveRibbon3D` con coords sintéticas (sinusoide de 200 muestras + tramo `isArr`) no lanza, y ocurre al menos un `bezierCurveTo` con coordenadas dentro del rect del plot; con `traceRevealed=false` dibuja la versión apagada sin lanzar.
-8. **Eje de amplitud pegado al plano:** tras `drawGrid3D`, los ticks de amplitud caen en el rango `y ∈ [wavePlanePoint(0,1).y, wavePlanePoint(0,0).y]` (±2 px).
-9. **Sin estado global con fugas:** llamar `makeProjector` con dos states distintos y verificar independencia (una llamada no muta a la otra).
-
-### Regresiones existentes que deben seguir verdes (se ejecutan en `check:all`)
-
-| Archivo | Qué vigila |
+| Suite | Contenido |
 |---|---|
-| `src/lib/ui/compositor/__tests__/textMetricsCache.test.ts` (bloque D2) | `ppg3dProjection.ts` sigue importando `TYPE` de tokens y sin fuentes <11 px en `ctx.font`. |
-| `src/lib/ui/__tests__/visualFeedback.test.ts`, `phaseGuidance.test.ts` | `PpgRenderState` no cambia de forma. |
-| `src/lib/ui/__tests__/renderBudget.test.ts`, `renderPacing.test.ts` | Secciones y presupuestos intactos (no se añaden secciones de render). |
-| `scripts/check-no-simulation.mjs` (`check:no-sim`) | Sin `Math.random` ni datos simulados en el pipeline. |
-| `scripts/check-architecture.mjs`, `check-orphan-imports.mjs` | Imports y capas respetados. |
+| `src/lib/vision/__tests__/oneEuroFilter.test.ts` | Reposo → salida suave; movimiento brusco → latencia baja; `dt` irregular saneado; `reset` limpia estado; determinismo. |
+| `src/lib/vision/__tests__/fingerGeometry.test.ts` | Invariantes: salidas en `[0,1]`; determinismo; `overall` monótono con mejor centrado/cobertura; mano centrada vs parcial vs lateral vs temblor. |
+| `src/lib/vision/__tests__/faceGeometry.test.ts` | `boxFill`/`frontality`/`stability`; frontal vs perfil; cara pequeña; oclusión parcial; `estimateHeadPose` con keypoints sintéticos conocidos (yaw/pitch/roll esperados ±tolerancia). |
+| `src/lib/vision/__tests__/visionEvidence.test.ts` | **Propiedad (fast-check):** para todo par `(signalLogOdds, geometryOverall)`, `P(OPTIMAL|geometry bajo) ≤ P(OPTIMAL|geometry alto)`; geometría perfecta + señal nula ⇒ `decided = false`; `reason` coherente. |
+| `src/lib/vision/__tests__/guidanceMapper.test.ts` | **Honestidad conjuntiva:** geometría perfecta + `NO_CONTACT` ⇒ sigue `NO_CONTACT`; `UNKNOWN` nunca aconseja presión; el tono nunca sube por geometría. |
+| `src/lib/vision/__tests__/visionLoader.test.ts` | Inyección de un `FilesetResolver` de prueba (permitido en `__tests__`): singleton idempotente; fallback GPU→CPU; degradación tipada; `dispose` no deja estado. |
+| `src/lib/measurement/__tests__/conformalHr.test.ts` | Cobertura empírica ≥ objetivo sobre residuos; sin muestras suficientes ⇒ `calibrated = 0` (no inventar intervalo); intervalo acotado por `MAX_INTERVAL_BPM`. |
+| `src/lib/ui/__tests__/gradientCache.test.ts` | Reutiliza el mismo objeto para la misma clave; reconstruye al cambiar la clave; `size` acotado. |
 
-### Validación manual (obligatoria — la calibración final es visual)
+### Regresión (debe pasar sin tocar expectativas)
 
-`npm run dev` → activar el toggle 3D (botón Box en `ActionButtons`, persiste) y verificar en el navegador:
-- La base de la onda toca exactamente la línea frontal verde de la grilla.
-- Al latir, la cresta se encoge y se acerca al horizonte (mismo carácter de perspectiva que las filas de la grilla).
-- La sombra se hunde en la grilla hacia atrás en cada cresta.
-- Fiduciales: columnas inclinadas, anillos dentro de la grilla.
-- Toggle OFF ⇒ modo 2D idéntico al actual (regresión visual por comparación).
+`SignalQualityIndex`, `arrhythmia-processor`, `BloodPressureProcessor`, `PPGSignalSplitter`, `hapticLanguage`, `tokens`, `phaseModel`, `renderBudget`, `renderPacing`, `ppgMonitorClinical`, `waveHonesty`. Su verde prueba que el camino **sin** `seed`/`hint` es bit-idéntico al actual.
+
+### Guardarraíles
+
+- `check:orphans` — tras borrar `fingerPlacementProfile`/`gymFaceTracker` no queda ningún import huérfano.
+- `check:architecture` — módulos canónicos de visión presentes; sin wrappers paralelos; sin `shadowBlur`/`create*Gradient` en el hot path; sin `getImageData` en el canvas de presentación.
+- `check:no-sim` — sin `Math.random`/mock/fake/dummy/synthetic/simulate en `src` productivo.
+- `check:no-sim:dist` — el artefacto de build tampoco los contiene.
+
+### Verificación manual en dispositivo
+
+`npm run check:all` en verde; 60 fps sostenidos con `overBudget()` sin secciones del hot path; delegación GPU activa en `chrome://inspect`; modo avión (assets locales); APK Capacitor (trasera+flash y frontal); 320 px; `prefers-reduced-motion`.
 
 ---
 
 ## Implementation Order
 
-Cada paso deja `npm run check:all` en verde.
+Cada paso deja `npm run check:all` en verde antes de pasar al siguiente.
 
-1. **Proyector inclinado.** En `makeProjector`: `waveDBase`, `waveTiltZ`, `wavePlanePoint`, `waveFloorShadow` + constantes `WAVE_D_BASE`, `TILT_Z_BASE`, `RIBBON_DEPTH_Z`. Tests 1–6 del bloque nuevo (matemática pura, sin tocar dibujo aún). *La física primero: si la fórmula está mal, nada de lo demás la salva.*
-2. **Eje de amplitud.** `drawGridReferences3D` migra a `wavePlanePoint`. La regla queda pegada al plano de la onda.
-3. **Reescritura de `drawWaveRibbon3D`.** Capas 1–6 (sombra, cara frontal inclinada, cara superior, cresta por bandas, fiduciales, cursor). Eliminar `WAVE_D_FRONT/WAVE_D_BACK`. Tests 7–9.
-4. **Calibración.** Ajuste de `TILT_Z_BASE` y `RIBBON_DEPTH_Z` con la app real en navegador (validación manual). Documentar los valores elegidos y el por qué en el header del archivo.
-5. **Cierre.** `npm run check:all` completo (lint + typecheck + orphans + architecture + feedback + no-sim + tests + build + no-sim:dist). Verificación visual final en modo 2D y 3D.
-
-**Orden justificado:** la matemática antes que el dibujo; el eje antes que la onda (queda alineado de una vez); la calibración al final porque necesita ojo humano sobre el resultado, no números a priori.
+0. **Paso 0 — Inventario y activos.** ✔ Completado: plan archivado, importadores localizados, `@mediapipe/tasks-vision@1.1.0` instalado, WASM y modelos vendorizados con hash.
+1. **Paso 1 — Fundación visión (sin UI).** `visionTypes.ts`, `oneEuroFilter.ts`, `visionLoader.ts` + `OPTICS.VISION`. Suites de 1€ y loader. Criterio: carga GPU→CPU verificable en consola; `DISABLED` elegante sin WebGL.
+2. **Paso 2 — Geometría pura + pose + tests.** `fingerGeometry.ts`, `faceGeometry.ts` (incluye `estimateHeadPose`). Sin importar MediaPipe aquí (testeable sin modelo). Criterio: vitest verde, incluidas las propiedades.
+3. **Paso 3 — Trackers + evidencia honesta.** `landmarkTracker.ts`, `handTracker.ts`, `faceTracker.ts`, `visionEvidence.ts`, `guidanceMapper.ts`. Migrar y **borrar** `fingerPlacementProfile.ts` (con `fingerSceneClassifier` y su test) y `gymFaceTracker.ts` (con `processGymFrame` y su test) en el mismo commit que migra sus callers. Actualizar `check-architecture.mjs`.
+4. **Paso 4 — Worker y hooks.** `case setVisionHint`/`setVisionRoiSeed` en el worker (molde `setGymReferenceBpm`); passthroughs en `useSignalProcessor.ts`; timestamp leído de `useFrameLoop.ts`. Criterio: los hints fluyen sin alterar la contrapresión (cola-1 intacta).
+5. **Paso 5 — Cámara + `VisionOverlay`.** Trackers por modo en `CameraView`; sustituir la retícula gym; reconectar `faceDetected` a `present AND señal`.
+6. **Paso 6 — Render 60 fps.** **Separación de capas** (estática/dinámica) + **caché de gradientes** + `desynchronized: true` + sección `vision` en el budget. Golden test de la capa estática. Criterio: 60 fps estables sin cambio visual clínico.
+7. **Paso 7 — Intervalo conforme de HR.** `conformalHr.ts` + exposición en diagnóstico.
+8. **Paso 8 — Docs, ADRs, `.licenses`** y verificación final.
 
 ---
 
@@ -232,26 +392,16 @@ Cada paso deja `npm run check:all` en verde.
 
 | Riesgo | Mitigación |
 |---|---|
-| **Legibilidad de las crestas** con fuerte inclinación (se encogen hasta ~50 %). | `intensity` (0.6–1.4) ya es el mando del usuario; `TILT_Z_BASE = 0.16` es un punto de partida conservador calibrable en el paso 4. El trazo de cresta por bandas de escala compensa grosor físico. |
-| **Coste por frame** de dos caras rellenas + cresta troceada en ≤4×2=8 trazos. | Ya hay 6+ trazos por frame en la versión actual (sombra, top, wall, crest×segmentos, fiduciales). Las bandas añaden ≤4 beginPath; `renderBudget` mide por sección si algo se descontrola. Sin `shadowBlur`, sin `measureText`, sin asignaciones: se conservan todas las reglas de rendimiento existentes. |
-| **La sombra profunda se solapa con la lente del dedo** (z=2.45). | El alcance máximo de la onda es `d ≤ waveTiltZ·1.4 + RIBBON_DEPTH_Z ≈ 0.45` ⇒ z ≤ ~3.1 solo en el caso extremo (crestas al 100 % de altura); las crestas típicas (h≈0.6–0.8) quedan en z≈1.6–2.0, por delante de la lente. La lente se dibuja en `drawGrid3D` (capa anterior): la onda pasa por delante, nunca detrás. Si el solape resulta feo en calibración, se sube `TILT_Z` o se recorta el alpha de sombra cerca de z>2.2. |
-| **WebViews viejas / roundRect** | El polyfill ya existe en `ppgCanvasRenderer.ts`. No se usan nuevas APIs de canvas. |
-| **Apariencia subjetiva final** | La perspectiva es correcta por construcción (misma pinhole que la grilla, verificada por tests), pero el "gusto" del ángulo se decide en el navegador con el ojo del usuario. Por eso el paso 4 existe y el usuario puede calibrar con `intensity`. |
+| `detectForVideo` bloquea el hilo UI en móviles lentos | Throttle 100/150 ms; skip si `document.hidden` o si la inferencia excede `INFER_BUDGET_MS`; degradación a `DEGRADED` (la señal clásica sigue, honesta). |
+| Falsos positivos de "mano detectada sin contacto" | Regla conjuntiva demostrable: la geometría solo puede **retrasar** OPTIMAL. Fijada por test de propiedad. |
+| Separación de capas rompe la paridad visual | Golden test de las operaciones de dibujo de la capa estática (obligatorio antes de merge). |
+| WASM/modelo incompatible con `file://` en WebView antigua | Fallback a CPU → `DISABLED` con mensaje veraz; **nunca** landmarks inventados. |
+| Deriva entre versiones JS y WASM | Ambas vendorizadas del **mismo** paquete (1.1.0) y verificadas por hash. |
+| Coste de la fusión/SQI por frame | `renderBudget` mide por sección; la fusión de evidencia es O(1) y no toca el hot path de píxeles. |
+| Confusión con `faceDetected` huérfano | Se reconecta explícitamente a `present AND señal` en el mismo commit que borra la retícula. |
 
 ### Lo que este plan NO promete
 
-- No añade nueva información clínica: es presentación pura sobre las mismas coordenadas honestas (`waveHonesty`, `amplitudeStats`).
-- No simula nada: la onda dibujada sigue siendo exactamente la señal medida, muestra por muestra.
-- No toca el modo 2D, que permanece como está (clínico, phosphor 3-pass, erase-ahead).
-
----
-
-## Resumen de verificación al cierre
-
-- `npm run check:all` en verde (los tests existentes más el archivo nuevo).
-- Pruebas nuevas del plano inclinado: 9 aserciones (apoyo en grilla, encogimiento monótono, alejamiento al punto de fuga, sombra coherente, intensidad, cinta, smoke, eje pegado, independencia de proyectores).
-- Verificación visual en navegador con el toggle 3D ON/OFF.
-
-
-
-
+- No añade información clínica: la geometría guía la colocación, **no** produce valores.
+- No simula nada: sin `Math.random`, sin fixtures fuera de `__tests__`, sin landmarks fabricados.
+- No reescribe el DSP: detectores, ensemble, SQI, vitales y calibración quedan intactos.
