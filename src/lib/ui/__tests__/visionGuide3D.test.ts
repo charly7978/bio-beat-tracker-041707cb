@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import { drawGrid3D, drawVisionGuidance3D, elevatedLensGeom } from '../ppg3dProjection';
+import type { PpgRenderState } from '../ppgCanvasRenderer';
+
+/** Mock de ctx que registra llamadas sin dibujar nada. */
+function mockCtx(calls: string[]): CanvasRenderingContext2D {
+  const grad = { addColorStop: () => undefined };
+  return new Proxy({}, {
+    get: (_t, prop: string) => {
+      if (prop === 'createRadialGradient' || prop === 'createLinearGradient') {
+        return (..._a: unknown[]) => { calls.push(String(prop)); return grad; };
+      }
+      if (prop === 'measureText') {
+        return (..._a: unknown[]) => { calls.push('measureText'); return { width: 40 }; };
+      }
+      if (prop === 'roundRect') {
+        return (..._a: unknown[]) => { calls.push('roundRect'); };
+      }
+      return (..._a: unknown[]) => { calls.push(String(prop)); };
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+}
+
+function baseState(overrides: Partial<PpgRenderState['props']> = {}): PpgRenderState {
+  return {
+    layout: {
+      width: 390, height: 700,
+      header: { x: 0, y: 0, w: 390, h: 44 },
+      metrics: { x: 0, y: 44, w: 390, h: 64 },
+      plot: { x: 8, y: 112, w: 374, h: 380, centerY: 300 },
+      trend: { x: 8, y: 496, w: 374, h: 90 },
+      footer: { x: 0, y: 590, w: 390, h: 44 },
+    },
+    props: {
+      quality: 0,
+      isFingerDetected: false,
+      measurementMode: 'finger',
+      isMonitoring: true,
+      isPeak: false,
+      preserveResults: false,
+      bpm: null,
+      spo2: 0,
+      rrIntervals: [],
+      elapsedTime: 0,
+      perfusionIndex: 0,
+      arrhythmiaCount: 0,
+      ...overrides,
+    },
+    now: 100000,
+    displayBpm: 0,
+    displaySpo2: 0,
+    displaySys: 0,
+    displayDia: 0,
+    hrv: { sdnn: 0, rmssd: 0, pnn50: 0, cv: 0 },
+    bpmStats: { min: 0, max: 0, sum: 0, n: 0 },
+    bpmTrend: [],
+    beatHistory: [],
+    amplitudeStats: { min: -50, max: 50, range: 100 },
+    waveGain: 4.2,
+    sweepPulse: 0.5,
+    ibiDisplay: 0,
+    buffer: null,
+    lastArrhythmiaCount: 0,
+    pendingTrendArr: false,
+    lastPeakProcessedTime: 0,
+    arrActiveUntil: 0,
+    traceRevealed: false,
+    signalStrength: 0,
+    threeD: { enabled: true, intensity: 1 },
+  };
+}
+
+describe('guía visual 3D (evidencia de dibujo real)', () => {
+  it('el panel elevado vive a media altura y con ancho protagonista', () => {
+    const g = elevatedLensGeom(baseState());
+    expect(g.cy).toBeCloseTo(112 + 380 * 0.52, 0);
+    expect(g.rx).toBeCloseTo(374 * 0.19, 0);
+    expect(g.cx).toBeCloseTo(8 + 374 / 2, 0);
+  });
+
+  it('drawGrid3D emite la guía (elipses) sin video ni landmarks', () => {
+    const calls: string[] = [];
+    expect(() => drawGrid3D(mockCtx(calls), baseState())).not.toThrow();
+    const ellipses = calls.filter((c) => c === 'ellipse').length;
+    expect(ellipses).toBeGreaterThan(10);
+  });
+
+  it('la guía de dedo dibuja anillos con landmarks reales', () => {
+    const calls: string[] = [];
+    const lm = Array.from({ length: 21 }, (_, i) => ({
+      x: 0.4 + (i % 7) * 0.03, y: 0.4 + Math.floor(i / 7) * 0.1, z: -0.05,
+    }));
+    const s = baseState({ visionHandLandmarks: lm, isFingerDetected: true });
+    const g = elevatedLensGeom(s);
+    expect(() => drawVisionGuidance3D(mockCtx(calls), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio)).not.toThrow();
+    expect(calls.filter((c) => c === 'ellipse').length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('la guía facial dibuja máscara con box real', () => {
+    const calls: string[] = [];
+    const s = baseState({
+      measurementMode: 'gym',
+      faceDetected: true,
+      visionFaceBox: { x: 0.3, y: 0.2, w: 0.4, h: 0.5 },
+    });
+    const g = elevatedLensGeom(s);
+    expect(() => drawVisionGuidance3D(mockCtx(calls), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio)).not.toThrow();
+    // Contorno + frente + pómulos (ojos son arcos, nariz/boca son paths).
+    expect(calls.filter((c) => c === 'ellipse').length).toBeGreaterThanOrEqual(3);
+  });
+});

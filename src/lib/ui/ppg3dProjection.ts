@@ -306,19 +306,8 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // 4. Lente óptica biométrica ACOSTADA EN EL PISO EN PERSPECTIVA 3D (Detrás de las líneas de la grilla)
-  drawFloorOpticalLens3D(ctx, state, proj);
-
-  // 4.5. Guía visual dinámica sobre la lente (huella dactilar / máscara facial)
-  {
-    const centerZ = 2.45;
-    const cPoint = proj.floorPoint(0, centerZ);
-    const worldRadius = proj.plotW * 0.32;
-    const rx = worldRadius * cPoint.scale;
-    const tiltRatio = 0.30;
-    const ry = Math.max(14, rx * tiltRatio);
-    drawVisionGuidance3D(ctx, state, proj, cPoint.x, cPoint.y, rx * 0.86, ry * 0.86, tiltRatio);
-  }
+  // 4. (La lente + guía viven en el paso 8.5: DESPUÉS de la grilla para que
+  //    ninguna línea las tape, ANTES de la onda para que el muro quede delante.)
 
   // 5. Parámetros de la grilla ensanchada (compartidos con la cota del muro)
   const cellPx = (proj.plotW * GRID_WIDE_FACTOR) / GRID_TARGET_COLS;
@@ -430,6 +419,15 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.stroke();
   ctx.restore();
 
+  // 8.5. Lente elevada + guía viva: DESPUÉS de la grilla (nada las tapa),
+  // ANTES de la onda (el muro siempre queda delante). Panel recostado a
+  // media altura: visible desde el primer frame, protagonista al inicio.
+  {
+    const g = elevatedLensGeom(state);
+    drawFloorOpticalLens3D(ctx, state);
+    drawVisionGuidance3D(ctx, state, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
+  }
+
   // 9. Referencias de Ejes
   drawGridReferences3D(ctx, proj, plot, state.amplitudeStats);
 
@@ -479,16 +477,33 @@ function drawGridReferences3D(
 }
 
 /**
- * Dibuja la lente óptica biométrica ACOSTADA EN EL PISO EN PERSPECTIVA 3D.
- * Se ubica en el plano de suelo (h = 0) a profundidad Z_center = 2.45,
- * proyectando el video en vivo del dedo sobre el suelo en perspectiva 3D,
- * con transparencia sofisticada de zafiro, retícula táctica y anillos concéntricos en perspectiva.
- * Se renderiza DETRÁS de la grilla 3D y DETRÁS de la onda cardíaca.
+ * Geometría del panel de lente elevado, ÚNICA fuente para la lente y la guía
+ * (cero duplicación de coordenadas). Espacio de pantalla —no proyectado al
+ * piso— porque "grande + arriba" es imposible en el plano del suelo (lo
+ * lejano se achica): el panel vive en pantalla con inclinación elíptica que
+ * sugiere el recostado sobre la grilla.
+ */
+export function elevatedLensGeom(state: PpgRenderState): {
+  cx: number; cy: number; rx: number; ry: number;
+  innerRx: number; innerRy: number; tiltRatio: number;
+} {
+  const plot = state.layout.plot;
+  const cx = plot.x + plot.w * 0.5;
+  const cy = plot.y + plot.h * 0.52;
+  const rx = Math.max(56, plot.w * 0.19);
+  const tiltRatio = 0.62;
+  const ry = rx * tiltRatio;
+  return { cx, cy, rx, ry, innerRx: rx * 0.86, innerRy: ry * 0.86, tiltRatio };
+}
+
+/**
+ * Dibuja la lente óptica biométrica como PANEL ELEVADO recostado sobre la
+ * grilla 3D. Se renderiza DESPUÉS de la grilla (nada la tapa) y ANTES de la
+ * onda cardíaca (el muro siempre queda delante).
  */
 export function drawFloorOpticalLens3D(
   ctx: CanvasRenderingContext2D,
   state: PpgRenderState,
-  proj: Projector
 ): void {
   const p = state.props;
   if (p.preserveResults) return;
@@ -497,18 +512,7 @@ export function drawFloorOpticalLens3D(
   const diag = p.diagnostics;
   const progress = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));
 
-  // Coordenadas en perspectiva de suelo 3D
-  const centerZ = 2.45;
-  const cPoint = proj.floorPoint(0, centerZ);
-  const cx = cPoint.x;
-  const cy = cPoint.y;
-
-  const worldRadius = proj.plotW * 0.32;
-  const rx = worldRadius * cPoint.scale;
-  const tiltRatio = 0.30;
-  const ry = Math.max(14, rx * tiltRatio);
-  const innerRx = rx * 0.86;
-  const innerRy = ry * 0.86;
+  const { cx, cy, rx, ry, innerRx, innerRy, tiltRatio } = elevatedLensGeom(state);
 
   // 1. Halo acústico vascular bioluminiscente en el piso
   const pi = p.perfusionIndex ?? 0;
@@ -551,7 +555,7 @@ export function drawFloorOpticalLens3D(
     ctx.scale(1.0, tiltRatio);
     ctx.translate(-cx, -cy);
 
-    ctx.globalAlpha = isDetected ? 0.70 : 0.45;
+    ctx.globalAlpha = isDetected ? 0.88 : 0.62;
     ctx.drawImage(
       frame.source,
       sx,
@@ -1376,7 +1380,7 @@ function drawFingerGuide3D(
   now: number,
   reducedMotion: boolean
 ): void {
-  const guideAlpha = isDetected ? 0.35 : 0.20 + pulse * 0.10;
+  const guideAlpha = isDetected ? 0.55 : 0.34 + pulse * 0.12;
 
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
@@ -1442,7 +1446,7 @@ function drawFaceGuide3D(
   now: number,
   reducedMotion: boolean
 ): void {
-  const guideAlpha = isDetected ? 0.30 : 0.18 + pulse * 0.08;
+  const guideAlpha = isDetected ? 0.50 : 0.30 + pulse * 0.10;
 
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
@@ -1527,7 +1531,6 @@ function drawFaceGuide3D(
 export function drawVisionGuidance3D(
   ctx: CanvasRenderingContext2D,
   state: PpgRenderState,
-  proj: Projector,
   cx: number,
   cy: number,
   rx: number,
