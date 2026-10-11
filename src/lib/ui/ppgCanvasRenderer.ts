@@ -492,7 +492,7 @@ export interface PpgRenderProps {
   acquisitionStatus?: string;
   getVideoElement?: () => HTMLVideoElement | HTMLCanvasElement | null;
   /** Landmarks reales de MediaPipe (21 puntos mano). Si ausente, la guía usa modo estático honesto. */
-  visionHandLandmarks?: Array<{ x: number; y: number; z: number }>;
+  visionHandLandmarks?: readonly { x: number; y: number; z: number }[];
   /** Bounding-box facial real de MediaPipe, normalizado [0,1]. */
   visionFaceBox?: { x: number; y: number; w: number; h: number };
   diagnostics?: {

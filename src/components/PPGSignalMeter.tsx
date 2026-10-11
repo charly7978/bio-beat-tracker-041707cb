@@ -65,6 +65,8 @@ export interface PPGSignalMeterProps {
   contactState?: string;
   acquisitionStatus?: string;
   getVideoElement?: () => HTMLVideoElement | HTMLCanvasElement | null;
+  visionHandLandmarks?: readonly { x: number; y: number; z: number }[];
+  visionFaceBox?: { x: number; y: number; w: number; h: number };
   webgpuAvail?: 'yes' | 'no' | 'checking';
   encryptionReady?: boolean;
   healthAvail?: 'yes' | 'no' | 'checking';
@@ -139,6 +141,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   contactState,
   acquisitionStatus,
   getVideoElement,
+  visionHandLandmarks,
+  visionFaceBox,
   webgpuAvail = 'no',
   encryptionReady = false,
   healthAvail = 'no',
@@ -168,7 +172,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
     arrhythmiaCount, preserveResults, isPeak, bpm, spo2, rrIntervals,
     rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
-    contactState, acquisitionStatus, getVideoElement, diagnostics,
+    contactState, acquisitionStatus, getVideoElement, visionHandLandmarks, visionFaceBox, diagnostics,
   });
 
   const sweepPulseRef = useRef(0);
@@ -384,7 +388,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
       arrhythmiaCount, preserveResults, isPeak, bpm, spo2, rrIntervals,
       rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
-      contactState, acquisitionStatus, getVideoElement, diagnostics,
+      contactState, acquisitionStatus, getVideoElement, visionHandLandmarks, visionFaceBox, diagnostics,
     };
 
     if (rrIntervals && rrIntervals.length >= 2) {
@@ -459,6 +463,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     isPeak, bpm, spo2, rrIntervals, rawArrhythmiaData, elapsedTime,
     perfusionIndex, pressure, bpStatus, arrhythmiaCount, isMonitoring,
     contactState, acquisitionStatus, diagnostics, getVideoElement,
+    visionHandLandmarks, visionFaceBox,
   ]);
 
 
@@ -737,6 +742,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           arrhythmiaStatus: p.arrhythmiaStatus, arrhythmiaCount: p.arrhythmiaCount ?? 0,
           contactState: p.contactState, acquisitionStatus: p.acquisitionStatus,
           getVideoElement: p.getVideoElement,
+          visionHandLandmarks: p.visionHandLandmarks,
+          visionFaceBox: p.visionFaceBox,
           diagnostics: p.diagnostics,
         },
         now,

@@ -307,6 +307,22 @@ const Index = () => {
   const [healthAvail, setHealthAvail] = useState<'checking' | 'yes' | 'no'>('checking');
   const [encryptionReady, setEncryptionReady] = useState(false);
   const [riskResult, setRiskResult] = useState<string | null>(null);
+  // Snapshot de visión ML (~7Hz): la guía 3D se deforma con landmarks reales.
+  const [visionSnapshot, setVisionSnapshot] = useState<{
+    landmarks?: readonly { x: number; y: number; z: number }[];
+    box?: { x: number; y: number; w: number; h: number };
+  }>({});
+  useEffect(() => {
+    if (!session.isMonitoring) { setVisionSnapshot({}); return; }
+    const id = setInterval(() => {
+      const h = cameraRef.current?.getLastHandFrame?.();
+      const f = cameraRef.current?.getLastFaceFrame?.();
+      const landmarks = h?.present ? h.landmarks : undefined;
+      const box = f?.present ? f.box : undefined;
+      setVisionSnapshot(prev => (prev.landmarks === landmarks && prev.box === box ? prev : { landmarks, box }));
+    }, 150);
+    return () => clearInterval(id);
+  }, [session.isMonitoring]);
   const [age, setAge] = useState<string>("35");
   const [height, setHeight] = useState<string>("172");
   const [weight, setWeight] = useState<string>("70");
@@ -1210,6 +1226,8 @@ const Index = () => {
               }
               acquisitionStatus={acquisitionStatusLabel}
               getVideoElement={() => cameraRef.current?.getVideoElement() ?? canvasRef.current ?? null}
+              visionHandLandmarks={visionSnapshot.landmarks}
+              visionFaceBox={visionSnapshot.box}
               webgpuAvail={webgpuAvail}
               encryptionReady={encryptionReady}
               healthAvail={healthAvail}

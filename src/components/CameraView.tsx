@@ -8,6 +8,10 @@ import {
   decideExposure,
   type ExposureCapability,
 } from '@/lib/optics/exposureGovernor';
+import { getVisionStatus, loadVisionAssets } from '@/lib/vision/visionLoader';
+import { pumpHandVideo, resetHandTracker } from '@/lib/vision/handTracker';
+import { pumpFaceVideo, resetFaceTracker } from '@/lib/vision/faceTracker';
+import type { FaceVisionFrame, HandVisionFrame, VisionStatus } from '@/lib/vision/visionTypes';
 
 const log = createLogger("CameraView");
 
@@ -70,9 +74,16 @@ export interface CameraViewHandle {
   /**
    * Fija el objetivo de reflectancia del lazo. Lo llama el modelo óptico de
    * contacto, que lo aprende durante la sesión: el óptimo depende de la piel
-   * y del dedo, así que no puede ser una constante.
+   * y del dedo, y se aprende durante la sesión.
    */
   setExposureTarget: (dc: number) => void;
+
+  /** Estado del loader MediaPipe (UNLOADED/LOADING/READY/DEGRADED/DISABLED). */
+  getVisionStatus: () => VisionStatus;
+  /** Último frame de mano (throttle 100ms). null = sin inferencia aún. */
+  getLastHandFrame: () => HandVisionFrame | null;
+  /** Último frame facial (throttle 150ms). null = sin inferencia aún. */
+  getLastFaceFrame: () => FaceVisionFrame | null;
 }
 
 interface CameraViewProps {
@@ -354,6 +365,10 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
    * dos streams vivos ni entregan un stream rancio como listo. O(1).
    */
   const startGenerationRef = useRef(0);
+  /** Últimos frames MediaPipe (fuera del hot-path PPG: el pump trota a 100/150ms). */
+  const lastHandFrameRef = useRef<HandVisionFrame | null>(null);
+  const lastFaceFrameRef = useRef<FaceVisionFrame | null>(null);
+  const visionLoadingRef = useRef(false);
 
   /**
    * Conecta las refs del lazo con las funciones reales del handle.
@@ -381,6 +396,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
   useImperativeHandle(ref, () => ({
     getVideoElement: () => videoRef.current,
+    getVisionStatus: () => getVisionStatus(),
+    getLastHandFrame: () => lastHandFrameRef.current,
+    getLastFaceFrame: () => lastFaceFrameRef.current,
     getDiagnostics: () => {
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (!track) return { active: false };
@@ -936,6 +954,46 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       window.removeEventListener('pagehide', onPageHide);
       stopCamera();
     };
+  }, [isMonitoring, measurementMode]);
+
+  /**
+   * Bomba de visión MediaPipe (Hand/Face) en intervalo propio, FUERA del
+   * hot-path del PPG: el worker de señal nunca espera a la inferencia.
+   * El throttle vive dentro de cada pump (100ms mano / 150ms rostro);
+   * el intervalo de 120ms es solo el planificador. Salta el tick si la
+   * pestaña está oculta o el video aún no tiene frames.
+   */
+  useEffect(() => {
+    if (!isMonitoring) {
+      lastHandFrameRef.current = null;
+      lastFaceFrameRef.current = null;
+      return;
+    }
+    resetHandTracker();
+    resetFaceTracker();
+    if (!visionLoadingRef.current && getVisionStatus() === 'UNLOADED') {
+      visionLoadingRef.current = true;
+      void loadVisionAssets().finally(() => { visionLoadingRef.current = false; });
+    }
+    let stopped = false;
+    const id = setInterval(() => {
+      if (stopped || document.hidden) return;
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth === 0) return;
+      const nowMs = performance.now();
+      try {
+        if (measurementMode === 'gym') {
+          const f = pumpFaceVideo(video, nowMs);
+          if (f) lastFaceFrameRef.current = f;
+        } else {
+          const h = pumpHandVideo(video, nowMs);
+          if (h) lastHandFrameRef.current = h;
+        }
+      } catch {
+        /* El ML nunca rompe la medición: la señal clásica sigue mandando. */
+      }
+    }, 120);
+    return () => { stopped = true; clearInterval(id); };
   }, [isMonitoring, measurementMode]);
 
 
