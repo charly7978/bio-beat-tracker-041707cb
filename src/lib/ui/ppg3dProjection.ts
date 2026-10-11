@@ -1919,6 +1919,11 @@ function drawFingerGuide3D(
     TIP_INIT = false;
   }
 
+  const zoneRgb = pressureZoneRgb(zone);
+  // El objetivo vive ARRIBA del centro: la franja inferior de la ventana la
+  // ocupa el pill de instrucción (guía primero, adorno después).
+  const gy = cy - Math.min(rx, ry) * 0.16;
+
   const tipOffset: NormPoint | null = tipVisible
     ? { x: (tipX - cx) / (2 * rx), y: (tipY - gy) / (2 * ry) }
     : null;
@@ -1930,10 +1935,6 @@ function drawFingerGuide3D(
     acquisitionStage: diag?.acquisitionStage,
   });
 
-  const zoneRgb = pressureZoneRgb(zone);
-  // El objetivo vive ARRIBA del centro: la franja inferior de la ventana la
-  // ocupa el pill de instrucción (guía primero, adorno después).
-  const gy = cy - Math.min(rx, ry) * 0.16;
   const reticleRgb = !isDetected
     ? '245, 158, 11'
     : zone === 'HEAVY'
@@ -2339,7 +2340,7 @@ function drawFaceGuide3D(
   }
 
   // ── 4. Instrucción textual (única, compartida con accesibilidad) ──
-  drawCueText(ctx, geom, cue, 0.80, presence);
+  drawCueText(ctx, geom, cue, presence);
 
   // ── 5. Cabecera de modo (LED + etiqueta) ──
   drawWindowHeader(ctx, geom, tiltRatio, true, facePresent, presence);

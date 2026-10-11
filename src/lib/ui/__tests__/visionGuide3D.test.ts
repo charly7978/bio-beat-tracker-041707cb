@@ -275,8 +275,9 @@ describe('ventana previsualizadora 3D — instrucción textual real', () => {
     const g = elevatedLensGeom(s);
     drawVisionGuidance3D(mockCtxText(calls, texts, scales), s, g.cx, g.cy, g.innerRx, g.innerRy, g.tiltRatio);
     expect(texts).toContain('CUBRE EL LENTE CON LA YEMA');
-    // Sin dato real de presión, la etiqueta es el guion honesto.
-    expect(texts.join(' ')).toMatch(/PRESIÓN · —/);
+    // Sin dato real de presión NO se pinta ninguna línea de presión: la
+    // honestidad es no inventar, ni siquiera un guion.
+    expect(texts.join(' ')).not.toMatch(/PRESIÓN/);
   });
 
   it('en gym el vídeo se ESPEJA (selfie); en modo dedo, no', () => {
