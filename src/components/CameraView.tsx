@@ -1,17 +1,8 @@
 import React, { useRef, useEffect, forwardRef, useImperativeHandle } from "react";
 import { createLogger } from "@/utils/logger";
-// `clamp` ya no se importa aquí: su último consumidor era el PID de piel eliminado.
+import { clamp } from "@/utils/math";
 import { Camera } from '@capacitor/camera';
 import { isNative } from "@/lib/device/platform";
-import {
-  createExposureGovernorState,
-  decideExposure,
-  type ExposureCapability,
-} from '@/lib/optics/exposureGovernor';
-import { getVisionStatus, loadVisionAssets } from '@/lib/vision/visionLoader';
-import { pumpHandVideo, resetHandTracker } from '@/lib/vision/handTracker';
-import { pumpFaceVideo, resetFaceTracker } from '@/lib/vision/faceTracker';
-import type { FaceVisionFrame, HandVisionFrame, VisionStatus } from '@/lib/vision/visionTypes';
 
 const log = createLogger("CameraView");
 
@@ -19,71 +10,12 @@ export interface CameraViewHandle {
   getVideoElement: () => HTMLVideoElement | null;
   getDiagnostics: () => Record<string, unknown>;
   /**
-   * Optimiza ACTIVAMENTE el hardware para el dedo ya colocado: bloquea foco
-   * cercano y balance de blancos (anti-deriva), y arranca el LAZO DE
-   * EXPOSICIÓN con el objetivo que fija el modelo óptico de contacto.
-   *
-   * ANTES ERA UN AJUSTE ÚNICO. Ahora es el primer objetivo de un lazo que
-   * sigue vivo: la exposición se sigue corrigiendo mientras mides, porque el
-   * auto-exposición de la cámara sigue persiguiendo su gris medio mientras
-   * el dedo tapa el lente. Ese era el agujero: la app fijaba la exposición
-   * una vez y después se olvidaba.
+   * Optimiza ACTIVAMENTE el hardware para el dedo ya colocado: bloquea foco cercano
+   * y balance de blancos (anti-deriva), y AJUSTA la exposición/ISO según el nivel
+   * REAL del rojo medido (`redLevel` 0–255) hacia la ventana óptima (sin saturar ni
+   * quedar oscuro). Una sola vez en STABLE_CONTACT (timing seguro vs deriva del AE).
    */
   optimizeForFinger: (redLevel: number) => void;
-
-  /**
-   * Aplica una compensación de exposición. **ÚNICO punto del repo que llama a
-   * `applyConstraints` con `exposureCompensation`**: el gobernador decide, la
-   * cámara aplica. La separación existe porque `applyConstraints` devuelve
-   * Promise y la decisión se evalúa a 30-60 fps — encadenar promesas por
-   * fotograma acumularía microtareas sin límite.
-   *
-   * Devuelve `false` si la plataforma no lo soporta. Quien llama debe
-   * tratarlo como "sin control de exposición", nunca como un error.
-   */
-  applyExposureCompensation: (compensation: number) => Promise<boolean>;
-
-  /**
-   * Capacidad real de exposición de este dispositivo. Se LEE en runtime
-   * porque el soporte varía por teléfono y navegador: asumirlo sería mentir
-   * en cuanto fallara.
-   */
-  readExposureCapability: () => ExposureCapability;
-
-  /**
-   * Avanza el lazo de exposición con la reflectancia medida en este
-   * fotograma. Lo invoca el pipeline, no un temporizador.
-   */
-  runExposureLoop: (measuredDc: number, nowMs: number) => void;
-
-  /**
-   * Estado del lazo para leer en `chrome://inspect`. `changes` es la cifra
-   * que hay que vigilar: si crece sin parar con el dedo quieto, el lazo
-   * está oscilando.
-   */
-  getExposureDiagnostics: () => {
-    active: boolean;
-    target: number;
-    measured: number;
-    current: number;
-    reason: string;
-    changes: number;
-    integral: number;
-  };
-
-  /**
-   * Fija el objetivo de reflectancia del lazo. Lo llama el modelo óptico de
-   * contacto, que lo aprende durante la sesión: el óptimo depende de la piel
-   * y del dedo, y se aprende durante la sesión.
-   */
-  setExposureTarget: (dc: number) => void;
-
-  /** Estado del loader MediaPipe (UNLOADED/LOADING/READY/DEGRADED/DISABLED). */
-  getVisionStatus: () => VisionStatus;
-  /** Último frame de mano (throttle 100ms). null = sin inferencia aún. */
-  getLastHandFrame: () => HandVisionFrame | null;
-  /** Último frame facial (throttle 150ms). null = sin inferencia aún. */
-  getLastFaceFrame: () => FaceVisionFrame | null;
 }
 
 interface CameraViewProps {
@@ -91,11 +23,6 @@ interface CameraViewProps {
   isMonitoring: boolean;
   measurementMode?: 'finger' | 'gym';
   faceDetected?: boolean;
-  /**
-   * Oculta la guía DOM cuando la señal ya es estable (M3 lista): la guía se
-   * retira y el héroe pasa a ser el número de pulso (un solo héroe).
-   */
-  hideGuide?: boolean;
   /**
    * Se invoca cuando la adquisición se interrumpe por pérdida de visibilidad
    * (pestaña oculta) o descarga de la página: las pistas ya fueron liberadas.
@@ -140,27 +67,34 @@ type ExtendedSettings = MediaTrackSettings & {
   exposureTime?: number;
 };
 
+interface SkinGuidePID {
+  prevError: number;
+  integral: number;
+}
+
 /**
- * PID de piel ELIMINADO a propósito (estaba en las líneas 99-126 de este
- * archivo).
- *
- * Existía `computeSkinGuidePID`, con Kp/Ki/Kd y anti-windup, y NUNCA se
- * ejecutaba: `optimizeForFinger` lo leía una sola vez al entrar en
- * STABLE_CONTACT. Era código muerto que además mentía sobre su estado.
- *
- * Lo sustituye `src/lib/optics/exposureGovernor.ts`, que es el mismo PID con
- * tres correcciones que el original necesitaba:
- *   1. Anti-windup por SATURACIÓN: el original acumulaba la integral
- *      aunque la salida estuviera clavada en un tope.
- *   2. Tope de frecuencia: `applyConstraints` es una Promise y el sensor
- *      tarda en responder.
- *   3. Degradación honesta cuando la plataforma no soporta
- *      `exposureCompensation`.
- *
- * Se borra en vez de dejarse commented-out porque el usuario lo pidió
- * explícitamente y porque dos copias de la misma decisión de control
- * acabarían divergiendo.
+ * PID controller for smooth skin-guided ISO/exposure adjustment.
+ * Prevents frame-to-frame jumps; gradual convergence to target.
+ * Output: EV correction factor (approx).
  */
+function computeSkinGuidePID(
+  state: SkinGuidePID,
+  targetRed: number,
+  measuredRed: number,
+): { output: number; newState: SkinGuidePID } {
+  const error = targetRed - measuredRed;
+  state.integral += error;
+  // Anti-windup
+  if (state.integral > 100) state.integral = 100;
+  if (state.integral < -100) state.integral = -100;
+  const derivative = error - state.prevError;
+  state.prevError = error;
+  const Kp = 0.4;
+  const Ki = 0.015;
+  const Kd = 0.12;
+  const output = Kp * error + Ki * state.integral + Kd * derivative;
+  return { output, newState: state };
+}
 
 async function requestCameraPermission(): Promise<boolean> {
   if (!isNative()) return true;
@@ -310,50 +244,14 @@ async function getBestEnvironmentCameraDeviceId(): Promise<string | undefined> {
 }
 
 const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
-  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, hideGuide = false, onInterrupted },
+  { onStreamReady, isMonitoring, measurementMode = 'finger', faceDetected, onInterrupted },
   ref
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const isStartingRef = useRef(false);
   const torchActiveRef = useRef(false);
-  // (ref del PID eliminado — el lazo real usa exposureGovernorRef, más abajo)
-  /**
-   * Lazo de exposición. El objetivo lo fija el modelo óptico de contacto
-   * (`exposureTargetRef`), no un constante: el objetivo óptimo depende de la
-   * piel y del dedo, y se aprende durante la sesión.
-   */
-  const exposureGovernorRef = useRef(createExposureGovernorState());
-  /** Objetivo de reflectancia actual. Lo actualiza el motor de contacto. */
-  const exposureTargetRef = useRef(0);
-  /** Compensación aplicada, para no pedir el mismo cambio dos veces. */
-  const exposureAppliedRef = useRef(0);
-  /** Evita aplicar cambios mientras la anterior sigue en vuelo. */
-  const exposureBusyRef = useRef(false);
-  /**
-   * Las tres funciones del handle, guardadas en refs para que el lazo pueda
-   * llamarlas sin capturar el objeto del handle — que cambiaría en cada
-   * render y provocaría dependencias inestables en el pipeline.
-   */
-  const readExposureCapabilityRef = useRef<() => ExposureCapability>(() => ({
-    compensation: false,
-    min: 0,
-    max: 0,
-    step: 0,
-    manualMode: false,
-    currentCompensation: 0,
-  }));
-  const applyExposureRef = useRef<(c: number) => Promise<boolean>>(async () => false);
-  /** Marcado una sola vez para no llenar el log a 30 fps. */
-  const exposureUnsupportedRef = useRef(false);
-  /** Último estado del lazo, para el diagnóstico en dispositivo. */
-  const exposureDiagRef = useRef<{
-    target: number;
-    measured: number;
-    current: number;
-    reason: string;
-    changes: number;
-  } | null>(null);
+  const skinGuidePIDRef = useRef<SkinGuidePID>({ prevError: 0, integral: 0 });
   const onStreamReadyRef = useRef(onStreamReady);
   onStreamReadyRef.current = onStreamReady;
   const onInterruptedRef = useRef(onInterrupted);
@@ -365,40 +263,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
    * dos streams vivos ni entregan un stream rancio como listo. O(1).
    */
   const startGenerationRef = useRef(0);
-  /** Últimos frames MediaPipe (fuera del hot-path PPG: el pump trota a 100/150ms). */
-  const lastHandFrameRef = useRef<HandVisionFrame | null>(null);
-  const lastFaceFrameRef = useRef<FaceVisionFrame | null>(null);
-  const visionLoadingRef = useRef(false);
-
-  /**
-   * Conecta las refs del lazo con las funciones reales del handle.
-   *
-   * POR QUÉ NO SE LLAMAN DIRECTAMENTE. `runExposureLoop` vive dentro del
-   * objeto del handle, que React recrea en cada render. Si el lazo lo
-   * capturara, el pipeline vería una referencia distinta por fotograma y sus
-   * dependencias serían inestables. Con refs, el lazo siempre llama a la
-   * versión vigente sin depender de cuándo se renderizó.
-   */
-  useEffect(() => {
-    const h = ref as React.MutableRefObject<CameraViewHandle | null> | null;
-    const sync = () => {
-      const current = h?.current;
-      if (!current) return;
-      readExposureCapabilityRef.current = current.readExposureCapability;
-      applyExposureRef.current = current.applyExposureCompensation;
-    };
-    sync();
-    // `ref` es estable en React, pero se sincroniza también tras cada render
-    // para cubrir el caso de que el handle aún no estuviera montado al inicio.
-    const id = setInterval(sync, 1000);
-    return () => clearInterval(id);
-  }, [ref]);
 
   useImperativeHandle(ref, () => ({
     getVideoElement: () => videoRef.current,
-    getVisionStatus: () => getVisionStatus(),
-    getLastHandFrame: () => lastHandFrameRef.current,
-    getLastFaceFrame: () => lastFaceFrameRef.current,
     getDiagnostics: () => {
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (!track) return { active: false };
@@ -438,171 +305,15 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         return { active: true, error: "caps_unavailable" };
       }
     },
-    /**
-     * Capacidad REAL de exposición, leída del track vivo.
-     *
-     * POR QUÉ SE LEE Y NO SE ASUME. `exposureCompensation` es parte de
-     * MediaTrackConstraints, pero su soporte varía por teléfono, por
-     * navegador y por WebView. Un `true` fijo sería una mentira que
-     * aparecería justo en el dispositivo del usuario, que es donde no se
-     * puede depurar a distancia.
-     */
-    readExposureCapability: (): ExposureCapability => {
-      const track = streamRef.current?.getVideoTracks?.()[0];
-      if (!track) {
-        return {
-          compensation: false,
-          min: 0,
-          max: 0,
-          step: 0,
-          manualMode: false,
-          currentCompensation: 0,
-        };
-      }
-      try {
-        const caps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
-        const settings = (track.getSettings?.() ?? {}) as ExtendedSettings;
-        const range = caps.exposureCompensation;
-        return {
-          compensation: Boolean(range && typeof range.max === 'number'),
-          min: range?.min ?? 0,
-          max: range?.max ?? 0,
-          step: 1,
-          manualMode: Boolean(caps.exposureMode?.includes('manual')),
-          currentCompensation:
-            typeof settings.exposureCompensation === 'number' ? settings.exposureCompensation : 0,
-        };
-      } catch {
-        return {
-          compensation: false,
-          min: 0,
-          max: 0,
-          step: 0,
-          manualMode: false,
-          currentCompensation: 0,
-        };
-      }
-    },
-
-    /**
-     * Aplica un cambio de compensación de exposición.
-     *
-     * ESTA ES LA FRONTERA ASÍNCRONA DEL LAZO. Aquí, y solo aquí, se toca el
-     * hardware. Tres salvaguardas, todas necesarias:
-     *
-     *   1. `exposureBusyRef`: si la llamada anterior sigue en vuelo, esta se
-     *      descarta. Sin eso, a 30 fps se acumularían promesas pendientes.
-     *   2. Se devuelve `false` cuando no hay soporte o la aplicación falla.
-     *      Nunca se lanza: quien llama está en el bucle de render y una
-     *      excepción ahí tumba la sesión de medición.
-     *   3. Se guarda el valor APLICADO, no el pedido, para que la siguiente
-     *      decisión parta de la realidad y no de la intención.
-     */
-    applyExposureCompensation: async (compensation: number): Promise<boolean> => {
-      const track = streamRef.current?.getVideoTracks?.()[0];
-      if (!track) return false;
-      if (exposureBusyRef.current) return false;
-      exposureBusyRef.current = true;
-      try {
-        await track.applyConstraints({
-          advanced: [{ exposureCompensation: compensation } as AdvancedConstraint],
-        });
-        exposureAppliedRef.current = compensation;
-        return true;
-      } catch (err) {
-        // Un rechazo del navegador significa que la plataforma no acepta el
-        // control. Se registra y se sigue: el resto del motor funciona igual.
-        log.warn(`applyExposureCompensation rechazado: ${String(err)}`);
-        return false;
-      } finally {
-        exposureBusyRef.current = false;
-      }
-    },
-
-    /**
-     * Avanza el lazo de exposición con la medida REAL de este fotograma.
-     *
-     * Se llama desde el pipeline, no desde un temporizador: la decisión
-     * depende de una medida, y un lazo que corre a otro ritmo que la señal
-     * está controlling algo que no controla.
-     *
-     * LA SEPARACIÓN. `decideExposure` es puro y sincrónico: decide aquí, con
-     * los números delante. Aplicar el cambio es asíncrono y lo hace
-     * `applyExposureCompensation`. Si se metieran las dos cosas juntas, cada
-     * fotograma dejaría una promesa pendiente.
-     */
-    runExposureLoop: (measuredDc: number, nowMs: number): void => {
-      if (measurementMode === 'gym') return;
-      const target = exposureTargetRef.current;
-      if (target <= 0) return;
-      if (exposureBusyRef.current) return;
-
-      const track = streamRef.current?.getVideoTracks?.()[0];
-      if (!track) return;
-      const cap = readExposureCapabilityRef.current();
-      if (!cap.compensation) {
-        // Sin control de exposición el lazo no puede hacer nada. Se marca
-        // una sola vez para no llenar el log a 30 fps.
-        if (!exposureUnsupportedRef.current) {
-          exposureUnsupportedRef.current = true;
-          log.info('Lazo de exposición inactivo: la plataforma no expone exposureCompensation');
-        }
-        return;
-      }
-
-      const decision = decideExposure(
-        exposureGovernorRef.current,
-        measuredDc,
-        target,
-        cap,
-        nowMs,
-      );
-      // El diagnóstico va en el log: si `changes` crece sin parar en el
-      // dispositivo, el lazo está oscilando y hay que verlo.
-      exposureDiagRef.current = {
-        target,
-        measured: measuredDc,
-        current: cap.currentCompensation,
-        reason: decision.reason,
-        changes: exposureGovernorRef.current.changes,
-      };
-      if (decision.delta === 0) return;
-      void applyExposureRef.current(decision.nextCompensation);
-    },
-
-    /**
-     * Diagnóstico del lazo, para leer en `chrome://inspect`. Es lo que
-     * permite juzgar en el dispositivo si el lazo converge u oscila — la
-     * única forma honesta de evaluarlo sin estar delante.
-     */
-    getExposureDiagnostics: () => {
-      const d = exposureDiagRef.current;
-      return {
-        // `d !== null` en vez de `Boolean(d)`: TypeScript no estrecha el
-        // tipo con Boolean(), y el acceso posterior a `d.reason` fallaría.
-        active: d !== null && d.reason !== 'UNSUPPORTED',
-        target: d?.target ?? 0,
-        measured: d?.measured ?? 0,
-        current: d?.current ?? 0,
-        reason: d?.reason ?? 'UNSUPPORTED',
-        changes: d?.changes ?? 0,
-        integral: exposureGovernorRef.current.integral,
-      };
-    },
-
-    /** Fija el objetivo de reflectancia, aprendido por el modelo de contacto. */
-    setExposureTarget: (dc: number) => {
-      if (dc > 0) exposureTargetRef.current = dc;
-    },
-
     optimizeForFinger: (redLevel: number) => {
       if (measurementMode === 'gym') return;
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (!track) return;
       void (async () => {
         try {
-          // (el PID local se eliminó: el lazo vive en exposureGovernor)
+          const pidResult: { output: number } = { output: 0 };
           const caps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
+          const settings = (track.getSettings?.() ?? {}) as ExtendedSettings;
           const constraints: AdvancedConstraint[] = [];
 
           // Preservar SIEMPRE el flash si estaba activo o soportado para evitar el bucle de desconexión
@@ -617,23 +328,32 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           if (caps.whiteBalanceMode?.includes("manual")) {
             constraints.push({ whiteBalanceMode: "manual" });
           }
-          // La exposición NO se ajusta aquí. Este es el punto de ENCENDIDO del
-          // lazo: se registra el objetivo que fija el modelo óptico de
-          // contacto y el lazo corrige a partir de ahora, fotograma a
-          // fotograma.
-          //
-          // Lo que hace la app antes era fijar la exposición UNA vez contra un
-          // objetivo fijo (TARGET=180) y olvidarse. Mientras tanto la cámara
-          // sigue con su auto-exposición, que persigue un gris medio: cuando
-          // el dedo tapa el lente la escena entera cambia de luminancia y el
-          // gris medio se va con ella. De ahí venía la deriva.
           if (caps.exposureMode?.includes("manual") && redLevel > 0) {
             constraints.push({ exposureMode: "manual" });
-            // Objetivo inicial: el nominal, o el punto bueno que la sesión ya
-            // haya encontrado si lo hay. `targetDcFor` hace esa elección.
-            exposureTargetRef.current = exposureTargetRef.current || 132;
-            exposureGovernorRef.current.framesSinceChange = 0;
-            log.debug(`Lazo de exposición armado, objetivo inicial DC=${exposureTargetRef.current}`);
+            const TARGET = 180;
+            const ratio = clamp(TARGET / redLevel, 0.45, 2.2);
+            // PID skin-guided correction (smooth over frames)
+            const SKIN_RED_TARGET = 180;
+            pidResult.output = computeSkinGuidePID(skinGuidePIDRef.current, SKIN_RED_TARGET, redLevel).output;
+            const pidFactor = clamp(1 + pidResult.output * 0.005, 0.5, 2.2);
+            const effectiveRatio = ratio * pidFactor;
+            if (caps.iso && typeof caps.iso.max === "number") {
+              const isoMin = caps.iso.min ?? 25;
+              const isoMax = caps.iso.max ?? 800;
+              const curIso = settings.iso ?? (isoMin + isoMax) / 2;
+              constraints.push({ iso: clamp(Math.round(curIso * effectiveRatio), isoMin, isoMax) });
+            } else if (caps.exposureCompensation) {
+              const evMin = caps.exposureCompensation.min ?? -2;
+              const evMax = caps.exposureCompensation.max ?? 2;
+              const curEv = settings.exposureCompensation ?? 0;
+              constraints.push({
+                exposureCompensation: clamp(curEv + clamp(Math.log2(effectiveRatio), -1, 1), evMin, evMax),
+              });
+            } else if (caps.exposureTime && typeof settings.exposureTime === "number") {
+              const etMin = caps.exposureTime.min ?? settings.exposureTime;
+              const etMax = caps.exposureTime.max ?? settings.exposureTime;
+              constraints.push({ exposureTime: clamp(settings.exposureTime * effectiveRatio, etMin, etMax) });
+            }
           }
 
           if (constraints.length > 0) {
@@ -646,7 +366,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             } catch {
               log.debug('Torch re-verification unavailable after optimizeForFinger');
             }
-            log.info(`Camera optimizada al dedo (red=${redLevel.toFixed(0)}, ${constraints.length} ajustes; lazo de exposición armado)`);
+            log.info(`Camera optimizada al dedo (red=${redLevel.toFixed(0)}, ${constraints.length} ajustes, pid=${pidResult?.output?.toFixed(2) ?? "0"})`);
           }
         } catch (e) {
           log.warn("optimizeForFinger falló (best-effort)", e);
@@ -659,28 +379,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     const mountedRef = { current: true };
 
     /**
-     * Apaga el torch de UN track (best-effort, nunca lanza). ÚNICO lugar del
-     * repo con esta lógica: sync y async comparten el helper, solo cambia
-     * si se espera o no la promesa.
-     */
-    const torchOff = async (track: MediaStreamTrack, awaited: boolean): Promise<void> => {
-      let attempt: Promise<void> | undefined;
-      try {
-        attempt = track.applyConstraints({
-          advanced: [{ torch: false } as TorchCapableConstraint],
-        }).catch(() => undefined);
-      } catch { log.debug('Torch off sync failed (expected if unsupported)'); return; }
-      if (!awaited || !attempt) return;
-      try { await attempt; }
-      catch { log.debug('Torch off (advanced) failed — trying direct'); }
-      try {
-        await track.applyConstraints({ torch: false } as MediaTrackConstraints);
-      } catch { log.debug('Torch off (direct) failed — expected if unsupported'); }
-    };
-
-    /**
      * Liberación SÍNCRONA de pistas (sin await): usada en visibilitychange /
-     * pagehide, donde los await pueden no completarse. O(n_tracks).
+     * pagehide, donde los await pueden no completarse. Apaga el torch de forma
+     * best-effort (sin esperar) y detiene cada track de inmediato. O(n_tracks).
      */
     const releaseTracksSync = () => {
       torchActiveRef.current = false;
@@ -688,7 +389,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       streamRef.current = null;
       if (stream) {
         for (const track of stream.getVideoTracks()) {
-          void torchOff(track, false);
+          try {
+            track.applyConstraints({
+              advanced: [{ torch: false } as TorchCapableConstraint],
+            }).catch(() => undefined);
+          } catch { log.debug('Torch off sync failed (expected if unsupported)'); }
           try { track.stop(); } catch { log.debug('track.stop() failed'); }
         }
       }
@@ -702,7 +407,14 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       const stream = streamRef.current;
       if (stream) {
         for (const track of stream.getVideoTracks()) {
-          await torchOff(track, true);
+          try {
+            await track.applyConstraints({
+              advanced: [{ torch: false } as TorchCapableConstraint],
+            });
+          } catch { log.debug('Torch off (advanced) failed — trying direct'); }
+          try {
+            await track.applyConstraints({ torch: false } as MediaTrackConstraints);
+          } catch { log.debug('Torch off (direct) failed — expected if unsupported'); }
           track.stop();
         }
         streamRef.current = null;
@@ -964,54 +676,17 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     };
   }, [isMonitoring, measurementMode]);
 
-  /**
-   * Bomba de visión MediaPipe (Hand/Face) en intervalo propio, FUERA del
-   * hot-path del PPG: el worker de señal nunca espera a la inferencia.
-   * El throttle vive dentro de cada pump (100ms mano / 150ms rostro);
-   * el intervalo de 120ms es solo el planificador. Salta el tick si la
-   * pestaña está oculta o el video aún no tiene frames.
-   */
-  useEffect(() => {
-    if (!isMonitoring) {
-      lastHandFrameRef.current = null;
-      lastFaceFrameRef.current = null;
-      return;
-    }
-    resetHandTracker();
-    resetFaceTracker();
-    if (!visionLoadingRef.current && getVisionStatus() === 'UNLOADED') {
-      visionLoadingRef.current = true;
-      void loadVisionAssets().finally(() => { visionLoadingRef.current = false; });
-    }
-    let stopped = false;
-    const id = setInterval(() => {
-      if (stopped || document.hidden) return;
-      const video = videoRef.current;
-      if (!video || video.readyState < 2 || video.videoWidth === 0) return;
-      const nowMs = performance.now();
-      try {
-        if (measurementMode === 'gym') {
-          const f = pumpFaceVideo(video, nowMs);
-          if (f) lastFaceFrameRef.current = f;
-        } else {
-          const h = pumpHandVideo(video, nowMs);
-          if (h) lastHandFrameRef.current = h;
-        }
-      } catch {
-        /* El ML nunca rompe la medición: la señal clásica sigue mandando. */
-      }
-    }, 120);
-    return () => { stopped = true; clearInterval(id); };
-  }, [isMonitoring, measurementMode]);
-
 
   return (
     <>
-      {/* Video de cámara (trasera directa o frontal espejada para rPPG).
-          El canvas de instrumentación lo ocluye por completo: se mantiene a
-          2×2 px para eliminar el composite fullscreen de la GPU (los frames
-          intrínsecos para captura/RVFC y la lente previsualizadora no dependen
-          del tamaño CSS). La previsualización visible es la lente óptica. */}
+      {/* Vídeo de cámara: trasera directa o frontal para rPPG.
+          Se mantiene a 2×2 px a propósito. `drawImage` consume el frame **intrínseco**,
+          no el tamaño CSS, así que un elemento diminuto sigue siendo una fuente válida y
+          se evita el coste del composite fullscreen de la GPU. Los frames intrínsecos
+          alimentan tanto la captura/RVFC como la bahía óptica del monitor
+          (`src/lib/ui/opticalBay.ts`), que es ahora la previsualización visible.
+          El espejo `scaleX(-1)` de `gym` es sólo DOM: el canvas lo aplica por su cuenta
+          en `drawBayScene`, de modo que ambos coinciden. */}
       <video
         ref={videoRef}
         playsInline
@@ -1029,138 +704,49 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           transform: measurementMode === 'gym' ? "scaleX(-1)" : "none",
         }}
       />
-      {measurementMode === 'gym' && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            pointerEvents: "none",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 10,
-          }}
-        >
-          {/* Facial Reticle / Face framing guide */}
-          <div
-            style={{
-              width: "220px",
-              height: "280px",
-              borderRadius: "110px",
-              border: `2px dashed ${faceDetected ? "rgba(16, 185, 129, 0.85)" : "rgba(239, 68, 68, 0.7)"}`,
-              boxShadow: faceDetected
-                ? "0 0 24px rgba(16, 185, 129, 0.35), inset 0 0 20px rgba(16, 185, 129, 0.15)"
-                : "0 0 24px rgba(239, 68, 68, 0.25)",
-              transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-              position: "relative",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "flex-start",
-              paddingTop: "24px",
-            }}
-          >
-            {/* Forehead Target Area Indicator */}
-            <div
-              style={{
-                width: "96px",
-                height: "36px",
-                borderRadius: "8px",
-                border: `1.5px solid ${faceDetected ? "rgba(59, 130, 246, 0.85)" : "rgba(148, 163, 184, 0.4)"}`,
-                background: faceDetected ? "rgba(59, 130, 246, 0.2)" : "rgba(15, 23, 42, 0.4)",
-                backdropFilter: "blur(4px)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "10px",
-                fontWeight: 700,
-                letterSpacing: "0.08em",
-                color: faceDetected ? "#93c5fd" : "#94a3b8",
-                textTransform: "uppercase",
-              }}
-            >
-              ROI rPPG
-            </div>
-            {/* Status Pill at Bottom of Reticle */}
-            <div
-              style={{
-                position: "absolute",
-                bottom: "-32px",
-                padding: "4px 12px",
-                borderRadius: "12px",
-                background: faceDetected ? "rgba(16, 185, 129, 0.9)" : "rgba(239, 68, 68, 0.9)",
-                color: "#ffffff",
-                fontSize: "10px",
-                fontWeight: 700,
-                letterSpacing: "0.05em",
-                boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
-                textTransform: "uppercase",
-              }}
-            >
-              {faceDetected ? "ROSTRO BLOQUEADO" : "COLOCA TU ROSTRO EN EL ENCUADRE"}
-            </div>
-          </div>
-        </div>
-      )}
-      {measurementMode !== 'gym' && !hideGuide && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            pointerEvents: "none",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "flex-end",
-            // Por encima del deck del pulgar (124px + safe-area): antes en 18px
-            // quedaba tapada por el botón (falla P14). zIndex 30 > deck z-20.
-            paddingBottom: "calc(148px + env(safe-area-inset-bottom, 0px))",
-            zIndex: 30,
-          }}
-        >
-          {/* Guía de colocación del dedo sobre la cámara trasera — héroe
-              tipográfico para una mano: píldora grande de alto contraste con
-              respiración sutil (respeta reduced-motion por CSS global).
-              3 pasos legibles a distancia de brazo, sin jerga. */}
-          <div
-            role="status"
-            aria-live="polite"
-            className="glass-phase animate-phase-breathe animate-comfort-fade"
-            style={{
-              padding: "12px 20px",
-              borderRadius: "18px",
-              color: "#ffffff",
-              fontSize: "14px",
-              fontWeight: 800,
-              lineHeight: 1.35,
-              letterSpacing: "0.04em",
-              textAlign: "center",
-              maxWidth: "90%",
-              fontFamily: '"Outfit", "Inter", system-ui, sans-serif',
-            }}
-          >
-            <span aria-hidden="true">👆 </span>
-            1 Cubre el lente · 2 Sin presionar · 3 Quieto
-          </div>
-          <div
-            style={{
-              marginTop: "8px",
-              padding: "7px 14px",
-              borderRadius: "12px",
-              background: "rgba(0, 0, 0, 0.62)",
-              fontSize: "12px",
-              lineHeight: 1.4,
-              color: "rgba(226,232,240,0.95)",
-              letterSpacing: "0.02em",
-              textAlign: "center",
-              maxWidth: "90%",
-            }}
-          >
-            Apoya el brazo y respira suave. Sin flash se usa luz ambiental.
-          </div>
-        </div>
-      )}
+/**
+ * Sustituye los overlays DOM de `CameraView` por una única región `aria-live`.
+ *
+ * MOTIVO (verificado): `PPGSignalMeter` monta un `fixed inset-0 bg-black` opaco con
+ * `z-index: 10`, y el contenedor de `CameraView` entra en el mismo contexto de apilado
+ * sin `z-index` propio. El canvas se pinta por encima, así que la retícula de rostro
+ * (220×280), el rótulo "ROI rPPG", la píldora "ROSTRO BLOQUEADO" y la guía de dedo
+ * —con su texto explicativo de 3 líneas— eran **completamente invisibles** en ejecución,
+ * y aun así seguían ahí: dos canales muertos que competían con la nueva bahía óptica y
+ * obligaban a buscar el mismo dato en dos sitios (`docs/optical-bay-design.md` §4).
+ *
+ * Ahora la misma información vive en una sola superficie visible —la bahía, que dibuja
+ * el óvalo de rostro, las bandas de ROIs de POS y la placa de estado— y aquí queda sólo
+ * la capa accesible, visualmente oculta pero leída por lectores de pantalla.
+ */
+      {/*
+       * Región viva para tecnología asistiva: reproduce el estado de encuadre y la guía
+       * de colocación, que antes sólo existían como texto dentro de overlays invisibles.
+       */}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        style={{
+          position: "absolute",
+          width: 1,
+          height: 1,
+          padding: 0,
+          margin: -1,
+          overflow: "hidden",
+          clip: "rect(0, 0, 0, 0)",
+          whiteSpace: "nowrap",
+          border: 0,
+        }}
+      >
+        {measurementMode === 'gym'
+          ? faceDetected
+            ? 'Rostro encuadrado. Midiendo.'
+            : 'Coloca tu rostro en el óvalo, a 30 o 60 centímetros, con luz frontal.'
+          : isMonitoring
+            ? 'Dedo sobre el lente. Midiendo.'
+            : 'Cubre el lente trasero con la yema del dedo y el flash, sin apretar.'}
+      </div>
     </>
   );
 });
