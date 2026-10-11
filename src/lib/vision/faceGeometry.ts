@@ -1,0 +1,66 @@
+import type { FaceGeometryScore, NormalizedPoint, VisionRoiSeed } from './visionTypes';
+
+export function scoreFaceGeometry(
+  box: { x: number; y: number; w: number; h: number },
+  keypoints: readonly NormalizedPoint[]
+): FaceGeometryScore {
+  const boxFill = Math.min(1, (box.w * box.h) / 0.18);
+
+  let frontality = 0.5;
+  if (keypoints.length >= 6) {
+    const leftEye = keypoints[0];
+    const rightEye = keypoints[1];
+    const eyeDist = Math.abs(rightEye.x - leftEye.x);
+    const eyeLevel = Math.abs(rightEye.y - leftEye.y);
+    frontality = Math.max(0, Math.min(1, 1 - eyeLevel * 3)) * Math.min(1, eyeDist * 2);
+  }
+
+  const stability = 0.75;
+
+  let eyeOpenness = 0.5;
+  if (keypoints.length >= 4) {
+    const leftEyeTop = keypoints[2];
+    const leftEyeBottom = keypoints[3];
+    eyeOpenness = Math.min(1, Math.abs(leftEyeBottom.y - leftEyeTop.y) * 8);
+  }
+
+  const overall = (
+    boxFill * 0.30 +
+    frontality * 0.30 +
+    stability * 0.20 +
+    eyeOpenness * 0.20
+  );
+
+  return { boxFill, frontality, stability, eyeOpenness, overall };
+}
+
+export function faceRoisFromDetection(
+  box: { x: number; y: number; w: number; h: number },
+  _keypoints: readonly NormalizedPoint[]
+): VisionRoiSeed[] {
+  const foreheadH = box.h * 0.35;
+  const foreheadY = box.y;
+  const cheeksY = box.y + box.h * 0.45;
+  const cheeksH = box.h * 0.35;
+
+  return [
+    {
+      kind: 'face-forehead',
+      nx: box.x,
+      ny: foreheadY,
+      nw: box.w,
+      nh: foreheadH,
+      confidence: 0.6,
+      timestampMs: Date.now(),
+    },
+    {
+      kind: 'face-cheeks',
+      nx: box.x,
+      ny: cheeksY,
+      nw: box.w,
+      nh: cheeksH,
+      confidence: 0.4,
+      timestampMs: Date.now(),
+    },
+  ];
+}

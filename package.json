@@ -30,6 +30,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/outfit": "^5.3.0",
     "@lovable.dev/mcp-js": "^3.0.5",
+    "@mediapipe/tasks-vision": "^0.10.14",
     "@radix-ui/react-slot": "^1.1.0",
     "@radix-ui/react-toast": "^1.2.1",
     "@supabase/supabase-js": "^2.93.3",

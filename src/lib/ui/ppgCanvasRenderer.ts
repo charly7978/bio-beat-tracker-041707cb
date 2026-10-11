@@ -12,6 +12,9 @@ import {
   levelColor,
 } from './ppgMonitorClinical';
 import { drawWaveRibbon3D } from './ppg3dProjection';
+import { traceCatmullRom } from './catmullRom';
+import { acquireVideoFrame } from './videoFrame';
+import { persistentAcquisitionError as getPersistentAcquisitionError } from './acquisitionStatus';
 
 export const FONT_MONO = 'ui-monospace, "SF Mono", "Roboto Mono", "JetBrains Mono", Consolas, monospace';
 /** Tipografía humana premium para números héroe (Outfit/Inter ya cargadas en index.css). */
@@ -222,6 +225,7 @@ const RENDER_COORD_POOL: WaveCoord[] = Array.from({ length: COORD_POOL_CAPACITY 
 /**
  * Traza una curva spline Catmull-Rom centrípeta (C1 continua) a través de los puntos.
  * Pasa exactamente por cada muestra fisiológica medida sin oscilaciones falsas ni recorte de picos.
+ * Reemplazada por traceCatmullRom en catmullRom.ts — esta función se mantiene como wrapper para compatibilidad.
  */
 export function traceCatmullRomSpline(
   ctx: CanvasRenderingContext2D,
@@ -230,28 +234,7 @@ export function traceCatmullRomSpline(
   endIdx = pts.length,
   tension = 0.5
 ): void {
-  const count = endIdx - startIdx;
-  if (count < 2) return;
-  if (count === 2) {
-    ctx.lineTo(pts[startIdx + 1].x, pts[startIdx + 1].y);
-    return;
-  }
-
-  const factor = (1 - tension) / 3;
-
-  for (let i = startIdx; i < endIdx - 1; i++) {
-    const p0 = i > startIdx ? pts[i - 1] : { x: 2 * pts[i].x - pts[i + 1].x, y: 2 * pts[i].y - pts[i + 1].y };
-    const p1 = pts[i];
-    const p2 = pts[i + 1];
-    const p3 = i + 2 < endIdx ? pts[i + 2] : { x: 2 * pts[i + 1].x - pts[i].x, y: 2 * pts[i + 1].y - pts[i].y };
-
-    const cp1x = p1.x + (p2.x - p0.x) * factor;
-    const cp1y = p1.y + (p2.y - p0.y) * factor;
-    const cp2x = p2.x - (p3.x - p1.x) * factor;
-    const cp2y = p2.y - (p3.y - p1.y) * factor;
-
-    ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
-  }
+  traceCatmullRom(ctx, pts, startIdx, endIdx, tension);
 }
 
 export interface PhysiologicalFiducials {
@@ -1322,7 +1305,7 @@ function drawUnifiedTelemetryCapsule(
   // Sin segunda línea de telemetría: la cápsula muestra SOLO SQI (un solo %
   // aquí). PI vive en la tarjeta SpO2 (wide) y el detalle en el modal.
   ctx.textAlign = 'left';
-  void p.perfusionIndex;
+
 }
 
 /**
@@ -1880,36 +1863,19 @@ export function drawLiveFingerOpticalLens(
   }
 
   // 2. Video en vivo con recorte circular
-  const source = typeof p.getVideoElement === 'function' ? p.getVideoElement() : null;
-  let hasValidFrame = false;
-  let sw = 0;
-  let sh = 0;
-
-  if (source instanceof HTMLVideoElement) {
-    if (source.videoWidth > 0 && source.videoHeight > 0) {
-      hasValidFrame = true;
-      sw = source.videoWidth;
-      sh = source.videoHeight;
-    }
-  } else if (source instanceof HTMLCanvasElement) {
-    if (source.width > 0 && source.height > 0) {
-      hasValidFrame = true;
-      sw = source.width;
-      sh = source.height;
-    }
-  }
+  const frame = acquireVideoFrame(p.getVideoElement);
 
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, innerRad, 0, Math.PI * 2);
   ctx.clip();
 
-  if (hasValidFrame && source) {
-    const size = Math.min(sw, sw > 0 ? sh : sw);
-    const sx = (sw - size) / 2;
-    const sy = (sh - size) / 2;
+  if (frame.hasValidFrame && frame.source) {
+    const size = Math.min(frame.sw, frame.sw > 0 ? frame.sh : frame.sw);
+    const sx = (frame.sw - size) / 2;
+    const sy = (frame.sh - size) / 2;
 
-    ctx.drawImage(source, sx, sy, size, size, cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
+    ctx.drawImage(frame.source, sx, sy, size, size, cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
   } else {
     ctx.fillStyle = '#000000';
     ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
@@ -1969,13 +1935,10 @@ export function drawLiveFingerOpticalLens(
 /**
  * Texto de error persistente unificado (idéntico al banner DOM y al badge 3D).
  * Una sola fuente de verdad para TORCH/SATURATED/LOW_FPS en 2D, 3D y DOM.
+ * Reemplazada por persistentAcquisitionError en acquisitionStatus.ts — wrapper para compatibilidad.
  */
 export function persistentAcquisitionError(acquisitionStatus: string | undefined): string {
-  const acq = (acquisitionStatus ?? '').toUpperCase();
-  if (acq === 'TORCH_UNAVAILABLE') return 'FLASH NO DISPONIBLE · SE USA LUZ AMBIENTAL';
-  if (acq === 'SATURATED') return 'SEÑAL SATURADA · AFLOJA LA PRESIÓN';
-  if (acq === 'LOW_FPS') return 'FPS BAJO · MANTÉN EL MÓVIL QUIETO';
-  return '';
+  return getPersistentAcquisitionError(acquisitionStatus);
 }
 
 export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {

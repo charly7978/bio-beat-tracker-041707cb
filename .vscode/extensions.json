@@ -2,7 +2,8 @@
     "recommendations": [
         "redhat.vscode-yaml",
         "ramgopal.flutter-assets-generator",
-        "codium.codium"
+        "codium.codium",
+        "kilocode.kilo-code"
     ],
     "unwantedRecommendations": [
         "github.vscode-github-actions"

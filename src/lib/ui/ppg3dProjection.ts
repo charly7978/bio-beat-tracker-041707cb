@@ -41,6 +41,8 @@ import {
   type PpgRenderState,
   type WaveCoord as WaveCoordRT,
 } from './ppgCanvasRenderer';
+import { acquireVideoFrame } from './videoFrame';
+import { resolveStatusBadge } from './acquisitionStatus';
 import { TYPE } from '@/design/tokens';
 
 const FONT = '"SF Mono", Consolas, "Roboto Mono", "JetBrains Mono", monospace';
@@ -307,6 +309,17 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   // 4. Lente óptica biométrica ACOSTADA EN EL PISO EN PERSPECTIVA 3D (Detrás de las líneas de la grilla)
   drawFloorOpticalLens3D(ctx, state, proj);
 
+  // 4.5. Guía visual dinámica sobre la lente (huella dactilar / máscara facial)
+  {
+    const centerZ = 2.45;
+    const cPoint = proj.floorPoint(0, centerZ);
+    const worldRadius = proj.plotW * 0.32;
+    const rx = worldRadius * cPoint.scale;
+    const tiltRatio = 0.30;
+    const ry = Math.max(14, rx * tiltRatio);
+    drawVisionGuidance3D(ctx, state, proj, cPoint.x, cPoint.y, rx * 0.86, ry * 0.86, tiltRatio);
+  }
+
   // 5. Parámetros de la grilla ensanchada (compartidos con la cota del muro)
   const cellPx = (proj.plotW * GRID_WIDE_FACTOR) / GRID_TARGET_COLS;
   const halfCols = Math.ceil(GRID_TARGET_COLS / 2);
@@ -487,17 +500,17 @@ export function drawFloorOpticalLens3D(
   // Coordenadas en perspectiva de suelo 3D
   const centerZ = 2.45;
   const cPoint = proj.floorPoint(0, centerZ);
-  const cx = cPoint.x; // Punto central X en perspectiva (vpX)
-  const cy = cPoint.y; // Punto central Y en el plano de suelo
+  const cx = cPoint.x;
+  const cy = cPoint.y;
 
   const worldRadius = proj.plotW * 0.32;
-  const rx = worldRadius * cPoint.scale; // Radio horizontal en pantalla
-  const tiltRatio = 0.30; // Relación de inclinación elíptica en perspectiva de suelo
-  const ry = Math.max(14, rx * tiltRatio); // Radio vertical en pantalla
+  const rx = worldRadius * cPoint.scale;
+  const tiltRatio = 0.30;
+  const ry = Math.max(14, rx * tiltRatio);
   const innerRx = rx * 0.86;
   const innerRy = ry * 0.86;
 
-  // 1. Halo acústico vascular bioluminiscente en el piso (Elipse 3D reactiva al latido y PI)
+  // 1. Halo acústico vascular bioluminiscente en el piso
   const pi = p.perfusionIndex ?? 0;
   const piFactor = Math.min(1.0, pi * 50);
   const pulse = Math.max(state.sweepPulse, 0.04);
@@ -521,37 +534,18 @@ export function drawFloorOpticalLens3D(
   ctx.restore();
 
   // 2. Video en vivo del dedo ACOSTADO EN PERSPECTIVA 3D sobre el piso
-  const source = typeof p.getVideoElement === 'function' ? p.getVideoElement() : null;
-  let hasValidFrame = false;
-  let sw = 0;
-  let sh = 0;
-
-  if (source instanceof HTMLVideoElement) {
-    if (source.videoWidth > 0 && source.videoHeight > 0) {
-      hasValidFrame = true;
-      sw = source.videoWidth;
-      sh = source.videoHeight;
-    }
-  } else if (source instanceof HTMLCanvasElement) {
-    if (source.width > 0 && source.height > 0) {
-      hasValidFrame = true;
-      sw = source.width;
-      sh = source.height;
-    }
-  }
+  const frame = acquireVideoFrame(p.getVideoElement);
 
   ctx.save();
-  // Clip elíptico en perspectiva de suelo
   ctx.beginPath();
   ctx.ellipse(cx, cy, innerRx, innerRy, 0, 0, Math.PI * 2);
   ctx.clip();
 
-  if (hasValidFrame && source) {
-    const size = Math.min(sw, sw > 0 ? sh : sw);
-    const sx = (sw - size) / 2;
-    const sy = (sh - size) / 2;
+  if (frame.hasValidFrame && frame.source) {
+    const size = Math.min(frame.sw, frame.sw > 0 ? frame.sh : frame.sw);
+    const sx = (frame.sw - size) / 2;
+    const sy = (frame.sh - size) / 2;
 
-    // Aplica transformación afín de inclinación de perspectiva al video
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(1.0, tiltRatio);
@@ -559,7 +553,7 @@ export function drawFloorOpticalLens3D(
 
     ctx.globalAlpha = isDetected ? 0.70 : 0.45;
     ctx.drawImage(
-      source,
+      frame.source,
       sx,
       sy,
       size,
@@ -604,23 +598,20 @@ export function drawFloorOpticalLens3D(
   ctx.lineWidth = 0.8;
   ctx.stroke();
 
-  // 3 Arcos espectrales periféricos de absorción óptica tisular (660nm Rojo arterial, 525nm Verde capilar, 470nm Azul)
+  // 3 Arcos espectrales periféricos de absorción óptica tisular
   const specRx = innerRx * 0.94;
   const specRy = innerRy * 0.94;
   ctx.lineWidth = 1.4;
-  // Arco Rojo 660nm (Arterial pulsátil) - Sector superior izquierdo
   ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, specRx, specRy, 0, -Math.PI * 0.85, -Math.PI * 0.55);
   ctx.stroke();
 
-  // Arco Verde 525nm (Microvascular capilar superficial) - Sector superior derecho
   ctx.strokeStyle = 'rgba(34, 197, 94, 0.45)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, specRx, specRy, 0, -Math.PI * 0.45, -Math.PI * 0.15);
   ctx.stroke();
 
-  // Arco Azul 470nm (Absorción de referencia) - Sector inferior
   ctx.strokeStyle = 'rgba(6, 182, 212, 0.40)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, specRx, specRy, 0, Math.PI * 0.25, Math.PI * 0.75);
@@ -636,12 +627,11 @@ export function drawFloorOpticalLens3D(
   ctx.moveTo(cx, cy - crossLenY); ctx.lineTo(cx, cy + crossLenY);
   ctx.stroke();
 
-  // Escáner láser 3D de grado quirúrgico que barre el piso en el eje de profundidad Z
+  // Escáner láser 3D de grado quirúrgico
   const scanZOffset = Math.sin(state.now * 0.0028) * (innerRy * 0.72);
   const scanBeamY = cy + scanZOffset;
   const ribbonDepth = 6 * tiltRatio;
 
-  // Estela Gaussiana luminiscente del láser en el piso en perspectiva
   const trailGrad = ctx.createLinearGradient(0, scanBeamY - ribbonDepth, 0, scanBeamY + ribbonDepth);
   trailGrad.addColorStop(0, 'rgba(0, 242, 255, 0)');
   trailGrad.addColorStop(0.5, isDetected ? 'rgba(0, 242, 255, 0.22)' : 'rgba(245, 158, 11, 0.16)');
@@ -649,7 +639,6 @@ export function drawFloorOpticalLens3D(
   ctx.fillStyle = trailGrad;
   ctx.fillRect(cx - innerRx * 0.76, scanBeamY - ribbonDepth, innerRx * 1.52, ribbonDepth * 2);
 
-  // Haz láser quirúrgico principal con bloom
   ctx.strokeStyle = isDetected ? 'rgba(0, 242, 255, 0.85)' : 'rgba(245, 158, 11, 0.75)';
   ctx.shadowColor = isDetected ? '#00f2ff' : '#f59e0b';
   ctx.shadowBlur = 0;
@@ -660,7 +649,6 @@ export function drawFloorOpticalLens3D(
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Marcas axiales de calibración micrométrica sobre el haz láser móvil
   ctx.strokeStyle = isDetected ? 'rgba(255, 255, 255, 0.75)' : 'rgba(255, 255, 255, 0.55)';
   ctx.lineWidth = 0.8;
   const tickFractions = [-0.6, -0.3, 0, 0.3, 0.6];
@@ -673,7 +661,7 @@ export function drawFloorOpticalLens3D(
     ctx.stroke();
   }
 
-  ctx.restore(); // Fin del clip elíptico 3D
+  ctx.restore();
 
   // 3. Bisel elíptico 3D concéntrico de titanio en el plano de suelo
   ctx.save();
@@ -683,7 +671,6 @@ export function drawFloorOpticalLens3D(
   ctx.ellipse(cx, cy, innerRx + 1, innerRy + 1 * tiltRatio, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Anillo exterior elíptico
   ctx.lineWidth = 1.4;
   ctx.strokeStyle = isDetected ? 'rgba(0, 242, 255, 0.40)' : 'rgba(245, 158, 11, 0.40)';
   ctx.beginPath();
@@ -724,44 +711,19 @@ export function drawFloorOpticalLens3D(
     ctx.stroke();
   }
 
-  // Badge de estado 3D: mismos textos que banner DOM + error canvas 2D
-  // (una sola fuente de verdad, obj. R5). Sin % aquí: el % vive en lente%.
-  const acq3d = (p.acquisitionStatus ?? '').toUpperCase();
-  let statusText = 'POSICIONAR YEMA';
-  let statusColor = '#f59e0b';
-  let statusRgb = '245, 158, 11';
-  if (acq3d === 'TORCH_UNAVAILABLE') {
-    statusText = 'FLASH NO DISPONIBLE · SE USA LUZ AMBIENTAL';
-    statusColor = '#fbbf24';
-    statusRgb = '251, 191, 36';
-  } else if (acq3d === 'LOW_FPS') {
-    statusText = 'FPS BAJO · MANTÉN EL MÓVIL QUIETO';
-    statusColor = '#fbbf24';
-    statusRgb = '251, 191, 36';
-  } else if (isDetected) {
-    const isSaturated = (diag?.sqm as Record<string, number> | undefined)?.saturationRatio && (diag?.sqm as Record<string, number>).saturationRatio > 0.15;
-    if (isSaturated || acq3d === 'SATURATED') {
-      // Bienestar, no clínica: nunca "ISQUEMIA" (diagnóstico). Mensaje honesto
-      // y accionable sobre la señal medida, idéntico al banner DOM.
-      statusText = 'SEÑAL SATURADA · AFLOJA LA PRESIÓN';
-      statusColor = CLINICAL_PALETTE.SIGNAL_ARR;
-      statusRgb = ARR_RGB;
-    } else if (p.contactState === 'UNSTABLE_CONTACT' || (p.quality ?? 0) < 30) {
-      statusText = 'CONTACTO LIGERO';
-      statusColor = CLINICAL_PALETTE.TEXT_WARN;
-      statusRgb = '253, 224, 71';
-    } else {
-      statusText = 'PERFUSIÓN ÓPTIMA';
-      statusColor = CLINICAL_PALETTE.SIGNAL;
-      statusRgb = SIGNAL_RGB;
-    }
-  }
+  // Badge de estado 3D usando helper unificado
+  const sqm = diag?.sqm as Record<string, number> | undefined;
+  const badge = resolveStatusBadge(
+    p.acquisitionStatus,
+    isDetected,
+    p.contactState,
+    p.quality,
+    sqm?.saturationRatio
+  );
 
   ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
-  // Ancho medido con tope 200px + elipsis: los textos unificados (42 chars)
-  // no caben en el badge fijo de 122px (obj. badge 3D desborda).
   const maxBadgeW = 200;
-  let badgeText = statusText;
+  let badgeText = badge.text;
   const textW = ctx.measureText(badgeText).width;
   if (textW > maxBadgeW - 24) {
     while (badgeText.length > 4 && ctx.measureText(badgeText + '…').width > maxBadgeW - 24) {
@@ -776,12 +738,12 @@ export function drawFloorOpticalLens3D(
   ctx.beginPath();
   ctx.roundRect(cx - badgeW / 2, badgeY, badgeW, badgeH, 6);
   ctx.fill();
-  ctx.strokeStyle = `rgba(${statusRgb}, 0.40)`;
+  ctx.strokeStyle = `rgba(${badge.rgb}, 0.40)`;
   ctx.stroke();
 
   ctx.beginPath();
   ctx.arc(cx - badgeW / 2 + 7, badgeY + 6.5, 2.0, 0, Math.PI * 2);
-  ctx.fillStyle = statusColor;
+  ctx.fillStyle = badge.color;
   ctx.fill();
 
   ctx.fillStyle = isDetected ? '#ffffff' : '#fde68a';
@@ -1391,4 +1353,232 @@ export function drawWaveRibbon3D(
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// GUÍA VISUAL DINÁMICA 3D — Huella dactilar y máscara facial bioluminiscentes
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/**
+ * Dibuja la guía de huella dactilar bioluminiscente sobre la ventana PiP.
+ * La guía es HONESTA: muestra la zona óptima real donde el dedo debe estar.
+ * Usa globalCompositeOperation 'lighter' para efecto aditivo tipo bioluminiscencia.
+ */
+function drawFingerGuide3D(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  tiltRatio: number,
+  isDetected: boolean,
+  pulse: number,
+  now: number,
+  reducedMotion: boolean
+): void {
+  const guideAlpha = isDetected ? 0.35 : 0.20 + pulse * 0.10;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Huella dactilar estilizada: arcos concéntricos
+  const rings = 5;
+  for (let i = 0; i < rings; i++) {
+    const t = (i + 1) / rings;
+    const ringRx = rx * 0.55 * t;
+    const ringRy = ry * 0.55 * t;
+    const alpha = guideAlpha * (1 - t * 0.6);
+
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, ringRx, ringRy, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = isDetected
+      ? `rgba(56, 189, 248, ${alpha})`
+      : `rgba(245, 158, 11, ${alpha})`;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  // Núcleo central pulsante
+  const corePulse = reducedMotion ? 0.5 : 0.3 + pulse * 0.2;
+  const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx * 0.25);
+  coreGrad.addColorStop(0, `rgba(56, 189, 248, ${corePulse})`);
+  coreGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  ctx.fillStyle = coreGrad;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.25, ry * 0.25, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Zona óptima: rectángulo con gradiente radial pulsante
+  const zoneW = rx * 0.7;
+  const zoneH = ry * 0.7;
+  const zonePulse = reducedMotion ? 0.3 : 0.2 + pulse * 0.15;
+  const zoneGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, zoneW * 0.5);
+  zoneGrad.addColorStop(0, isDetected
+    ? `rgba(34, 197, 94, ${zonePulse})`
+    : `rgba(245, 158, 11, ${zonePulse})`);
+  zoneGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = zoneGrad;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, zoneW * 0.5, zoneH * 0.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/**
+ * Dibuja la guía de máscara facial sutil sobre la ventana PiP.
+ * La guía es HONESTA: muestra las zonas ROI reales (frente/pómulos).
+ * Usa globalCompositeOperation 'screen' para transparencia suave.
+ */
+function drawFaceGuide3D(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  tiltRatio: number,
+  isDetected: boolean,
+  pulse: number,
+  now: number,
+  reducedMotion: boolean
+): void {
+  const guideAlpha = isDetected ? 0.30 : 0.18 + pulse * 0.08;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+
+  // Contorno facial estilizado
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.65, ry * 0.75, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = isDetected
+    ? `rgba(56, 189, 248, ${guideAlpha})`
+    : `rgba(245, 158, 11, ${guideAlpha})`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Ojos (círculos)
+  const eyeY = cy - ry * 0.15;
+  const eyeOffsetX = rx * 0.22;
+  const eyeR = rx * 0.08;
+
+  ctx.beginPath();
+  ctx.arc(cx - eyeOffsetX, eyeY, eyeR, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(56, 189, 248, ${guideAlpha * 0.8})`;
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx + eyeOffsetX, eyeY, eyeR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Nariz (triángulo sutil)
+  const noseY = cy + ry * 0.05;
+  ctx.beginPath();
+  ctx.moveTo(cx, noseY - ry * 0.08);
+  ctx.lineTo(cx - rx * 0.06, noseY + ry * 0.08);
+  ctx.lineTo(cx + rx * 0.06, noseY + ry * 0.08);
+  ctx.closePath();
+  ctx.strokeStyle = `rgba(56, 189, 248, ${guideAlpha * 0.6})`;
+  ctx.stroke();
+
+  // Boca (línea)
+  const mouthY = cy + ry * 0.25;
+  ctx.beginPath();
+  ctx.moveTo(cx - rx * 0.15, mouthY);
+  ctx.lineTo(cx + rx * 0.15, mouthY);
+  ctx.strokeStyle = `rgba(56, 189, 248, ${guideAlpha * 0.5})`;
+  ctx.stroke();
+
+  // Zona ROI Frente (60%) — glow más brillante
+  const foreheadY = cy - ry * 0.35;
+  const foreheadH = ry * 0.35;
+  const foreheadPulse = reducedMotion ? 0.25 : 0.15 + pulse * 0.10;
+  const foreheadGrad = ctx.createRadialGradient(cx, foreheadY, 0, cx, foreheadY, rx * 0.4);
+  foreheadGrad.addColorStop(0, isDetected
+    ? `rgba(34, 197, 94, ${foreheadPulse})`
+    : `rgba(245, 158, 11, ${foreheadPulse})`);
+  foreheadGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = foreheadGrad;
+  ctx.beginPath();
+  ctx.ellipse(cx, foreheadY, rx * 0.4, foreheadH, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Zona ROI Pómulos (40%) — glow más tenue
+  const cheekY = cy + ry * 0.15;
+  const cheekPulse = reducedMotion ? 0.15 : 0.08 + pulse * 0.05;
+  const cheekGrad = ctx.createRadialGradient(cx, cheekY, 0, cx, cheekY, rx * 0.35);
+  cheekGrad.addColorStop(0, isDetected
+    ? `rgba(34, 197, 94, ${cheekPulse})`
+    : `rgba(245, 158, 11, ${cheekPulse})`);
+  cheekGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = cheekGrad;
+  ctx.beginPath();
+  ctx.ellipse(cx, cheekY, rx * 0.35, ry * 0.25, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/**
+ * Dibuja la guía visual dinámica sobre la ventana PiP.
+ * Selecciona automáticamente entre huella dactilar (modo dedo) o máscara facial (modo gym).
+ * Si hay landmarks reales de MediaPipe, la guía se deforma según la posición real.
+ */
+export function drawVisionGuidance3D(
+  ctx: CanvasRenderingContext2D,
+  state: PpgRenderState,
+  proj: Projector,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  tiltRatio: number
+): void {
+  const p = state.props;
+  const isGym = p.measurementMode === 'gym';
+  const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
+  const pulse = Math.max(state.sweepPulse, 0.04);
+
+  const visionLandmarks = (p as { visionHandLandmarks?: Array<{ x: number; y: number; z: number }> }).visionHandLandmarks;
+  const visionFaceBox = (p as { visionFaceBox?: { x: number; y: number; w: number; h: number } }).visionFaceBox;
+
+  let guideCx = cx;
+  let guideCy = cy;
+  let guideRx = rx;
+  let guideRy = ry;
+
+  if (!isGym && visionLandmarks && visionLandmarks.length >= 21) {
+    let minX = 1, maxX = 0, minY = 1, maxY = 0;
+    for (let i = 0; i < 21; i++) {
+      const lm = visionLandmarks[i];
+      if (lm.x < minX) minX = lm.x;
+      if (lm.x > maxX) maxX = lm.x;
+      if (lm.y < minY) minY = lm.y;
+      if (lm.y > maxY) maxY = lm.y;
+    }
+    const lmCx = (minX + maxX) / 2;
+    const lmCy = (minY + maxY) / 2;
+    const lmRx = (maxX - minX) * 0.6;
+    const lmRy = (maxY - minY) * 0.6;
+
+    guideCx = cx + (lmCx - 0.5) * rx * 1.2;
+    guideCy = cy + (lmCy - 0.5) * ry * 1.2;
+    guideRx = Math.max(rx * 0.4, lmRx * rx);
+    guideRy = Math.max(ry * 0.4, lmRy * ry);
+  } else if (isGym && visionFaceBox) {
+    const fb = visionFaceBox;
+    const fbCx = fb.x + fb.w / 2;
+    const fbCy = fb.y + fb.h / 2;
+
+    guideCx = cx + (fbCx - 0.5) * rx * 1.2;
+    guideCy = cy + (fbCy - 0.5) * ry * 1.2;
+    guideRx = Math.max(rx * 0.35, fb.w * rx * 0.8);
+    guideRy = Math.max(ry * 0.35, fb.h * ry * 0.8);
+  }
+
+  if (isGym) {
+    drawFaceGuide3D(ctx, guideCx, guideCy, guideRx, guideRy, tiltRatio, isDetected, pulse, state.now, state.reducedMotion ?? false);
+  } else {
+    drawFingerGuide3D(ctx, guideCx, guideCy, guideRx, guideRy, tiltRatio, isDetected, pulse, state.now, state.reducedMotion ?? false);
+  }
 }
