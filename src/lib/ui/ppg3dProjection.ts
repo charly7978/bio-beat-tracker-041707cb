@@ -2159,30 +2159,12 @@ function drawPressureGauge(
       ctx.fill();
     }
   }
-  // Etiqueta textual de la zona activa (una sola, sin % inventado), en PILL:
-  // sobre el vídeo, un texto suelto es ilegible; con pastilla se lee.
-  const label = `PRESIÓN · ${pressureZoneLabel(zone)}`;
-  ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
-  ctx.textAlign = 'center';
-  const labelW = ctx.measureText(label).width;
-  const pw2 = Math.min(rx * 1.75, labelW + 22);
-  const py2 = cy + ry * 0.88 - 8;
-  ctx.fillStyle = zone === 'UNKNOWN' ? 'rgba(3, 8, 18, 0.78)' : 'rgba(3, 8, 18, 0.86)';
-  ctx.beginPath();
-  ctx.roundRect(cx - pw2 / 2, py2, pw2, 17, 8.5);
-  ctx.fill();
-  ctx.strokeStyle = zone === 'UNKNOWN' ? 'rgba(148, 163, 184, 0.35)' : `rgba(${zoneRgb}, 0.55)`;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = zone === 'UNKNOWN' ? 'rgba(148, 163, 184, 0.75)' : `rgba(${zoneRgb}, 0.96)`;
-  ctx.fillText(label, cx, py2 + 12);
-  // Pulso de la etiqueta cuando la presión está fuera de rango (llamado).
-  if (!reduced && (zone === 'LIGHT' || zone === 'HEAVY')) {
-    const t = (Math.sin(now * 0.008) + 1) / 2;
-    ctx.fillStyle = `rgba(${zoneRgb}, ${(t * 0.25).toFixed(3)})`;
-    ctx.fillText(label, cx, py2 + 12);
-  }
   ctx.restore();
+  // `now`, `reduced` y `zoneRgb` quedan reservados en la firma: el marcador
+  // activo ya lleva color propio y el latido de alarma vive en el pill.
+  void now;
+  void reduced;
+  void zoneRgb;
 }
 
 /**
