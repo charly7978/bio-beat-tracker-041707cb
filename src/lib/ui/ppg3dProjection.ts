@@ -1,5 +1,4 @@
 /**
-<<<<<<< HEAD
  * PPG 3D PROJECTION — Monitor cardíaco ICU premium en perspectiva real.
  *
  * Render en CANVAS 2D PURO con proyección pinhole 1/z (cero Three.js, cero WebGL).
@@ -14,17 +13,6 @@
  *      en 2 strokes), horizonte tenue, marco perimetral, rótulo PLETH real
  *      (25 mm/s · 0.5–4 Hz), ejes con píldoras legibles y ondas de choque
  *      elípticas solo en sístole.
-=======
- * PPG 3D PROJECTION — Monitor cardíaco profesional en perspectiva real.
- *
- * Render en CANVAS 2D PURO con proyección pinhole 1/z (cero Three.js, cero WebGL).
- * Lenguaje visual clínico equivalente al modo 2D premium (mismas 3 pasadas de
- * fósforo de `CLINICAL_PALETTE` / `CARDIAC_WAVE_CONFIG`, más una 4ª pasada de
- * núcleo blanco adicional en 3D), elevado a arquitectura 3D.
- *
- *   1) GRILLA-PISO 3D fluida (Z-travel continuo con smoothstep), resplandor
- *      atmosférico en el horizonte y ondas de choque elípticas en el piso.
->>>>>>> b8273325fa8feed4c0c0e3120bf99f333546355b
  *   2) MURO VOLUMÉTRICO DE LA ONDA, DE PIE SOBRE LA GRILLA:
  *      - Su LÍNEA DE PIE vive EXACTAMENTE en el plano del piso (misma
  *        `floorPoint` 1/z que filas y columnas): el extremo antiguo (u=0) yace
