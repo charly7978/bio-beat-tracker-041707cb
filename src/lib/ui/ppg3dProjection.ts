@@ -1539,8 +1539,8 @@ export function drawVisionGuidance3D(
   const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
   const pulse = Math.max(state.sweepPulse, 0.04);
 
-  const visionLandmarks = (p as { visionHandLandmarks?: Array<{ x: number; y: number; z: number }> }).visionHandLandmarks;
-  const visionFaceBox = (p as { visionFaceBox?: { x: number; y: number; w: number; h: number } }).visionFaceBox;
+  const visionLandmarks = p.visionHandLandmarks;
+  const visionFaceBox = p.visionFaceBox;
 
   let guideCx = cx;
   let guideCy = cy;
