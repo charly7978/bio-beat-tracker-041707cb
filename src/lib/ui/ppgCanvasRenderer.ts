@@ -1867,18 +1867,23 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     }
   }
 
-  // Tacograma RR inferior compacto (fondo negro puro)
-  const tachoY = plot.y + plot.h - RR_TACHO_H + 4;
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(plot.x + 2, tachoY - 4, plot.w - 4, RR_TACHO_H);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(Math.round(plot.x + 2) + 0.5, Math.round(tachoY - 4) + 0.5, Math.round(plot.w - 4) - 1, RR_TACHO_H - 1);
+  // Tacograma RR inferior compacto (fondo negro puro). EN LA SALA DE COLOCACIÓN
+  // CEDE SU BANDA: sin latidos medidos sólo mostraría su rótulo, y ese trozo
+  // de plot es el que la ventana de referencia usa para crecer entera (una
+  // banda opaca cortando el cristal sería la ventana rota, no informada).
+  if (!placementFocusActive(state)) {
+    const tachoY = plot.y + plot.h - RR_TACHO_H + 4;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(plot.x + 2, tachoY - 4, plot.w - 4, RR_TACHO_H);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(plot.x + 2) + 0.5, Math.round(tachoY - 4) + 0.5, Math.round(plot.w - 4) - 1, RR_TACHO_H - 1);
 
-  ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
-  ctx.fillStyle = '#64748b';
-  ctx.textAlign = 'left';
-  ctx.fillText('TACOGRAMA INTERVALOS R-R (IBI)', plot.x + 8, Math.round(tachoY + 8));
+    ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
+    ctx.fillStyle = '#64748b';
+    ctx.textAlign = 'left';
+    ctx.fillText('TACOGRAMA INTERVALOS R-R (IBI)', plot.x + 8, Math.round(tachoY + 8));
+  }
 
   // Cápsula HUD de Telemetría derecha (compacta, fuera del centro del trazado)
   drawUnifiedTelemetryCapsule(ctx, state);
@@ -1915,7 +1920,7 @@ export function drawLiveFingerOpticalLens(
   // el halo responde a la perfusión medida y el velo del cristal a la
   // cobertura del ROI. Sin medida, el factor es neutro: nada se inventa.
   const diagLens = p.diagnostics as
-    | { coverageRatio?: number; acquisitionProgress?: number }
+    | { coverageRatio?: number }
     | undefined;
   const piMeasured = Math.max(0, p.perfusionIndex ?? 0);
   const piFactor = Math.min(1, piMeasured * 50);
@@ -1923,9 +1928,6 @@ export function drawLiveFingerOpticalLens(
     ? Math.max(0, Math.min(1, diagLens.coverageRatio))
     : null;
   const coverageNorm = coverageMeasured === null ? 0 : Math.min(1, coverageMeasured / 0.4);
-  const progressMeasured = typeof diagLens?.acquisitionProgress === 'number' && Number.isFinite(diagLens.acquisitionProgress)
-    ? Math.max(0, Math.min(1, diagLens.acquisitionProgress))
-    : 0;
 
   // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame)
   if (mode === 'CALIBRATION') {

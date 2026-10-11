@@ -214,25 +214,31 @@ describe('drawLensChrome', () => {
 
   it('expande una onda por cada latido REAL y ninguna con el pulso quieto', () => {
     resetBeatWaves();
+    // Corona colapsada (crown=0): todo el cromo se pega al aro, así que
+    // cualquier elipse entre 62.5 y el alcance es, sin ambigüedad, la onda.
+    const opts = { crown: 0, reach: 110 };
+    const waves = (rec: CtxRec): number =>
+      rec.ellipseCalls.filter((e) => e.cx === 100 && e.cy === 100 && e.rx > 62.5 && e.rx <= 80.5).length;
+
+    // Línea base: sin pulso no hay destello ni onda.
     const quiet = recCtx();
-    drawLensChrome(quiet.ctx, lensGuideFrame(frame({ pulse: 0 })));
+    drawLensChrome(quiet.ctx, lensGuideFrame(frame({ pulse: 0, now: 1_000, ...opts })));
 
-    // Flanco de subida del pulso medido = pico nuevo: una onda más.
+    // Pico NUEVO (flanco de subida del pulso medido): destello + una onda.
     const beat = recCtx();
-    drawLensChrome(beat.ctx, lensGuideFrame(frame({ pulse: 0.9, now: 1_200 })));
-    expect(beat.rec.strokes).toBeGreaterThan(quiet.rec.strokes);
-    const wave = beat.rec.ellipseCalls.find((e) => e.rx > 61 && e.rx < 76);
-    expect(wave).toBeDefined();
+    drawLensChrome(beat.ctx, lensGuideFrame(frame({ pulse: 0.9, now: 1_200, ...opts })));
+    expect(beat.rec.strokes).toBe(quiet.rec.strokes + 2);
 
-    // El mismo pulso sostenido NO genera ondas nuevas: no es un temporizador.
-    const held = recCtx();
-    drawLensChrome(held.ctx, lensGuideFrame(frame({ pulse: 0.9, now: 1_300 })));
-    expect(held.rec.strokes).toBe(beat.rec.strokes);
+    // La onda se expande con el reloj; el pulso sostenido no añade ondas.
+    const later = recCtx();
+    drawLensChrome(later.ctx, lensGuideFrame(frame({ pulse: 0.9, now: 1_260, ...opts })));
+    expect(waves(later.rec)).toBe(1);
+    expect(later.rec.strokes).toBe(beat.rec.strokes);
 
-    // Y la onda caduca con el reloj (620 ms): no se queda pintada para siempre.
+    // Y caduca a los 620 ms: sólo queda el destello del latido.
     const expired = recCtx();
-    drawLensChrome(expired.ctx, lensGuideFrame(frame({ pulse: 0.9, now: 3_000 })));
-    expect(expired.rec.strokes).toBe(quiet.rec.strokes);
+    drawLensChrome(expired.ctx, lensGuideFrame(frame({ pulse: 0.9, now: 3_000, ...opts })));
+    expect(expired.rec.strokes).toBe(quiet.rec.strokes + 1);
     resetBeatWaves();
   });
 
