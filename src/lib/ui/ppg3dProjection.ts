@@ -2113,9 +2113,10 @@ function drawPressureChevrons(
 
 /**
  * Manómetro de presión: arco segmentado en el borde inferior interior
- * (FLOJA · IDEAL · FUERTE) + marcador en la zona activa + etiqueta TEXTUAL.
- * La etiqueta no es opcional: un gauge solo de color es inutilizable con
- * daltonismo y no llega a los lectores de pantalla.
+ * (FLOJA · IDEAL · FUERTE) + marcador en la zona activa. La etiqueta TEXTUAL
+ * vive integrada en el pill de instrucción (`drawCueText`): un gauge solo de
+ * color es inutilizable con daltonismo y no llega a los lectores de pantalla,
+ * y duplicar el texto en dos pastillas ocupa la ventana sin aportar.
  */
 function drawPressureGauge(
   ctx: CanvasRenderingContext2D,
