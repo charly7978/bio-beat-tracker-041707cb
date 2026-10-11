@@ -152,6 +152,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   getVideoElement,
   visionHandLandmarks,
   visionFaceBox,
+  visionFaceKeypoints,
   webgpuAvail = 'no',
   encryptionReady = false,
   healthAvail = 'no',
@@ -413,7 +414,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       quality, isFingerDetected, measurementMode, faceDetected, isMonitoring, arrhythmiaStatus,
       arrhythmiaCount, preserveResults, isPeak, bpm, spo2, rrIntervals,
       rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
-      contactState, acquisitionStatus, getVideoElement, visionHandLandmarks, visionFaceBox, diagnostics,
+      contactState, acquisitionStatus, getVideoElement, visionHandLandmarks, visionFaceBox, visionFaceKeypoints, diagnostics,
     };
 
     if (rrIntervals && rrIntervals.length >= 2) {
