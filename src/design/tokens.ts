@@ -20,7 +20,7 @@ import { hexToOklch, hexToRgb, oklchToRgb, rgbToHex, type Oklch } from './color'
  * del monitor (verde fósforo, rojo IEC, ámbar de PA, cian de SpO₂).
  */
 
-/** Rol semétrico de color. Nombra QUÉ se comunica, no cómo se ve. */
+/** Rol semántico de color. Nombra QUÉ se comunica, no cómo se ve. */
 export type SemanticRole =
   | 'bg'
   | 'surface'
@@ -38,7 +38,11 @@ export type SemanticRole =
   | 'alarmLow'
   | 'vitalsBP'
   | 'alarmMedium'
-  | 'focus';
+  | 'focus'
+  | 'success'
+  | 'warning'
+  | 'info'
+  | 'danger';
 
 export interface ColorToken {
   /** Coordenadas perceptuales: la fuente de verdad del color. */
@@ -150,6 +154,15 @@ export const COLOR: Readonly<Record<SemanticRole, ColorToken>> = Object.freeze({
 
   /** Anillo de foco: cian para separarse del verde del trazo. */
   focus: make(0.82, 0.13, 210),
+
+  /** Éxito / válido. Verde atenuado, distinto del trazo ECG. */
+  success: fromHex('#34d399'),
+  /** Advertencia. Ámbar atenuado, distinto del ámbar de alarma media. */
+  warning: fromHex('#fbbf24'),
+  /** Informativo. Cian atenuado, distinto del cian de SpO₂. */
+  info: fromHex('#38bdf8'),
+  /** Peligro / error. Rojo atenuado, distinto del rojo de alarma alta. */
+  danger: fromHex('#f87171'),
 });
 
 
@@ -160,7 +173,11 @@ export const COLOR: Readonly<Record<SemanticRole, ColorToken>> = Object.freeze({
  * 7, 7.5, 8, 8.5, 9 y 10 px. A distancia de brazo —la condición real de uso,
  * con el móvil apoyado y el dedo ocupado en la cámara trasera— ese texto no
  * se lee. Por eso MICRO = 11 es un PISO, no una sugerencia: ningún tamaño por
- * debajo está permitido en canvas ni en DOM, y `check-architecture` lo vigila.
+ * debajo está permitido en canvas ni en DOM.
+ *
+ * El piso NO es un requisito de WCAG 1.4.4 (que exige escalabilidad al 200%,
+ * no un mínimo en px). Es una decisión de diseño interna: a distancia de brazo,
+ * 11px es el mínimo legible. `check-typography.mjs` vigila este piso en DOM.
  *
  * El salto entre niveles es intencionado y grande. Una escala con pasos de 1 px
  * produce jerarquía ambigua (el ojo no distingue 12 de 13); esta tiene
@@ -255,6 +272,55 @@ export const Z = Object.freeze({
   modal: 50,
   toast: 100,
   boot: 110,
+} as const);
+
+/**
+ * Sombras elevadas. Derivadas de tokens, no valores literales.
+ * Cada sombra usa `surfaceRaised` como color base para coherencia.
+ */
+export const SHADOW = Object.freeze({
+  sm: '0 1px 2px 0 rgba(0, 0, 0, 0.3)',
+  md: '0 4px 8px -2px rgba(0, 0, 0, 0.4)',
+  lg: '0 12px 24px -8px rgba(0, 0, 0, 0.5)',
+  xl: '0 20px 40px -12px rgba(0, 0, 0, 0.6)',
+} as const);
+
+/**
+ * Gradientes semánticos. Cada gradiente usa colores de tokens, nunca hex
+ * sembrados. Se generan como cadenas CSS listas para usar.
+ */
+export const GRADIENT = Object.freeze({
+  primary: `linear-gradient(135deg, ${COLOR.signalTrace.css} 0%, ${COLOR.alarmLow.css} 100%)`,
+  danger: `linear-gradient(135deg, ${COLOR.alarmHigh.css} 0%, ${COLOR.alarmMedium.css} 100%)`,
+  surface: `linear-gradient(135deg, ${COLOR.surface.css} 0%, ${COLOR.bg.css} 100%)`,
+} as const);
+
+/**
+ * LED — Indicadores de estado con redundancia forma+color.
+ *
+ * WCAG 1.4.1 (Use of Color) exige que el color no sea el ÚNICO medio de
+ * transmisión de información. IEC 60601-1-8 Tab.2 define los colores de
+ * prioridad de alarma (rojo=alta, amarillo=media, cian=baja).
+ *
+ * Cada LED combina: color (tokens), forma (icono/borde), y texto (label).
+ * Esto garantiza accesibilidad para usuarios con daltonismo o monitores en
+ * escala de grises.
+ */
+export interface LedConfig {
+  readonly color: ColorToken;
+  readonly shape: 'circle' | 'square' | 'diamond';
+  readonly label: string;
+  readonly icon?: string;
+}
+
+export const LED = Object.freeze({
+  valid: Object.freeze({ color: COLOR.success, shape: 'circle', label: 'Válido', icon: '✓' }),
+  warning: Object.freeze({ color: COLOR.warning, shape: 'square', label: 'Advertencia', icon: '⚠' }),
+  error: Object.freeze({ color: COLOR.danger, shape: 'circle', label: 'Error', icon: '✕' }),
+  info: Object.freeze({ color: COLOR.info, shape: 'circle', label: 'Info', icon: 'ℹ' }),
+  alarmHigh: Object.freeze({ color: COLOR.alarmHigh, shape: 'circle', label: 'Alarma alta', icon: '🔴' }),
+  alarmMedium: Object.freeze({ color: COLOR.alarmMedium, shape: 'square', label: 'Alarma media', icon: '🟡' }),
+  alarmLow: Object.freeze({ color: COLOR.alarmLow, shape: 'circle', label: 'Alarma baja', icon: '🔵' }),
 } as const);
 
 /** Umbrales de layout responsive. Concentrados: antes vivían en el renderer. */

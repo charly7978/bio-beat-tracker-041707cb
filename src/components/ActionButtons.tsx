@@ -2,6 +2,7 @@ import { Play, Square, RotateCcw, Box, Cpu, Shield, Activity, Brain, Vibrate, Vo
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { useFeedbackSettings } from '@/store/feedbackSettings';
 import type { HapticSignature } from '@/feedback/hapticLanguage';
+import { COLOR, RADIUS, SPACE, TYPE, TOUCH, SHADOW } from '@/design/tokens';
 
 export interface ActionButtonsProps {
   isMonitoring: boolean;
@@ -11,21 +12,9 @@ export interface ActionButtonsProps {
   encryptionReady?: boolean;
   healthAvail?: 'yes' | 'no' | 'checking';
   riskResult?: string | null;
-  /** Segundos transcurridos de sesión (para anillo de progreso + cuenta atrás). */
   elapsedTime?: number;
-  /** Duración objetivo de sesión (90s auto-corte en useMeasurementSession). */
   totalTime?: number;
-  /**
-   * Emite una firma háptica. Lo inyecta `PPGSignalMeter` para que este
-   * componente no cree su propio hub: dos hubs significan dos historiales de
-   * deduplicación, y la deduplicación entre componentes desaparecería.
-   */
   onHaptic?: (signature: HapticSignature) => boolean;
-  /**
-   * Desbloquea el audio. DEBE llamarse dentro de un gesto del usuario: WebAudio
-   * no produce sonido sin él, y este es el único momento en que el navegador
-   * autoriza el `AudioContext`.
-   */
   onUnlockAudio?: () => void;
 }
 
@@ -39,6 +28,20 @@ function formatRemaining(elapsed: number, total: number): string {
   const ss = remaining % 60;
   return `${mm}:${ss.toString().padStart(2, '0')}`;
 }
+
+const badgeBase = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: SPACE.xs,
+  padding: `${SPACE.xs}px ${SPACE.sm}px`,
+  borderRadius: RADIUS.pill,
+  fontSize: TYPE.MICRO,
+  fontFamily: 'var(--font-mono)',
+  fontWeight: 700,
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+  border: '1px solid',
+} as const;
 
 export function ActionButtons({
   isMonitoring,
@@ -62,140 +65,135 @@ export function ActionButtons({
   const toggleAudio = useFeedbackSettings((s) => s.toggleAudio);
   const togglePhosphor = useFeedbackSettings((s) => s.togglePhosphor);
 
-  /**
-   * POR QUÉ LA FIRMA SALE EN `pointerdown` Y NO EN `click`.
-   *
-   * `click` se emite al SOLTAR. Durante una medición el dedo del usuario está
-   * en la cámara trasera, así que la confirmación tactil llegaría justo cuando
-   * la mano ya se aleja — perceptiblemente tarde. `pointerdown` marca el
-   * instante de la intención, que es lo que el usuario quiere confirmar.
-   *
-   * Además cubre pulsaciones con teclado o lector de pantalla que disparan
-   * `click` sin `pointerdown`: por eso `click` conserva su acción y NO vuelve
-   * a pedir háptica. El hub deduplicaría el par en 120 ms, pero no conviene
-   * depender de esa ventana para no vibrar dos veces.
-   */
-  /**
-   * Emite la firma de un control al PRESIONARLO, no al soltarlo.
-   *
-   * `pointerdown` marca el instante de la intención. Durante una medición el
-   * dedo del usuario está en la cámara trasera, así que una confirmación al
-   * `click` (que se emite al soltar) llegaría justo cuando la mano ya se aleja.
-   *
-   * Además cubre teclado y lector de pantalla, que disparan `click` sin
-   * `pointerdown`: por eso `onClick` conserva la acción y NO vuelve a pedir
-   * háptica. El hub deduplicaría el par en 120 ms, pero no conviene depender de
-   * esa ventana para no sentir dos veces.
-   */
   const press = (signature: HapticSignature) => () => onHaptic?.(signature);
-  // Héroe único de progreso durante REC: el anillo + mm:ss viven SOLO en el
-  // botón primario. Reloj complementario al header (restante aquí vs
-  // transcurrido SESIÓN allí: el anillo cuenta lo que falta, obj. N9).
+
   const safeElapsed = Number.isFinite(elapsedTime) ? elapsedTime : 0;
-  const safeTotal = Number.isFinite(totalTime) && (totalTime as number) > 0
-    ? (totalTime as number) : SESSION_TARGET_S;
-  const progress = isMonitoring
-    ? Math.max(0, Math.min(1, safeElapsed / safeTotal))
-    : 0;
+  const safeTotal = Number.isFinite(totalTime) && (totalTime as number) > 0 ? (totalTime as number) : SESSION_TARGET_S;
+  const progress = isMonitoring ? Math.max(0, Math.min(1, safeElapsed / safeTotal)) : 0;
   const ringR = 15;
   const ringC = 2 * Math.PI * ringR;
 
+  const toggleBase = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACE.xs,
+    minHeight: TOUCH.MIN,
+    minWidth: TOUCH.MIN,
+    borderRadius: RADIUS.md,
+    fontSize: TYPE.MICRO,
+    fontFamily: 'var(--font-mono)',
+    fontWeight: 700,
+    textTransform: 'uppercase',
+    letterSpacing: '0.06em',
+    cursor: 'pointer',
+    transition: 'all 180ms cubic-bezier(0.2, 0, 0, 1)',
+  } as const;
+
   return (
     <div
-      className="fixed bottom-0 left-0 right-0 z-20 flex flex-col items-center justify-end px-3 pt-2 bg-gradient-to-t from-black via-black/95 to-transparent pointer-events-none"
+      className="fixed bottom-0 left-0 right-0 z-20 flex flex-col items-center justify-end pointer-events-none"
       style={{
-        paddingBottom: 'calc(10px + env(safe-area-inset-bottom, 0px))',
+        padding: `${SPACE.md}px ${SPACE.md}px ${SPACE.md}px`,
+        paddingBottom: `calc(${SPACE.md}px + env(safe-area-inset-bottom, 0px))`,
+        background: `linear-gradient(to top, ${COLOR.bg.css} 0%, color-mix(in oklch, ${COLOR.bg.css} 95%, transparent) 60%, transparent 100%)`,
       }}
     >
-      {/* 1. Fila de Badges de Estado del Sistema — compacta para liberar
-          altura al pulgar (una mano ocupada con el dedo en la trasera).
-          Solo pre/post sesión: durante REC se ocultan (también AI, que solo
-          existe como veredicto post-sesión). */}
       {!isMonitoring && (
-      <div className="flex items-center gap-1.5 justify-center mb-1.5 pointer-events-auto">
-        <span
-          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[8px] font-mono font-bold tracking-wider uppercase border transition-all duration-300 ${
-            webgpuAvail === 'yes'
-              ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40 glow-cyan shadow-[0_0_12px_rgba(6,182,212,0.35)]'
-              : 'bg-zinc-900/70 text-zinc-500 border-zinc-800/80 backdrop-blur-md'
-          }`}
-        >
-          <Cpu className="w-2.5 h-2.5" />
-          GPU{webgpuAvail === 'yes' ? '·ON' : ''}
-        </span>
-
-        <span
-          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[8px] font-mono font-bold tracking-wider uppercase border transition-all duration-300 ${
-            encryptionReady
-              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 glow-amber shadow-[0_0_12px_rgba(245,158,11,0.35)]'
-              : 'bg-zinc-900/70 text-zinc-500 border-zinc-800/80 backdrop-blur-md'
-          }`}
-        >
-          <Shield className="w-2.5 h-2.5" />
-          {encryptionReady ? 'AES-256' : 'ENC—'}
-        </span>
-
-        <span
-          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[8px] font-mono font-bold tracking-wider uppercase border transition-all duration-300 ${
-            healthAvail === 'yes'
-              ? 'bg-blue-500/15 text-blue-300 border-blue-500/40 shadow-[0_0_12px_rgba(59,130,246,0.35)]'
-              : 'bg-zinc-900/70 text-zinc-500 border-zinc-800/80 backdrop-blur-md'
-          }`}
-        >
-          <Activity className="w-2.5 h-2.5" />
-          HEALTH{healthAvail === 'yes' ? '·SYNC' : ''}
-        </span>
-
-        {riskResult && (
+        <div className="flex items-center gap-1.5 justify-center mb-1.5 pointer-events-auto">
           <span
-            title="Nivel de seguimiento del pulso medido (bienestar experimental, no diagnóstico)"
-            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[8px] font-mono font-bold tracking-wider uppercase border transition-all duration-300 ${
-              riskResult === 'IMMEDIATE'
-                ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 glow-rose animate-pulse'
-                : riskResult === 'SOON'
-                ? 'bg-orange-500/20 text-orange-300 border-orange-500/50'
-                : riskResult === 'MONITOR'
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-                : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 glow-emerald'
-            }`}
+            style={{
+              ...badgeBase,
+              ...(webgpuAvail === 'yes'
+                ? { background: `color-mix(in oklch, ${COLOR.info.css} 15%, transparent)`, color: COLOR.info.css, borderColor: `color-mix(in oklch, ${COLOR.info.css} 40%, transparent)`, boxShadow: SHADOW.sm }
+                : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` }),
+            }}
           >
-            <Brain className="w-2.5 h-2.5" />
-            AI·{riskResult}
+            <Cpu className="w-2.5 h-2.5" />
+            GPU{webgpuAvail === 'yes' ? '·ON' : ''}
           </span>
-        )}
-      </div>
+
+          <span
+            style={{
+              ...badgeBase,
+              ...(encryptionReady
+                ? { background: `color-mix(in oklch, ${COLOR.warning.css} 15%, transparent)`, color: COLOR.warning.css, borderColor: `color-mix(in oklch, ${COLOR.warning.css} 40%, transparent)`, boxShadow: SHADOW.sm }
+                : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` }),
+            }}
+          >
+            <Shield className="w-2.5 h-2.5" />
+            {encryptionReady ? 'AES-256' : 'ENC—'}
+          </span>
+
+          <span
+            style={{
+              ...badgeBase,
+              ...(healthAvail === 'yes'
+                ? { background: `color-mix(in oklch, ${COLOR.alarmLow.css} 15%, transparent)`, color: COLOR.alarmLow.css, borderColor: `color-mix(in oklch, ${COLOR.alarmLow.css} 40%, transparent)`, boxShadow: SHADOW.sm }
+                : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` }),
+            }}
+          >
+            <Activity className="w-2.5 h-2.5" />
+            HEALTH{healthAvail === 'yes' ? '·SYNC' : ''}
+          </span>
+
+          {riskResult && (
+            <span
+              title="Nivel de seguimiento del pulso medido (bienestar experimental, no diagnóstico)"
+              style={{
+                ...badgeBase,
+                ...(riskResult === 'IMMEDIATE'
+                  ? { background: `color-mix(in oklch, ${COLOR.alarmHigh.css} 20%, transparent)`, color: COLOR.alarmHigh.css, borderColor: `color-mix(in oklch, ${COLOR.alarmHigh.css} 50%, transparent)`, animation: 'pulse 2s infinite' }
+                  : riskResult === 'SOON'
+                  ? { background: `color-mix(in oklch, ${COLOR.warning.css} 20%, transparent)`, color: COLOR.warning.css, borderColor: `color-mix(in oklch, ${COLOR.warning.css} 50%, transparent)` }
+                  : riskResult === 'MONITOR'
+                  ? { background: `color-mix(in oklch, ${COLOR.alarmMedium.css} 20%, transparent)`, color: COLOR.alarmMedium.css, borderColor: `color-mix(in oklch, ${COLOR.alarmMedium.css} 50%, transparent)` }
+                  : { background: `color-mix(in oklch, ${COLOR.success.css} 20%, transparent)`, color: COLOR.success.css, borderColor: `color-mix(in oklch, ${COLOR.success.css} 50%, transparent)` }),
+              }}
+            >
+              <Brain className="w-2.5 h-2.5" />
+              AI·{riskResult}
+            </span>
+          )}
+        </div>
       )}
 
-      {/* Durante REC no hay tira adicional: el botón primario ya muestra
-          anillo + mm:ss (héroe único, obj. R9/N3). Sin píldora Vibra. */}
-
-      {/* 2. Barra de Control Principal Glassmorphic (glass-panel ya trae blur
-          16px; sin backdrop-blur-xl extra que lo pisaba con 24px, obj. R1-deck). */}
-      <div className="flex items-center gap-2 max-w-sm w-full p-2 rounded-2xl glass-panel border border-white/20 shadow-2xl shadow-black/95 pointer-events-auto">
-        {/* Botón Principal: Iniciar / Detener — héroe del pulgar (60px, 1 toque).
-            Jerarquía por momento: en reposo invita a iniciar; midiendo muestra
-            estado REC pulsante + orden de detener. */}
+      <div
+        className="flex items-center gap-2 max-w-sm w-full p-2 rounded-2xl pointer-events-auto"
+        style={{
+          background: `color-mix(in oklch, ${COLOR.surface.css} 78%, transparent)`,
+          backdropFilter: 'blur(16px)',
+          WebkitBackdropFilter: 'blur(16px)',
+          border: `1px solid color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`,
+          boxShadow: SHADOW.xl,
+        }}
+      >
         <button
           onPointerDown={() => {
-            // El desbloqueo de audio va PRIMERO y en el mismo gesto: es lo que
-            // autoriza al navegador a reproducir. Si se hiciera después (en
-            // `onClick`), el gesto ya habría caducado y no sonaría nada.
             onUnlockAudio?.();
             press(isMonitoring ? 'commit' : 'tap')();
           }}
           onClick={onStartMeasurement}
           aria-label={isMonitoring ? `Detener medición en curso, quedan ${formatRemaining(elapsedTime, totalTime)}` : 'Iniciar medición de pulso'}
-          className={`thumb-primary relative flex-1 flex items-center justify-center gap-2 py-4 px-4 rounded-xl font-bold text-xs tracking-wider uppercase font-mono transition-all duration-300 active:scale-[0.96] shadow-xl overflow-hidden ${
-            isMonitoring
-              ? 'bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 text-white shadow-rose-950/70 glow-rose border border-rose-400/60 hover:brightness-110'
-              : 'bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 text-white shadow-emerald-950/70 glow-emerald border border-emerald-400/60 hover:brightness-110 animate-phase-breathe'
-          }`}
+          className="relative flex-1 flex items-center justify-center gap-2 py-4 px-4 rounded-xl font-bold uppercase overflow-hidden active:scale-[0.96]"
+          style={{
+            minHeight: TOUCH.THUMB_PRIMARY_H,
+            fontSize: TYPE.BODY,
+            fontFamily: 'var(--font-mono)',
+            letterSpacing: '0.08em',
+            color: COLOR.textPrimary.css,
+            background: isMonitoring
+              ? `linear-gradient(135deg, ${COLOR.alarmHigh.css} 0%, color-mix(in oklch, ${COLOR.alarmHigh.css} 80%, ${COLOR.alarmMedium.css}) 100%)`
+              : `linear-gradient(135deg, ${COLOR.success.css} 0%, color-mix(in oklch, ${COLOR.success.css} 80%, ${COLOR.alarmLow.css}) 100%)`,
+            border: `1px solid color-mix(in oklch, ${isMonitoring ? COLOR.alarmHigh.css : COLOR.success.css} 60%, transparent)`,
+            boxShadow: SHADOW.lg,
+            animation: !isMonitoring ? 'phase-breathe 2.4s ease-in-out infinite' : undefined,
+            cursor: 'pointer',
+            transition: 'all 180ms cubic-bezier(0.2, 0, 0, 1)',
+          }}
         >
           {isMonitoring ? (
             <>
-              {/* Anillo de progreso de sesión (SVG, sin librerías): el único
-                  progreso que manda durante REC. Sin número dentro del anillo:
-                  el % vive una sola vez en la línea mm:ss · %. */}
               <svg width="36" height="36" viewBox="0 0 36 36" className="shrink-0 -ml-1" aria-hidden="true">
                 <circle cx="18" cy="18" r={ringR} fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="3" />
                 <circle
@@ -206,41 +204,42 @@ export function ActionButtons({
                 />
               </svg>
               <span className="flex flex-col items-start leading-none">
-                <span className="text-glow-rose flex items-center gap-1.5">
-                  <Square className="w-3.5 h-3.5 fill-current text-rose-100" aria-hidden="true" />
+                <span className="flex items-center gap-1.5" style={{ textShadow: `0 0 12px color-mix(in oklch, ${COLOR.alarmHigh.css} 70%, transparent)` }}>
+                  <Square className="w-3.5 h-3.5 fill-current" style={{ color: 'rgba(255,255,255,0.9)' }} aria-hidden="true" />
                   ● REC · Detener
                 </span>
-                <span className="text-[10px] font-bold tracking-widest text-rose-100/90 mt-1">
+                <span style={{ fontSize: TYPE.MICRO, fontWeight: 700, letterSpacing: '0.08em', color: 'rgba(255,255,255,0.9)', marginTop: SPACE.xs }}>
                   {formatRemaining(elapsedTime, totalTime)} · {Math.round(progress * 100)}%
                 </span>
               </span>
             </>
           ) : (
             <>
-              <Play className="w-5 h-5 fill-current text-emerald-100" />
-              <span className="text-glow-emerald">Iniciar medición</span>
+              <Play className="w-5 h-5 fill-current" style={{ color: 'rgba(255,255,255,0.9)' }} />
+              <span style={{ textShadow: `0 0 12px color-mix(in oklch, ${COLOR.success.css} 70%, transparent)` }}>Iniciar medición</span>
             </>
           )}
         </button>
 
-        {/* Conmutador 3D / 2D Integrado — objetivo de pulgar 52px */}
         <button
           type="button"
           onClick={toggle3D}
           aria-pressed={is3DEnabled}
           title={is3DEnabled ? 'Modo 3D activo · pulsar para 2D' : 'Modo 2D activo · pulsar para 3D'}
-          className={`thumb-secondary flex items-center justify-center gap-1.5 py-4 px-3.5 rounded-xl font-bold text-[10px] font-mono tracking-wider uppercase transition-colors duration-300 active:scale-[0.95] border ${
-            is3DEnabled
-              ? 'border-cyan-400/70 bg-cyan-950/70 text-cyan-200 shadow-lg shadow-cyan-950/50'
-              : 'border-white/15 bg-white/5 text-zinc-300 hover:text-white hover:border-white/30 hover:bg-white/10'
-          }`}
+          className="flex items-center justify-center gap-1.5 py-4 px-3.5 rounded-xl font-bold uppercase transition-colors active:scale-[0.95]"
+          style={{
+            ...toggleBase,
+            minHeight: TOUCH.COMFORTABLE,
+            color: is3DEnabled ? COLOR.alarmLow.css : COLOR.textSecondary.css,
+            background: is3DEnabled ? `color-mix(in oklch, ${COLOR.alarmLow.css} 15%, transparent)` : `color-mix(in oklch, ${COLOR.surfaceRaised.css} 40%, transparent)`,
+            border: `1px solid ${is3DEnabled ? `color-mix(in oklch, ${COLOR.alarmLow.css} 40%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)}`,
+            boxShadow: is3DEnabled ? SHADOW.md : undefined,
+          }}
         >
-          <Box className={`w-4 h-4 transition-transform duration-300 ${is3DEnabled ? 'rotate-12 text-cyan-300' : 'text-zinc-400'}`} />
+          <Box className={`w-4 h-4 transition-transform ${is3DEnabled ? 'rotate-12' : ''}`} style={{ color: is3DEnabled ? COLOR.alarmLow.css : COLOR.textDim.css }} />
           <span>{is3DEnabled ? '3D' : '2D'}</span>
         </button>
 
-        {/* Botón Reset — deshabilitado durante REC para evitar borrado
-            accidental con el pulgar que sostiene el móvil (una mano ocupada). */}
         <button
           type="button"
           onPointerDown={press('tap')}
@@ -248,109 +247,56 @@ export function ActionButtons({
           disabled={isMonitoring}
           aria-label={isMonitoring ? 'Reiniciar deshabilitado durante la medición' : 'Reiniciar medición'}
           title={isMonitoring ? 'Detén la medición para reiniciar' : 'Reiniciar buffer y estadísticas'}
-          className={`thumb-secondary flex items-center justify-center gap-1 py-4 px-3 rounded-xl font-bold text-[10px] font-mono tracking-wider uppercase border transition-all duration-300 ${
-            isMonitoring
-              ? 'text-zinc-600 bg-white/[0.02] border-white/5 opacity-50 cursor-not-allowed'
-              : 'text-zinc-300 bg-white/5 hover:bg-white/10 hover:text-white active:bg-white/15 active:scale-[0.95] border-white/15 hover:border-white/30'
-          }`}
+          className="flex items-center justify-center gap-1 py-4 px-3 rounded-xl font-bold uppercase transition-all"
+          style={{
+            ...toggleBase,
+            minHeight: TOUCH.COMFORTABLE,
+            color: isMonitoring ? COLOR.textDim.css : COLOR.textSecondary.css,
+            background: isMonitoring ? `color-mix(in oklch, ${COLOR.bg.css} 30%, transparent)` : `color-mix(in oklch, ${COLOR.surfaceRaised.css} 30%, transparent)`,
+            border: `1px solid ${isMonitoring ? `color-mix(in oklch, ${COLOR.border.css} 10%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)}`,
+            opacity: isMonitoring ? 0.5 : 1,
+            cursor: isMonitoring ? 'not-allowed' : 'pointer',
+          }}
         >
-          <RotateCcw className="w-3.5 h-3.5 text-zinc-400 group-hover:text-white" />
+          <RotateCcw className="w-3.5 h-3.5" style={{ color: COLOR.textDim.css }} />
           <span>Reset</span>
         </button>
       </div>
 
-      {/* 3. Preferencias de retroalimentación.
-          Táctil y audio van SEPARADOS a propósito: son sentidos distintos con
-          rutinas de saturación distintas, y apagar el táctil no debería callar
-          una confirmación sonora que el usuario sigue necesitando.
-
-          Solo en reposo. Durante REC la única mano del usuario está en la
-          cámara trasera: dos conmutadores más abajo son dos objetivos que el
-          pulgar busca por error y pulsaría sin querer. Fuera de REC no estorban
-          y son el único sitio donde se cambian.
-
-          `aria-pressed` + `aria-label` con el ESTADO dentro del nombre: un
-          lector de pantalla debe oír "vibración, botón sin pulsar" y no solo
-          "vibración". Un conmutador cuyo estado solo se ve con color es
-          invisible para quien no percibe el color. */}
       {!isMonitoring && (
         <div
           className="flex items-center gap-2 mt-2 pointer-events-auto"
           role="group"
           aria-label="Preferencias de retroalimentación"
         >
-          <button
-            type="button"
-            onClick={toggleHaptics}
-            aria-pressed={hapticsEnabled}
-            aria-label={`Vibración al medir ${hapticsEnabled ? 'activada' : 'desactivada'}`}
-            title={
-              hapticsEnabled
-                ? 'Vibración activada · un pulso por latido medido'
-                : 'Vibración desactivada'
-            }
-            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[11px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
-              hapticsEnabled
-                ? 'border-cyan-400/60 bg-cyan-950/60 text-cyan-200'
-                : 'border-white/10 bg-white/[0.03] text-zinc-500'
-            }`}
-          >
-            <Vibrate
-              className={`w-3.5 h-3.5 ${hapticsEnabled ? 'text-cyan-300' : 'text-zinc-600'}`}
-              aria-hidden="true"
-            />
-            <span>Táctil</span>
-            <span className="sr-only">{hapticsEnabled ? 'activada' : 'desactivada'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleAudio}
-            aria-pressed={audioEnabled}
-            aria-label={`Sonido de aviso ${audioEnabled ? 'activado' : 'desactivado'}`}
-            title={
-              audioEnabled
-                ? 'Sonido activado · un tono por latido medido'
-                : 'Sonido desactivado'
-            }
-            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[11px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
-              audioEnabled
-                ? 'border-amber-400/60 bg-amber-950/60 text-amber-200'
-                : 'border-white/10 bg-white/[0.03] text-zinc-500'
-            }`}
-          >
-            {audioEnabled ? (
-              <Volume2 className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-            ) : (
-              <VolumeX className="w-3.5 h-3.5 text-zinc-600" aria-hidden="true" />
-            )}
-            <span>Audio</span>
-            <span className="sr-only">{audioEnabled ? 'activado' : 'desactivado'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={togglePhosphor}
-            aria-pressed={phosphorEnabled}
-            aria-label={`Estela de la onda ${phosphorEnabled ? 'activada' : 'desactivada'}`}
-            title={
-              phosphorEnabled
-                ? 'Estela activada · la onda brilla sutil'
-                : 'Estela desactivada · trazo nítido'
-            }
-            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[11px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
-              phosphorEnabled
-                ? 'border-emerald-400/60 bg-emerald-950/60 text-emerald-200'
-                : 'border-white/10 bg-white/[0.03] text-zinc-500'
-            }`}
-          >
-            <Sparkles
-              className={`w-3.5 h-3.5 ${phosphorEnabled ? 'text-emerald-300' : 'text-zinc-600'}`}
-              aria-hidden="true"
-            />
-            <span>Estela</span>
-            <span className="sr-only">{phosphorEnabled ? 'activada' : 'desactivada'}</span>
-          </button>
+          {[
+            { key: 'haptics', label: 'Táctil', icon: <Vibrate className="w-3.5 h-3.5" />, enabled: hapticsEnabled, toggle: toggleHaptics, activeColor: COLOR.alarmLow.css },
+            { key: 'audio', label: 'Audio', icon: audioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />, enabled: audioEnabled, toggle: toggleAudio, activeColor: COLOR.warning.css },
+            { key: 'phosphor', label: 'Estela', icon: <Sparkles className="w-3.5 h-3.5" />, enabled: phosphorEnabled, toggle: togglePhosphor, activeColor: COLOR.signalTrace.css },
+          ].map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={item.toggle}
+              aria-pressed={item.enabled}
+              aria-label={`${item.label} ${item.enabled ? 'activada' : 'desactivada'}`}
+              title={item.enabled ? `${item.label} activada` : `${item.label} desactivada`}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-bold uppercase transition-colors active:scale-[0.95]"
+              style={{
+                fontSize: TYPE.MICRO,
+                fontFamily: 'var(--font-mono)',
+                letterSpacing: '0.06em',
+                color: item.enabled ? item.activeColor : COLOR.textDim.css,
+                background: item.enabled ? `color-mix(in oklch, ${item.activeColor} 15%, transparent)` : `color-mix(in oklch, ${COLOR.surface.css} 30%, transparent)`,
+                border: `1px solid ${item.enabled ? `color-mix(in oklch, ${item.activeColor} 40%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 10%, transparent)}`,
+                minHeight: TOUCH.MIN,
+              }}
+            >
+              <span aria-hidden="true" style={{ color: item.enabled ? item.activeColor : COLOR.textDim.css }}>{item.icon}</span>
+              <span>{item.label}</span>
+              <span className="sr-only">{item.enabled ? 'activada' : 'desactivada'}</span>
+            </button>
+          ))}
         </div>
       )}
     </div>
