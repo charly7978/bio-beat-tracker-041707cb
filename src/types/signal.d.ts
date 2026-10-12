@@ -83,6 +83,17 @@ export interface ProcessedSignal {
     placementMode?: FingerPlacementMode;
     placementHint?: string;
     fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY';
+    /**
+     * Geometría de colocación sobre caja FIJA del lente (honesta: no sigue
+     * al dedo). `lensCoverage`/`borderLeak` [0..1], `tipOffset` en mitades
+     * de caja [−1..1], `stability` [0..1].
+     */
+    placement?: {
+      lensCoverage: number;
+      tipOffset: { x: number; y: number };
+      borderLeak: number;
+      stability: number;
+    };
     status?: import('./measurements').MeasurementStatus;
     sqm?: Partial<import('./measurements').SignalQualityMetrics>;
     /** Estado de la estabilización de adquisición (fase inicial de colocación). */

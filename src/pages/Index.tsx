@@ -24,6 +24,7 @@ import type { ContactState } from "@/types/signal";
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
+import { SPLASH_HONEST_NOTE, SPLASH_STEPS } from "@/lib/ui/monitorCopy";
 
 const log = createLogger('Index');
 
@@ -879,7 +880,7 @@ const Index = () => {
               </h1>
               <div className="flex items-center justify-center gap-2">
                 <span className="h-[1px] w-6 bg-emerald-500/40" />
-                <p className="text-emerald-400/80 text-[10px] font-bold tracking-[0.25em] uppercase font-mono">
+                <p className="text-emerald-400/80 text-[11px] font-bold tracking-[0.25em] uppercase font-mono">
                   Monitor de Bienestar
                 </p>
                 <span className="h-[1px] w-6 bg-emerald-500/40" />
@@ -893,7 +894,7 @@ const Index = () => {
                 aria-pressed={measurementMode === 'finger'}
                 aria-label="Modo dedo (cámara trasera)"
                 onClick={() => { setMeasurementMode('finger'); resetProcessor(); }}
-                className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-[10px] font-mono font-bold tracking-wider transition-all duration-200 flex items-center gap-1.5 ${
+                className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-[11px] font-mono font-bold tracking-wider transition-all duration-200 flex items-center gap-1.5 ${
                   measurementMode === 'finger'
                     ? 'bg-emerald-500 text-black shadow-lg shadow-emerald-500/30'
                     : 'text-zinc-400 hover:text-white'
@@ -907,7 +908,7 @@ const Index = () => {
                 aria-pressed={measurementMode === 'gym'}
                 aria-label="Modo gym facial (cámara frontal)"
                 onClick={() => { setMeasurementMode('gym'); resetProcessor(); }}
-                className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-[10px] font-mono font-bold tracking-wider transition-all duration-200 flex items-center gap-1.5 ${
+                className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-[11px] font-mono font-bold tracking-wider transition-all duration-200 flex items-center gap-1.5 ${
                   measurementMode === 'gym'
                     ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/30'
                     : 'text-zinc-400 hover:text-white'
@@ -933,28 +934,18 @@ const Index = () => {
               </span>
             </button>
 
-            <div className="pt-6 grid grid-cols-2 gap-x-6 gap-y-4 opacity-90 animate-in slide-in-from-bottom-6 duration-700 delay-200 fill-mode-both">
-              <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
-                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Pipeline</p>
-                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">RING BUFFERS<br/>TIEMPO REAL</p>
-              </div>
-              <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
-                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Engine</p>
-                <p className="text-cyan-300 text-[9px] font-mono leading-tight font-bold">PPG-RG FIDELITY<br/>PWA IMMERSIVE</p>
-              </div>
-              <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
-                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Analytics</p>
-                <p className="text-emerald-300 text-[9px] font-mono leading-tight font-bold">HRV BIENESTAR<br/>RMSSD / PNN50</p>
-              </div>
-              <div className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
-                <p className="text-zinc-400 text-[8px] font-bold tracking-widest uppercase font-mono">Security</p>
-                <p className="text-indigo-300 text-[9px] font-mono leading-tight font-bold">ANTI-SIM GUARD<br/>DATA INTEGRITY</p>
-              </div>
+            <div className="pt-6 grid grid-cols-3 gap-x-3 gap-y-3 opacity-90 animate-in slide-in-from-bottom-6 duration-700 delay-200 fill-mode-both" role="list" aria-label="Cómo medir en 3 pasos">
+              {SPLASH_STEPS.map((s) => (
+                <div key={s.n} role="listitem" className="text-left space-y-1 glass-card p-2.5 rounded-xl border border-white/5">
+                  <p className="text-emerald-300 text-[11px] font-bold tracking-widest uppercase font-mono">{s.n} · {s.title}</p>
+                  <p className="text-zinc-200 text-[11px] font-mono leading-tight">{s.detail}</p>
+                </div>
+              ))}
             </div>
 
-            <div className="pt-4 space-y-1 opacity-70 text-center font-mono text-[8px] text-zinc-400 uppercase tracking-widest">
-              <p>Hardware: sensor óptico de cámara (bienestar, no médico)</p>
-              <p>Engine v4.0.2 · estimaciones experimentales</p>
+            <div className="pt-4 space-y-1 opacity-70 text-center font-mono text-[11px] text-zinc-400 uppercase tracking-widest">
+              <p>{SPLASH_HONEST_NOTE}</p>
+              <p>Tu pulso se lee donde la luz atraviesa la piel</p>
             </div>
           </div>
         </div>
@@ -990,7 +981,7 @@ const Index = () => {
             </div>
             <div className="flex flex-col min-w-0">
               <span className="text-[11px] font-bold tracking-wider font-heading text-white leading-none whitespace-nowrap">BIO-BEAT</span>
-              <span className={`text-[8px] font-mono font-semibold tracking-wider uppercase leading-none mt-0.5 whitespace-nowrap ${session.isMonitoring ? 'text-emerald-400 animate-pulse' : 'text-zinc-500'}`}>
+              <span className={`text-[11px] font-mono font-semibold tracking-wider uppercase leading-none mt-0.5 whitespace-nowrap ${session.isMonitoring ? 'text-emerald-400 animate-pulse' : 'text-zinc-500'}`}>
                 {session.isMonitoring ? 'MONITOREANDO' : 'EN ESPERA'}
               </span>
             </div>

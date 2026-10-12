@@ -1,4 +1,4 @@
-import { Play, Square, RotateCcw, Box, Cpu, Shield, Activity, Brain, Vibrate, Volume2, VolumeX } from 'lucide-react';
+import { Play, Square, RotateCcw, Box, Cpu, Shield, Activity, Brain, Vibrate, Volume2, VolumeX, Sparkles } from 'lucide-react';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { useFeedbackSettings } from '@/store/feedbackSettings';
 import type { HapticSignature } from '@/feedback/hapticLanguage';
@@ -57,8 +57,10 @@ export function ActionButtons({
   const toggle3D = usePpg3dSettings((s) => s.toggle);
   const hapticsEnabled = useFeedbackSettings((s) => s.hapticsEnabled);
   const audioEnabled = useFeedbackSettings((s) => s.audioEnabled);
+  const phosphorEnabled = useFeedbackSettings((s) => s.phosphorEnabled);
   const toggleHaptics = useFeedbackSettings((s) => s.toggleHaptics);
   const toggleAudio = useFeedbackSettings((s) => s.toggleAudio);
+  const togglePhosphor = useFeedbackSettings((s) => s.togglePhosphor);
 
   /**
    * POR QUÉ LA FIRMA SALE EN `pointerdown` Y NO EN `click`.
@@ -324,6 +326,30 @@ export function ActionButtons({
             )}
             <span>Audio</span>
             <span className="sr-only">{audioEnabled ? 'activado' : 'desactivado'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={togglePhosphor}
+            aria-pressed={phosphorEnabled}
+            aria-label={`Estela de la onda ${phosphorEnabled ? 'activada' : 'desactivada'}`}
+            title={
+              phosphorEnabled
+                ? 'Estela activada · la onda brilla sutil'
+                : 'Estela desactivada · trazo nítido'
+            }
+            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[9px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
+              phosphorEnabled
+                ? 'border-emerald-400/60 bg-emerald-950/60 text-emerald-200'
+                : 'border-white/10 bg-white/[0.03] text-zinc-500'
+            }`}
+          >
+            <Sparkles
+              className={`w-3.5 h-3.5 ${phosphorEnabled ? 'text-emerald-300' : 'text-zinc-600'}`}
+              aria-hidden="true"
+            />
+            <span>Estela</span>
+            <span className="sr-only">{phosphorEnabled ? 'activada' : 'desactivada'}</span>
           </button>
         </div>
       )}

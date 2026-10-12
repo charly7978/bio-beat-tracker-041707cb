@@ -545,6 +545,11 @@ export interface PpgRenderState {
   traceFade?: number;
   /** prefers-reduced-motion real también en canvas (WCAG 2.3.3 / 2.2.2). */
   reducedMotion?: boolean;
+  /**
+   * Estela de fósforo (bloom+glow multi-pass, sin shadowBlur). `false` o
+   * reduced-motion → solo núcleo nítido. Default true (store feedbackSettings).
+   */
+  phosphorEnabled?: boolean;
 }
 
 /**
@@ -1623,17 +1628,27 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       let hasArr = false;
       for (let i = 0; i < coordCount; i++) { if (coords[i].isArr) { hasArr = true; break; } }
 
-      // PASS 1 — Outer bloom (widest, very low alpha)
-      tracePass(false, CARDIAC_WAVE_CONFIG.BLOOM_WIDTH, CLINICAL_PALETTE.SIGNAL_BLOOM);
-      if (hasArr) tracePass(true, CARDIAC_WAVE_CONFIG.BLOOM_WIDTH, CLINICAL_PALETTE.SIGNAL_ARR_BLOOM);
+      // Estela de fósforo: conmutable y congelada con reduced-motion. Apagada
+      // (o reduced-motion) → solo núcleo clínico (sin bloom/glow, sin ghosting).
+      const phosphor = state.phosphorEnabled !== false && !state.reducedMotion;
+      // Núcleo modulado por energía del latido (sweepPulse 1→0): el pico late
+      // ligeramente más grueso y se asienta — anticipación/seguimiento sutil.
+      const pulseW = 1 + Math.min(1, Math.max(0, state.sweepPulse)) * 0.35;
+      const coreW = CARDIAC_WAVE_CONFIG.CORE_STROKE_WIDTH * pulseW;
 
-      // PASS 2 — Mid glow halo
-      tracePass(false, CARDIAC_WAVE_CONFIG.GLOW_WIDTH, CLINICAL_PALETTE.SIGNAL_GLOW_PASS);
-      if (hasArr) tracePass(true, CARDIAC_WAVE_CONFIG.GLOW_WIDTH, CLINICAL_PALETTE.SIGNAL_ARR_GLOW);
+      if (phosphor) {
+        // PASS 1 — Outer bloom (widest, very low alpha)
+        tracePass(false, CARDIAC_WAVE_CONFIG.BLOOM_WIDTH, CLINICAL_PALETTE.SIGNAL_BLOOM);
+        if (hasArr) tracePass(true, CARDIAC_WAVE_CONFIG.BLOOM_WIDTH, CLINICAL_PALETTE.SIGNAL_ARR_BLOOM);
 
-      // PASS 3 — Sharp core (2px, full luminosity)
-      tracePass(false, CARDIAC_WAVE_CONFIG.CORE_STROKE_WIDTH, CLINICAL_PALETTE.SIGNAL);
-      if (hasArr) tracePass(true, CARDIAC_WAVE_CONFIG.CORE_STROKE_WIDTH, CLINICAL_PALETTE.SIGNAL_ARR);
+        // PASS 2 — Mid glow halo
+        tracePass(false, CARDIAC_WAVE_CONFIG.GLOW_WIDTH, CLINICAL_PALETTE.SIGNAL_GLOW_PASS);
+        if (hasArr) tracePass(true, CARDIAC_WAVE_CONFIG.GLOW_WIDTH, CLINICAL_PALETTE.SIGNAL_ARR_GLOW);
+      }
+
+      // PASS 3 — Sharp core (clínico, full luminosity)
+      tracePass(false, coreW, CLINICAL_PALETTE.SIGNAL);
+      if (hasArr) tracePass(true, coreW, CLINICAL_PALETTE.SIGNAL_ARR);
 
     } else {
       // Idle: trazo gris tenue sin glow (sin señal → sin decoración)

@@ -198,6 +198,13 @@ export type FingerCueKind =
   | 'HOLD' // centrado y presión ideal
   | 'STABILIZE'; // colocado, estabilizando
 
+export interface FingerPlacementGeometry {
+  lensCoverage: number;
+  tipOffset: { x: number; y: number };
+  borderLeak: number;
+  stability: number;
+}
+
 export interface FingerCueInput {
   /** Presencia real del pipeline (dedo/rostro en encuadre). */
   detected: boolean;
@@ -212,18 +219,41 @@ export interface FingerCueInput {
   tipOffset: NormPoint | null;
   /** Etapa real de adquisición del pipeline. */
   acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
+  /**
+   * Geometría sobre caja FIJA del lente (honesta). Cuando está presente,
+   * manda sobre landmarks: cubre/fuga/offset se juzgan con ella.
+   * Espeja `VITAL_THRESHOLDS.PLACEMENT_GEOMETRY` (valores por defecto abajo).
+   */
+  placement?: FingerPlacementGeometry | null;
+  /**
+   * Señal cardíaca viva (READY + calidad ≥ ADEQUATE). `undefined` = legacy
+   * (no bloquea HOLD, para no romper llamadores sin dato). `false` → STABILIZE.
+   */
+  signalLive?: boolean;
 }
+
+/** Umbrales por defecto (espejan PLACEMENT_GEOMETRY; el procesador es la fuente). */
+export const PLACEMENT_DEFAULTS = {
+  LENS_COVERAGE_MIN: 0.80,
+  BORDER_LEAK_MAX: 0.30,
+  /** Mitades de caja por eje: 0.085/0.5 en X, 0.095/0.5 en Y (paridad con RETICLE_TOLERANCE). */
+  CENTER_TOLERANCE_X: 0.17,
+  CENTER_TOLERANCE_Y: 0.19,
+} as const;
 
 /**
  * Decide la instrucción de colocación del dedo.
  *
- * ORDEN (la causa antes que el síntoma): la presión tiene prioridad sobre el
- * centrado porque apretar de más destruye la señal aunque el dedo esté
- * perfectamente centrado (campana invertida: la amplitud AC ya cayó). El
- * centrado va después porque mueve la ROI, no la fisiología.
+ * ORDEN CONJUNTIVO (todas deben pasar para HOLD):
+ *  1. Sin detección → PLACE.
+ *  2. Geometría mala (cobertura/fuga) → COVER_MORE con causa concreta.
+ *  3. Offset vivo (geometría primero, landmarks como refinamiento) → CENTER.
+ *  4. Presión HEAVY → RELEASE, LIGHT → COVER_MORE (campana invertida).
+ *  5. signalLive falso → STABILIZE (posición OK pero sin pulso vivo).
+ *  6. Solo si todo pasa → HOLD (verde). Nunca antes.
  */
 export function resolveFingerPlacementCue(input: FingerCueInput): PlacementCue & { kind: FingerCueKind } {
-  const { detected, pressureZone, hasLandmarks, tipOffset, acquisitionStage } = input;
+  const { detected, pressureZone, hasLandmarks, tipOffset, acquisitionStage, placement, signalLive } = input;
 
   if (!detected) {
     return {
@@ -234,7 +264,48 @@ export function resolveFingerPlacementCue(input: FingerCueInput): PlacementCue &
     };
   }
 
-  // Presión primero: los dos extremos de la campana tienen remedios opuestos.
+  // 2. Geometría sobre caja fija: cobertura y fuga mandan sobre la presión,
+  // porque sin sellado óptico la campana AC/DC no es interpretable.
+  const geo = placement ?? null;
+  if (geo) {
+    if (geo.lensCoverage < PLACEMENT_DEFAULTS.LENS_COVERAGE_MIN) {
+      return {
+        kind: 'COVER_MORE',
+        action: 'CUBRE EL LENTE COMPLETO',
+        detail: 'Tu pulso se lee donde la luz atraviesa la piel',
+        tone: 'warn',
+      };
+    }
+    if (geo.borderLeak > PLACEMENT_DEFAULTS.BORDER_LEAK_MAX) {
+      return {
+        kind: 'COVER_MORE',
+        action: 'SELLA LOS BORDES',
+        detail: 'La luz se escapa por el borde',
+        tone: 'warn',
+      };
+    }
+    // 3a. Offset vivo desde geometría (mitades de caja [−1..1]).
+    // tipOffset = centroide − centro: el dedo está al SUR si y>0 (pantalla, y
+    // hacia abajo), así que la corrección apunta al NORTE (↑). Eje X análogo.
+    const tolX = PLACEMENT_DEFAULTS.CENTER_TOLERANCE_X;
+    const tolY = PLACEMENT_DEFAULTS.CENTER_TOLERANCE_Y;
+    if (Math.abs(geo.tipOffset.x) > tolX || Math.abs(geo.tipOffset.y) > tolY) {
+      const arrows: string[] = [];
+      if (geo.tipOffset.y > tolY) arrows.push('↑');
+      else if (geo.tipOffset.y < -tolY) arrows.push('↓');
+      if (geo.tipOffset.x > tolX) arrows.push('←');
+      else if (geo.tipOffset.x < -tolX) arrows.push('→');
+      const dir = arrows.length > 0 ? ` ${arrows.join('')}` : '';
+      return {
+        kind: 'CENTER',
+        action: `MUEVE EL DEDO${dir}`,
+        detail: 'Centra la yema en el anillo',
+        tone: 'warn',
+      };
+    }
+  }
+
+  // Presión primero sobre landmarks: los dos extremos de la campana tienen remedios opuestos.
   if (pressureZone === 'HEAVY') {
     return {
       kind: 'RELEASE',
@@ -252,7 +323,7 @@ export function resolveFingerPlacementCue(input: FingerCueInput): PlacementCue &
     };
   }
 
-  // Centrado vivo (solo si hay landmark real; sin dato no se inventa offset).
+  // 3b. Centrado vivo por landmarks (refinamiento secundario cuando existen).
   if (hasLandmarks && tipOffset) {
     const T = RETICLE_TOLERANCE;
     if (Math.abs(tipOffset.x) > T.x || Math.abs(tipOffset.y) > T.y) {
@@ -263,6 +334,16 @@ export function resolveFingerPlacementCue(input: FingerCueInput): PlacementCue &
         tone: 'warn',
       };
     }
+  }
+
+  // 5. Posición OK pero sin señal viva → estabilizar (no prometer).
+  if (signalLive === false) {
+    return {
+      kind: 'STABILIZE',
+      action: acquisitionStage === 'STABILIZING' ? 'QUIETO · ESTABILIZANDO' : 'NO MUEVAS EL DEDO',
+      detail: 'Busco tu pulso periódico, no solo color',
+      tone: 'info',
+    };
   }
 
   if (pressureZone === 'IDEAL') {

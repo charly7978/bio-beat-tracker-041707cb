@@ -30,10 +30,14 @@ export interface FeedbackSettings {
   hapticsEnabled: boolean;
   /** Canal sonoro. Afecta a tono de latido y avisos. */
   audioEnabled: boolean;
+  /** Estela de fósforo de la onda (bloom+glow, sin shadowBlur). Sutil por defecto. */
+  phosphorEnabled: boolean;
   setHapticsEnabled: (v: boolean) => void;
   setAudioEnabled: (v: boolean) => void;
+  setPhosphorEnabled: (v: boolean) => void;
   toggleHaptics: () => void;
   toggleAudio: () => void;
+  togglePhosphor: () => void;
 }
 
 export const useFeedbackSettings = create<FeedbackSettings>()(
@@ -44,17 +48,19 @@ export const useFeedbackSettings = create<FeedbackSettings>()(
       // salen activos, y el conmutor sigue ahí para quien quiera apagarlos.
       hapticsEnabled: true,
       audioEnabled: true,
+      phosphorEnabled: true,
       setHapticsEnabled: (v) => set({ hapticsEnabled: v }),
       setAudioEnabled: (v) => set({ audioEnabled: v }),
+      setPhosphorEnabled: (v) => set({ phosphorEnabled: v }),
       toggleHaptics: () => set((s) => ({ hapticsEnabled: !s.hapticsEnabled })),
       toggleAudio: () => set((s) => ({ audioEnabled: !s.audioEnabled })),
+      togglePhosphor: () => set((s) => ({ phosphorEnabled: !s.phosphorEnabled })),
     }),
     {
       name: 'feedback-settings',
-      // v2: el audio pasa a_ENABLED por defecto. Sin esta migración el cambio
-      // NO habría surtido efecto en quien ya tuviera la app instalada: al estar
-      // persistido, el `false` guardado habría ganado siempre al default nuevo.
-      version: 2,
+      // v3: se añade phosphorEnabled (default true). Migración aditiva: quien
+      // ya tenía settings conserva sus canales y gana la estela activada.
+      version: 3,
       storage: createJSONStorage(() => localStorage),
       /**
        * Por qué el audio ahora arranca ENCENDIDO y antes apagado: por decisión
@@ -68,10 +74,11 @@ export const useFeedbackSettings = create<FeedbackSettings>()(
        */
       migrate: (persisted, version) => {
         const prev = (persisted ?? {}) as Partial<FeedbackSettings>;
-        if (version < 2) return { ...prev, audioEnabled: true };
+        if (version < 2) return { ...prev, audioEnabled: true, phosphorEnabled: true };
+        if (version < 3) return { ...prev, phosphorEnabled: prev.phosphorEnabled ?? true };
         return prev;
       },
-      partialize: (s) => ({ hapticsEnabled: s.hapticsEnabled, audioEnabled: s.audioEnabled }),
+      partialize: (s) => ({ hapticsEnabled: s.hapticsEnabled, audioEnabled: s.audioEnabled, phosphorEnabled: s.phosphorEnabled }),
     },
   ),
 );

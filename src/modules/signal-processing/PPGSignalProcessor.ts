@@ -44,6 +44,12 @@ import {
   placementHintText,
   smoothPlacementMode,
 } from '../../lib/finger/fingerPlacementProfile';
+import {
+  computePlacementGeometry,
+  updateFieldEMA,
+  PLACEMENT_FIELD_SIZE,
+  type PlacementGeometry,
+} from '../../lib/finger/fingerPlacementGeometry';
 import type { FingerPlacementMode } from '../../types/signal';
 import {
   inferCameraRuntimeHints,
@@ -212,6 +218,16 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private readonly tileVarianceCache = new Float32Array(this.TILE_COLUMNS * this.TILE_ROWS);
   private tileMaxPulsatility = 0;
   private tilePulseThrottle = 0;
+  /** Geometría de colocación sobre caja FIJA (cero allocs: buffers reusados). */
+  private readonly placementField = new Float32Array(PLACEMENT_FIELD_SIZE);
+  private readonly placementPrevField = new Float32Array(PLACEMENT_FIELD_SIZE);
+  private placementHasPrev = false;
+  private lastPlacement: PlacementGeometry = {
+    lensCoverage: 0,
+    tipOffset: { x: 0, y: 0 },
+    borderLeak: 1,
+    stability: 0,
+  };
   private readonly frameIntervalBuffer = new RingF32(DSP_CONSTANTS.MAX_RR_INTERVALS);
 
   // Scratch buffers reusables para stats (ACDC, SQI, source-score) — evita
@@ -1387,6 +1403,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.instantLostStreak = 0;
     this.lastInstantFinger = false;
     this.liveFingerMissStreak = 0;
+    // La geometría rancia no sobrevive: sin dedo no hay posición buena pasada.
+    this.placementHasPrev = false;
+    this.lastPlacement = { lensCoverage: 0, tipOffset: { x: 0, y: 0 }, borderLeak: 1, stability: 0 };
 
     if (hardReset) {
       this.decaySmoothedRgbFast();
@@ -1553,23 +1572,73 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   private estimateFingerPressure(roi: ROIMetrics): 'LIGHT' | 'IDEAL' | 'HEAVY' {
     if (this.contactState === 'NO_CONTACT') return 'LIGHT';
-    
+
     const pi = this.cachedPI;
     const coverage = this.smoothedCoverage || roi.coverageRatio;
-    
+    const G = VITAL_THRESHOLDS.PLACEMENT_GEOMETRY;
+
     if (coverage < 0.70) {
       return 'LIGHT';
     }
-    
+
     if (coverage > 0.88 && pi < 0.0006 && this.frameCount > 60) {
       return 'HEAVY';
     }
-    
+
     if (coverage >= 0.70 && coverage < 0.82) {
       return 'LIGHT';
     }
-    
+
+    // La presión no puede ser IDEAL si entra luz por el borde: la campana
+    // AC/DC solo vale con sellado óptico (fuga = falso IDEAL).
+    if (this.lastPlacement.borderLeak > G.BORDER_LEAK_MAX) {
+      return 'LIGHT';
+    }
+    // …ni si la caja fija del lente no está cubierta: el ROI que sigue al
+    // dedo siempre "cubre bien"; la caja fija no miente.
+    if (this.lastPlacement.lensCoverage < G.LENS_COVERAGE_MIN) {
+      return 'LIGHT';
+    }
+
     return 'IDEAL';
+  }
+
+  /**
+   * Geometría de colocación sobre caja FIJA (se llama tras clasificar tiles,
+   * sin guarda: la guarda MIN_FINGER_TILES solo afecta el promedio ponderado,
+   * nunca la medición de DÓNDE está el dedo).
+   */
+  private updatePlacementGeometry(
+    width: number,
+    height: number,
+    startX: number,
+    startY: number,
+    endX: number,
+    endY: number,
+  ): void {
+    const metrics = this.tileMetrics;
+    const field = this.placementField;
+    for (let i = 0; i < field.length && i < metrics.length; i++) {
+      field[i] = metrics[i]?.combinedScore ?? 0;
+    }
+    const G = VITAL_THRESHOLDS.PLACEMENT_GEOMETRY;
+    const prev = this.placementHasPrev ? this.placementPrevField : null;
+    this.lastPlacement = computePlacementGeometry(
+      field,
+      { startX, startY, endX, endY },
+      width,
+      height,
+      prev,
+      {
+        lensFraction: G.LENS_SIZE_FRACTION,
+        samplesPerSide: G.SAMPLES_PER_SIDE,
+        fieldCoverThreshold: G.FIELD_COVER_THRESHOLD,
+        ringFraction: G.RING_FRACTION,
+        stabilityDeltaRef: G.STABILITY_DELTA_REF,
+      },
+    );
+    updateFieldEMA(prev, field, G.FIELD_EMA_ALPHA, this.placementPrevField);
+    this.placementHasPrev = true;
   }
 
   private buildFingerDiagnostics(
@@ -1596,6 +1665,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       placementMode: extras?.placementMode,
       placementHint: extras?.placementHint,
       fingerPressure,
+      placement: { ...this.lastPlacement },
       status,
       acquisitionStage: this.acquisitionState.stage,
       acquisitionConfidence: this.acquisitionState.confidence,
@@ -1840,6 +1910,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         sumWeight += combinedScore;
       }
     }
+
+    // Geometría sobre caja FIJA: corre siempre (sin guarda de tiles), porque
+    // mide DÓNDE está el dedo aunque haya pocos tiles de dedo.
+    this.updatePlacementGeometry(width, height, startX, startY, endX, endY);
 
     // Recálculo throttled de la PULSATILIDAD por celda (AC/DC en banda cardíaca) y
     // su máximo, para ponderar la fusión hacia las celdas con pulso más fuerte
@@ -2409,6 +2483,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.gymCorrNotch = false;
     this.placementMode = 'hybrid';
     this.placementStreak = { mode: 'hybrid', count: 0 };
+    this.placementField.fill(0);
+    this.placementPrevField.fill(0);
+    this.placementHasPrev = false;
+    this.tileConfidence = new Array(25).fill(0);
+    this.lastPlacement = { lensCoverage: 0, tipOffset: { x: 0, y: 0 }, borderLeak: 1, stability: 0 };
     // Resetear contadores y caches para que el WARMUP gate (frameCount < 28)
     // se reactive y los caches no arrastren estado sucio de la sesion anterior.
     this.frameCount = 0;

@@ -44,6 +44,7 @@ import {
 } from './ppgCanvasRenderer';
 import { acquireVideoFrame } from './videoFrame';
 import { resolveStatusBadge } from './acquisitionStatus';
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { TYPE } from '@/design/tokens';
 import {
   FACE_ROI,
@@ -962,14 +963,31 @@ export function drawFloorOpticalLens3D(
     ctx.stroke();
   }
 
-  // Badge de estado 3D usando helper unificado
+  // Badge de estado 3D usando helper unificado (fuente única: mismo cue que la guía).
   const sqm = diag?.sqm as Record<string, number> | undefined;
+  const badgeDiag = diag as
+    | { placement?: { lensCoverage: number; tipOffset: { x: number; y: number }; borderLeak: number; stability: number }; acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY' }
+    | undefined;
+  const badgeSignalLive = badgeDiag?.acquisitionStage === 'READY' && (p.quality ?? 0) >= VITAL_THRESHOLDS.QUALITY.ADEQUATE_SQI;
+  const badgeCue = resolveFingerPlacementCue({
+    detected: isDetected,
+    pressureZone: resolvePressureZone(
+      (diag as { fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY' } | undefined)?.fingerPressure,
+      p.acquisitionStatus,
+    ),
+    hasLandmarks: false,
+    tipOffset: null,
+    acquisitionStage: badgeDiag?.acquisitionStage,
+    placement: badgeDiag?.placement ?? null,
+    signalLive: badgeSignalLive,
+  });
   const badge = resolveStatusBadge(
     p.acquisitionStatus,
     isDetected,
     p.contactState,
     p.quality,
-    sqm?.saturationRatio
+    sqm?.saturationRatio,
+    { kind: badgeCue.kind, signalLive: badgeSignalLive },
   );
 
   // Badge LEGIBLE a distancia de brazo: 12px mínimo.
@@ -1777,12 +1795,18 @@ function drawFingerGuide3D(
   const tipOffset: NormPoint | null = tipVisible
     ? { x: (tipX - cx) / (2 * rx), y: (tipY - cy) / (2 * ry) }
     : null;
+  const guideDiag = diag as
+    | { placement?: { lensCoverage: number; tipOffset: { x: number; y: number }; borderLeak: number; stability: number }; acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY' }
+    | undefined;
+  const guideSignalLive = guideDiag?.acquisitionStage === 'READY' && (p.quality ?? 0) >= VITAL_THRESHOLDS.QUALITY.ADEQUATE_SQI;
   const cue = resolveFingerPlacementCue({
     detected: isDetected,
     pressureZone: zone,
     hasLandmarks: tipVisible,
     tipOffset,
-    acquisitionStage: diag?.acquisitionStage,
+    acquisitionStage: guideDiag?.acquisitionStage,
+    placement: guideDiag?.placement ?? null,
+    signalLive: guideSignalLive,
   });
 
   const zoneRgb = pressureZoneRgb(zone);

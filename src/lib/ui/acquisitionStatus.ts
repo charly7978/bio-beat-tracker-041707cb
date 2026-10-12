@@ -3,6 +3,7 @@
  * Reemplaza la lógica duplicada en ppg3dProjection.ts y ppgCanvasRenderer.ts.
  * Una sola fuente de verdad para TORCH/SATURATED/LOW_FPS en 2D, 3D y DOM.
  */
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 export function persistentAcquisitionError(acquisitionStatus: string | undefined): string {
   const acq = (acquisitionStatus ?? '').toUpperCase();
   if (acq === 'TORCH_UNAVAILABLE') return 'FLASH NO DISPONIBLE · SE USA LUZ AMBIENTAL';
@@ -22,7 +23,8 @@ export function resolveStatusBadge(
   isDetected: boolean,
   contactState: string | undefined,
   quality: number | undefined,
-  saturationRatio: number | undefined
+  saturationRatio: number | undefined,
+  cue?: { kind: string; signalLive?: boolean },
 ): StatusBadgeInfo {
   const acq = (acquisitionStatus ?? '').toUpperCase();
 
@@ -57,6 +59,37 @@ export function resolveStatusBadge(
       color: '#FF3333',
       rgb: '255, 51, 51',
     };
+  }
+
+  // Fuente única: cuando se conoce el cue, el badge lo traduce (verde ⟺ HOLD).
+  // El cue manda sobre CONTACTO LIGERO: un HOLD con geometría válida + señal
+  // viva no puede degradarse a "ligero" por un contactState ruidoso de un
+  // frame (el cue ya juzgó posición+presión+señal). Sin cue (legacy) se
+  // conserva el comportamiento anterior.
+  if (cue) {
+    const q = quality ?? 0;
+    const live = cue.signalLive ?? true;
+    const ADEQUATE_SQI = VITAL_THRESHOLDS.QUALITY.ADEQUATE_SQI;
+    switch (cue.kind) {
+      case 'PLACE':
+        return { text: 'COLOCA EL DEDO', color: '#f59e0b', rgb: '245, 158, 11' };
+      case 'COVER_MORE':
+        return { text: 'CUBRE EL LENTE', color: '#f59e0b', rgb: '245, 158, 11' };
+      case 'CENTER':
+        return { text: 'CENTRA LA YEMA', color: '#f59e0b', rgb: '245, 158, 11' };
+      case 'RELEASE':
+      case 'PRESS':
+        return { text: 'AJUSTA LA PRESIÓN', color: '#fbbf24', rgb: '251, 191, 36' };
+      case 'STABILIZE':
+        return { text: 'ESTABILIZANDO', color: '#38bdf8', rgb: '56, 189, 248' };
+      case 'HOLD':
+        if (live && q >= ADEQUATE_SQI) {
+          return { text: 'PERFUSIÓN ÓPTIMA', color: '#00FF41', rgb: '0, 255, 65' };
+        }
+        return { text: 'ESTABILIZANDO', color: '#38bdf8', rgb: '56, 189, 248' };
+      default:
+        break;
+    }
   }
 
   if (contactState === 'UNSTABLE_CONTACT' || (quality ?? 0) < 30) {

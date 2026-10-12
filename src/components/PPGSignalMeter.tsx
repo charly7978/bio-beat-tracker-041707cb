@@ -39,6 +39,8 @@ import { createAudioEngine, type AudioEngine } from '@/feedback/audioEngine';
 import { useFeedbackSettings } from '@/store/feedbackSettings';
 import { derivePhase } from '@/design/phaseModel';
 import { toPhaseInput } from '@/design/phaseAdapter';
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { phaseTransitionSignature, transitionHitStopMs, transitionTrauma, TRAUMA_SHAKE_MS, TRAUMA_SHAKE_PX } from '@/lib/ui/transitionFeedback';
 import type { AcquisitionStage } from '@/lib/acquisition/AcquisitionStabilizer';
 
 const log = createLogger('PPGSignalMeter');
@@ -242,6 +244,12 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
   const hapticsEnabled = useFeedbackSettings((s) => s.hapticsEnabled);
   const audioEnabled = useFeedbackSettings((s) => s.audioEnabled);
+  // Estela de fósforo: suscripción reactiva + espejo en ref para el hot path.
+  // El loop lee el ref (cero re-renders a 60fps); el toggle re-renderiza una
+  // vez y el ref queda sincronizado para los frames siguientes.
+  const phosphorEnabled = useFeedbackSettings((s) => s.phosphorEnabled);
+  const phosphorRef = useRef(phosphorEnabled);
+  phosphorRef.current = phosphorEnabled;
   // Un solo motor de audio por host, creado de forma perezosa. `AudioContext`
   // es un recurso del sistema: crear uno por render desperdiciaría, y crearlo
   // al montar sin gesto de usuario lo dejaría suspendido para siempre.
@@ -257,6 +265,32 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     audio,
   });
   const notifyHaptic = haptics.notify;
+  /** Hit-stop visual al verde real (congelar 80ms para que el logro "pese"). */
+  const hitStopUntilRef = useRef(0);
+  /** Trauma-shake al degradar (sacudida CSS con decaimiento cuadrático). */
+  const traumaUntilRef = useRef(0);
+  const traumaAppliedRef = useRef(false);
+
+  // Transiciones de fase → firma háptica + hit-stop/trauma (una vez por cambio).
+  // El audio por latido queda intacto (vive en useHapticTick por flanco).
+  const prevPhaseRef = useRef(phaseDescriptor.phase);
+  useEffect(() => {
+    const prev = prevPhaseRef.current;
+    const next = phaseDescriptor.phase;
+    if (prev !== next) {
+      prevPhaseRef.current = next;
+      const sig = phaseTransitionSignature(prev, next);
+      if (sig) notifyHaptic(sig);
+      const stopMs = transitionHitStopMs(prev, next);
+      if (stopMs > 0 && !reducedMotionRef.current) {
+        hitStopUntilRef.current = Date.now() + stopMs;
+      }
+      if (transitionTrauma(prev, next) && !reducedMotionRef.current) {
+        traumaUntilRef.current = Date.now() + TRAUMA_SHAKE_MS;
+        traumaAppliedRef.current = true;
+      }
+    }
+  }, [phaseDescriptor.phase, notifyHaptic]);
 
   /**
    * Desbloquea el audio dentro del gesto del usuario.
@@ -339,6 +373,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     // Instrucción de la ventana 3D: MISMA función pura que dibuja el canvas
     // (`previewWindow.ts`). El lector de pantalla recibe la guía de colocación
     // real (cubrir/soltar/colocar rostro) que el usuario ve en la ventana.
+    // Fuente única: geometría sobre caja fija + señal viva (nunca verde ciego).
+    const diagPlacement = (diagnostics as { placement?: { lensCoverage: number; tipOffset: { x: number; y: number }; borderLeak: number; stability: number } } | undefined)?.placement ?? null;
+    const diagSignalLive = diagnostics?.acquisitionStage === 'READY' && (quality ?? 0) >= VITAL_THRESHOLDS.QUALITY.ADEQUATE_SQI;
     const windowCue = measurementMode === 'gym'
       ? resolveFacePlacementCue({
           facePresent: isFingerDetected,
@@ -351,6 +388,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           hasLandmarks: false,
           tipOffset: null,
           acquisitionStage: diagnostics?.acquisitionStage,
+          placement: diagPlacement,
+          signalLive: diagSignalLive,
         });
     const next = isMonitoring
       ? `Midiendo. Pulso ${bpm != null && bpm > 0 ? `${Math.round(bpm)} por minuto` : 'aún sin valor'}. Calidad ${Math.round(quality)} por ciento. ${contactState === 'NO_CONTACT' ? 'Cubre el lente trasero con la yema.' : ''} ${windowCue.action}.`
@@ -681,6 +720,29 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         animationRef.current = requestAnimationFrame(render);
         return;
       }
+      // Hit-stop al verde real: congelar el frame (no dibujar) hasta que pase.
+      // El último frame queda en pantalla: el logro "pesa" 80ms sin tearing.
+      // Se avanza lastRenderTime para no arrastrar un gap que contamine el
+      // pacing EMA ni el sweepPulse del frame siguiente.
+      if (now < hitStopUntilRef.current) {
+        lastRenderTime = now;
+        animationRef.current = requestAnimationFrame(render);
+        return;
+      }
+      // Trauma-shake al degradar: sacudida CSS con decaimiento cuadrático
+      // (no toca el pipeline de render; respeta reduced-motion).
+      const traumaUntil = traumaUntilRef.current;
+      if (traumaUntil > 0 && now < traumaUntil && !reducedMotionRef.current) {
+        const k = 1 - (traumaUntil - now) / TRAUMA_SHAKE_MS;
+        const amp = TRAUMA_SHAKE_PX * (1 - k) * (1 - k);
+        const dx = Math.sin(now * 0.07) * amp;
+        const el = containerRef.current;
+        if (el) el.style.transform = `translateX(${dx.toFixed(2)}px)`;
+      } else if (traumaAppliedRef.current) {
+        traumaAppliedRef.current = false;
+        const el = containerRef.current;
+        if (el) el.style.transform = '';
+      }
       lastRenderTime = now;
       const costStart = typeof performance !== 'undefined' ? performance.now() : now;
 
@@ -795,6 +857,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         threeD: { enabled: threeDState.enabled, intensity: threeDState.intensity },
         traceFade: traceFadeRef.current,
         reducedMotion: reducedMotionRef.current,
+        phosphorEnabled: phosphorRef.current,
       };
 
       try {

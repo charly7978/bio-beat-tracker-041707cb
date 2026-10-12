@@ -623,6 +623,63 @@ export const VITAL_THRESHOLDS = {
   },
 
   /**
+   * GEOMETRÍA DE COLOCACIÓN (fuente de verdad de DÓNDE está el dedo).
+   *
+   * El pipeline mide la PRESIÓN (campana AC/DC) y la PRESENCIA (cobertura del
+   * ROI). Ninguna de las dos dice si la yema tapa el lente COMPLETO ni si está
+   * centrada: la ROI sigue al dedo, así que un dedo media lente siempre "cae
+   * bien" dentro de ella. Este bloque cierra ese agujero con geometría sobre un
+   * MARCO FIJO (la caja del lente, centrada en el eje óptico), de modo que un
+   * dedo descentrado o pequeño da cobertura baja, offset y fuga — honesto.
+   *
+   * Todos los valores son configurables y se consumen desde
+   * `src/lib/finger/fingerPlacementGeometry.ts` (módulo puro, testeado).
+   */
+  PLACEMENT_GEOMETRY: {
+    /**
+     * Lado de la caja del lente como fracción del lado corto del frame. Espeja
+     * `FINGER.ROI_SIZE_FRACTION` a propósito: es EXACTAMENTE el recorte central
+     * cuadrado que ve el usuario en la ventana del monitor (frameToCropNorm),
+     * de modo que "lo que se mide" y "lo que se ve" son la misma caja.
+     */
+    LENS_SIZE_FRACTION: 0.82,
+    /** Muestras por lado de la caja del lente para las integrales (16×16=256). */
+    SAMPLES_PER_SIDE: 16,
+    /**
+     * Umbral de "campo de dedo": `combinedScore` por tile a partir del cual una
+     * muestra cuenta como apoyada. `TILE_MIN_COMBINED_SCORE` (0.21) es el piso
+     * de CLASIFICACIÓN (presencia laxa); aquí se pide más porque estamos
+     * juzgando contacto pleno, no mera presencia.
+     */
+    FIELD_COVER_THRESHOLD: 0.33,
+    /** Ancho del anillo fronterizo como fracción del lado de la caja. */
+    RING_FRACTION: 0.12,
+    /** Cobertura mínima de la caja del lente para un apoyo completo. */
+    LENS_COVERAGE_MIN: 0.80,
+    /** Fuga máxima tolerable en el anillo (luz ambiental entrando por el borde). */
+    BORDER_LEAK_MAX: 0.3,
+    /**
+     * Tolerancia de centrado expresada en MITADES de caja (|tipOffset| ∈ [0,1]).
+     * Equivale a `RETICLE_TOLERANCE` llevado a mitades por eje: X 0.085/0.5 ≈
+     * 0.17, Y 0.095/0.5 ≈ 0.19. Se reutiliza el mismo criterio de centrado
+     * (asimétrico, como la retícula), no uno nuevo.
+     */
+    CENTER_TOLERANCE: 0.17,
+    /** Eje Y (RETICLE_TOLERANCE.y 0.095/0.5 ≈ 0.19). */
+    CENTER_TOLERANCE_Y: 0.19,
+    /** Estabilidad mínima [0..1] del campo entre frames consecutivos. */
+    STABILITY_MIN: 0.55,
+    /**
+     * Cambio medio por tile que cuenta como inestabilidad total. La referencia
+     * sale de la dinámica observada del campo: un dedo quieto mueve el
+     * `combinedScore` suavizado por tile < 0.05; un dedo recolocándose, > 0.25.
+     */
+    STABILITY_DELTA_REF: 0.25,
+    /** Suavizado EMA del campo que mantiene el llamador (estabilidad sin jitter). */
+    FIELD_EMA_ALPHA: 0.25,
+  },
+
+  /**
    * REINICIO POR PÉRDIDA/REGANANCIA DE CONTACTO (frame-gates @ ~30 fps).
    * Fuente única consumida por useHeartBeatProcessor y useSignalRouter — antes
    * estaban hardcodeados y desalineados en cada hook. Tolerantes a parpadeos
