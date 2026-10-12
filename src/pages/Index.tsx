@@ -25,6 +25,9 @@ import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
 import { SPLASH_HONEST_NOTE, SPLASH_STEPS } from "@/lib/ui/monitorCopy";
+import { scoreFingerGeometry, fingerRoiFromLandmarks } from "@/lib/vision/fingerGeometry";
+import { scoreFaceGeometry, faceRoisFromDetection } from "@/lib/vision/faceGeometry";
+import { visionHintForProcessor } from "@/lib/vision/guidanceMapper";
 
 const log = createLogger('Index');
 
@@ -73,6 +76,8 @@ const Index = () => {
     setSignalCallback,
     setCameraRuntimeHints,
     setGymReferenceBpm,
+    setVisionHint,
+    setVisionRoiSeed,
     resetProcessor,
     measurementMode,
     setMeasurementMode,
@@ -144,10 +149,56 @@ const Index = () => {
   // Visión ML de colocación (MediaPipe): yema del dedo / caja del rostro REAL
   // para la ventana previsualizadora 3D. Se bombea desde el frame loop y solo
   // vive mientras el pipeline de señal está activo (mismo ciclo que la medición).
-  const vision = useVisionTracker({
+const vision = useVisionTracker({
     enabled: isProcessing,
     mode: measurementMode,
   });
+
+  // Enviar hints de visión (geometría + ROI seed) al procesador en el worker.
+  // Esto permite que el modelo de contacto y el selector de ROI usen la
+  // geometría real de MediaPipe como prior débil (solo retrasa OPTIMAL).
+  useEffect(() => {
+    if (!isProcessing) return;
+    let frameId: number;
+    const loop = () => {
+      if (!isProcessing) return;
+      const hand = vision.hand;
+      const face = vision.face;
+      const status = vision.status;
+
+      if (measurementMode === 'finger' && hand?.present && hand.landmarks.length >= 21) {
+        const geo = scoreFingerGeometry(hand.landmarks);
+        const seed = fingerRoiFromLandmarks(hand.landmarks, Date.now());
+        if (seed) {
+          setVisionRoiSeed(seed);
+        }
+        const hint = visionHintForProcessor(geo.overall, status, Date.now());
+        setVisionHint(hint.geometryOverall);
+      } else if (measurementMode === 'gym' && face?.present && face.keypoints.length >= 6) {
+        const geo = scoreFaceGeometry(face.box, face.keypoints);
+        const seeds = faceRoisFromDetection(face.box, face.keypoints, Date.now());
+        if (seeds.length > 0) {
+          // Usar la semilla de frente (mejor vascularización) con mayor confianza
+          const foreheadSeed = seeds.find(s => s.kind === 'face-forehead');
+          if (foreheadSeed) {
+            setVisionRoiSeed(foreheadSeed);
+          }
+        }
+        const hint = visionHintForProcessor(geo.overall, status, Date.now());
+        setVisionHint(hint.geometryOverall);
+      } else {
+        // Sin detección válida: resetear hints
+        setVisionHint(0);
+        setVisionRoiSeed(null);
+      }
+      frameId = requestAnimationFrame(loop);
+    };
+    frameId = requestAnimationFrame(loop);
+    return () => {
+      if (frameId) cancelAnimationFrame(frameId);
+    };
+  }, [isProcessing, measurementMode, vision.hand, vision.face, vision.status, setVisionHint, setVisionRoiSeed]);
+
 
   // Frame loop
   const { startFrameLoop, stopFrameLoop } = useFrameLoop({

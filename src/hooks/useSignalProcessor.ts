@@ -386,6 +386,29 @@ export const useSignalProcessor = () => {
     });
   }, []);
 
+  /**
+   * Prior geométrico de MediaPipe (0..1). Solo retrasa veredicto OPTIMAL.
+   * Geometría buena NO suma; geometría mala resta (exige más frames).
+   */
+  const setVisionHint = useCallback((geometryOverall: number) => {
+    workerRef.current?.postMessage({
+      type: 'setVisionHint',
+      data: geometryOverall,
+    });
+  }, []);
+
+  /**
+   * Seed de ROI normalizada [0,1] de MediaPipe para prior gaussiano en selectRoi.
+   */
+  const setVisionRoiSeed = useCallback((
+    seed: { nx: number; ny: number; nw: number; nh: number; confidence: number } | null
+  ) => {
+    workerRef.current?.postMessage({
+      type: 'setVisionRoiSeed',
+      data: seed,
+    });
+  }, []);
+
   return {
     isProcessing,
     lastSignal,
@@ -393,6 +416,8 @@ export const useSignalProcessor = () => {
     measurementMode,
     setMeasurementMode,
     setGymReferenceBpm,
+    setVisionHint,
+    setVisionRoiSeed,
     startProcessing,
     stopProcessing,
     processFrame,

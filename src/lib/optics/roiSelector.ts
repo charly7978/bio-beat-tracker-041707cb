@@ -20,6 +20,7 @@
  */
 
 import { clamp } from '@/utils/math';
+import type { VisionRoiSeed } from '@/lib/vision/visionTypes';
 
 export interface TileReading {
   index: number;
@@ -81,11 +82,16 @@ export function tileSnr(r: TileReading): number {
  * celda entre fotogramas produce un escalón en la señal fusionada, que el
  * detector de picos lee como un latido espurio. `smooth` amortigua ese
  * cambio: la ROI se mueve despacio, como el dedo.
+ *
+ * Si se proporciona `seed` (VisionRoiSeed), inicializa los pesos con un
+ * prior gaussiano sobre las celdas intersectadas por la ROI semilla.
+ * Sin seed, el comportamiento es bit-idéntico al original.
  */
 export function selectRoi(
   tiles: readonly TileReading[],
   out: RoiSelection,
   smooth = 0.35,
+  seed?: VisionRoiSeed,
 ): RoiSelection {
   const n = tiles.length;
   if (n === 0) return out;
@@ -109,6 +115,36 @@ export function selectRoi(
     out.bestSnr = 0;
     out.coverage = 0;
     return out;
+  }
+
+  // Si hay seed (VisionRoiSeed), inicializar pesos con prior gaussiano
+  // sobre las celdas intersectadas. Sin seed, bit-idéntico al original.
+  if (seed && seed.confidence > 0) {
+    const cols = 5; // TILE_COLUMNS
+    const rows = 5; // TILE_ROWS
+    for (let i = 0; i < n; i++) {
+      const t = tiles[i]!;
+      if (t.count === 0 || !t.isFinger) {
+        out.weights[i] = 0;
+        continue;
+      }
+      // Convertir índice de tile a coordenadas normalizadas del centro
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const tileCx = (col + 0.5) / cols;
+      const tileCy = (row + 0.5) / rows;
+      
+      // Distancia normalizada al centro de la seed ROI
+      const dx = (tileCx - (seed.nx + seed.nw / 2)) / (seed.nw / 2);
+      const dy = (tileCy - (seed.ny + seed.nh / 2)) / (seed.nh / 2);
+      const dist2 = dx * dx + dy * dy;
+      
+      // Prior gaussiano: exp(-0.5 * dist^2) * confidence
+      const prior = Math.exp(-0.5 * dist2) * seed.confidence;
+      
+      // Mezclar prior con peso actual (que es 1/n inicial)
+      out.weights[i] = out.weights[i] * (1 - smooth) + prior * smooth;
+    }
   }
 
   let sum = 0;

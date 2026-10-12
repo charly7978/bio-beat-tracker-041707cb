@@ -156,6 +156,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private gymReferenceBpm = 0;
   /** Memo de corrección de retardo (recomputo throttled, cero allocs/frame). */
   private gymCorrCacheMs = 0;
+
+  // === VISION HINTS (desde hilo principal via MediaPipe) ===
+  /** Prior geométrico 0..1 de MediaPipe (mano/rostro). Solo retrasa OPTIMAL. */
+  private visionGeometryHint = 0;
+  /** Seed de ROI normalizada [0,1] de MediaPipe para prior gaussiano en selectRoi. */
+  private visionRoiSeed: { nx: number; ny: number; nw: number; nh: number; confidence: number } | null = null;
   private gymCorrRef = -1;
   private gymCorrFs = 0;
   private gymCorrCenter = 0;
@@ -497,6 +503,22 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   }
 
   /**
+   * Prior geométrico de MediaPipe (0..1). Solo retrasa veredicto OPTIMAL.
+   * Geometría buena NO suma; geometría mala resta (exige más frames).
+   */
+  setVisionHint(geometryOverall: number): void {
+    this.visionGeometryHint = Math.max(0, Math.min(1, geometryOverall));
+  }
+
+  /**
+   * Seed de ROI normalizada [0,1] de MediaPipe para prior gaussiano en selectRoi.
+   * { nx, ny, nw, nh, confidence } en coordenadas normalizadas del frame.
+   */
+  setVisionRoiSeed(seed: { nx: number; ny: number; nw: number; nh: number; confidence: number } | null): void {
+    this.visionRoiSeed = seed;
+  }
+
+  /**
    * Pipeline especializado para Modo GYM (Cámara frontal rPPG con compensación activa de movimiento).
    */
   private processGymFrame(imageData: ImageData, timestamp: number): void {
@@ -834,7 +856,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
 
     const endRoi = ppgPerf.start('roi');
-    const roi = this.extractROI(imageData);
+    const roi = this.extractROI(imageData, timestamp);
     endRoi();
 
     this.roiRedPulseRing.push(roi.rawRed);
@@ -1774,8 +1796,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       roiDc,
       acAmplitude,
       saturationRatio,
+      this.visionGeometryHint,
     );
-    this.contactVerdict = updateContact(this.contactModel, ev);
+    this.contactVerdict = updateContact(this.contactModel, ev, this.visionGeometryHint);
     this.targetDc = targetDcFor(this.contactModel);
     this.lastContactEvidence = ev;
     this.lastOpticsFrameMs = timestamp;
@@ -1802,7 +1825,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private lastOpticsFrameMs = 0;
   private lastImageWidth = 0;
 
-  private extractROI(imageData: ImageData): ROIMetrics {
+  private extractROI(imageData: ImageData, timestamp: number): ROIMetrics {
     const data = imageData.data;
     const width = imageData.width;
     const height = imageData.height;
@@ -1960,7 +1983,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         t.temporalVariance = this.tileVarianceCache[i] ?? 0;
         t.isFinger = m.isFinger;
       }
-      selectRoi(this.tileReadings, this.roiSelection);
+      selectRoi(this.tileReadings, this.roiSelection, 0.35, this.visionRoiSeed ? {
+        nx: this.visionRoiSeed.nx,
+        ny: this.visionRoiSeed.ny,
+        nw: this.visionRoiSeed.nw,
+        nh: this.visionRoiSeed.nh,
+        confidence: this.visionRoiSeed.confidence,
+        timestampMs: timestamp,
+        kind: 'finger',
+      } : undefined);
     }
 
     let targetX = 0.5;

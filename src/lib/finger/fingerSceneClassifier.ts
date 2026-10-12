@@ -6,7 +6,6 @@ import {
   type FingerRgbSnapshot,
   type FingerEnsembleMetrics,
 } from './fingerContactSignature';
-import { passesUnifiedFingerAcquire } from './fingerPlacementProfile';
 
 let lastEnsemble: FingerEnsembleMetrics | null = null;
 
@@ -95,19 +94,41 @@ export function passesFingerAcquire(
   if (!passesLiveFingerContact(raw, smoothed, spatial, opts?.ensembleScore)) return false;
   if (rb < F.ACQUIRE_RB_STRICT) return false;
 
-  if (
-    passesUnifiedFingerAcquire(
-      raw,
-      smoothed,
-      spatial,
-      opts?.roiRedCv ?? 0,
-      opts?.perfusionIndex ?? 0,
-    )
+  // Inline de passesUnifiedFingerAcquire (antes en fingerPlacementProfile.ts)
+  // Clasifica modo de colocación (pad/tip/hybrid) y evalúa adquisición unificada
+  const P = VITAL_THRESHOLDS.PLACEMENT;
+  const modeCoverage = spatial.coverageRatio;
+  const modeRoiRedCv = opts?.roiRedCv ?? 0;
+  const modePerfusionIndex = opts?.perfusionIndex ?? 0;
+
+  let mode: 'pad' | 'tip' | 'hybrid' = 'hybrid';
+  if (modeCoverage >= P.PAD_COVERAGE_MIN && modeRoiRedCv <= P.PAD_CV_MAX) {
+    mode = 'pad';
+  } else if (
+    modeCoverage <= P.TIP_COVERAGE_MAX &&
+    (modeRoiRedCv >= P.TIP_CV_MIN || modePerfusionIndex >= P.TIP_PI_MIN)
   ) {
-    return true;
+    mode = 'tip';
   }
 
-  const onLens = isFingerOnLensScene(smoothed, spatial.coverageRatio, spatial.fingerScore);
+  if (mode === 'pad') {
+    if (
+      modeCoverage >= P.PAD_COVERAGE_MIN * 0.92 &&
+      passesFingerMaintain(raw, smoothed, spatial)
+    ) {
+      return true;
+    }
+  }
+
+  if (mode === 'tip') {
+    if (
+      modeCoverage >= F.MIN_COVERAGE * 0.88 &&
+      passesLiveFingerContact(raw, smoothed, spatial)
+    ) {
+      return true;
+    }
+  }
+
   const r = smoothed.red;
   const g = Math.max(1, smoothed.green);
   const b = Math.max(1, smoothed.blue);
@@ -116,10 +137,10 @@ export function passesFingerAcquire(
     rb >= F.ACQUIRE_RB_STRICT &&
     total >= F.ACQUIRE_INTENSITY_MIN &&
     total <= F.ACQUIRE_INTENSITY_MAX &&
-    spatial.coverageRatio >= F.MIN_COVERAGE &&
+    spatial.coverageRatio >= F.MIN_COVERAGE * 0.95 &&
     spatial.fingerScore >= F.ACQUIRE_SMOOTHED_FINGER_MIN;
 
-  return onLens || strict;
+  return isFingerOnLensScene(smoothed, spatial.coverageRatio, spatial.fingerScore) || strict;
 }
 
 export function passesPulsatileAcquire(

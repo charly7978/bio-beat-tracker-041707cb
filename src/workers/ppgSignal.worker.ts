@@ -124,6 +124,20 @@ self.onmessage = async (event: MessageEvent) => {
         }
         break;
 
+      case 'setVisionHint':
+        // Prior geométrico de MediaPipe (0..1). Solo retrasa veredicto OPTIMAL.
+        if (processor) {
+          processor.setVisionHint(typeof data === 'number' ? data : 0);
+        }
+        break;
+
+      case 'setVisionRoiSeed':
+        // Seed de ROI normalizada [0,1] de MediaPipe para prior gaussiano en selectRoi.
+        if (processor) {
+          processor.setVisionRoiSeed(data);
+        }
+        break;
+
       default:
         // Tipo de mensaje no reconocido - ignorado silenciosamente
     }

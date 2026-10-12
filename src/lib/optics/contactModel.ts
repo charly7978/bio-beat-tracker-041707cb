@@ -138,12 +138,17 @@ export function robustAcRange(state: ContactModelState): number {
  *
  * `acAmplitude` es la amplitud AC que ya midió el pipeline: aquí no se
  * calcula, solo se agrega y se extrae el rango robusto.
+ *
+ * `hintGeometry` (opcional): prior geométrico 0..1 de MediaPipe.
+ * Solo puede EXIGIR más frames para OPTIMAL (retrasar veredicto favorable),
+ * nunca adelantarlo. Implementado en updateContact.
  */
 export function observeContact(
   state: ContactModelState,
   dcLevel: number,
   acAmplitude: number,
   saturationRatio: number,
+  hintGeometry?: number,
 ): ContactEvidence {
   const O = VITAL_THRESHOLDS.OPTICS;
   state.acHistory.push(acAmplitude);
@@ -171,10 +176,15 @@ export function observeContact(
  * (píxeles quemados), después el caso que solo puede ser presión excesiva
  * (DC alto Y pulsatilidad mala a la vez), y por último el resto. Invertirlo
  * permitiría que un dedo bien iluminado se clasificara como apretado.
+ *
+ * `hintGeometry` (opcional): prior geométrico 0..1 de MediaPipe.
+ * Solo puede EXIGIR más frames para OPTIMAL (retrasar veredicto favorable),
+ * nunca adelantarlo. Geometría perfecta + señal nula ⇒ NO OPTIMAL.
  */
 export function updateContact(
   state: ContactModelState,
   ev: ContactEvidence,
+  hintGeometry?: number,
 ): ContactVerdict {
   const O = VITAL_THRESHOLDS.OPTICS;
 
@@ -185,7 +195,11 @@ export function updateContact(
   }
 
   // 2. Historia insuficiente: NO se afirma nada. Preferimos callar a mentir.
-  if (ev.evidenceFrames < O.MIN_EVIDENCE_FRAMES) {
+  //    Si hay hintGeometry bajo, exigimos MÁS frames (retraso asimétrico).
+  const minFrames = hintGeometry !== undefined && hintGeometry < 0.5
+    ? O.MIN_EVIDENCE_FRAMES + 8  // EXTRA_STABLE_FRAMES del config
+    : O.MIN_EVIDENCE_FRAMES;
+  if (ev.evidenceFrames < minFrames) {
     return settleVerdict(state, 'UNKNOWN');
   }
 
@@ -213,6 +227,13 @@ export function updateContact(
   if (ev.pulsatility > state.sessionBestPulsatility) {
     state.sessionBestPulsatility = ev.pulsatility;
     state.sessionBestDc = ev.dcLevel;
+  }
+
+  // 7. GEOMETRÍA: prior asimétrica. Geometría mala (hintGeometry < 0.5)
+  //    NO permite OPTIMAL aunque la señal sea buena.
+  //    Geometría buena NO suma: la señal manda.
+  if (hintGeometry !== undefined && hintGeometry < 0.5) {
+    return settleVerdict(state, 'TOO_LIGHT');
   }
 
   return settleVerdict(state, 'OPTIMAL');
