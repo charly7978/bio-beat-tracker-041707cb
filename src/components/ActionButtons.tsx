@@ -126,6 +126,16 @@ export function ActionButtons({
   const resetBg = isMonitoring ? `color-mix(in oklch, ${COLOR.bg.css} 30%, transparent)` : `color-mix(in oklch, ${COLOR.surfaceRaised.css} 30%, transparent)`;
   const resetBorder = isMonitoring ? `color-mix(in oklch, ${COLOR.border.css} 10%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`;
 
+  const feedbackItems = [
+    { key: 'haptics', label: 'Táctil', icon: <Vibrate className="w-3.5 h-3.5" />, enabled: hapticsEnabled, toggle: toggleHaptics, activeColor: COLOR.alarmLow.css },
+    { key: 'audio', label: 'Audio', icon: audioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />, enabled: audioEnabled, toggle: toggleAudio, activeColor: COLOR.warning.css },
+    { key: 'phosphor', label: 'Estela', icon: <Sparkles className="w-3.5 h-3.5" />, enabled: phosphorEnabled, toggle: togglePhosphor, activeColor: COLOR.signalTrace.css },
+  ].map((item) => ({
+    ...item,
+    bg: item.enabled ? `color-mix(in oklch, ${item.activeColor} 15%, transparent)` : `color-mix(in oklch, ${COLOR.surface.css} 30%, transparent)`,
+    border: item.enabled ? `color-mix(in oklch, ${item.activeColor} 40%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 10%, transparent)`,
+  }));
+
   return (
     <div
       className="fixed bottom-0 left-0 right-0 z-20 flex flex-col items-center justify-end pointer-events-none"
@@ -273,11 +283,7 @@ export function ActionButtons({
           role="group"
           aria-label="Preferencias de retroalimentación"
         >
-          {[
-            { key: 'haptics', label: 'Táctil', icon: <Vibrate className="w-3.5 h-3.5" />, enabled: hapticsEnabled, toggle: toggleHaptics, activeColor: COLOR.alarmLow.css },
-            { key: 'audio', label: 'Audio', icon: audioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />, enabled: audioEnabled, toggle: toggleAudio, activeColor: COLOR.warning.css },
-            { key: 'phosphor', label: 'Estela', icon: <Sparkles className="w-3.5 h-3.5" />, enabled: phosphorEnabled, toggle: togglePhosphor, activeColor: COLOR.signalTrace.css },
-          ].map((item) => (
+          {feedbackItems.map((item) => (
             <button
               key={item.key}
               type="button"
@@ -291,8 +297,8 @@ export function ActionButtons({
                 fontFamily: 'var(--font-mono)',
                 letterSpacing: '0.06em',
                 color: item.enabled ? item.activeColor : COLOR.textDim.css,
-                background: item.enabled ? `color-mix(in oklch, ${item.activeColor} 15%, transparent)` : `color-mix(in oklch, ${COLOR.surface.css} 30%, transparent)`,
-                border: `1px solid ${item.enabled ? `color-mix(in oklch, ${item.activeColor} 40%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 10%, transparent)}`,
+                background: item.bg,
+                border: `1px solid ${item.border}`,
                 minHeight: TOUCH.MIN,
               }}
             >

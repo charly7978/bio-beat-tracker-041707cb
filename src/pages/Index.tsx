@@ -865,6 +865,18 @@ const Index = () => {
     ? `color-mix(in oklch, ${COLOR.success.css} 30%, transparent)`
     : `color-mix(in oklch, ${COLOR.warning.css} 30%, transparent)`;
 
+  const sqiBg = sqiStatus === 'good'
+    ? `color-mix(in oklch, ${COLOR.success.css} 10%, transparent)`
+    : sqiStatus === 'weak'
+    ? `color-mix(in oklch, ${COLOR.warning.css} 10%, transparent)`
+    : `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`;
+  const sqiBorder = sqiStatus === 'good'
+    ? `color-mix(in oklch, ${COLOR.success.css} 30%, transparent)`
+    : sqiStatus === 'weak'
+    ? `color-mix(in oklch, ${COLOR.warning.css} 30%, transparent)`
+    : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`;
+  const sqiText = sqiStatus === 'good' ? 'BUENA' : sqiStatus === 'weak' ? 'DÉBIL' : 'SIN SEÑAL';
+
   return (
     <div
       className="fixed inset-0 flex flex-col"
@@ -1210,13 +1222,8 @@ const Index = () => {
                 fontWeight: 700,
                 letterSpacing: '0.06em',
                 color: sqiColor,
-                background: sqiStatus === 'good'
-                  ? `color-mix(in oklch, ${COLOR.success.css} 10%, transparent)`
-                  : sqiStatus === 'weak'
-                  ? `color-mix(in oklch, ${COLOR.warning.css} 10%, transparent)`
-                  : `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`,
-                  border: `1px solid ${sqiStatus === 'good' ? `color-mix(in oklch, ${COLOR.success.css} 30%, transparent)` : sqiStatus === 'weak' ? `color-mix(in oklch, ${COLOR.warning.css} 30%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)}`,
-                }}
+                background: sqiBg,
+                border: `1px solid ${sqiBorder}`,
               }}
             >
               <div
@@ -1228,7 +1235,7 @@ const Index = () => {
                   animation: sqiStatus === 'good' ? 'pulse 2s infinite' : undefined,
                 }}
               />
-              <span>SQI {sqiValue}% · {sqiStatus === 'good' ? 'BUENA' : sqiStatus === 'weak' ? 'DÉBIL' : 'SIN SEÑAL'}</span>
+              <span>SQI {sqiValue}% · {sqiText}</span>
             </div>
 
             <button

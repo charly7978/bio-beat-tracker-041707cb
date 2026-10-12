@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { COLOR, RADIUS, SPACE, Z } from '@/design/tokens';
+import { COLOR, RADIUS, SPACE, TYPE, Z } from '@/design/tokens';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 export interface MedicalModalProps {

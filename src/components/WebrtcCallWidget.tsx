@@ -157,7 +157,7 @@ export function WebrtcCallWidget({ vitals }: WebrtcCallWidgetProps) {
     if (!remoteInput.trim()) return;
     setError('');
     try {
-      const pc = new RTCPeerConnection({ ICE_SERVERS });
+      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
       pcRef.current = pc;
       pc.onconnectionstatechange = () => setConnectionState(pc.connectionState);
       pc.oniceconnectionstatechange = () => setConnectionState(pc.connectionState);
