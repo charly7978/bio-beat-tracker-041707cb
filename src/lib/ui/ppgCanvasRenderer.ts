@@ -507,6 +507,21 @@ export interface PpgRenderProps {
   arrhythmiaCount: number;
   contactState?: string;
   acquisitionStatus?: string;
+  /**
+   * Veredicto del modelo óptico de contacto (`lib/optics/contactModel`).
+   *
+   * SE EXPONE AL RENDERER A PROPÓSITO. El módulo que distingue "aprieta de
+   * más" de "apoya más" — y su traductor `acquisitionCoach` — se calcularon,
+   * se testearon y nunca llegaron a la pantalla: el usuario recibía "señal
+   * baja" cuando el remedio era opuesto en cada caso. Traerlo aquí es lo que
+   * convierte la ventana en una guía.
+   *
+   * Opcional: solo lo emite el camino `finger`. En GYM es `undefined`, y quien
+   * lo consuma debe tratarlo como ausente, nunca como `UNKNOWN`.
+   */
+  contactVerdict?: import('@/lib/optics/contactModel').ContactVerdict;
+  /** Calidad 0..1 del contacto dentro de la ventana buena de ESTA sesión. */
+  contactQuality?: number;
   getVideoElement?: () => HTMLVideoElement | HTMLCanvasElement | null;
   diagnostics?: {
     status?: string;
@@ -514,9 +529,44 @@ export interface PpgRenderProps {
     placementHint?: string;
     fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY';
     hasPulsatility?: boolean;
+    pulsatilityValue?: number;
     acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
     acquisitionProgress?: number;
-    sqm?: { fpsEffective?: number; timestampJitterMs?: number; underexposureRatio?: number };
+    /** Confianza suavizada [0..1] de la estabilización de adquisición. */
+    acquisitionConfidence?: number;
+    /** Cobertura del ROI por celdas "dedo" (0..1). */
+    coverageRatio?: number;
+    placementMode?: 'tip' | 'pad' | 'hybrid';
+    /**
+     * Centroide del ROI medido, normalizado 0..1 sobre el frame de análisis.
+     *
+     * Es la ÚNICA señal honesta de posición espacial que existe: en modo dedo
+     * es el centro del ROI elegido, en modo GYM es la caja facial completa. Con
+     * ella la ventana puede decir "corre el dedo a la izquierda" sin inventar
+     * nada — es dónde el pipeline encontró la señal.
+     */
+    roiCentroid?: { x: number; y: number; w: number; h: number };
+    sqm?: {
+      fpsEffective?: number;
+      timestampJitterMs?: number;
+      underexposureRatio?: number;
+      saturationRatio?: number;
+      periodicity?: number;
+      frameDropRatio?: number;
+    };
+    gymMetrics?: {
+      cadenceBpm?: number;
+      motionCancellationSnr?: number;
+      faceTrackConfidence?: number;
+      headVelocity?: number;
+      kalmanBpm?: number;
+      ambientLuminance?: number;
+      illuminationStatus?: string;
+      isCalibrated?: boolean;
+      posConfidence?: number;
+      posAlpha?: number;
+      posOlaMagnitude?: number;
+    };
     peakDetection?: {
       confidence?: number;
       agreement?: { elgendi?: number };
