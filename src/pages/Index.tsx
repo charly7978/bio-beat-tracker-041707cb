@@ -30,6 +30,7 @@ import { scoreFingerGeometry, fingerRoiFromLandmarks } from "@/lib/vision/finger
 import { scoreFaceGeometry, faceRoisFromDetection } from "@/lib/vision/faceGeometry";
 import { visionHintForProcessor } from "@/lib/vision/guidanceMapper";
 import { COLOR, SPACE, TYPE, SHADOW, Z } from "@/design/tokens";
+import { MonitorDepthControl } from "@/components/MonitorDepthControl";
 import { MedicalCard } from "@/components/medical/MedicalCard";
 import { MetricTile } from "@/components/medical/MetricTile";
 import { StatusPill } from "@/components/medical/StatusPill";
@@ -746,6 +747,23 @@ const Index = () => {
     });
   }, [lastSignal, measurementMode, cameraRef]);
 
+  /**
+   * `faceDetected` = present AND señal (deuda ACTA #2, plan Paso 5).
+   *
+   * `lastSignal.faceDetected` sale del pipeline de señal (pulsatilidad real en
+   * la ROI); `vision.face.present` es geometría ML (caja BlazeFace). La regla
+   * conjuntiva honesta: la geometría solo puede RETRASAR un veredicto
+   * favorable de la señal, nunca validarlo por sí sola — y sin visión lista
+   * (DISABLED/LOADING/DEGRADED) la señal manda, para que el modo gym siga
+   * funcionando offline o sin modelos.
+   */
+  const faceDetectedCombined = React.useMemo(() => {
+    const signalFace = !!lastSignal?.faceDetected;
+    if (measurementMode !== 'gym') return signalFace;
+    if (vision.status !== 'READY') return signalFace;
+    return signalFace && !!vision.face?.present;
+  }, [lastSignal, measurementMode, vision.status, vision.face]);
+
   useEffect(() => {
     if (!router.vitalSigns.isCalibrating) return;
 
@@ -1147,7 +1165,7 @@ const Index = () => {
             onStreamReady={session.handleStreamReady}
             isMonitoring={session.isCameraOn}
             measurementMode={measurementMode}
-            faceDetected={lastSignal?.faceDetected}
+            faceDetected={faceDetectedCombined}
           />
           <VisionOverlay
             hand={vision.hand}
@@ -1368,7 +1386,7 @@ const Index = () => {
                   : (!!lastSignal?.fingerDetected && lastSignal?.contactState !== 'NO_CONTACT')
               }
               measurementMode={measurementMode}
-              faceDetected={lastSignal?.faceDetected}
+              faceDetected={faceDetectedCombined}
               onStartMeasurement={handleToggleMonitoring}
               onReset={handleReset}
               isMonitoring={session.isMonitoring}
@@ -2221,6 +2239,10 @@ const Index = () => {
                     )}
                   </div>
                 )}
+
+                {/* Vista del monitor: fuera de las pestañas clínicas porque no
+                    es perfil ni calibración ni historial — es presentación. */}
+                <MonitorDepthControl />
               </div>
             </MedicalModal>
           )}

@@ -160,25 +160,29 @@ describe('textMetricsCache — instancia compartida', () => {
  * leyendo el código, así que se lee el código.
  */
 describe('D8 — el renderer no mide texto por su cuenta', () => {
-  const RENDERER = readFileSync(
-    join(process.cwd(), 'src/lib/ui/ppgCanvasRenderer.ts'),
-    'utf8',
-  );
+  // Renderer 2D + proyección 3D: ambos dibujan en el camino caliente del
+  // monitor y ambos deben medir solo vía caché compartida.
+  const SOURCES: Array<[string, string]> = [
+    ['renderer 2D', 'src/lib/ui/ppgCanvasRenderer.ts'],
+    ['proyección 3D', 'src/lib/ui/ppg3dProjection.ts'],
+  ].map(([label, rel]) => [label, readFileSync(join(process.cwd(), rel), 'utf8')] as [string, string]);
 
-  it('no contiene ninguna llamada directa a measureText', () => {
+  it.each(SOURCES)('%s: no contiene ninguna llamada directa a measureText', (_label, src) => {
     // Se permiten comentarios y el nombre de la función en la caché propia,
     // pero nunca `ctx.measureText(` ni `.measureText(` sobre un contexto.
-    const direct = RENDERER.match(/\w+\.measureText\s*\(/g) ?? [];
+    const direct = src.match(/\w+\.measureText\s*\(/g) ?? [];
     expect(
       direct,
-      `llamadas directas a measureText en el renderer: ${direct.length}`,
+      `llamadas directas a measureText: ${direct.length}`,
     ).toHaveLength(0);
   });
 
-  it('sí usa la caché compartida, lo que prueba que la ruta existe', () => {
-    // Si el guardrail de arriba pasara porque el renderer se hubiera borrado,
+  it('ambos usan la caché compartida, lo que prueba que la ruta existe', () => {
+    // Si el guardrail de arriba pasara porque un módulo se hubiera borrado,
     // este test lo detectaría.
-    expect(RENDERER).toContain('getSharedTextMetricsCache');
+    for (const [_label, src] of SOURCES) {
+      expect(src).toContain('getSharedTextMetricsCache');
+    }
   });
 });
 

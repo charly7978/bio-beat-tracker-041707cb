@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeEach } from 'vitest';
 import {
   drawGrid3D,
   drawWaveRibbon3D,
@@ -7,7 +7,37 @@ import {
   type WaveCoord,
   type WaveGeom,
 } from '../ppg3dProjection';
-import { CARDIAC_WAVE_CONFIG, type PpgRenderState } from '../ppgCanvasRenderer';
+import {
+  CARDIAC_WAVE_CONFIG,
+  drawMetricsBar,
+  type PpgRenderState,
+} from '../ppgCanvasRenderer';
+import { clearGradientCache } from '../gradientCache';
+
+/** ctx stub que CUENTA creaciones de gradientes (el coste que la caché elimina). */
+function countingCtx(counter: { n: number }): CanvasRenderingContext2D {
+  const target: Record<string, unknown> = {
+    measureText: () => ({ width: 40 }),
+    createLinearGradient: () => {
+      counter.n++;
+      return { addColorStop: () => undefined };
+    },
+    createRadialGradient: () => {
+      counter.n++;
+      return { addColorStop: () => undefined };
+    },
+  };
+  return new Proxy(target, {
+    get(t, prop) {
+      if (typeof prop === 'string' && prop in t) return t[prop];
+      return () => undefined;
+    },
+    set(t, prop, value) {
+      t[prop] = value;
+      return true;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+}
 
 /**
  * MURO VOLUMÉTRICO DE PIE SOBRE LA GRILLA — perspectiva 3D real, verificada
@@ -345,6 +375,45 @@ describe('ppg3dProjection — muro volumétrico de pie sobre la grilla', () => {
       drawWaveRibbon3D(empty.ctx, state, tiny.coords, { ...tiny.geom, waveH: 0 }, tiny.coords.length),
     ).not.toThrow();
     expect(empty.rec.beziers).toBe(0);
+  });
+
+  describe('caché de gradientes — el hot path no asigna estado en caliente', () => {
+    beforeEach(() => {
+      clearGradientCache();
+    });
+
+    it('12. drawGrid3D: la 2ª llamada con el mismo estado crea CERO gradientes', () => {
+      const state = baseState();
+      const cold = { n: 0 };
+      drawGrid3D(countingCtx(cold), state);
+      // Fondo + halo + ~19 columnas + lente + guía: el coste frío existe…
+      expect(cold.n).toBeGreaterThan(10);
+      const warm = { n: 0 };
+      drawGrid3D(countingCtx(warm), state);
+      // …pero en régimen estable todo sale de la caché.
+      expect(warm.n).toBe(0);
+    });
+
+    it('13. drawMetricsBar: las 3 celdas reutilizan su degradado en caliente', () => {
+      const state = baseState();
+      const cold = { n: 0 };
+      drawMetricsBar(countingCtx(cold), state);
+      expect(cold.n).toBeGreaterThanOrEqual(3);
+      const warm = { n: 0 };
+      drawMetricsBar(countingCtx(warm), state);
+      expect(warm.n).toBe(0);
+    });
+
+    it('14. drawWaveRibbon3D: cara del muro + reflejo salen de caché en caliente', () => {
+      const { coords, geom } = synthCoords(600);
+      const state = baseState();
+      const cold = { n: 0 };
+      drawWaveRibbon3D(countingCtx(cold), state, coords, geom, coords.length);
+      expect(cold.n).toBeGreaterThan(0);
+      const warm = { n: 0 };
+      drawWaveRibbon3D(countingCtx(warm), state, coords, geom, coords.length);
+      expect(warm.n).toBe(0);
+    });
   });
 
   it('11. los fiduciales 3D usan la detección canónica pasada por el renderer', () => {

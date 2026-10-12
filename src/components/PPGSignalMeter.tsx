@@ -562,7 +562,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     canvas.height = Math.floor(cssH * dpr);
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
-    const ctx = canvas.getContext('2d', { alpha: false });
+    // desynchronized: el compositor no bloquea el rAF esperando al vsync del
+    // hilo principal (menos jitter en el timestamp del frame; Fase 0).
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
     if (ctx) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       // Clínico: sin suavizado (grid bitmap nítida, trazo 2px quirúrgico).
@@ -709,10 +711,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         animationRef.current = requestAnimationFrame(render);
         return;
       }
-      // Contexto cacheado (re-fetch solo si el resize lo invalidó).
+      // Contexto cacheado (re-fetch solo si el resize lo invalidó). Mismas
+      // opciones que en recomputeLayout: con opciones distintas getContext
+      // devolvería igualmente el contexto existente, pero la paridad evita
+      // confusión sobre qué flags están activos.
       let ctx = ctx2dRef.current;
       if (!ctx || ctx.canvas !== canvas) {
-        ctx = canvas.getContext('2d', { alpha: false });
+        ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
         ctx2dRef.current = ctx;
       }
       if (!ctx) {
@@ -942,7 +947,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     bpmStatsRef.current = { min: 0, max: 0, sum: 0, n: 0 };
     bpmTrendRef.current = [];
     const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
+    const ctx = canvas?.getContext('2d', { alpha: false, desynchronized: true });
     if (ctx) {
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, canvas!.width, canvas!.height);

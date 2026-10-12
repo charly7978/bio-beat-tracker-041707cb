@@ -12,6 +12,7 @@ import {
   levelColor,
 } from './ppgMonitorClinical';
 import { drawWaveRibbon3D } from './ppg3dProjection';
+import { getGradient } from './gradientCache';
 import { traceCatmullRom, traceCatmullRomGrouped } from './catmullRom';
 import { acquireVideoFrame } from './videoFrame';
 import { persistentAcquisitionError as getPersistentAcquisitionError } from './acquisitionStatus';
@@ -911,10 +912,16 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.save();
     if (dimCell) ctx.globalAlpha = traceFade;
 
-    // Fondo con degradado vertical sutil (glassmorphism clínico)
-    const bgGrad = ctx.createLinearGradient(x, cardY, x, cardY + cardH);
-    bgGrad.addColorStop(0, bgTopColor);
-    bgGrad.addColorStop(1, bgBotColor);
+    // Fondo con degradado vertical sutil (glassmorphism clínico). Caché por
+    // geometría + colores: las 3 celdas son estáticas por layout.
+    const cellY = Math.round(cardY);
+    const cellH = Math.round(cardH);
+    const bgGrad = getGradient(`2d:cell:${Math.round(x)}:${Math.round(w)}:${cellY}:${cellH}:${bgTopColor}|${bgBotColor}`, () => {
+      const g = ctx.createLinearGradient(x, cellY, x, cellY + cellH);
+      g.addColorStop(0, bgTopColor);
+      g.addColorStop(1, bgBotColor);
+      return g;
+    });
     ctx.fillStyle = bgGrad;
     ctx.beginPath();
     ctx.roundRect(Math.round(x), Math.round(cardY), Math.round(w), Math.round(cardH), 4);
@@ -1683,12 +1690,19 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
         }
       }
 
-      // Línea de barrido: gradiente de opacidad de abajo a arriba (simula rayo CRT)
-      const sweepGrad = ctx.createLinearGradient(0, Math.round(plot.y + wavePadTop), 0, Math.round(waveBaseY));
-      const sweepColor = headCoord.isArr ? '255, 51, 51' : '255, 255, 255';
-      sweepGrad.addColorStop(0, `rgba(${sweepColor}, 0.05)`);
-      sweepGrad.addColorStop(0.5, `rgba(${sweepColor}, 0.35)`);
-      sweepGrad.addColorStop(1, `rgba(${sweepColor}, 0.05)`);
+      // Línea de barrido: gradiente de opacidad de abajo a arriba (simula rayo
+      // CRT). Caché por geometría redondeada + bandera de arritmia: la línea
+      // vive en coords de layout, estáticas por frame salvo resize.
+      const sweepY0 = Math.round(plot.y + wavePadTop);
+      const sweepY1 = Math.round(waveBaseY);
+      const sweepGrad = getGradient(`2d:sweep:${sweepY0}:${sweepY1}:${headCoord.isArr ? 1 : 0}`, () => {
+        const g = ctx.createLinearGradient(0, sweepY0, 0, sweepY1);
+        const sweepColor = headCoord.isArr ? '255, 51, 51' : '255, 255, 255';
+        g.addColorStop(0, `rgba(${sweepColor}, 0.05)`);
+        g.addColorStop(0.5, `rgba(${sweepColor}, 0.35)`);
+        g.addColorStop(1, `rgba(${sweepColor}, 0.05)`);
+        return g;
+      });
       ctx.strokeStyle = sweepGrad;
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1839,20 +1853,28 @@ export function drawLiveFingerOpticalLens(
   const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
   const innerRad = radius * 0.90;
 
-  // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame)
+  // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame).
+  // Caché con pulso cuantizado: el halo late en pasos invisibles.
   if (mode === 'CALIBRATION') {
     const pulse = Math.max(state.sweepPulse, 0.05);
     const auraRad = radius * (1.08 + pulse * 0.12);
-    const aura = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraRad);
-    if (isDetected) {
-      aura.addColorStop(0, 'rgba(0, 255, 65, 0.15)');
-      aura.addColorStop(0.7, 'rgba(0, 255, 65, 0.05)');
-      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    } else {
-      aura.addColorStop(0, 'rgba(253, 224, 71, 0.15)');
-      aura.addColorStop(0.7, 'rgba(253, 224, 71, 0.03)');
-      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    }
+    const auraR = Math.round(auraRad);
+    const cxi = Math.round(cx);
+    const cyi = Math.round(cy);
+    const det = isDetected ? 1 : 0;
+    const aura = getGradient(`2d:lens-aura:${cxi}:${cyi}:${auraR}:${det}`, () => {
+      const g = ctx.createRadialGradient(cxi, cyi, 3, cxi, cyi, auraR);
+      if (isDetected) {
+        g.addColorStop(0, 'rgba(0, 255, 65, 0.15)');
+        g.addColorStop(0.7, 'rgba(0, 255, 65, 0.05)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      } else {
+        g.addColorStop(0, 'rgba(253, 224, 71, 0.15)');
+        g.addColorStop(0.7, 'rgba(253, 224, 71, 0.03)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      }
+      return g;
+    });
     ctx.fillStyle = aura;
     ctx.beginPath();
     ctx.arc(cx, cy, auraRad, 0, Math.PI * 2);
@@ -1878,11 +1900,17 @@ export function drawLiveFingerOpticalLens(
     ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
   }
 
-  // Capa translúcida antirreflectante
-  const lensGrad = ctx.createRadialGradient(cx, cy, innerRad * 0.2, cx, cy, innerRad);
-  lensGrad.addColorStop(0, 'rgba(2, 6, 18, 0.10)');
-  lensGrad.addColorStop(0.8, 'rgba(2, 6, 18, 0.35)');
-  lensGrad.addColorStop(1, 'rgba(1, 4, 12, 0.60)');
+  // Capa translúcida antirreflectante (caché: estática por geometría de lente).
+  const lensGrad = getGradient(
+    `2d:lens:${Math.round(cx)}:${Math.round(cy)}:${Math.round(innerRad)}`,
+    () => {
+      const g = ctx.createRadialGradient(cx, cy, innerRad * 0.2, cx, cy, innerRad);
+      g.addColorStop(0, 'rgba(2, 6, 18, 0.10)');
+      g.addColorStop(0.8, 'rgba(2, 6, 18, 0.35)');
+      g.addColorStop(1, 'rgba(1, 4, 12, 0.60)');
+      return g;
+    },
+  );
   ctx.fillStyle = lensGrad;
   ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
 
@@ -2113,10 +2141,16 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     traceCatmullRom(ctx, coords);
     ctx.lineTo(coords[coords.length - 1].x, innerY + innerH);
     ctx.closePath();
-    const areaGrad = ctx.createLinearGradient(0, innerY, 0, innerY + innerH);
-    areaGrad.addColorStop(0, 'rgba(0, 255, 65, 0.20)');
-    areaGrad.addColorStop(0.6, 'rgba(0, 255, 65, 0.06)');
-    areaGrad.addColorStop(1, 'rgba(0, 255, 65, 0)');
+    // Relleno de área (caché: la tira de tendencia es estática por layout).
+    const areaY = Math.round(innerY);
+    const areaH = Math.round(innerH);
+    const areaGrad = getGradient(`2d:trend:${areaY}:${areaH}`, () => {
+      const g = ctx.createLinearGradient(0, areaY, 0, areaY + areaH);
+      g.addColorStop(0, 'rgba(0, 255, 65, 0.20)');
+      g.addColorStop(0.6, 'rgba(0, 255, 65, 0.06)');
+      g.addColorStop(1, 'rgba(0, 255, 65, 0)');
+      return g;
+    });
     ctx.fillStyle = areaGrad;
     ctx.fill();
   }

@@ -34,7 +34,8 @@ export type RenderSection =
   | 'chromeMetrics'
   | 'trend'
   | 'footer'
-  | 'overlay';
+  | 'overlay'
+  | 'vision';
 
 /** Orden canónico de secciones. El índice en este array es el índice interno. */
 export const RENDER_SECTIONS: readonly RenderSection[] = Object.freeze([
@@ -48,6 +49,7 @@ export const RENDER_SECTIONS: readonly RenderSection[] = Object.freeze([
   'trend',
   'footer',
   'overlay',
+  'vision',
 ] as const);
 
 /** Índice por sección para evitar búsquedas lineales en el hot path. */
@@ -66,8 +68,11 @@ export const RENDER_BUDGET = Object.freeze({
   /** Techo de una muestra: por encima es ruido del profiler, no coste real. */
   MAX_SAMPLE_MS: 250,
   /**
-   * Presupuesto por sección en ms. Suman 13.0 ms, dejando ~3.6 ms de holgura
+   * Presupuesto por sección en ms. Suman 14.0 ms, dejando ~2.6 ms de holgura
    * dentro del frame de 16.67 ms a 60 Hz para el trabajo de React y el resto.
+   * `vision` mide el overlay de guía ML (canvas propio, rAF propio): corre en
+   * paralelo al monitor, pero comparte el presupuesto para que un exceso suyo
+   * también dispare el pacing adaptativo.
    */
   BUDGET_MS: Object.freeze({
     staticBlit: 0.6,
@@ -80,6 +85,7 @@ export const RENDER_BUDGET = Object.freeze({
     trend: 1.5,
     footer: 0.8,
     overlay: 0.6,
+    vision: 1.0,
   } as Record<RenderSection, number>),
 });
 

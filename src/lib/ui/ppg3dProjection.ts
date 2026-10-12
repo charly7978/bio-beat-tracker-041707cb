@@ -67,6 +67,8 @@ import {
 } from './previewWindow';
 import { scoreFaceGeometry } from '@/lib/vision/faceGeometry';
 import { fingerRoiFromLandmarks } from '@/lib/vision/fingerGeometry';
+import { getGradient, quantize } from './gradientCache';
+import { getSharedTextMetricsCache } from './compositor/textMetricsCache';
 
 const FONT = '"SF Mono", Consolas, "Roboto Mono", "JetBrains Mono", monospace';
 
@@ -298,27 +300,34 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
 
-  // 1. Fondo espacial profundo con viñeta
-  const bgGrad = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-  bgGrad.addColorStop(0, '#02050e');
-  bgGrad.addColorStop(0.45, '#050b18');
-  bgGrad.addColorStop(1, '#010307');
+  // 1. Fondo espacial profundo con viñeta (caché: estático por layout).
+  const plotY = Math.round(plot.y);
+  const plotH = Math.round(plot.h);
+  const bgGrad = getGradient(`3d:bg:${plotY}:${plotH}`, () => {
+    const g = ctx.createLinearGradient(0, plotY, 0, plotY + plotH);
+    g.addColorStop(0, '#02050e');
+    g.addColorStop(0.45, '#050b18');
+    g.addColorStop(1, '#010307');
+    return g;
+  });
   ctx.fillStyle = bgGrad;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
 
-  // 2. Resplandor atmosférico en el horizonte (Aurora biométrica)
+  // 2. Resplandor atmosférico en el horizonte (Aurora biométrica). El pulso
+  // se cuantiza a pasos de 0.02: el ojo no distingue el escalón y la caché
+  // convierte ~60 construcciones/segundo en lecturas de Map.
   const pulseScale = state.sweepPulse ? Math.max(state.sweepPulse, 0.05) : 0.05;
-  const horizonGlow = ctx.createRadialGradient(
-    proj.vpX,
-    proj.horizonY,
-    4,
-    proj.vpX,
-    proj.horizonY,
-    plot.w * (0.60 + pulseScale * 0.25)
-  );
-  horizonGlow.addColorStop(0, rgba(COLOR.info.hex, 0.30 + pulseScale * 0.15));
-  horizonGlow.addColorStop(0.35, rgba(COLOR.success.hex, 0.14 + pulseScale * 0.08));
-  horizonGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  const pulseQ = quantize(pulseScale, 0.02);
+  const vpXr = Math.round(proj.vpX);
+  const horYr = Math.round(proj.horizonY);
+  const glowR = Math.round(plot.w * (0.60 + pulseQ * 0.25));
+  const horizonGlow = getGradient(`3d:glow:${vpXr}:${horYr}:${glowR}:${pulseQ.toFixed(2)}`, () => {
+    const g = ctx.createRadialGradient(vpXr, horYr, 4, vpXr, horYr, glowR);
+    g.addColorStop(0, rgba(COLOR.info.hex, 0.30 + pulseQ * 0.15));
+    g.addColorStop(0.35, rgba(COLOR.success.hex, 0.14 + pulseQ * 0.08));
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    return g;
+  });
   ctx.fillStyle = horizonGlow;
   ctx.fillRect(plot.x, plot.y, plot.w, proj.horizonY + 80);
 
@@ -374,10 +383,19 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const isCenter = k === 0;
     const isMajor = k % 3 === 0;
 
-    const g = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
-    g.addColorStop(0, `rgba(${isCenter ? C.cyan : isMajor ? C.horizon : C.gridMinor}, ${isCenter ? 0.65 : isMajor ? 0.40 : 0.18})`);
-    g.addColorStop(0.7, `rgba(${isCenter ? C.cyan : isMajor ? C.horizon : C.gridMinor}, 0.08)`);
-    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    // Caché por columna: la geometría solo depende del proyector
+    // (layout + intensity), así que en régimen estable son 0 construcciones.
+    const nx = Math.round(near.x);
+    const ny = Math.round(near.y);
+    const fx = Math.round(far.x);
+    const fy = Math.round(far.y);
+    const g = getGradient(`3d:col:${k}:${nx}:${ny}:${fx}:${fy}`, () => {
+      const grad = ctx.createLinearGradient(nx, ny, fx, fy);
+      grad.addColorStop(0, `rgba(${isCenter ? C.cyan : isMajor ? C.horizon : C.gridMinor}, ${isCenter ? 0.65 : isMajor ? 0.40 : 0.18})`);
+      grad.addColorStop(0.7, `rgba(${isCenter ? C.cyan : isMajor ? C.horizon : C.gridMinor}, 0.08)`);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      return grad;
+    });
 
     ctx.strokeStyle = g;
     ctx.lineWidth = isCenter ? 1.4 : isMajor ? 1.0 : 0.6;
@@ -693,10 +711,19 @@ export function drawFloorOpticalLens3D(
   // que el panel no flote sobre el fondo.
   {
     const shY = cy + ry * 0.18;
-    const contact = ctx.createRadialGradient(cx, shY, innerRx * 0.25, cx, shY, rx * 1.3);
-    contact.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
-    contact.addColorStop(0.6, 'rgba(0, 0, 0, 0.28)');
-    contact.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    // Caché con coords redondeadas: el suavizado mueve la sombra en
+    // subpíxeles la mayoría de frames → acierto casi total.
+    const cxr = Math.round(cx);
+    const shYr = Math.round(shY);
+    const inR = Math.round(innerRx * 0.25);
+    const outR = Math.round(rx * 1.3);
+    const contact = getGradient(`3d:contact:${cxr}:${shYr}:${inR}:${outR}`, () => {
+      const g = ctx.createRadialGradient(cxr, shYr, inR, cxr, shYr, outR);
+      g.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+      g.addColorStop(0.6, 'rgba(0, 0, 0, 0.28)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      return g;
+    });
     ctx.fillStyle = contact;
     ctx.beginPath();
     ctx.ellipse(cx, shY, rx * 1.24, ry * 1.34, 0, 0, Math.PI * 2);
@@ -711,26 +738,37 @@ export function drawFloorOpticalLens3D(
   const auraBoost = phase === 'SEARCHING' ? 0.12 : 0;
   const auraRx = rx * (1.20 + pulse * (0.24 + piFactor * 0.16) + breath + auraBoost);
   const auraRy = ry * (1.20 + pulse * (0.24 + piFactor * 0.16) + breath + auraBoost);
-  const aura = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraRx);
-  // Color del aura por FASE (redundancia forma+color, IEC 60601-1-8):
-  // alerta roja, movimiento ámbar, presencia cian→verde, búsqueda ámbar.
-  if (phase === 'ALERT') {
-    aura.addColorStop(0, rgba(COLOR.danger.hex, 0.32 + pulse * 0.26));
-    aura.addColorStop(0.55, rgba(COLOR.danger.hex, 0.10));
-    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  } else if (phase === 'MOTION') {
-    aura.addColorStop(0, rgba(COLOR.warning.hex, 0.30 + breath));
-    aura.addColorStop(0.55, rgba(COLOR.warning.hex, 0.09));
-    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  } else if (isDetected) {
-    aura.addColorStop(0, rgba(COLOR.alarmLow.hex, 0.30 + pulse * 0.30));
-    aura.addColorStop(0.55, rgba(COLOR.success.hex, 0.14 + pulse * 0.16));
-    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  } else {
-    aura.addColorStop(0, rgba(COLOR.warning.hex, 0.24 + breath));
-    aura.addColorStop(0.55, rgba(COLOR.warning.hex, 0.07));
-    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  }
+  // Caché con pulso/respiración cuantizados: el aura late en pasos de 0.02
+  // (invisibles) en lugar de reconstruirse en cada frame.
+  const pulseQ = quantize(pulse, 0.02);
+  const breathQ = quantize(breath, 0.02);
+  const auraR = Math.round(auraRx);
+  const aura = getGradient(
+    `3d:aura:${Math.round(cx)}:${Math.round(cy)}:${auraR}:${phase}:${isDetected ? 1 : 0}:${pulseQ.toFixed(2)}:${breathQ.toFixed(2)}`,
+    () => {
+      const g = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraRx);
+      // Color del aura por FASE (redundancia forma+color, IEC 60601-1-8):
+      // alerta roja, movimiento ámbar, presencia cian→verde, búsqueda ámbar.
+      if (phase === 'ALERT') {
+        g.addColorStop(0, rgba(COLOR.danger.hex, 0.32 + pulseQ * 0.26));
+        g.addColorStop(0.55, rgba(COLOR.danger.hex, 0.10));
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      } else if (phase === 'MOTION') {
+        g.addColorStop(0, rgba(COLOR.warning.hex, 0.30 + breathQ));
+        g.addColorStop(0.55, rgba(COLOR.warning.hex, 0.09));
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      } else if (isDetected) {
+        g.addColorStop(0, rgba(COLOR.alarmLow.hex, 0.30 + pulseQ * 0.30));
+        g.addColorStop(0.55, rgba(COLOR.success.hex, 0.14 + pulseQ * 0.16));
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      } else {
+        g.addColorStop(0, rgba(COLOR.warning.hex, 0.24 + breathQ));
+        g.addColorStop(0.55, rgba(COLOR.warning.hex, 0.07));
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      }
+      return g;
+    },
+  );
   ctx.save();
   ctx.beginPath();
   ctx.ellipse(cx, cy, auraRx, auraRy, 0, 0, Math.PI * 2);
@@ -809,12 +847,18 @@ export function drawFloorOpticalLens3D(
     // interior viva. Negro opaco = panel muerto; eso no vuelve a pasar.
     ctx.fillStyle = 'rgba(3, 8, 20, 0.55)';
     ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
-    const innerGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, innerRx);
-    const glowPulse = reduced ? 0.10 : 0.08 + pulse * 0.12 + (phase === 'SEARCHING' ? 0.06 : 0);
-    innerGlow.addColorStop(0, isDetected
-      ? rgba(COLOR.alarmLow.hex, glowPulse)
-      : rgba(COLOR.warning.hex, glowPulse * 0.8));
-    innerGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    const glowPulseQ = quantize(reduced ? 0.10 : 0.08 + pulse * 0.12 + (phase === 'SEARCHING' ? 0.06 : 0), 0.02);
+    const innerGlow = getGradient(
+      `3d:inner:${Math.round(cx)}:${Math.round(cy)}:${Math.round(innerRx)}:${isDetected ? 1 : 0}:${glowPulseQ.toFixed(2)}`,
+      () => {
+        const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, innerRx);
+        g.addColorStop(0, isDetected
+          ? rgba(COLOR.alarmLow.hex, glowPulseQ)
+          : rgba(COLOR.warning.hex, glowPulseQ * 0.8));
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        return g;
+      },
+    );
     ctx.fillStyle = innerGlow;
     ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
   }
@@ -840,11 +884,19 @@ export function drawFloorOpticalLens3D(
   }
 
   // Capa de cristal zafiro translúcida (la grilla respira detrás del video).
-  const lensGrad = ctx.createRadialGradient(cx, cy, innerRx * 0.08, cx, cy, innerRx);
-  lensGrad.addColorStop(0, 'rgba(4, 12, 24, 0.06)');
-  lensGrad.addColorStop(0.60, 'rgba(2, 8, 18, 0.15)');
-  lensGrad.addColorStop(0.85, 'rgba(2, 6, 14, 0.30)');
-  lensGrad.addColorStop(1, 'rgba(1, 4, 10, 0.50)');
+  // Caché por geometría redondeada: el cristal solo cambia al redimensionar
+  // o al converger el suavizado de la ventana.
+  const lensGrad = getGradient(
+    `3d:lens:${Math.round(cx)}:${Math.round(cy)}:${Math.round(innerRx)}`,
+    () => {
+      const g = ctx.createRadialGradient(cx, cy, innerRx * 0.08, cx, cy, innerRx);
+      g.addColorStop(0, 'rgba(4, 12, 24, 0.06)');
+      g.addColorStop(0.60, 'rgba(2, 8, 18, 0.15)');
+      g.addColorStop(0.85, 'rgba(2, 6, 14, 0.30)');
+      g.addColorStop(1, 'rgba(1, 4, 10, 0.50)');
+      return g;
+    },
+  );
   ctx.fillStyle = lensGrad;
   ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
 
@@ -876,10 +928,17 @@ export function drawFloorOpticalLens3D(
   const scanBeamY = cy + scanZOffset;
   const ribbonDepth = 6 * tiltRatio;
 
-  const trailGrad = ctx.createLinearGradient(0, scanBeamY - ribbonDepth, 0, scanBeamY + ribbonDepth);
-  trailGrad.addColorStop(0, 'rgba(0, 242, 255, 0)');
-  trailGrad.addColorStop(0.5, isDetected ? 'rgba(0, 242, 255, 0.22)' : rgba(COLOR.warning.hex, 0.16));
-  trailGrad.addColorStop(1, 'rgba(0, 242, 255, 0)');
+  // Estela del escáner: la Y se cuantiza al píxel (el haz barre ~2-3 px por
+  // frame; la caché absorbe los frames en que la Y redondeada no cambia).
+  const beamYr = Math.round(scanBeamY);
+  const ribbonR = Math.round(ribbonDepth);
+  const trailGrad = getGradient(`3d:trail:${beamYr}:${ribbonR}:${isDetected ? 1 : 0}`, () => {
+    const g = ctx.createLinearGradient(0, beamYr - ribbonR, 0, beamYr + ribbonR);
+    g.addColorStop(0, 'rgba(0, 242, 255, 0)');
+    g.addColorStop(0.5, isDetected ? 'rgba(0, 242, 255, 0.22)' : rgba(COLOR.warning.hex, 0.16));
+    g.addColorStop(1, 'rgba(0, 242, 255, 0)');
+    return g;
+  });
   ctx.fillStyle = trailGrad;
   ctx.fillRect(cx - innerRx * 0.76, scanBeamY - ribbonDepth, innerRx * 1.52, ribbonDepth * 2);
 
@@ -997,18 +1056,22 @@ export function drawFloorOpticalLens3D(
     { kind: badgeCue.kind, signalLive: badgeSignalLive },
   );
 
-  // Badge LEGIBLE a distancia de brazo: 12px mínimo.
-  ctx.font = `bold 12px ${FONT}`;
+  // Badge LEGIBLE a distancia de brazo: 12px mínimo. Medición vía caché
+  // compartida (D8): el texto del badge es estable y medirlo directo costaba
+  // hasta N+2 measureText por frame en el peor caso del recorte.
+  const badgeFont = `bold 12px ${FONT}`;
+  ctx.font = badgeFont;
+  const tmCache = getSharedTextMetricsCache();
   const maxBadgeW = 220;
   let badgeText = badge.text;
-  const textW = ctx.measureText(badgeText).width;
+  const textW = tmCache.measure(ctx, badgeFont, badgeText);
   if (textW > maxBadgeW - 24) {
-    while (badgeText.length > 4 && ctx.measureText(badgeText + '…').width > maxBadgeW - 24) {
+    while (badgeText.length > 4 && tmCache.measure(ctx, badgeFont, badgeText + '…') > maxBadgeW - 24) {
       badgeText = badgeText.slice(0, -1);
     }
     badgeText += '…';
   }
-  const badgeW = Math.max(isDetected ? 142 : 114, Math.min(maxBadgeW, Math.ceil(ctx.measureText(badgeText).width + 34)));
+  const badgeW = Math.max(isDetected ? 142 : 114, Math.min(maxBadgeW, Math.ceil(tmCache.measure(ctx, badgeFont, badgeText) + 34)));
   const badgeH = 22;
   // Sujeto dentro del plot: fuera del clip rectangular el badge es invisible.
   const plotBottom = state.layout.plot.y + state.layout.plot.h;
@@ -1068,20 +1131,20 @@ const T_CREST = new Float32Array(3);
 const T_FOOT = new Float32Array(3);
 const T_BACK = new Float32Array(3);
 
-// Caché de gradiente de la cara del muro: cero createLinearGradient por frame
-// en régimen estable (se invalida solo si cambia geometría o estado revelado).
-let FACE_GRAD_KEY = '';
-let FACE_GRAD: CanvasGradient | null = null;
-
+// Gradiente de la cara del muro (vía caché central: cero createLinearGradient
+// por frame en régimen estable; se invalida solo si cambia geometría o el
+// estado revelado).
 function getFaceGradient(
   ctx: CanvasRenderingContext2D,
   nearY: number,
   horizonY: number,
   revealed: boolean,
 ): CanvasGradient {
-  const key = `${nearY | 0}:${horizonY | 0}:${revealed ? 1 : 0}`;
-  if (key !== FACE_GRAD_KEY || !FACE_GRAD) {
-    const g = ctx.createLinearGradient(0, nearY, 0, horizonY);
+  const ny = Math.round(nearY);
+  const hy = Math.round(horizonY);
+  const rv = revealed ? 1 : 0;
+  return getGradient(`3d:face:${ny}:${hy}:${rv}`, () => {
+    const g = ctx.createLinearGradient(0, ny, 0, hy);
     if (revealed) {
       g.addColorStop(0, `rgba(${SIGNAL_RGB}, 0.05)`);
       g.addColorStop(0.55, `rgba(${SIGNAL_RGB}, 0.15)`);
@@ -1090,27 +1153,24 @@ function getFaceGradient(
       g.addColorStop(0, rgba(COLOR.textDim.hex, 0.03));
       g.addColorStop(1, rgba(COLOR.textDim.hex, 0.09));
     }
-    FACE_GRAD = g;
-    FACE_GRAD_KEY = key;
-  }
-  return FACE_GRAD;
+    return g;
+  });
 }
 
-// Caché del degradado del REFLEJO: se desvanece a cero hacia el borde inferior
-// del plot para que la zona clampeada nunca se lea como una banda plana ni
-// tape las etiquetas temporales de la grilla.
-let REFLECT_GRAD_KEY = '';
-let REFLECT_GRAD: CanvasGradient | null = null;
-
+// Degradado del REFLEJO (vía caché central): se desvanece a cero hacia el
+// borde inferior del plot para que la zona clampeada nunca se lea como una
+// banda plana ni tape las etiquetas temporales de la grilla.
 function getReflectGradient(
   ctx: CanvasRenderingContext2D,
   horizonY: number,
   plotBottom: number,
   revealed: boolean,
 ): CanvasGradient {
-  const key = `${horizonY | 0}:${plotBottom | 0}:${revealed ? 1 : 0}`;
-  if (key !== REFLECT_GRAD_KEY || !REFLECT_GRAD) {
-    const g = ctx.createLinearGradient(0, horizonY, 0, plotBottom);
+  const hy = Math.round(horizonY);
+  const pb = Math.round(plotBottom);
+  const rv = revealed ? 1 : 0;
+  return getGradient(`3d:reflect:${hy}:${pb}:${rv}`, () => {
+    const g = ctx.createLinearGradient(0, hy, 0, pb);
     if (revealed) {
       g.addColorStop(0, `rgba(${SIGNAL_RGB}, 0.16)`);
       g.addColorStop(0.6, `rgba(${SIGNAL_RGB}, 0.06)`);
@@ -1119,10 +1179,8 @@ function getReflectGradient(
       g.addColorStop(0, rgba(COLOR.textDim.hex, 0.06));
       g.addColorStop(1, rgba(COLOR.textDim.hex, 0));
     }
-    REFLECT_GRAD = g;
-    REFLECT_GRAD_KEY = key;
-  }
-  return REFLECT_GRAD;
+    return g;
+  });
 }
 
 /** Catmull-Rom C1 sobre arrays del pool (asignación cero). */
@@ -1841,12 +1899,18 @@ function drawFingerGuide3D(
   ctx.beginPath();
   ctx.ellipse(cx, cy, outer, outer * tiltRatio, 0, 0, Math.PI * 2);
   ctx.stroke();
-  // Núcleo de fijación (glow radial).
-  const corePulse = reduced ? 0.4 : 0.3 + pulse * 0.3;
+  // Núcleo de fijación (glow radial, caché con pulso cuantizado).
+  const corePulseQ = quantize(reduced ? 0.4 : 0.3 + pulse * 0.3, 0.02);
   const coreR = core * (reduced ? 1 : 1 + pulse * 0.25);
-  const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
-  coreGrad.addColorStop(0, `rgba(${reticleRgb}, ${corePulse.toFixed(3)})`);
-  coreGrad.addColorStop(1, `rgba(${reticleRgb}, 0)`);
+  const coreGrad = getGradient(
+    `3d:core:${Math.round(cx)}:${Math.round(cy)}:${Math.round(coreR)}:${reticleRgb}:${corePulseQ.toFixed(2)}`,
+    () => {
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
+      g.addColorStop(0, `rgba(${reticleRgb}, ${corePulseQ.toFixed(3)})`);
+      g.addColorStop(1, `rgba(${reticleRgb}, 0)`);
+      return g;
+    },
+  );
   ctx.fillStyle = coreGrad;
   ctx.beginPath();
   ctx.ellipse(cx, cy, coreR, coreR * tiltRatio, 0, 0, Math.PI * 2);
@@ -2173,9 +2237,19 @@ function drawFaceGuide3D(
         geom,
         true,
       );
-      const g = ctx.createRadialGradient(r.cx, r.cy, 0, r.cx, r.cy, Math.max(r.rx, r.ry));
-      g.addColorStop(0, `rgba(${SIGNAL_RGB}, ${(beat * 0.55).toFixed(3)})`);
-      g.addColorStop(1, `rgba(${SIGNAL_RGB}, 0)`);
+      // Caché por región + latido cuantizado: la máscara facial se suaviza,
+      // así que las coords redondeadas aciertan la mayoría de frames.
+      const beatQ = quantize(beat * 0.55, 0.02);
+      const rr = Math.round(Math.max(r.rx, r.ry));
+      const g = getGradient(
+        `3d:facemask:${Math.round(r.cx)}:${Math.round(r.cy)}:${rr}:${beatQ.toFixed(2)}`,
+        () => {
+          const grad = ctx.createRadialGradient(r.cx, r.cy, 0, r.cx, r.cy, Math.max(r.rx, r.ry));
+          grad.addColorStop(0, `rgba(${SIGNAL_RGB}, ${beatQ.toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${SIGNAL_RGB}, 0)`);
+          return grad;
+        },
+      );
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2);

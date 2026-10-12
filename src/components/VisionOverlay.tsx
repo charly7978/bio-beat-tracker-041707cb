@@ -7,6 +7,8 @@ import type { ContactState } from '@/types/signal';
 import type { ContactVerdict } from '@/lib/optics/contactModel';
 import { COLOR, TYPE, FONT, type ColorToken } from '@/design/tokens';
 import { rgba } from '@/design/color';
+import { getGradient } from '@/lib/ui/gradientCache';
+import { timed, type RenderBudget } from '@/lib/ui/renderBudget';
 
 function toContactVerdict(state: ContactState): ContactVerdict {
   switch (state) {
@@ -86,10 +88,16 @@ function drawFingerGuide(
   ctx.ellipse(opticalX, opticalY, outer, outer, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Core
-  const coreGrad = ctx.createRadialGradient(opticalX, opticalY, 0, opticalX, opticalY, core);
-  coreGrad.addColorStop(0, guideColor(token, 0.4));
-  coreGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  // Core (caché: la retícula es estática por tamaño de canvas + tono).
+  const coreGrad = getGradient(
+    `vo:core:${Math.round(width)}:${Math.round(height)}:${cue.tone}`,
+    () => {
+      const g = ctx.createRadialGradient(opticalX, opticalY, 0, opticalX, opticalY, core);
+      g.addColorStop(0, guideColor(token, 0.4));
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      return g;
+    },
+  );
   ctx.fillStyle = coreGrad;
   ctx.beginPath();
   ctx.ellipse(opticalX, opticalY, core, core, 0, 0, Math.PI * 2);
@@ -237,9 +245,17 @@ function drawFaceGuide(
     const rrx = roi.nw * width / 2;
     const rry = roi.nh * height / 2;
 
-    const grad = ctx.createRadialGradient(rx, ry, 0, rx, ry, Math.max(rrx, rry));
-    grad.addColorStop(0, guideColor(COLOR.success, 0.6));
-    grad.addColorStop(1, guideColor(COLOR.success, 0));
+    // ROIs faciales (caché por geometría redondeada: la caja ML llega a
+    // 6-10 Hz con jitter de píxeles, la mayoría de frames acierta).
+    const grad = getGradient(
+      `vo:roi:${Math.round(rx)}:${Math.round(ry)}:${Math.round(Math.max(rrx, rry))}`,
+      () => {
+        const g = ctx.createRadialGradient(rx, ry, 0, rx, ry, Math.max(rrx, rry));
+        g.addColorStop(0, guideColor(COLOR.success, 0.6));
+        g.addColorStop(1, guideColor(COLOR.success, 0));
+        return g;
+      },
+    );
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.ellipse(rx, ry, rrx, rry, 0, 0, Math.PI * 2);
@@ -362,7 +378,18 @@ export function VisionOverlay({
 
   useEffect(() => {
     const loop = () => {
-      draw();
+      // Coste del overlay en el MISMO presupuesto del monitor (sección
+      // `vision`): si la guía ML se pasa de presupuesto, el diagnóstico
+      // `overBudget()` lo señala igual que cualquier capa del monitor.
+      const shared =
+        typeof window !== 'undefined'
+          ? (window.__ppgRenderBudget as RenderBudget | null | undefined)
+          : undefined;
+      if (shared) {
+        timed(shared, 'vision', draw);
+      } else {
+        draw();
+      }
       animationRef.current = requestAnimationFrame(loop);
     };
     animationRef.current = requestAnimationFrame(loop);

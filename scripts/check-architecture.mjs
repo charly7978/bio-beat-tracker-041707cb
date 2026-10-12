@@ -39,6 +39,7 @@ const REQUIRED_FILES = [
   'src/modules/HeartBeatProcessor.ts',
   'src/modules/signal-processing/PPGSignalProcessor.ts',
   'src/modules/vital-signs/CalibrationManager.ts',
+  'src/lib/ui/gradientCache.ts',
 ];
 
 const SINGLETON_EXPORTS = [
@@ -115,6 +116,40 @@ for (const file of files) {
     if (!rel.includes('vitalThresholds.ts')) {
       warnings.push(`RR_THRESHOLD_OUTSIDE_CONFIG  ${rel}`);
     }
+  }
+}
+
+// Render 60 fps (plan Paso 6): el hot path del canvas de presentación no
+// puede usar shadowBlur real (MDN/web.dev: coste GPU por frame) ni leer
+// píxeles de vuelta (getImageData sincroniza CPU↔GPU y mata el frame).
+// - shadowBlur solo se permite como reset defensivo `= 0`.
+// - getImageData se prohíbe en los módulos del canvas de presentación y guía.
+const shadowAssignRe = /shadowBlur\s*=\s*([^;\n]+)/g;
+const getImageDataRe = /getImageData\s*\(/;
+const PRESENTATION_FILES = [
+  'src/components/PPGSignalMeter.tsx',
+  'src/components/VisionOverlay.tsx',
+  'src/components/PoincarePlot.tsx',
+  'src/lib/ui/ppgCanvasRenderer.ts',
+  'src/lib/ui/ppg3dProjection.ts',
+];
+for (const file of files) {
+  const rel = relative(ROOT, file).replace(/\\/g, '/');
+  if (!rel.startsWith('src/lib/ui/') && !rel.startsWith('src/components/')) continue;
+  if (rel.includes('__tests__')) continue;
+  const src = readFileSync(file, 'utf8');
+  let shadowBad = false;
+  for (const m of src.matchAll(shadowAssignRe)) {
+    if (m[1].trim() !== '0') {
+      shadowBad = true;
+      break;
+    }
+  }
+  if (shadowBad) {
+    errors.push(`SHADOWBLUR_HOTPATH  ${rel} (solo se permite el reset defensivo \`shadowBlur = 0\`)`);
+  }
+  if (PRESENTATION_FILES.includes(rel) && getImageDataRe.test(src)) {
+    errors.push(`GETIMAGEDATA_PRESENTATION  ${rel} (prohibido leer píxeles del canvas de presentación)`);
   }
 }
 
