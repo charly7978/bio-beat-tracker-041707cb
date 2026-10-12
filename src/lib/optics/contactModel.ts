@@ -148,7 +148,7 @@ export function observeContact(
   dcLevel: number,
   acAmplitude: number,
   saturationRatio: number,
-  hintGeometry?: number,
+  _hintGeometry?: number,
 ): ContactEvidence {
   const O = VITAL_THRESHOLDS.OPTICS;
   state.acHistory.push(acAmplitude);

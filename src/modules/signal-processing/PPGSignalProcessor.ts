@@ -43,7 +43,7 @@ import {
   classifyFingerPlacement,
   placementHintText,
   smoothPlacementMode,
-} from '../../lib/finger/fingerPlacementProfile';
+} from '../../lib/finger/fingerPlacementClassifier';
 import {
   computePlacementGeometry,
   updateFieldEMA,
