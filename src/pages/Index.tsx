@@ -18,6 +18,7 @@ import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
 import { PoincarePlot } from "@/components/PoincarePlot";
 import { WebrtcCallWidget } from "@/components/WebrtcCallWidget";
+import VisionOverlay from "@/components/VisionOverlay";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
 import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
 import type { ContactState } from "@/types/signal";
@@ -1012,6 +1013,13 @@ const vision = useVisionTracker({
             isMonitoring={session.isCameraOn}
             measurementMode={measurementMode}
             faceDetected={lastSignal?.faceDetected}
+          />
+          <VisionOverlay
+            hand={vision.hand}
+            face={vision.face}
+            status={vision.status}
+            measurementMode={measurementMode}
+            contactVerdict={lastSignal?.contactState ?? 'NO_CONTACT'}
           />
         </div>
 

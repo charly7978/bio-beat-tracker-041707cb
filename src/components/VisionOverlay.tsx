@@ -3,15 +3,27 @@ import type { HandVisionFrame, FaceVisionFrame, VisionStatus } from '@/lib/visio
 import { scoreFingerGeometry, fingerRoiFromLandmarks } from '@/lib/vision/fingerGeometry';
 import { scoreFaceGeometry, faceRoisFromDetection } from '@/lib/vision/faceGeometry';
 import { mapFingerGuidance, mapFaceGuidance } from '@/lib/vision/guidanceMapper';
+import type { ContactState } from '@/types/signal';
 import type { ContactVerdict } from '@/lib/optics/contactModel';
+
+function toContactVerdict(state: ContactState): ContactVerdict {
+  switch (state) {
+    case 'STABLE_CONTACT':
+      return 'OPTIMAL';
+    case 'UNSTABLE_CONTACT':
+      return 'UNKNOWN';
+    case 'NO_CONTACT':
+    default:
+      return 'NO_CONTACT';
+  }
+}
 
 interface VisionOverlayProps {
   hand: HandVisionFrame | null;
   face: FaceVisionFrame | null;
   status: VisionStatus;
   measurementMode: 'finger' | 'gym';
-  contactVerdict: ContactVerdict;
-  quality: number;
+  contactVerdict: ContactState;
   className?: string;
 }
 
@@ -32,7 +44,7 @@ const FACE_GUIDE_COLORS = {
 function drawFingerGuide(
   ctx: CanvasRenderingContext2D,
   hand: HandVisionFrame,
-  verdict: ContactVerdict,
+  verdict: ContactState,
   width: number,
   height: number
 ): void {
@@ -40,11 +52,8 @@ function drawFingerGuide(
 
   const geo = scoreFingerGeometry(hand.landmarks);
   const seed = fingerRoiFromLandmarks(hand.landmarks);
-  const cue = mapFingerGuidance(geo, verdict);
+  const cue = mapFingerGuidance(geo, toContactVerdict(verdict));
   const color = FINGER_GUIDE_COLORS[cue.tone];
-
-  const cx = hand.landmarks[0].x * width;
-  const cy = hand.landmarks[0].y * height;
 
   ctx.save();
   ctx.globalAlpha = 0.9;
@@ -292,7 +301,6 @@ export function VisionOverlay({
   status,
   measurementMode,
   contactVerdict,
-  quality,
   className = '',
 }: VisionOverlayProps): React.ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -331,7 +339,7 @@ export function VisionOverlay({
         drawFaceGuide(ctx, face!, width, height);
       }
     };
-  }, [hand, face, status, measurementMode, contactVerdict, quality]);
+  }, [hand, face, status, measurementMode, contactVerdict]);
 
   useEffect(() => {
     const loop = () => {
