@@ -38,10 +38,13 @@ const errors = [];
 const warnings = [];
 
 // Colores permitidos: los de CLINICAL_PALETTE (canvas) + blanco/negro base
+// + #020814 (tinta documentada del fallback de .glass-phase para color-mix,
+//   usada una sola vez con comentario; no es un sembrado por uso).
 const ALLOWED_HEX = new Set([
   '#00ff41', '#ff3333', '#fde047', '#67e8f9',
   '#ffffff', '#000000', '#050505',
   '#64748b', '#94a3b8',
+  '#020814',
 ]);
 
 // Patrones de colores sembrados
@@ -82,6 +85,11 @@ for (const file of files) {
       const hex = match[0].toLowerCase();
       if (!ALLOWED_HEX.has(hex)) {
         const line = src.slice(0, match.index).split('\n').length;
+        const lineText = src.split('\n')[line - 1] ?? '';
+        // Las declaraciones de custom properties en :root SON la capa de
+        // tokens para CSS (puente documentado hacia COLOR.*): no son usos
+        // sembrados. Solo se permite el bloque de vars --acq-*.
+        if (/^\s*--acq-[a-z-]+\s*:/.test(lineText)) continue;
         errors.push(`COLOR_VIOLATION  ${rel}:${line}  ${match[0]} no derivado de tokens`);
       }
     }

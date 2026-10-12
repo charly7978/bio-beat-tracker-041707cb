@@ -20,8 +20,8 @@ export class RootErrorBoundary extends React.Component<RootErrorBoundaryProps, R
     return { hasError: true };
   }
 
-  componentDidCatch(error: Error) {
-    logError('RootErrorBoundary', 'caught:', error.message);
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    logError('RootErrorBoundary', 'caught:', error.message, info.componentStack);
   }
 
   render() {

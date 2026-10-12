@@ -20,6 +20,8 @@ export function MetricTile({ label, value, unit, status = 'normal', ariaLabel }:
   return (
     <div
       role="group"
+      aria-live="polite"
+      aria-atomic="true"
       aria-label={ariaLabel ?? `${label}: ${value} ${unit ?? ''}`}
       style={{
         background: `color-mix(in oklch, ${COLOR.surface.css} 70%, transparent)`,

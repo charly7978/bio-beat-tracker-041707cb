@@ -116,7 +116,7 @@ function drawFingerGuide(
   ctx.fill();
   ctx.beginPath();
   ctx.arc(tipX, tipY, tipR, 0, Math.PI * 2);
-  ctx.fillStyle = '#e0f2fe';
+  ctx.fillStyle = '#ffffff';
   ctx.fill();
 
   // ROI ellipse from seed

@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { COLOR, RADIUS, SPACE, TYPE, Z } from '@/design/tokens';
+import { COLOR, RADIUS, SPACE, TYPE, SHADOW, Z } from '@/design/tokens';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 export interface MedicalModalProps {
@@ -9,9 +9,11 @@ export interface MedicalModalProps {
   title: string;
   children: React.ReactNode;
   maxWidth?: string;
+  /** Capa de apilado. Por defecto Z.modal; el disclaimer usa Z.boot + 10. */
+  zIndex?: number;
 }
 
-export function MedicalModal({ open, onClose, title, children, maxWidth = '28rem' }: MedicalModalProps) {
+export function MedicalModal({ open, onClose, title, children, maxWidth = '28rem', zIndex = Z.modal }: MedicalModalProps) {
   const { setRef } = useFocusTrap<HTMLDivElement>(open, onClose);
 
   useEffect(() => {
@@ -29,7 +31,7 @@ export function MedicalModal({ open, onClose, title, children, maxWidth = '28rem
     <div
       className="fixed inset-0 flex items-center justify-center"
       style={{
-        zIndex: Z.modal,
+        zIndex,
         background: 'rgba(0, 0, 0, 0.85)',
         backdropFilter: 'blur(8px)',
         WebkitBackdropFilter: 'blur(8px)',
@@ -48,7 +50,7 @@ export function MedicalModal({ open, onClose, title, children, maxWidth = '28rem
           background: `color-mix(in oklch, ${COLOR.surface.css} 95%, transparent)`,
           border: `1px solid color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`,
           borderRadius: RADIUS.lg,
-          boxShadow: '0 24px 48px -12px rgba(0, 0, 0, 0.7)',
+          boxShadow: SHADOW.xl,
           maxWidth,
           width: '92%',
           maxHeight: '85vh',

@@ -159,8 +159,8 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       sumSumSq += sumTerm * sumTerm;
     }
 
-    const sd1 = Math.sqrt((sumDiffSq / (2 * n)));
-    const sd2 = Math.sqrt((sumSumSq / (2 * n)));
+    const sd1 = n > 1 ? Math.sqrt((sumDiffSq / (2 * (n - 1)))) : 0;
+    const sd2 = n > 1 ? Math.sqrt((sumSumSq / (2 * (n - 1)))) : 0;
 
     // 4. Dibujar Elipse de Confianza Poincaré (si hay suficientes puntos)
     if (n >= 4) {
@@ -223,14 +223,26 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
   }, [rrIntervals, width, height]);
 
   return (
-    <div className="relative flex flex-col items-center justify-center p-3 rounded-2xl border shadow-2xl overflow-hidden glass-card" style={{ borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` }}>
+    <div
+      className="relative flex flex-col items-center justify-center p-3 rounded-2xl shadow-2xl overflow-hidden"
+      style={{
+        background: `color-mix(in oklch, ${COLOR.surface.css} 70%, transparent)`,
+        border: `1px solid color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`,
+      }}
+    >
       <div className="flex items-center gap-1.5 mb-2">
         <div className="w-2 h-2 rounded-full animate-pulse" style={{ background: `color-mix(in oklch, ${COLOR.alarmLow.css} 60%, transparent)` }} />
         <span className="font-bold tracking-wider uppercase" style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-mono)', color: `color-mix(in oklch, ${COLOR.alarmLow.css} 70%, transparent)` }}>
           Espacio HRV (Gráfico de Poincaré)
         </span>
       </div>
-      <canvas ref={canvasRef} className="rounded-xl shadow-inner" style={{ border: `1px solid color-mix(in oklch, ${COLOR.border.css} 30%, transparent)` }} />
+      <canvas
+        ref={canvasRef}
+        role="img"
+        aria-label={`Gráfico de Poincaré de variabilidad cardíaca. SD1: ${Math.round(sd1)} ms, SD2: ${Math.round(sd2)} ms. Diagonal indica ritmo constante; dispersión perpendicular indica modulación autonómica.`}
+        className="rounded-xl shadow-inner"
+        style={{ border: `1px solid color-mix(in oklch, ${COLOR.border.css} 30%, transparent)` }}
+      />
       <div className="mt-2 max-w-[220px] text-center leading-relaxed" style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-mono)', color: COLOR.textDim.css }}>
         Diagonal: ritmo sinusal constante. Dispersión perpendicular: modulación autonómica (HRV).
       </div>

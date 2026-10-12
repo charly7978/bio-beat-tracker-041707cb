@@ -62,7 +62,7 @@
      *
      * Los nombres son los canónicos de los paquetes variables ("X Variable").
      */
-    --font-sans: "Inter Variable", system-ui, -applesystem, "Segoe UI", Roboto, sans-serif;
+    --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --font-heading: "Outfit Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
     --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Consolas, monospace;
 

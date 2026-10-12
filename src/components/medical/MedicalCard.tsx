@@ -14,10 +14,12 @@ export function MedicalCard({ children, className = '', onClick, role, ariaLabel
 
   return (
     <Component
+      type={onClick ? 'button' : undefined}
       className={className}
       onClick={onClick}
       role={role}
       aria-label={ariaLabel}
+      tabIndex={onClick ? 0 : undefined}
       style={{
         background: `color-mix(in oklch, ${COLOR.surface.css} 82%, transparent)`,
         backdropFilter: 'blur(14px)',
@@ -26,6 +28,7 @@ export function MedicalCard({ children, className = '', onClick, role, ariaLabel
         borderRadius: RADIUS.lg,
         boxShadow: SHADOW.md,
         padding: SPACE.md,
+        outline: 'none',
       }}
     >
       {children}
