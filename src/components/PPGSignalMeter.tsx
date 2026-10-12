@@ -188,8 +188,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   });
 
   const sweepPulseRef = useRef(0);
-  /** Cerrojo de flanco del latido: el renderer solo nace el pulso en 0→1. */
-  const prevPeakRef = useRef(false);
   const lastPeakProcessedRef = useRef(0);
   const arrActiveUntilRef = useRef(0);
   /** Latch: la onda se revela solo cuando la adquisición llega a READY (señal estable). */
@@ -564,9 +562,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     canvas.height = Math.floor(cssH * dpr);
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
-    // desynchronized: el compositor no bloquea el rAF esperando al vsync del
-    // hilo principal (menos jitter en el timestamp del frame; Fase 0).
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (ctx) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       // Clínico: sin suavizado (grid bitmap nítida, trazo 2px quirúrgico).
@@ -713,13 +709,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         animationRef.current = requestAnimationFrame(render);
         return;
       }
-      // Contexto cacheado (re-fetch solo si el resize lo invalidó). Mismas
-      // opciones que en recomputeLayout: con opciones distintas getContext
-      // devolvería igualmente el contexto existente, pero la paridad evita
-      // confusión sobre qué flags están activos.
+      // Contexto cacheado (re-fetch solo si el resize lo invalidó).
       let ctx = ctx2dRef.current;
       if (!ctx || ctx.canvas !== canvas) {
-        ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+        ctx = canvas.getContext('2d', { alpha: false });
         ctx2dRef.current = ctx;
       }
       if (!ctx) {
@@ -857,7 +850,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         amplitudeStats: amplitudeStatsRef.current,
         waveGain: waveGainRef.current,
         sweepPulse: sweepPulseRef.current,
-        prevIsPeak: prevPeakRef.current,
         ibiDisplay: ibiDisplayRef.current,
         buffer: dataBufferRef.current,
         lastArrhythmiaCount: lastArrhythmiaCountRef.current,
@@ -907,7 +899,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
 
       sweepPulseRef.current = reducedMotionRef.current ? 0 : renderState.sweepPulse;
-      prevPeakRef.current = p.isPeak;
       lastPeakProcessedRef.current = renderState.lastPeakProcessedTime;
       arrActiveUntilRef.current = renderState.arrActiveUntil;
       lastArrhythmiaCountRef.current = renderState.lastArrhythmiaCount;
@@ -951,7 +942,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     bpmStatsRef.current = { min: 0, max: 0, sum: 0, n: 0 };
     bpmTrendRef.current = [];
     const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { alpha: false, desynchronized: true });
+    const ctx = canvas?.getContext('2d');
     if (ctx) {
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, canvas!.width, canvas!.height);

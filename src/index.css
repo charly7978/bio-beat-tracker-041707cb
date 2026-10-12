@@ -62,9 +62,23 @@
      *
      * Los nombres son los canónicos de los paquetes variables ("X Variable").
      */
-    --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-sans: "Inter Variable", system-ui, -applesystem, "Segoe UI", Roboto, sans-serif;
     --font-heading: "Outfit Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
     --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Consolas, monospace;
+
+    --acq-valid: #34d399;
+    --acq-valid-border: rgba(52, 211, 153, 0.45);
+    --acq-warmup: #fbbf24;
+    --acq-warmup-border: rgba(251, 191, 36, 0.45);
+    --acq-error: #f87171;
+    --acq-error-border: rgba(248, 113, 113, 0.45);
+    --acq-torch: #fcd34d;
+    --acq-torch-border: rgba(252, 211, 77, 0.45);
+    --acq-motion: #fb923c;
+    --acq-motion-border: rgba(251, 146, 60, 0.45);
+    --acq-exp: #fcd34d;
+    --acq-exp-bg: rgba(245, 158, 11, 0.2);
+    --acq-exp-border: rgba(245, 158, 11, 0.3);
   }
 
   .dark {
@@ -113,6 +127,57 @@
   }
 }
 
+/* Glassmorphism & Visual Aesthetics */
+@layer utilities {
+  .glass-panel {
+    background: rgba(6, 11, 22, 0.78);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.6);
+  }
+
+  .glass-card {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.7) 0%, rgba(6, 11, 25, 0.85) 100%);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    box-shadow: 0 10px 30px -8px rgba(0, 0, 0, 0.5);
+  }
+
+  .glass-card-interactive {
+    @apply glass-card transition-all duration-300 hover:border-emerald-500/30 hover:shadow-emerald-950/20 hover:translate-y-[-1px] active:translate-y-[0px];
+  }
+
+  .glow-emerald {
+    box-shadow: 0 0 35px -5px rgba(16, 185, 129, 0.45), 0 0 15px 0 rgba(52, 211, 153, 0.25);
+  }
+
+  .glow-cyan {
+    box-shadow: 0 0 35px -5px rgba(6, 182, 212, 0.45), 0 0 15px 0 rgba(34, 211, 238, 0.25);
+  }
+
+  .glow-rose {
+    box-shadow: 0 0 35px -5px rgba(244, 63, 94, 0.45), 0 0 15px 0 rgba(251, 113, 133, 0.25);
+  }
+
+  .glow-amber {
+    box-shadow: 0 0 35px -5px rgba(245, 158, 11, 0.45), 0 0 15px 0 rgba(251, 191, 36, 0.25);
+  }
+
+  .text-glow-emerald {
+    text-shadow: 0 0 12px rgba(16, 185, 129, 0.7), 0 0 24px rgba(16, 185, 129, 0.35);
+  }
+
+  .text-glow-cyan {
+    text-shadow: 0 0 12px rgba(6, 182, 212, 0.7), 0 0 24px rgba(6, 182, 212, 0.35);
+  }
+
+  .text-glow-rose {
+    text-shadow: 0 0 12px rgba(244, 63, 94, 0.7), 0 0 24px rgba(244, 63, 94, 0.35);
+  }
+}
+
 /* Animations — solo las usadas en src (verificado por grep): cardiac
    (héroes de latido), phase-breathe (guía/botón idle), success-pop y
    comfort-fade (una sola vez). Sin ripple/hologram/scanline/shimmer muertos. */
@@ -126,6 +191,50 @@
 
 .animate-cardiac {
   animation: cardiac-pulse 1.2s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+}
+
+/* Acquisition-state tokens: color semántico único para cada estado de
+   cámara/señal en vivo, resultado, historial y cuenta. */
+@layer utilities {
+  .acq-valid {
+    color: var(--acq-valid);
+    border-color: var(--acq-valid-border);
+  }
+
+  .acq-warmup {
+    color: var(--acq-warmup);
+    border-color: var(--acq-warmup-border);
+  }
+
+  .acq-nofinger {
+    color: var(--acq-error);
+    border-color: var(--acq-error-border);
+  }
+
+  .acq-torch {
+    color: var(--acq-torch);
+    border-color: var(--acq-torch-border);
+  }
+
+  .acq-motion {
+    color: var(--acq-motion);
+    border-color: var(--acq-motion-border);
+  }
+
+  /* Etiqueta persistente de estimación experimental (bienestar, no médica).
+     Piso tipográfico: 11px (TYPE.MICRO). */
+  .badge-exp {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    letter-spacing: 0.06em;
+    background: var(--acq-exp-bg);
+    color: var(--acq-exp);
+    border: 1px solid var(--acq-exp-border);
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
 }
 
 /* Jerarquía por fase + zona de pulgar (una mano, dedo en trasera) — 2026.
@@ -158,6 +267,18 @@
 }
 
 @layer utilities {
+  /* Píldora de guía de fase: transparencia perfecta con color-mix real.
+     Fallback hex primero para navegadores sin oklch/color-mix (caniuse 92%). */
+  .glass-phase {
+    background: rgba(2, 8, 20, 0.82);
+    background: color-mix(in oklch, #020814 82%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border: 1px solid color-mix(in oklch, #ffffff 22%, transparent);
+    box-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.65);
+  }
+
   /* Celebración única de éxito + aparición cálida (una sola vez). */
   .animate-success-pop {
     animation: success-pop 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -185,21 +306,10 @@
   }
 }
 
-/* Accesibilidad: foco visible y respeto a movimiento reducido.
-   El anillo de foco usa el TOKEN `COLOR.focus` (cian, H 210), no `--ring`
-   (esmeralda): el verde está reservado al trazo ECG y al estado "válido", así
-   que un foco verde se lee como estado de señal en lugar de como foco. El
-   valor se declara en las dos formas (hex primero como fallback, luego oklch)
-   y `src/design/__tests__/domTokens.test.ts` verifica la paridad con
-   `tokens.ts`: si alguien cambia un lado y no el otro, la suite cae. */
-:root {
-  --focus-ring: #3adaf2;
-  --focus-ring: oklch(0.82 0.13 210);
-}
-
+/* Accesibilidad: foco visible y respeto a movimiento reducido. */
 @layer base {
   :focus-visible {
-    outline: 2px solid var(--focus-ring);
+    outline: 2px solid hsl(var(--ring));
     outline-offset: 2px;
   }
 }

@@ -8,18 +8,6 @@
 import React, { Component, ReactNode } from 'react';
 import { logError } from '@/utils/logger';
 import { Activity, AlertTriangle, RefreshCw } from 'lucide-react';
-import { COLOR } from '@/design/tokens';
-import { ERROR_ICON_SIZE, errorBoundaryStyles } from './errorBoundaryStyles';
-
-/**
- * Cálculo de signos vitales caído = ALARMA (IEC 60601-1-8): no hay métrica
- * fiable que publicar. El "Modo Degradado" (solo FC) es la salida informativa.
- * Ver mapa en `errorBoundaryStyles.ts`.
- */
-const ACCENT = COLOR.danger;
-const ACCENT_INFO = COLOR.info;
-const S = errorBoundaryStyles(ACCENT);
-const S_INFO = errorBoundaryStyles(ACCENT_INFO);
 
 interface Props {
   children: ReactNode;
@@ -78,34 +66,32 @@ export class VitalSignsErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="flex flex-col items-center justify-center p-6" style={S.container}>
-          <Activity size={64} style={S.icon} />
-          <h3 style={S.title}>
+        <div className="flex flex-col items-center justify-center p-6 bg-green-950/20 border border-green-900/30 rounded-lg">
+          <Activity className="w-16 h-16 text-green-500 mb-4" />
+          <h3 className="text-xl font-semibold text-green-400 mb-2">
             Error en Signos Vitales
           </h3>
-          <p style={S.body}>
+          <p className="text-green-300/70 text-center mb-4 max-w-md">
             El cálculo de signos vitales ha encontrado un error.
             Puede continuar en modo degradado (solo frecuencia cardíaca).
           </p>
-          <div style={S.detail}>
+          <div className="text-xs text-green-400/50 mb-4 font-mono">
             {this.state.error?.message}
           </div>
-          <div style={S.buttonRow}>
+          <div className="flex gap-3">
             <button
-              type="button"
               onClick={this.handleReset}
-              style={S.button}
+              className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors"
             >
-              <RefreshCw size={ERROR_ICON_SIZE} />
+              <RefreshCw className="w-4 h-4" />
               Reintentar
             </button>
             {this.props.onDegradedMode && (
               <button
-                type="button"
                 onClick={this.handleDegradedMode}
-                style={S_INFO.button}
+                className="flex items-center gap-2 px-4 py-2 bg-green-800 hover:bg-green-900 text-white rounded-lg transition-colors"
               >
-                <AlertTriangle size={ERROR_ICON_SIZE} />
+                <AlertTriangle className="w-4 h-4" />
                 Modo Degradado
               </button>
             )}

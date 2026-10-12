@@ -1,7 +1,6 @@
 import { logError } from '@/utils/logger';
 import React from 'react';
-import { COLOR, TYPE, RADIUS, SPACE, TOUCH } from '@/design/tokens';
-import { errorBoundaryStyles } from './errorBoundaryStyles';
+import { COLOR } from '@/design/tokens';
 
 interface RootErrorBoundaryProps {
   children: React.ReactNode;
@@ -10,13 +9,6 @@ interface RootErrorBoundaryProps {
 interface RootErrorBoundaryState {
   hasError: boolean;
 }
-
-/**
- * Última red de seguridad: si el árbol entero cayó, ni los componentes
- * médicos ni nada por encima de este boundary se puede usar para pintar el
- * fallback. Por eso aquí solo entran tokens (ver `errorBoundaryStyles.ts`).
- */
-const S = errorBoundaryStyles(COLOR.danger);
 
 export class RootErrorBoundary extends React.Component<RootErrorBoundaryProps, RootErrorBoundaryState> {
   constructor(props: RootErrorBoundaryProps) {
@@ -28,8 +20,8 @@ export class RootErrorBoundary extends React.Component<RootErrorBoundaryProps, R
     return { hasError: true };
   }
 
-  componentDidCatch(error: Error, info: React.ErrorInfo) {
-    logError('RootErrorBoundary', 'caught:', error.message, info.componentStack);
+  componentDidCatch(error: Error) {
+    logError('RootErrorBoundary', 'caught:', error.message);
   }
 
   render() {
@@ -37,20 +29,16 @@ export class RootErrorBoundary extends React.Component<RootErrorBoundaryProps, R
       return (
         <div style={{
           display: 'flex', flexDirection: 'column', alignItems: 'center',
-          justifyContent: 'center', minHeight: '100vh', background: COLOR.bg.css,
-          color: COLOR.textPrimary.css,
-          fontFamily: 'var(--font-sans)', gap: SPACE.lg,
-          padding: SPACE.xl
+          justifyContent: 'center', height: '100vh', background: COLOR.bg.hex, color: COLOR.textPrimary.hex,
+          fontFamily: 'system-ui', gap: '16px'
         }}>
-          <p style={{ fontSize: TYPE.TITLE, margin: 0 }}>Error de renderizado</p>
-          <p style={{ ...S.body, margin: 0 }}>
-            La aplicación no pudo mostrarse. Recargar recupera la sesión de medición
-            si el fallo fue transitorio.
-          </p>
+          <p style={{ fontSize: '18px' }}>Error de renderizado</p>
           <button
-            type="button"
             onClick={() => window.location.reload()}
-            style={{ ...S.button, minHeight: TOUCH.COMFORTABLE, borderRadius: RADIUS.md }}
+            style={{
+              padding: '12px 24px', background: COLOR.danger.hex, color: COLOR.textPrimary.hex,
+              border: 'none', borderRadius: '8px', fontSize: '16px', cursor: 'pointer'
+            }}
           >
             Recargar App
           </button>

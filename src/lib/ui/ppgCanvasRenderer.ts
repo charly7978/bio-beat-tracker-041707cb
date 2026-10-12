@@ -12,7 +12,6 @@ import {
   levelColor,
 } from './ppgMonitorClinical';
 import { drawWaveRibbon3D } from './ppg3dProjection';
-import { getGradient } from './gradientCache';
 import { traceCatmullRom, traceCatmullRomGrouped } from './catmullRom';
 import { acquireVideoFrame } from './videoFrame';
 import { persistentAcquisitionError as getPersistentAcquisitionError } from './acquisitionStatus';
@@ -185,23 +184,7 @@ export const CARDIAC_WAVE_CONFIG = {
   HEAD_PULSE_INNER_RADIUS: 2.0,
   WAVE_PAD_TOP: 24,
   WAVE_PAD_BOTTOM: 42,
-  /**
-   * Constante de tiempo de la envolvente visual del latido (ms). El pulso
-   * nace en 1 en el flanco del pico y decae como exp(-edad/TAU) por RELOJ DE
-   * PARED: a 200 ms vale 0.37, a 600 ms 0.05 (bajo el umbral de las ondas de
-   * choque). Sustituye al antiguo decaimiento por frame (0.91^n), que latía
-   * distinto a 60 que a 30 fps y se repicaba mientras `isPeak` seguía en 1.
-   */
-  PULSE_TAU_MS: 200,
-  /**
-   * Fallback de latido con marcador fusionado (ms). El marcador dura ~300 ms
-   * (`ROUTER.BEAT_MARKER_MS`); por encima de ~200 ppm los marcadores se
-   * fusionan y no hay flanco 0→1 que detectar. Si el nivel sigue alto pasado
-   * este umbral, se registra un latido igualmente: la envolvente late a ritmo
-   * aproximado en vez de quedarse muda. Auto-limitado (al disparar renace el
-   * nacimiento y el siguiente exige otros 350 ms).
-   */
-  PULSE_SUSTAINED_MS: 350,
+  SWEEP_PULSE_DECAY: 0.91,
   PEAK_DEBOUNCE_MS: 250,
   DEFAULT_RR_INTERVAL_MS: 800,
   MIN_ARR_DURATION_MS: 400,
@@ -549,14 +532,6 @@ export interface PpgRenderState {
   amplitudeStats: AmplitudeStats;
   waveGain: number;
   sweepPulse: number;
-  /**
-   * `isPeak` del frame anterior (cerrojo de flanco del latido). El renderer
-   * solo registra el nacimiento del pulso en la transición 0→1: con el
-   * marcador en 1 durante ~300 ms, sin este cerrojo el mismo latido repicaba
-   * al cruzar el debounce y el círculo temblaba. Opcional por compatibilidad:
-   * ausente equivale a "flanco siempre" (llamantes sin loop persistente).
-   */
-  prevIsPeak?: boolean;
   ibiDisplay: number;
   buffer: CircularBuffer | null;
   lastArrhythmiaCount: number;
@@ -936,16 +911,10 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.save();
     if (dimCell) ctx.globalAlpha = traceFade;
 
-    // Fondo con degradado vertical sutil (glassmorphism clínico). Caché por
-    // geometría + colores: las 3 celdas son estáticas por layout.
-    const cellY = Math.round(cardY);
-    const cellH = Math.round(cardH);
-    const bgGrad = getGradient(`2d:cell:${Math.round(x)}:${Math.round(w)}:${cellY}:${cellH}:${bgTopColor}|${bgBotColor}`, () => {
-      const g = ctx.createLinearGradient(x, cellY, x, cellY + cellH);
-      g.addColorStop(0, bgTopColor);
-      g.addColorStop(1, bgBotColor);
-      return g;
-    });
+    // Fondo con degradado vertical sutil (glassmorphism clínico)
+    const bgGrad = ctx.createLinearGradient(x, cardY, x, cardY + cardH);
+    bgGrad.addColorStop(0, bgTopColor);
+    bgGrad.addColorStop(1, bgBotColor);
     ctx.fillStyle = bgGrad;
     ctx.beginPath();
     ctx.roundRect(Math.round(x), Math.round(cardY), Math.round(w), Math.round(cardH), 4);
@@ -1522,42 +1491,33 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const p = state.props;
 
   if (p.preserveResults && !p.isFingerDetected) return;
+  if (p.isPeak) state.sweepPulse = 1;
 
-  // Flanco de pico con debounce + cerrojo de nivel: el nacimiento del pulso
-  // visual (y el push a beatHistory) ocurre UNA vez por latido. Sin el
-  // cerrojo, el marcador en 1 durante ~300 ms cruzaba el debounce (250 ms) y
-  // el MISMO latido repicaba y duplicaba su entrada en beatHistory. Antes el
-  // kick era por NIVEL cada frame + re-kicks del DSP a mitad del decaimiento:
-  // la envolvente saltaba de forma irregular y el círculo de la ventana, los
-  // halos, las ondas de choque y el tamaño del número HR TEMBLABAN.
-  // (El RR mínimo fisiológico es 270 ms > debounce: un latido real siempre
-  // rearma el flanco a tiempo.)
-  const peakAge = state.now - state.lastPeakProcessedTime;
-  const peakEdge = p.isPeak && state.prevIsPeak !== true;
-  const sustainedNewBeat =
-    p.isPeak && peakAge > CARDIAC_WAVE_CONFIG.PULSE_SUSTAINED_MS;
-  if ((peakEdge || sustainedNewBeat) && peakAge > CARDIAC_WAVE_CONFIG.PEAK_DEBOUNCE_MS) {
-    state.lastPeakProcessedTime = state.now;
-    const currentCount = p.arrhythmiaCount || 0;
-    const rrArr = p.rrIntervals;
-    const lastRR = rrArr && rrArr.length > 0 ? rrArr[rrArr.length - 1] : 0;
-    const isNewArr = currentCount > state.lastArrhythmiaCount;
+  if (p.isPeak) {
+    const peakAge = state.now - state.lastPeakProcessedTime;
+    if (peakAge > CARDIAC_WAVE_CONFIG.PEAK_DEBOUNCE_MS) {
+      state.lastPeakProcessedTime = state.now;
+      const currentCount = p.arrhythmiaCount || 0;
+      const rrArr = p.rrIntervals;
+      const lastRR = rrArr && rrArr.length > 0 ? rrArr[rrArr.length - 1] : 0;
+      const isNewArr = currentCount > state.lastArrhythmiaCount;
 
-    if (isNewArr) {
-      state.lastArrhythmiaCount = currentCount;
-      state.pendingTrendArr = true;
-      const retroRR = lastRR > 0 ? lastRR : CARDIAC_WAVE_CONFIG.DEFAULT_RR_INTERVAL_MS;
-      const retroDuration = Math.min(Math.max(retroRR, CARDIAC_WAVE_CONFIG.MIN_ARR_DURATION_MS), CARDIAC_WAVE_CONFIG.MAX_ARR_DURATION_MS);
-      // El punto actual se empujó con isArr=false (arrActiveUntil aún no estaba
-      // extendido: carrera de un frame). markArrhythmiaBack lo re-marca
-      // retroactivamente junto a beatHistory/pendingTrendArr: sin pérdida.
-      buffer.markArrhythmiaBack(retroDuration * CARDIAC_WAVE_CONFIG.ARR_RETRO_ALIGN_FACTOR);
-      state.arrActiveUntil = state.now + retroDuration * CARDIAC_WAVE_CONFIG.ARR_ANTERO_ALIGN_FACTOR;
-    }
-    const storedRR = isPhysiologicalRR(lastRR) ? Math.round(lastRR) : 0;
-    state.beatHistory.push({ isArrhythmia: isNewArr, time: state.now - VISUAL_DELAY_MS, rr: storedRR });
-    if (state.beatHistory.length > BEAT_HISTORY_MAX) {
-      state.beatHistory = state.beatHistory.slice(-BEAT_HISTORY_MAX);
+      if (isNewArr) {
+        state.lastArrhythmiaCount = currentCount;
+        state.pendingTrendArr = true;
+        const retroRR = lastRR > 0 ? lastRR : CARDIAC_WAVE_CONFIG.DEFAULT_RR_INTERVAL_MS;
+        const retroDuration = Math.min(Math.max(retroRR, CARDIAC_WAVE_CONFIG.MIN_ARR_DURATION_MS), CARDIAC_WAVE_CONFIG.MAX_ARR_DURATION_MS);
+        // El punto actual se empujó con isArr=false (arrActiveUntil aún no estaba
+        // extendido: carrera de un frame). markArrhythmiaBack lo re-marca
+        // retroactivamente junto a beatHistory/pendingTrendArr: sin pérdida.
+        buffer.markArrhythmiaBack(retroDuration * CARDIAC_WAVE_CONFIG.ARR_RETRO_ALIGN_FACTOR);
+        state.arrActiveUntil = state.now + retroDuration * CARDIAC_WAVE_CONFIG.ARR_ANTERO_ALIGN_FACTOR;
+      }
+      const storedRR = isPhysiologicalRR(lastRR) ? Math.round(lastRR) : 0;
+      state.beatHistory.push({ isArrhythmia: isNewArr, time: state.now - VISUAL_DELAY_MS, rr: storedRR });
+      if (state.beatHistory.length > BEAT_HISTORY_MAX) {
+        state.beatHistory = state.beatHistory.slice(-BEAT_HISTORY_MAX);
+      }
     }
   }
 
@@ -1628,12 +1588,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 
   // Sin clip() por frame (operación costosa): clamping manual + coords enteras.
   // Sin save/restore externo en modo 2D: cero state changes innecesarios.
-  // Envolvente temporal real del latido: exp(-edad/TAU) por reloj de pared.
-  // Idéntica a 60 que a 30 fps, sin repicado y sin meseta congelada: el círculo
-  // de la ventana, los halos y el pop del número laten suave, no tiemblan.
-  state.sweepPulse = Math.exp(
-    -Math.max(0, state.now - state.lastPeakProcessedTime) / CARDIAC_WAVE_CONFIG.PULSE_TAU_MS,
-  );
+  state.sweepPulse *= CARDIAC_WAVE_CONFIG.SWEEP_PULSE_DECAY;
   const headCoord = coords[coordCount - 1];
   const plotX0 = Math.round(plot.x);
   const plotX1 = Math.round(plot.x + plot.w);
@@ -1728,19 +1683,12 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
         }
       }
 
-      // Línea de barrido: gradiente de opacidad de abajo a arriba (simula rayo
-      // CRT). Caché por geometría redondeada + bandera de arritmia: la línea
-      // vive en coords de layout, estáticas por frame salvo resize.
-      const sweepY0 = Math.round(plot.y + wavePadTop);
-      const sweepY1 = Math.round(waveBaseY);
-      const sweepGrad = getGradient(`2d:sweep:${sweepY0}:${sweepY1}:${headCoord.isArr ? 1 : 0}`, () => {
-        const g = ctx.createLinearGradient(0, sweepY0, 0, sweepY1);
-        const sweepColor = headCoord.isArr ? '255, 51, 51' : '255, 255, 255';
-        g.addColorStop(0, `rgba(${sweepColor}, 0.05)`);
-        g.addColorStop(0.5, `rgba(${sweepColor}, 0.35)`);
-        g.addColorStop(1, `rgba(${sweepColor}, 0.05)`);
-        return g;
-      });
+      // Línea de barrido: gradiente de opacidad de abajo a arriba (simula rayo CRT)
+      const sweepGrad = ctx.createLinearGradient(0, Math.round(plot.y + wavePadTop), 0, Math.round(waveBaseY));
+      const sweepColor = headCoord.isArr ? '255, 51, 51' : '255, 255, 255';
+      sweepGrad.addColorStop(0, `rgba(${sweepColor}, 0.05)`);
+      sweepGrad.addColorStop(0.5, `rgba(${sweepColor}, 0.35)`);
+      sweepGrad.addColorStop(1, `rgba(${sweepColor}, 0.05)`);
       ctx.strokeStyle = sweepGrad;
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1891,28 +1839,20 @@ export function drawLiveFingerOpticalLens(
   const isDetected = isGym ? (p.faceDetected ?? p.isFingerDetected) : p.isFingerDetected;
   const innerRad = radius * 0.90;
 
-  // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame).
-  // Caché con pulso cuantizado: el halo late en pasos invisibles.
+  // 1. Halo exterior: solo en calibración (en PIP se omite → -1 gradiente/frame)
   if (mode === 'CALIBRATION') {
     const pulse = Math.max(state.sweepPulse, 0.05);
     const auraRad = radius * (1.08 + pulse * 0.12);
-    const auraR = Math.round(auraRad);
-    const cxi = Math.round(cx);
-    const cyi = Math.round(cy);
-    const det = isDetected ? 1 : 0;
-    const aura = getGradient(`2d:lens-aura:${cxi}:${cyi}:${auraR}:${det}`, () => {
-      const g = ctx.createRadialGradient(cxi, cyi, 3, cxi, cyi, auraR);
-      if (isDetected) {
-        g.addColorStop(0, 'rgba(0, 255, 65, 0.15)');
-        g.addColorStop(0.7, 'rgba(0, 255, 65, 0.05)');
-        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      } else {
-        g.addColorStop(0, 'rgba(253, 224, 71, 0.15)');
-        g.addColorStop(0.7, 'rgba(253, 224, 71, 0.03)');
-        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      }
-      return g;
-    });
+    const aura = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraRad);
+    if (isDetected) {
+      aura.addColorStop(0, 'rgba(0, 255, 65, 0.15)');
+      aura.addColorStop(0.7, 'rgba(0, 255, 65, 0.05)');
+      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    } else {
+      aura.addColorStop(0, 'rgba(253, 224, 71, 0.15)');
+      aura.addColorStop(0.7, 'rgba(253, 224, 71, 0.03)');
+      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    }
     ctx.fillStyle = aura;
     ctx.beginPath();
     ctx.arc(cx, cy, auraRad, 0, Math.PI * 2);
@@ -1938,17 +1878,11 @@ export function drawLiveFingerOpticalLens(
     ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
   }
 
-  // Capa translúcida antirreflectante (caché: estática por geometría de lente).
-  const lensGrad = getGradient(
-    `2d:lens:${Math.round(cx)}:${Math.round(cy)}:${Math.round(innerRad)}`,
-    () => {
-      const g = ctx.createRadialGradient(cx, cy, innerRad * 0.2, cx, cy, innerRad);
-      g.addColorStop(0, 'rgba(2, 6, 18, 0.10)');
-      g.addColorStop(0.8, 'rgba(2, 6, 18, 0.35)');
-      g.addColorStop(1, 'rgba(1, 4, 12, 0.60)');
-      return g;
-    },
-  );
+  // Capa translúcida antirreflectante
+  const lensGrad = ctx.createRadialGradient(cx, cy, innerRad * 0.2, cx, cy, innerRad);
+  lensGrad.addColorStop(0, 'rgba(2, 6, 18, 0.10)');
+  lensGrad.addColorStop(0.8, 'rgba(2, 6, 18, 0.35)');
+  lensGrad.addColorStop(1, 'rgba(1, 4, 12, 0.60)');
   ctx.fillStyle = lensGrad;
   ctx.fillRect(cx - innerRad, cy - innerRad, innerRad * 2, innerRad * 2);
 
@@ -2077,7 +2011,7 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const hrv = state.hrv;
   const arrCnt = state.props.arrhythmiaCount ?? 0;
 
-  ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
+  ctx.font = `bold ${compact ? 9 : 10}px ${FONT_MONO}`;
   ctx.fillStyle = CLINICAL_PALETTE.HR;
   ctx.textAlign = 'left';
   ctx.fillText(
@@ -2179,16 +2113,10 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     traceCatmullRom(ctx, coords);
     ctx.lineTo(coords[coords.length - 1].x, innerY + innerH);
     ctx.closePath();
-    // Relleno de área (caché: la tira de tendencia es estática por layout).
-    const areaY = Math.round(innerY);
-    const areaH = Math.round(innerH);
-    const areaGrad = getGradient(`2d:trend:${areaY}:${areaH}`, () => {
-      const g = ctx.createLinearGradient(0, areaY, 0, areaY + areaH);
-      g.addColorStop(0, 'rgba(0, 255, 65, 0.20)');
-      g.addColorStop(0.6, 'rgba(0, 255, 65, 0.06)');
-      g.addColorStop(1, 'rgba(0, 255, 65, 0)');
-      return g;
-    });
+    const areaGrad = ctx.createLinearGradient(0, innerY, 0, innerY + innerH);
+    areaGrad.addColorStop(0, 'rgba(0, 255, 65, 0.20)');
+    areaGrad.addColorStop(0.6, 'rgba(0, 255, 65, 0.06)');
+    areaGrad.addColorStop(1, 'rgba(0, 255, 65, 0)');
     ctx.fillStyle = areaGrad;
     ctx.fill();
   }

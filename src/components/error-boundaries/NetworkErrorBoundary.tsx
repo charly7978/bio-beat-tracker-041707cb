@@ -14,15 +14,6 @@
 import React, { Component, ReactNode } from 'react';
 import { logError } from '@/utils/logger';
 import { WifiOff, CloudOff, RefreshCw, Database } from 'lucide-react';
-import { COLOR } from '@/design/tokens';
-import { ERROR_ICON_SIZE, errorBoundaryStyles } from './errorBoundaryStyles';
-
-/**
- * Red = ADVERTENCIA (IEC 60601-1-8): la medición sigue siendo válida, lo que
- * está en riesgo es la sincronización. Ver mapa en `errorBoundaryStyles.ts`.
- */
-const ACCENT = COLOR.warning;
-const S = errorBoundaryStyles(ACCENT);
 
 interface Props {
   children: ReactNode;
@@ -165,45 +156,44 @@ export class NetworkErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="flex flex-col items-center justify-center" style={S.container}>
+        <div className="flex flex-col items-center justify-center min-h-[400px] p-6 bg-yellow-950/20 border border-yellow-900/30 rounded-lg">
           {isOffline ? (
-            <WifiOff size={64} style={S.icon} />
+            <WifiOff className="w-16 h-16 text-yellow-500 mb-4" />
           ) : (
-            <CloudOff size={64} style={S.icon} />
+            <CloudOff className="w-16 h-16 text-yellow-500 mb-4" />
           )}
-          <h3 style={S.title}>
+          <h3 className="text-xl font-semibold text-yellow-400 mb-2">
             {isOffline ? 'Sin Conexión a Internet' : 'Error de Red'}
           </h3>
-          <p style={S.body}>
+          <p className="text-yellow-300/70 text-center mb-4 max-w-md">
             {isOffline
               ? 'La aplicación está funcionando en modo offline. Los datos se sincronizarán cuando se restablezca la conexión.'
               : 'Hubo un error de conexión. Los datos se han guardado localmente.'}
           </p>
-
+          
           {pendingOperations > 0 && (
-            <div style={S.spinnerWrap}>
-              <Database size={ERROR_ICON_SIZE} />
+            <div className="flex items-center gap-2 text-yellow-300/70 mb-4">
+              <Database className="w-4 h-4" />
               {pendingOperations} operaciones pendientes de sincronización
             </div>
           )}
-
+          
           {isSyncing && (
-            <div style={S.spinnerWrap}>
-              <RefreshCw size={ERROR_ICON_SIZE} className="animate-spin" />
+            <div className="flex items-center gap-2 text-yellow-300 mb-4">
+              <RefreshCw className="w-4 h-4 animate-spin" />
               Sincronizando datos...
             </div>
           )}
-
-          <div style={S.detail}>
+          
+          <div className="text-xs text-yellow-400/50 mb-4 font-mono max-w-md break-all">
             {this.state.error?.message}
           </div>
-
+          
           <button
-            type="button"
             onClick={this.handleReset}
-            style={S.button}
+            className="flex items-center gap-2 px-4 py-2 bg-yellow-600 hover:bg-yellow-700 text-white rounded-lg transition-colors"
           >
-            <RefreshCw size={ERROR_ICON_SIZE} />
+            <RefreshCw className="w-4 h-4" />
             {isOffline ? 'Verificar Conexión' : 'Reintentar'}
           </button>
         </div>

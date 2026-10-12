@@ -14,16 +14,6 @@
 import React, { Component, ReactNode } from 'react';
 import { logError } from '@/utils/logger';
 import { Camera, AlertCircle, RefreshCw, ShieldAlert } from 'lucide-react';
-import { COLOR } from '@/design/tokens';
-import { ERROR_ICON_SIZE, errorBoundaryStyles } from './errorBoundaryStyles';
-
-/**
- * Cámara = estado INFORMATIVO (IEC 60601-1-8): el usuario puede resolverlo
- * (permisos, cámara alternativa), no es una alarma clínica. Ver mapa de
- * severidades en `errorBoundaryStyles.ts`.
- */
-const ACCENT = COLOR.info;
-const S = errorBoundaryStyles(ACCENT);
 
 interface Props {
   children: ReactNode;
@@ -170,60 +160,57 @@ export class CameraErrorBoundary extends Component<Props, State> {
       const canRetry = this.state.retryCount < maxRetries;
 
       return (
-        <div className="flex flex-col items-center justify-center" style={S.container}>
+        <div className="flex flex-col items-center justify-center min-h-[400px] p-6 bg-blue-950/20 border border-blue-900/30 rounded-lg">
           {isPermissionError ? (
-            <ShieldAlert size={64} style={S.icon} />
+            <ShieldAlert className="w-16 h-16 text-blue-500 mb-4" />
           ) : (
-            <Camera size={64} style={S.icon} />
+            <Camera className="w-16 h-16 text-blue-500 mb-4" />
           )}
-          <h3 style={S.title}>
+          <h3 className="text-xl font-semibold text-blue-400 mb-2">
             {isPermissionError ? 'Permisos de Cámara Denegados' : 'Error de Cámara'}
           </h3>
-          <p style={S.body}>
+          <p className="text-blue-300/70 text-center mb-4 max-w-md">
             {isPermissionError
               ? 'La aplicación necesita permisos para acceder a la cámara. Por favor, habilite los permisos en la configuración del navegador.'
               : isHardwareError
               ? 'No se detectó ninguna cámara en el dispositivo.'
               : 'No se pudo acceder a la cámara. Intente reiniciar o usar una cámara alternativa.'}
           </p>
-          <div style={S.detail}>
+          <div className="text-xs text-blue-400/50 mb-4 font-mono max-w-md break-all">
             {this.state.error?.message}
           </div>
-          <div style={S.hint}>
+          <div className="text-xs text-blue-400/30 mb-4">
             Intento {this.state.retryCount} de {maxRetries}
           </div>
-
+          
           {this.state.isRetrying ? (
-            <div style={S.spinnerWrap}>
-              <RefreshCw size={ERROR_ICON_SIZE} className="animate-spin" />
+            <div className="flex items-center gap-2 text-blue-300">
+              <RefreshCw className="w-4 h-4 animate-spin" />
               Reintentando...
             </div>
           ) : (
-            <div style={S.buttonRow}>
+            <div className="flex gap-3">
               {!isPermissionError && canRetry && (
                 <button
-                  type="button"
                   onClick={this.handleRetry}
-                  style={S.button}
+                  className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
                 >
-                  <RefreshCw size={ERROR_ICON_SIZE} />
+                  <RefreshCw className="w-4 h-4" />
                   Reintentar
                 </button>
               )}
               {this.props.onAlternativeCamera && (
                 <button
-                  type="button"
                   onClick={this.handleAlternativeCamera}
-                  style={S.button}
+                  className="flex items-center gap-2 px-4 py-2 bg-blue-800 hover:bg-blue-900 text-white rounded-lg transition-colors"
                 >
-                  <AlertCircle size={ERROR_ICON_SIZE} />
+                  <AlertCircle className="w-4 h-4" />
                   Cámara Alternativa
                 </button>
               )}
               <button
-                type="button"
                 onClick={this.handleReset}
-                style={S.button}
+                className="flex items-center gap-2 px-4 py-2 bg-blue-800 hover:bg-blue-900 text-white rounded-lg transition-colors"
               >
                 Reiniciar Manual
               </button>

@@ -2,29 +2,8 @@
  * Mapping unificado de estado de adquisición a texto legible.
  * Reemplaza la lógica duplicada en ppg3dProjection.ts y ppgCanvasRenderer.ts.
  * Una sola fuente de verdad para TORCH/SATURATED/LOW_FPS en 2D, 3D y DOM.
- *
- * Los colores del badge salen de `@/design/tokens`, igual que el resto de la
- * app (antes eran literales de la paleta Tailwind: dos ámbares distintos
- * —`#fbbf24` y `#f59e0b`— para la misma clase de aviso, un rojo de alarma
- * `#FF3333` y un verde de trazo `#00FF41` escritos a mano). El mapeo es
- * semántico, no estético: advertencia → `warning`, alarma → `alarmHigh`,
- * información → `info`, señal válida → `signalTrace`, precaución de calidad →
- * `alarmMedium`.
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { COLOR } from '@/design/tokens';
-
-/** Badge de advertencia (ámbar del token `warning`). */
-const WARN = { color: COLOR.warning.hex, rgb: COLOR.warning.rgb.join(', ') };
-/** Badge informativo (cian del token `info`). */
-const INFO = { color: COLOR.info.hex, rgb: COLOR.info.rgb.join(', ') };
-/** Badge de alarma alta (rojo IEC 60601-1-8 del token `alarmHigh`). */
-const ALARM = { color: COLOR.alarmHigh.hex, rgb: COLOR.alarmHigh.rgb.join(', ') };
-/** Badge de precaución de calidad (ámbar de alarma media). */
-const CAUTION = { color: COLOR.alarmMedium.hex, rgb: COLOR.alarmMedium.rgb.join(', ') };
-/** Badge de señal válida (verde fósforo del trazo ECG). */
-const SIGNAL = { color: COLOR.signalTrace.hex, rgb: COLOR.signalTrace.rgb.join(', ') };
-
 export function persistentAcquisitionError(acquisitionStatus: string | undefined): string {
   const acq = (acquisitionStatus ?? '').toUpperCase();
   if (acq === 'TORCH_UNAVAILABLE') return 'FLASH NO DISPONIBLE · SE USA LUZ AMBIENTAL';
@@ -52,21 +31,24 @@ export function resolveStatusBadge(
   if (acq === 'TORCH_UNAVAILABLE') {
     return {
       text: 'FLASH NO DISPONIBLE · SE USA LUZ AMBIENTAL',
-      ...WARN,
+      color: '#fbbf24',
+      rgb: '251, 191, 36',
     };
   }
 
   if (acq === 'LOW_FPS') {
     return {
       text: 'FPS BAJO · MANTÉN EL MÓVIL QUIETO',
-      ...WARN,
+      color: '#fbbf24',
+      rgb: '251, 191, 36',
     };
   }
 
   if (!isDetected) {
     return {
       text: 'POSICIONAR YEMA',
-      ...WARN,
+      color: '#f59e0b',
+      rgb: '245, 158, 11',
     };
   }
 
@@ -74,7 +56,8 @@ export function resolveStatusBadge(
   if (isSaturated || acq === 'SATURATED') {
     return {
       text: 'SEÑAL SATURADA · AFLOJA LA PRESIÓN',
-      ...ALARM,
+      color: '#FF3333',
+      rgb: '255, 51, 51',
     };
   }
 
@@ -97,20 +80,20 @@ export function resolveStatusBadge(
     const ADEQUATE_SQI = VITAL_THRESHOLDS.QUALITY.ADEQUATE_SQI;
     switch (cue.kind) {
       case 'PLACE':
-        return { text: 'COLOCA EL DEDO', ...WARN };
+        return { text: 'COLOCA EL DEDO', color: '#f59e0b', rgb: '245, 158, 11' };
       case 'COVER_MORE':
-        return { text: 'CUBRE EL LENTE', ...WARN };
+        return { text: 'CUBRE EL LENTE', color: '#f59e0b', rgb: '245, 158, 11' };
       case 'CENTER':
-        return { text: 'CENTRA LA YEMA', ...WARN };
+        return { text: 'CENTRA LA YEMA', color: '#f59e0b', rgb: '245, 158, 11' };
       case 'RELEASE':
-        return { text: 'AJUSTA LA PRESIÓN', ...WARN };
+        return { text: 'AJUSTA LA PRESIÓN', color: '#fbbf24', rgb: '251, 191, 36' };
       case 'STABILIZE':
-        return { text: 'ESTABILIZANDO', ...INFO };
+        return { text: 'ESTABILIZANDO', color: '#38bdf8', rgb: '56, 189, 248' };
       case 'HOLD':
         if (live && q >= ADEQUATE_SQI) {
-          return { text: 'PERFUSIÓN ÓPTIMA', ...SIGNAL };
+          return { text: 'PERFUSIÓN ÓPTIMA', color: '#00FF41', rgb: '0, 255, 65' };
         }
-        return { text: 'ESTABILIZANDO', ...INFO };
+        return { text: 'ESTABILIZANDO', color: '#38bdf8', rgb: '56, 189, 248' };
       default:
         break;
     }
@@ -119,12 +102,14 @@ export function resolveStatusBadge(
   if (contactState === 'UNSTABLE_CONTACT' || (quality ?? 0) < 30) {
     return {
       text: 'CONTACTO LIGERO',
-      ...CAUTION,
+      color: '#fde047',
+      rgb: '253, 224, 71',
     };
   }
 
   return {
     text: 'PERFUSIÓN ÓPTIMA',
-    ...SIGNAL,
+    color: '#00FF41',
+    rgb: '0, 255, 65',
   };
 }

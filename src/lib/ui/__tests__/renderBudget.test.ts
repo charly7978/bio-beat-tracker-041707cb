@@ -15,20 +15,11 @@ function feed(budget: ReturnType<typeof createRenderBudget>, name: RenderSection
 
 describe('renderBudget (presupuesto por sección)', () => {
   it('define un presupuesto para cada sección, sin huecos ni duplicados', () => {
-    expect(RENDER_SECTIONS.length).toBe(11);
+    expect(RENDER_SECTIONS.length).toBe(10);
     expect(new Set(RENDER_SECTIONS).size).toBe(RENDER_SECTIONS.length);
     for (const name of RENDER_SECTIONS) {
       expect(RENDER_BUDGET.BUDGET_MS[name]).toBeGreaterThan(0);
     }
-  });
-
-  it('la sección vision mide el overlay de guía ML dentro del mismo budget', () => {
-    expect(RENDER_SECTIONS).toContain('vision');
-    expect(RENDER_BUDGET.BUDGET_MS.vision).toBeGreaterThan(0);
-    const b = createRenderBudget();
-    feed(b, 'vision', 0.5, 200);
-    expect(b.snapshot().vision.emaMs).toBeCloseTo(0.5, 1);
-    expect(b.overBudget()).not.toContain('vision');
   });
 
   it('el presupuesto total cabe en el frame de 60 Hz con holgura', () => {

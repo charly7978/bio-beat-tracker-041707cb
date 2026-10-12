@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { Heart, AlertTriangle, Activity, Shield, Clock, CheckCircle2, XCircle, Brain, Loader2, Sliders, User, Check } from "lucide-react";
+import { Heart, AlertTriangle, Activity, X, Shield, Clock, CheckCircle2, XCircle, Brain, Loader2, Sliders, User, Check } from "lucide-react";
 import CameraView, { CameraViewHandle } from "@/components/CameraView";
 import { CalibrationManager } from "@/modules/vital-signs/CalibrationManager";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
@@ -29,8 +29,7 @@ import { SPLASH_HONEST_NOTE, SPLASH_STEPS } from "@/lib/ui/monitorCopy";
 import { scoreFingerGeometry, fingerRoiFromLandmarks } from "@/lib/vision/fingerGeometry";
 import { scoreFaceGeometry, faceRoisFromDetection } from "@/lib/vision/faceGeometry";
 import { visionHintForProcessor } from "@/lib/vision/guidanceMapper";
-import { COLOR, SPACE, TYPE, SHADOW, Z } from "@/design/tokens";
-import { MonitorDepthControl } from "@/components/MonitorDepthControl";
+import { COLOR, RADIUS, SPACE, TYPE, SHADOW, Z } from "@/design/tokens";
 import { MedicalCard } from "@/components/medical/MedicalCard";
 import { MetricTile } from "@/components/medical/MetricTile";
 import { StatusPill } from "@/components/medical/StatusPill";
@@ -747,23 +746,6 @@ const Index = () => {
     });
   }, [lastSignal, measurementMode, cameraRef]);
 
-  /**
-   * `faceDetected` = present AND señal (deuda ACTA #2, plan Paso 5).
-   *
-   * `lastSignal.faceDetected` sale del pipeline de señal (pulsatilidad real en
-   * la ROI); `vision.face.present` es geometría ML (caja BlazeFace). La regla
-   * conjuntiva honesta: la geometría solo puede RETRASAR un veredicto
-   * favorable de la señal, nunca validarlo por sí sola — y sin visión lista
-   * (DISABLED/LOADING/DEGRADED) la señal manda, para que el modo gym siga
-   * funcionando offline o sin modelos.
-   */
-  const faceDetectedCombined = React.useMemo(() => {
-    const signalFace = !!lastSignal?.faceDetected;
-    if (measurementMode !== 'gym') return signalFace;
-    if (vision.status !== 'READY') return signalFace;
-    return signalFace && !!vision.face?.present;
-  }, [lastSignal, measurementMode, vision.status, vision.face]);
-
   useEffect(() => {
     if (!router.vitalSigns.isCalibrating) return;
 
@@ -920,20 +902,6 @@ const Index = () => {
             background: `linear-gradient(180deg, ${COLOR.bg.css} 0%, color-mix(in oklch, ${COLOR.surface.css} 50%, transparent) 50%, ${COLOR.bg.css} 100%)`,
           }}
         >
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 pointer-events-none animate-comfort-fade"
-            style={{
-              backgroundImage: [
-                `repeating-linear-gradient(0deg, color-mix(in oklch, ${COLOR.signalTrace.css} 12%, transparent) 0 1px, transparent 1px 28px)`,
-                `repeating-linear-gradient(90deg, color-mix(in oklch, ${COLOR.signalTrace.css} 12%, transparent) 0 1px, transparent 1px 28px)`,
-                `repeating-linear-gradient(0deg, color-mix(in oklch, ${COLOR.signalTrace.css} 22%, transparent) 0 1px, transparent 1px 140px)`,
-                `repeating-linear-gradient(90deg, color-mix(in oklch, ${COLOR.signalTrace.css} 22%, transparent) 0 1px, transparent 1px 140px)`,
-              ].join(','),
-              maskImage: 'radial-gradient(ellipse 90% 80% at 50% 45%, black 30%, transparent 75%)',
-              WebkitMaskImage: 'radial-gradient(ellipse 90% 80% at 50% 45%, black 30%, transparent 75%)',
-            }}
-          />
           <div className="relative flex flex-col items-center max-w-xs text-center px-4" style={{ gap: SPACE.xl }}>
             <div className="relative flex items-center justify-center">
               <div
@@ -1165,7 +1133,7 @@ const Index = () => {
             onStreamReady={session.handleStreamReady}
             isMonitoring={session.isCameraOn}
             measurementMode={measurementMode}
-            faceDetected={faceDetectedCombined}
+            faceDetected={lastSignal?.faceDetected}
           />
           <VisionOverlay
             hand={vision.hand}
@@ -1386,7 +1354,7 @@ const Index = () => {
                   : (!!lastSignal?.fingerDetected && lastSignal?.contactState !== 'NO_CONTACT')
               }
               measurementMode={measurementMode}
-              faceDetected={faceDetectedCombined}
+              faceDetected={lastSignal?.faceDetected}
               onStartMeasurement={handleToggleMonitoring}
               onReset={handleReset}
               isMonitoring={session.isMonitoring}
@@ -1479,21 +1447,51 @@ const Index = () => {
 
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-2.5">
-                    <MetricTile
-                      label="BPM promedio"
-                      value={avgBpm}
-                      status={avgBpm === '--' ? 'warning' : normalPercent >= 95 ? 'normal' : normalPercent >= 80 ? 'warning' : 'danger'}
-                      ariaLabel={`Pulso promedio: ${avgBpm} latidos por minuto. ${statusText}`}
-                    />
-                    <div className="flex flex-col gap-1.5">
-                      <MetricTile
-                        label="SpO₂ · experimental"
-                        value={router.vitalSigns.spo2.value != null && router.vitalSigns.spo2.value > 0 ? Math.round(router.vitalSigns.spo2.value) : '--'}
-                        unit="%"
-                        status="info"
-                        ariaLabel={`Saturación de oxígeno estimada: ${router.vitalSigns.spo2.value != null && router.vitalSigns.spo2.value > 0 ? Math.round(router.vitalSigns.spo2.value) : 'no disponible'} por ciento`}
-                      />
-                      <div className="flex justify-center">
+                    <div
+                      className="rounded-2xl p-3 text-center"
+                      style={{
+                        background: `color-mix(in oklch, ${COLOR.surface.css} 70%, transparent)`,
+                        border: `1px solid color-mix(in oklch, ${COLOR.border.css} 10%, transparent)`,
+                        boxShadow: SHADOW.sm,
+                      }}
+                    >
+                      <Heart className="w-4 h-4 mx-auto mb-1 animate-cardiac" style={{ color: COLOR.alarmHigh.css }} fill="currentColor" />
+                      <div
+                        className="font-extrabold leading-none"
+                        style={{ fontSize: '1.5rem', fontFamily: 'var(--font-mono)', color: COLOR.textPrimary.css }}
+                      >
+                        {avgBpm}
+                      </div>
+                      <div
+                        className="uppercase mt-1"
+                        style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-mono)', color: COLOR.textDim.css, letterSpacing: '0.08em' }}
+                      >
+                        BPM PROMEDIO
+                      </div>
+                    </div>
+                    <div
+                      className="rounded-2xl p-3 text-center"
+                      style={{
+                        background: `color-mix(in oklch, ${COLOR.surface.css} 70%, transparent)`,
+                        border: `1px solid color-mix(in oklch, ${COLOR.border.css} 10%, transparent)`,
+                        boxShadow: SHADOW.sm,
+                      }}
+                    >
+                      <Activity className="w-4 h-4 mx-auto mb-1" style={{ color: COLOR.alarmLow.css }} />
+                      <div
+                        className="font-extrabold leading-none"
+                        style={{ fontSize: '1.5rem', fontFamily: 'var(--font-mono)', color: COLOR.textPrimary.css }}
+                      >
+                        {router.vitalSigns.spo2.value != null && router.vitalSigns.spo2.value > 0 ? Math.round(router.vitalSigns.spo2.value) : '--'}
+                        <span style={{ fontSize: TYPE.BODY, color: `color-mix(in oklch, ${COLOR.alarmLow.css} 70%, transparent)` }} className="ml-0.5">%</span>
+                      </div>
+                      <div
+                        className="uppercase mt-1"
+                        style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-mono)', color: COLOR.textDim.css, letterSpacing: '0.08em' }}
+                      >
+                        SpO₂ · experimental
+                      </div>
+                      <div className="mt-1.5 flex justify-center">
                         {router.vitalSigns.spo2.value != null && router.vitalSigns.spo2.value > 0 ? (
                           router.vitalSigns.spo2.calibration?.available ? (
                             <StatusPill status="valid" icon={<Check className="w-3 h-3" />}>CALIBRADO</StatusPill>
@@ -1508,7 +1506,14 @@ const Index = () => {
                   </div>
 
                   {router.vitalSigns.bloodPressure.value && router.vitalSigns.bloodPressure.value.systolic > 0 && (
-                    <MedicalCard className="flex items-center gap-3">
+                    <div
+                      className="rounded-2xl p-3.5 flex items-center gap-3"
+                      style={{
+                        background: `color-mix(in oklch, ${COLOR.surface.css} 70%, transparent)`,
+                        border: `1px solid color-mix(in oklch, ${COLOR.border.css} 10%, transparent)`,
+                        boxShadow: SHADOW.sm,
+                      }}
+                    >
                       <div
                         className="rounded-xl shrink-0"
                         style={{
@@ -1538,10 +1543,17 @@ const Index = () => {
                           <span style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-sans)', color: COLOR.textDim.css }} className="ml-1">mmHg</span>
                         </div>
                       </div>
-                    </MedicalCard>
+                    </div>
                   )}
 
-                  <MedicalCard className="space-y-2">
+                  <div
+                    className="rounded-2xl p-3.5 space-y-2"
+                    style={{
+                      background: `color-mix(in oklch, ${COLOR.surface.css} 70%, transparent)`,
+                      border: `1px solid color-mix(in oklch, ${COLOR.border.css} 10%, transparent)`,
+                      boxShadow: SHADOW.sm,
+                    }}
+                  >
                     <div className="flex items-center justify-between mb-1">
                       <span
                         className="uppercase"
@@ -1590,7 +1602,7 @@ const Index = () => {
                         />
                       </div>
                     </div>
-                  </MedicalCard>
+                  </div>
 
                   {router.rrIntervals && router.rrIntervals.length >= 2 && (
                     <div className="flex justify-center my-1">
@@ -2239,78 +2251,73 @@ const Index = () => {
                     )}
                   </div>
                 )}
-
-                {/* Vista del monitor: fuera de las pestañas clínicas porque no
-                    es perfil ni calibración ni historial — es presentación. */}
-                <MonitorDepthControl />
               </div>
             </MedicalModal>
           )}
 
+          {!disclaimerAccepted && (
+            <MedicalModal
+              open={!disclaimerAccepted}
+              onClose={handleAcceptDisclaimer}
+              title="DESCARGO DE RESPONSABILIDAD MÉDICA"
+            >
+              <div
+                className="space-y-3.5 overflow-y-auto pr-1"
+                style={{
+                  fontSize: TYPE.MICRO,
+                  fontFamily: 'var(--font-sans)',
+                  color: COLOR.textDim.css,
+                  lineHeight: 1.6,
+                  borderTop: `1px solid color-mix(in oklch, ${COLOR.border.css} 15%, transparent)`,
+                  borderBottom: `1px solid color-mix(in oklch, ${COLOR.border.css} 15%, transparent)`,
+                  padding: `${SPACE.md}px 0`,
+                }}
+              >
+                <p>
+                  Esta aplicación utiliza fotopletismografía (PPG) a través de la cámara y el flash de su smartphone para medir el pulso y producir estimaciones experimentales de la variabilidad de la frecuencia cardíaca, la saturación de oxígeno (SpO₂) y la presión arterial.
+                </p>
+                <p style={{ fontWeight: 600, color: COLOR.textPrimary.css }}>
+                  Esta aplicación NO es un dispositivo médico y NO ha sido certificada por la FDA, EMA ni ninguna entidad reguladora de salud. Solo el pulso es una medición directa; SpO₂ y PA son estimaciones experimentales de bienestar.
+                </p>
+                <p>
+                  Los resultados mostrados son estimaciones experimentales con fines informativos y de bienestar personal. No deben utilizarse para autodiagnóstico, prevención o tratamiento de ninguna condición médica.
+                </p>
+                <p>
+                  Si usted tiene antecedentes de hipertensión, arritmia u otras afecciones cardiovasculares, debe utilizar dispositivos de medición validados y consultar con su médico antes de tomar cualquier decisión sobre su salud.
+                </p>
+                <p>
+                  Al hacer clic en "Aceptar y Continuar", usted confirma que comprende y acepta que el uso de esta app es bajo su propio riesgo y discreción.
+                </p>
+              </div>
+
+              <button
+                onClick={handleAcceptDisclaimer}
+                className="w-full py-3 rounded-xl font-bold tracking-wider transition-all hover:scale-[1.02] active:scale-[0.98]"
+                style={{
+                  fontSize: TYPE.BODY,
+                  fontFamily: 'var(--font-mono)',
+                  color: COLOR.textPrimary.css,
+                  background: `linear-gradient(90deg, ${COLOR.success.css}, ${COLOR.alarmLow.css})`,
+                  border: `1px solid color-mix(in oklch, ${COLOR.success.css} 30%, transparent)`,
+                }}
+              >
+                ACEPTAR Y CONTINUAR
+              </button>
+              <p className="text-center" style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-sans)', color: COLOR.textDim.css, lineHeight: 1.6 }}>
+                Al continuar acepta los{" "}
+                <a href="/terms.html" target="_blank" rel="noopener noreferrer" style={{ color: COLOR.signalTrace.css, textDecoration: 'underline' }}>
+                  Términos de Uso
+                </a>{" "}
+                y la{" "}
+                <a href="/privacy.html" target="_blank" rel="noopener noreferrer" style={{ color: COLOR.signalTrace.css, textDecoration: 'underline' }}>
+                  Política de Privacidad
+                </a>
+                . Producto de bienestar: no es dispositivo médico.
+              </p>
+            </MedicalModal>
+          )}
         </div>
       </div>
-      {!disclaimerAccepted && (
-        <MedicalModal
-          open={!disclaimerAccepted}
-          onClose={handleAcceptDisclaimer}
-          title="DESCARGO DE RESPONSABILIDAD MÉDICA"
-          zIndex={Z.boot + 10}
-        >
-          <div
-            className="space-y-3.5 overflow-y-auto pr-1"
-            style={{
-              fontSize: TYPE.MICRO,
-              fontFamily: 'var(--font-sans)',
-              color: COLOR.textDim.css,
-              lineHeight: 1.6,
-              borderTop: `1px solid color-mix(in oklch, ${COLOR.border.css} 15%, transparent)`,
-              borderBottom: `1px solid color-mix(in oklch, ${COLOR.border.css} 15%, transparent)`,
-              padding: `${SPACE.md}px 0`,
-            }}
-          >
-            <p>
-              Esta aplicación utiliza fotopletismografía (PPG) a través de la cámara y el flash de su smartphone para medir el pulso y producir estimaciones experimentales de la variabilidad de la frecuencia cardíaca, la saturación de oxígeno (SpO₂) y la presión arterial.
-            </p>
-            <p style={{ fontWeight: 600, color: COLOR.textPrimary.css }}>
-              Esta aplicación NO es un dispositivo médico y NO ha sido certificada por la FDA, EMA ni ninguna entidad reguladora de salud. Solo el pulso es una medición directa; SpO₂ y PA son estimaciones experimentales de bienestar.
-            </p>
-            <p>
-              Los resultados mostrados son estimaciones experimentales con fines informativos y de bienestar personal. No deben utilizarse para autodiagnóstico, prevención o tratamiento de ninguna condición médica.
-            </p>
-            <p>
-              Si usted tiene antecedentes de hipertensión, arritmia u otras afecciones cardiovasculares, debe utilizar dispositivos de medición validados y consultar con su médico antes de tomar cualquier decisión sobre su salud.
-            </p>
-            <p>
-              Al hacer clic en "Aceptar y Continuar", usted confirma que comprende y acepta que el uso de esta app es bajo su propio riesgo y discreción.
-            </p>
-          </div>
-
-          <button
-            onClick={handleAcceptDisclaimer}
-            className="w-full py-3 rounded-xl font-bold tracking-wider transition-all hover:scale-[1.02] active:scale-[0.98]"
-            style={{
-              fontSize: TYPE.BODY,
-              fontFamily: 'var(--font-mono)',
-              color: COLOR.textPrimary.css,
-              background: `linear-gradient(90deg, ${COLOR.success.css}, ${COLOR.alarmLow.css})`,
-              border: `1px solid color-mix(in oklch, ${COLOR.success.css} 30%, transparent)`,
-            }}
-          >
-            ACEPTAR Y CONTINUAR
-          </button>
-          <p className="text-center" style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-sans)', color: COLOR.textDim.css, lineHeight: 1.6 }}>
-            Al continuar acepta los{" "}
-            <a href="/terms.html" target="_blank" rel="noopener noreferrer" style={{ color: COLOR.signalTrace.css, textDecoration: 'underline' }}>
-              Términos de Uso
-            </a>{" "}
-            y la{" "}
-            <a href="/privacy.html" target="_blank" rel="noopener noreferrer" style={{ color: COLOR.signalTrace.css, textDecoration: 'underline' }}>
-              Política de Privacidad
-            </a>
-            . Producto de bienestar: no es dispositivo médico.
-          </p>
-        </MedicalModal>
-      )}
     </div>
   );
 };

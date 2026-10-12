@@ -4,9 +4,6 @@ import { COLOR, RADIUS, SPACE, TYPE, TOUCH } from '@/design/tokens';
 export interface DeckButtonProps {
   children: React.ReactNode;
   onClick?: () => void;
-  /** Firma háptica al PRESIONAR (pointerdown), no al soltar. */
-  onPointerDown?: () => void;
-  title?: string;
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   active?: boolean;
   disabled?: boolean;
@@ -41,8 +38,6 @@ const VARIANTS = {
 export function DeckButton({
   children,
   onClick,
-  onPointerDown,
-  title,
   variant = 'secondary',
   active = false,
   disabled = false,
@@ -56,12 +51,10 @@ export function DeckButton({
     <button
       type="button"
       onClick={onClick}
-      onPointerDown={onPointerDown}
-      title={title}
       disabled={disabled}
       aria-label={ariaLabel}
       aria-pressed={ariaPressed}
-      className=""
+      className={active ? 'ring-2' : ''}
       style={{
         display: 'inline-flex',
         alignItems: 'center',

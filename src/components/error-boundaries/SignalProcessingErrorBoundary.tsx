@@ -15,18 +15,6 @@
 import React, { Component, ReactNode } from 'react';
 import { logError } from '@/utils/logger';
 import { AlertTriangle, RefreshCw, Activity } from 'lucide-react';
-import { COLOR } from '@/design/tokens';
-import { ERROR_ICON_SIZE, errorBoundaryStyles } from './errorBoundaryStyles';
-
-/**
- * Procesamiento de señal = ALARMA (IEC 60601-1-8): el pipeline que produce las
- * métricas está caído, así que no hay lectura fiable. El "Modo Degradado" es
- * la salida informativa (cián), no una segunda alarma.
- */
-const ACCENT = COLOR.danger;
-const ACCENT_INFO = COLOR.info;
-const S = errorBoundaryStyles(ACCENT);
-const S_INFO = errorBoundaryStyles(ACCENT_INFO);
 
 interface Props {
   children: ReactNode;
@@ -162,53 +150,50 @@ export class SignalProcessingErrorBoundary extends Component<Props, State> {
       const canRetry = this.state.retryCount < maxRetries;
 
       return (
-        <div className="flex flex-col items-center justify-center" style={S.container}>
-          <AlertTriangle size={64} style={S.icon} />
-          <h3 style={S.title}>
+        <div className="flex flex-col items-center justify-center min-h-[400px] p-6 bg-red-950/20 border border-red-900/30 rounded-lg">
+          <AlertTriangle className="w-16 h-16 text-red-500 mb-4" />
+          <h3 className="text-xl font-semibold text-red-400 mb-2">
             Error en Procesamiento de Señal
           </h3>
-          <p style={S.body}>
-            El sistema de procesamiento de señal ha encontrado un error.
+          <p className="text-red-300/70 text-center mb-4 max-w-md">
+            El sistema de procesamiento de señal ha encontrado un error. 
             Esto no afecta otras funciones de la aplicación.
           </p>
-          <div style={S.detail}>
+          <div className="text-xs text-red-400/50 mb-4 font-mono max-w-md break-all">
             {this.state.error?.message}
           </div>
-          <div style={S.hint}>
+          <div className="text-xs text-red-400/30 mb-4">
             Intento {this.state.retryCount} de {maxRetries}
           </div>
-
+          
           {this.state.isRetrying ? (
-            <div style={S.spinnerWrap}>
-              <RefreshCw size={ERROR_ICON_SIZE} className="animate-spin" />
+            <div className="flex items-center gap-2 text-red-300">
+              <RefreshCw className="w-4 h-4 animate-spin" />
               Reintentando...
             </div>
           ) : (
-            <div style={S.buttonRow}>
+            <div className="flex gap-3">
               {canRetry && (
                 <button
-                  type="button"
                   onClick={this.handleRetry}
-                  style={S.button}
+                  className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors"
                 >
-                  <RefreshCw size={ERROR_ICON_SIZE} />
+                  <RefreshCw className="w-4 h-4" />
                   Reintentar
                 </button>
               )}
               {this.state.inDegradedMode && this.props.enableDegradedMode && (
                 <button
-                  type="button"
                   onClick={this.handleDegradedMode}
-                  style={S_INFO.button}
+                  className="flex items-center gap-2 px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg transition-colors"
                 >
-                  <Activity size={ERROR_ICON_SIZE} />
+                  <Activity className="w-4 h-4" />
                   Modo Degradado
                 </button>
               )}
               <button
-                type="button"
                 onClick={this.handleReset}
-                style={S.button}
+                className="flex items-center gap-2 px-4 py-2 bg-red-800 hover:bg-red-900 text-white rounded-lg transition-colors"
               >
                 Reiniciar Manual
               </button>

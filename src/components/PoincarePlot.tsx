@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { cappedDevicePixelRatio } from '@/lib/device/platform';
-import { COLOR, TYPE, FONT } from '@/design/tokens';
-import { rgba, mix } from '@/design/color';
+import { COLOR, TYPE } from '@/design/tokens';
 
 interface PoincarePlotProps {
   rrIntervals: number[];
@@ -15,53 +14,6 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
   height = 240,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  // Cálculo puro de HRV fuera del effect para que el aria-label del canvas
-  // pueda referenciar SD1/SD2 (fuente única, sin duplicación).
-  const hrv = useMemo(() => {
-    const validRR = rrIntervals.filter((rr) => rr >= 300 && rr <= 1500);
-    const pairs: { x: number; y: number }[] = [];
-    let minVal = Infinity;
-    let maxVal = -Infinity;
-
-    for (let i = 0; i < validRR.length - 1; i++) {
-      const x = validRR[i];
-      const y = validRR[i + 1];
-      pairs.push({ x, y });
-      minVal = Math.min(minVal, x, y);
-      maxVal = Math.max(maxVal, x, y);
-    }
-
-    const n = pairs.length;
-    let sumDiffSq = 0;
-    let sumSumSq = 0;
-    let sumX = 0;
-    let sumY = 0;
-    for (const p of pairs) {
-      sumX += p.x;
-      sumY += p.y;
-    }
-    const meanX = n > 0 ? sumX / n : 0;
-    const meanY = n > 0 ? sumY / n : 0;
-
-    for (const p of pairs) {
-      const diff = p.x - p.y;
-      const sumTerm = p.x + p.y - (meanX + meanY);
-      sumDiffSq += diff * diff;
-      sumSumSq += sumTerm * sumTerm;
-    }
-
-    return {
-      validRR,
-      pairs,
-      minVal,
-      maxVal,
-      meanX,
-      meanY,
-      sd1: n > 1 ? Math.sqrt(sumDiffSq / (2 * (n - 1))) : 0,
-      sd2: n > 1 ? Math.sqrt(sumSumSq / (2 * (n - 1))) : 0,
-    };
-  }, [rrIntervals]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -82,21 +34,31 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     ctx.fillStyle = COLOR.bg.hex;
     ctx.fillRect(0, 0, width, height);
 
-    // Filtrar intervalos RR fisiológicos (ej. 300ms a 1500ms) — cálculo en hrv.
-    const { validRR, pairs, meanX, meanY, sd1, sd2 } = hrv;
+    // Filtrar intervalos RR fisiológicos (ej. 300ms a 1500ms)
+    const validRR = rrIntervals.filter((rr) => rr >= 300 && rr <= 1500);
 
     if (validRR.length < 2) {
       // Dibujar estado de datos insuficientes
-      ctx.fillStyle = rgba(COLOR.textDim.hex, 0.4);
-      ctx.font = `${TYPE.MICRO}px ${FONT.sans}`;
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
+      ctx.font = `${TYPE.MICRO}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText('Datos de ritmo insuficientes', width / 2, height / 2);
       ctx.fillText('para graficar Poincaré', width / 2, height / 2 + 16);
       return;
     }
 
-    const minVal = hrv.minVal;
-    const maxVal = hrv.maxVal;
+    // Generar pares RR_i vs RR_i+1
+    const pairs: { x: number; y: number }[] = [];
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+
+    for (let i = 0; i < validRR.length - 1; i++) {
+      const x = validRR[i];
+      const y = validRR[i + 1];
+      pairs.push({ x, y });
+      minVal = Math.min(minVal, x, y);
+      maxVal = Math.max(maxVal, x, y);
+    }
 
     // Establecer límites de escala con margen
     const padding = 100; // ms
@@ -121,7 +83,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     };
 
     // 1. Dibujar cuadricula de fondo y límites
-    ctx.strokeStyle = rgba(COLOR.border.hex, 0.25);
+    ctx.strokeStyle = 'rgba(51, 65, 85, 0.25)'; // slate-700/25
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
 
@@ -145,7 +107,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
 
       // Etiquetas de los ejes
       ctx.fillStyle = COLOR.textDim.hex;
-      ctx.font = `${TYPE.MICRO}px ${FONT.mono}`;
+      ctx.font = `${TYPE.MICRO}px monospace`;
       ctx.setLineDash([]);
       ctx.textAlign = 'center';
       ctx.fillText(`${Math.round(val)}`, x, height - plotMargin + 10);
@@ -156,7 +118,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     ctx.setLineDash([]);
 
     // Dibujar etiquetas de los ejes
-    ctx.font = `bold ${TYPE.MICRO}px ${FONT.sans}`;
+    ctx.font = `bold ${TYPE.MICRO}px sans-serif`;
     ctx.fillStyle = COLOR.textSecondary.hex;
     ctx.textAlign = 'center';
     ctx.fillText('RR n (ms)', width / 2, height - 4);
@@ -167,17 +129,41 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     ctx.restore();
 
     // 2. Dibujar Línea de Identidad (Identidad Diagonal x = y)
-    ctx.strokeStyle = rgba(COLOR.textDim.hex, 0.15);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.15)'; // slate-400/15
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(toX(minScale), toY(minScale));
     ctx.lineTo(toX(maxScale), toY(maxScale));
     ctx.stroke();
 
-    // 3. Métricas SD1/SD2 provienen de hrv (cálculo único, ver useMemo arriba).
+    // 3. Calcular métricas SD1 y SD2 de HRV
+    let sumDiffSq = 0;
+    let sumSumSq = 0;
+    const n = pairs.length;
+
+    // Calcular medias
+    let sumX = 0;
+    let sumY = 0;
+    for (const p of pairs) {
+      sumX += p.x;
+      sumY += p.y;
+    }
+    const meanX = sumX / n;
+    const meanY = sumY / n;
+
+    // Desviaciones cuadráticas
+    for (const p of pairs) {
+      const diff = p.x - p.y;
+      const sumTerm = p.x + p.y - (meanX + meanY);
+      sumDiffSq += diff * diff;
+      sumSumSq += sumTerm * sumTerm;
+    }
+
+    const sd1 = Math.sqrt((sumDiffSq / (2 * n)));
+    const sd2 = Math.sqrt((sumSumSq / (2 * n)));
 
     // 4. Dibujar Elipse de Confianza Poincaré (si hay suficientes puntos)
-    if (pairs.length >= 4) {
+    if (n >= 4) {
       ctx.save();
       // El centro de la elipse es el centro geométrico de los puntos (meanX, meanY)
       const cx = toX(meanX);
@@ -193,8 +179,8 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       const ry = sd1 * pixelPerMs; // Semieje menor perpendicular (SD1)
 
       // Dibujar la elipse de dispersión
-      ctx.strokeStyle = rgba(COLOR.vitalsHRV.hex, 0.4); // HRV
-      ctx.fillStyle = rgba(COLOR.vitalsHRV.hex, 0.05);
+      ctx.strokeStyle = 'rgba(139, 92, 246, 0.4)'; // violet-500/40
+      ctx.fillStyle = 'rgba(139, 92, 246, 0.05)'; // violet-500/5
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
@@ -202,9 +188,9 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       ctx.stroke();
       ctx.restore();
 
-    // Mostrar valores SD1/SD2 en la esquina superior izquierda
-    ctx.fillStyle = rgba(COLOR.vitalsHRV.hex, 0.85);
-    ctx.font = `bold ${TYPE.MICRO}px ${FONT.mono}`;
+      // Mostrar valores SD1/SD2 en la esquina superior izquierda
+      ctx.fillStyle = 'rgba(139, 92, 246, 0.85)';
+      ctx.font = `bold ${TYPE.MICRO}px monospace`;
       ctx.textAlign = 'left';
       ctx.fillText(`SD1 (corto plazo): ${Math.round(sd1)}ms`, plotMargin + 4, plotMargin + 10);
       ctx.fillText(`SD2 (largo plazo): ${Math.round(sd2)}ms`, plotMargin + 4, plotMargin + 20);
@@ -223,42 +209,28 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       
       if (isIrregular) {
         ctx.fillStyle = COLOR.danger.hex;
-        ctx.strokeStyle = rgba(COLOR.danger.hex, 0.6);
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.6)';
         ctx.lineWidth = 1.5;
         ctx.stroke();
       } else {
-        // Degradado de color según el índice temporal para ver la evolución.
-        // Mezcla perceptual en OKLCH entre los dos roles extremos, no un
-        // recorrido sRGB calculado a mano.
+        // Degradado de color según el índice temporal para ver la evolución
         const progress = idx / pairs.length;
-        ctx.fillStyle = mix(COLOR.success.hex, COLOR.info.hex, progress); // success → info
+        ctx.fillStyle = `rgb(${Math.floor(16 + progress * 80)}, ${Math.floor(185 - progress * 20)}, ${Math.floor(129 + progress * 80)})`; // emerald a cyan
       }
       ctx.fill();
     });
 
-  }, [hrv, width, height]);
+  }, [rrIntervals, width, height]);
 
   return (
-    <div
-      className="relative flex flex-col items-center justify-center p-3 rounded-2xl shadow-2xl overflow-hidden"
-      style={{
-        background: `color-mix(in oklch, ${COLOR.surface.css} 70%, transparent)`,
-        border: `1px solid color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`,
-      }}
-    >
+    <div className="relative flex flex-col items-center justify-center p-3 rounded-2xl border shadow-2xl overflow-hidden glass-card" style={{ borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` }}>
       <div className="flex items-center gap-1.5 mb-2">
         <div className="w-2 h-2 rounded-full animate-pulse" style={{ background: `color-mix(in oklch, ${COLOR.alarmLow.css} 60%, transparent)` }} />
         <span className="font-bold tracking-wider uppercase" style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-mono)', color: `color-mix(in oklch, ${COLOR.alarmLow.css} 70%, transparent)` }}>
           Espacio HRV (Gráfico de Poincaré)
         </span>
       </div>
-      <canvas
-        ref={canvasRef}
-        role="img"
-        aria-label={`Gráfico de Poincaré de variabilidad cardíaca. SD1: ${Math.round(hrv.sd1)} ms, SD2: ${Math.round(hrv.sd2)} ms. Diagonal indica ritmo constante; dispersión perpendicular indica modulación autonómica.`}
-        className="rounded-xl shadow-inner"
-        style={{ border: `1px solid color-mix(in oklch, ${COLOR.border.css} 30%, transparent)` }}
-      />
+      <canvas ref={canvasRef} className="rounded-xl shadow-inner" style={{ border: `1px solid color-mix(in oklch, ${COLOR.border.css} 30%, transparent)` }} />
       <div className="mt-2 max-w-[220px] text-center leading-relaxed" style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-mono)', color: COLOR.textDim.css }}>
         Diagonal: ritmo sinusal constante. Dispersión perpendicular: modulación autonómica (HRV).
       </div>

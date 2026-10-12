@@ -189,7 +189,7 @@ export function WebrtcCallWidget({ vitals }: WebrtcCallWidgetProps) {
     });
   }, [localSdp]);
 
-  const isIdle = connectionState === 'new' || connectionState === 'closed' || connectionState === 'failed' || connectionState === 'disconnected';
+  const isIdle = connectionState === 'new' || connectionState === 'closed' || connectionState === 'failed';
   const isConnected = connectionState === 'connected';
 
   const statusColor = isConnected ? COLOR.success.css : connectionState === 'connecting' ? COLOR.warning.css : connectionState === 'failed' ? COLOR.danger.css : COLOR.textDim.css;
@@ -273,15 +273,15 @@ export function WebrtcCallWidget({ vitals }: WebrtcCallWidgetProps) {
               background: COLOR.bg.css,
               borderRadius: RADIUS.sm,
               padding: SPACE.sm,
-              maxHeight: 120,
-              overflowY: 'auto',
+              maxHeight: 64,
+              overflow: 'hidden',
               wordBreak: 'break-all',
               userSelect: 'all',
               border: `1px solid color-mix(in oklch, ${COLOR.border.css} 15%, transparent)`,
               margin: 0,
             }}
           >
-            {localSdp}
+            {localSdp.slice(0, 200)}...
           </pre>
         </div>
       )}

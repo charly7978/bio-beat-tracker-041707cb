@@ -3,7 +3,6 @@ import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { useFeedbackSettings } from '@/store/feedbackSettings';
 import type { HapticSignature } from '@/feedback/hapticLanguage';
 import { COLOR, RADIUS, SPACE, TYPE, TOUCH, SHADOW } from '@/design/tokens';
-import { DeckButton } from '@/components/medical/DeckButton';
 
 export interface ActionButtonsProps {
   isMonitoring: boolean;
@@ -74,6 +73,23 @@ export function ActionButtons({
   const ringR = 15;
   const ringC = 2 * Math.PI * ringR;
 
+  const toggleBase = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACE.xs,
+    minHeight: TOUCH.MIN,
+    minWidth: TOUCH.MIN,
+    borderRadius: RADIUS.md,
+    fontSize: TYPE.MICRO,
+    fontFamily: 'var(--font-mono)',
+    fontWeight: 700,
+    textTransform: 'uppercase',
+    letterSpacing: '0.06em',
+    cursor: 'pointer',
+    transition: 'all 180ms cubic-bezier(0.2, 0, 0, 1)',
+  } as const;
+
   const gpuStyle = webgpuAvail === 'yes'
     ? { background: `color-mix(in oklch, ${COLOR.info.css} 15%, transparent)`, color: COLOR.info.css, borderColor: `color-mix(in oklch, ${COLOR.info.css} 40%, transparent)`, boxShadow: SHADOW.sm }
     : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` };
@@ -102,11 +118,23 @@ export function ActionButtons({
     ? `color-mix(in oklch, ${COLOR.alarmHigh.css} 60%, transparent)`
     : `color-mix(in oklch, ${COLOR.success.css} 60%, transparent)`;
 
+  const toggle3DColor = is3DEnabled ? COLOR.alarmLow.css : COLOR.textSecondary.css;
+  const toggle3DBg = is3DEnabled ? `color-mix(in oklch, ${COLOR.alarmLow.css} 15%, transparent)` : `color-mix(in oklch, ${COLOR.surfaceRaised.css} 40%, transparent)`;
+  const toggle3DBorder = is3DEnabled ? `color-mix(in oklch, ${COLOR.alarmLow.css} 40%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`;
+
+  const resetColor = isMonitoring ? COLOR.textDim.css : COLOR.textSecondary.css;
+  const resetBg = isMonitoring ? `color-mix(in oklch, ${COLOR.bg.css} 30%, transparent)` : `color-mix(in oklch, ${COLOR.surfaceRaised.css} 30%, transparent)`;
+  const resetBorder = isMonitoring ? `color-mix(in oklch, ${COLOR.border.css} 10%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`;
+
   const feedbackItems = [
     { key: 'haptics', label: 'Táctil', icon: <Vibrate className="w-3.5 h-3.5" />, enabled: hapticsEnabled, toggle: toggleHaptics, activeColor: COLOR.alarmLow.css },
     { key: 'audio', label: 'Audio', icon: audioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />, enabled: audioEnabled, toggle: toggleAudio, activeColor: COLOR.warning.css },
     { key: 'phosphor', label: 'Estela', icon: <Sparkles className="w-3.5 h-3.5" />, enabled: phosphorEnabled, toggle: togglePhosphor, activeColor: COLOR.signalTrace.css },
-  ];
+  ].map((item) => ({
+    ...item,
+    bg: item.enabled ? `color-mix(in oklch, ${item.activeColor} 15%, transparent)` : `color-mix(in oklch, ${COLOR.surface.css} 30%, transparent)`,
+    border: item.enabled ? `color-mix(in oklch, ${item.activeColor} 40%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 10%, transparent)`,
+  }));
 
   return (
     <div
@@ -207,29 +235,46 @@ export function ActionButtons({
           )}
         </button>
 
-        <DeckButton
+        <button
+          type="button"
           onClick={toggle3D}
-          variant={is3DEnabled ? 'primary' : 'secondary'}
-          active={is3DEnabled}
-          ariaPressed={is3DEnabled}
-          ariaLabel={is3DEnabled ? 'Modo 3D activo, pulsar para modo 2D' : 'Modo 2D activo, pulsar para modo 3D'}
+          aria-pressed={is3DEnabled}
           title={is3DEnabled ? 'Modo 3D activo · pulsar para 2D' : 'Modo 2D activo · pulsar para 3D'}
-          icon={<Box className="w-4 h-4" aria-hidden="true" />}
+          className="flex items-center justify-center gap-1.5 py-4 px-3.5 rounded-xl font-bold uppercase transition-colors active:scale-[0.95]"
+          style={{
+            ...toggleBase,
+            minHeight: TOUCH.COMFORTABLE,
+            color: toggle3DColor,
+            background: toggle3DBg,
+            border: `1px solid ${toggle3DBorder}`,
+            boxShadow: is3DEnabled ? SHADOW.md : undefined,
+          }}
         >
-          {is3DEnabled ? '3D' : '2D'}
-        </DeckButton>
+          <Box className={`w-4 h-4 transition-transform ${is3DEnabled ? 'rotate-12' : ''}`} style={{ color: is3DEnabled ? COLOR.alarmLow.css : COLOR.textDim.css }} />
+          <span>{is3DEnabled ? '3D' : '2D'}</span>
+        </button>
 
-        <DeckButton
+        <button
+          type="button"
           onPointerDown={press('tap')}
           onClick={onReset}
-          variant="secondary"
           disabled={isMonitoring}
-          ariaLabel={isMonitoring ? 'Reiniciar deshabilitado durante la medición' : 'Reiniciar medición'}
+          aria-label={isMonitoring ? 'Reiniciar deshabilitado durante la medición' : 'Reiniciar medición'}
           title={isMonitoring ? 'Detén la medición para reiniciar' : 'Reiniciar buffer y estadísticas'}
-          icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
+          className="flex items-center justify-center gap-1 py-4 px-3 rounded-xl font-bold uppercase transition-all"
+          style={{
+            ...toggleBase,
+            minHeight: TOUCH.COMFORTABLE,
+            color: resetColor,
+            background: resetBg,
+            border: `1px solid ${resetBorder}`,
+            opacity: isMonitoring ? 0.5 : 1,
+            cursor: isMonitoring ? 'not-allowed' : 'pointer',
+          }}
         >
-          Reset
-        </DeckButton>
+          <RotateCcw className="w-3.5 h-3.5" style={{ color: COLOR.textDim.css }} />
+          <span>Reset</span>
+        </button>
       </div>
 
       {!isMonitoring && (
@@ -239,18 +284,28 @@ export function ActionButtons({
           aria-label="Preferencias de retroalimentación"
         >
           {feedbackItems.map((item) => (
-            <DeckButton
+            <button
               key={item.key}
+              type="button"
               onClick={item.toggle}
-              variant={item.enabled ? 'primary' : 'secondary'}
-              active={item.enabled}
-              ariaPressed={item.enabled}
-              ariaLabel={`${item.label} ${item.enabled ? 'activada' : 'desactivada'}`}
+              aria-pressed={item.enabled}
+              aria-label={`${item.label} ${item.enabled ? 'activada' : 'desactivada'}`}
               title={item.enabled ? `${item.label} activada` : `${item.label} desactivada`}
-              icon={item.icon}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-bold uppercase transition-colors active:scale-[0.95]"
+              style={{
+                fontSize: TYPE.MICRO,
+                fontFamily: 'var(--font-mono)',
+                letterSpacing: '0.06em',
+                color: item.enabled ? item.activeColor : COLOR.textDim.css,
+                background: item.bg,
+                border: `1px solid ${item.border}`,
+                minHeight: TOUCH.MIN,
+              }}
             >
-              {item.label}
-            </DeckButton>
+              <span aria-hidden="true" style={{ color: item.enabled ? item.activeColor : COLOR.textDim.css }}>{item.icon}</span>
+              <span>{item.label}</span>
+              <span className="sr-only">{item.enabled ? 'activada' : 'desactivada'}</span>
+            </button>
           ))}
         </div>
       )}

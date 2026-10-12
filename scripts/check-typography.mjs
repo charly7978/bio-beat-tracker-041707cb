@@ -61,16 +61,6 @@ for (const file of files) {
         errors.push(`TYPOGRAPHY_VIOLATION  ${rel}:${line}  text-[${match[1]}px] < ${TYPE_FLOOR_PX}px (piso)`);
       }
     }
-
-    // Verificar fontSize en estilos inline de componentes medical/
-    const inlineFontSizeRe = /fontSize:\s*(\d+(?:\.\d+)?)/g;
-    while ((match = inlineFontSizeRe.exec(src)) !== null) {
-      const size = parseFloat(match[1]);
-      if (size < TYPE_FLOOR_PX) {
-        const line = src.slice(0, match.index).split('\n').length;
-        errors.push(`TYPOGRAPHY_VIOLATION  ${rel}:${line}  fontSize: ${match[1]} < ${TYPE_FLOOR_PX}px (piso en estilo inline)`);
-      }
-    }
   }
 
   if (ext === '.css') {

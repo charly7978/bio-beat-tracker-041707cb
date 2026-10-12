@@ -233,7 +233,6 @@ export interface FingerCueInput {
 }
 
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { COLOR } from '@/design/tokens';
 
 /** Umbrales (fuente única: VITAL_THRESHOLDS.PLACEMENT_GEOMETRY, reexportados). */
 export const PLACEMENT_DEFAULTS = {
@@ -528,38 +527,30 @@ export function pressureZoneSpoken(zone: WindowPressureZone): string {
   }
 }
 
-/**
- * Color de acento (triple RGB) por zona de presión.
- *
- * Fuente única del color de guía del proyector 3D: deriva de los roles
- * semánticos de `src/design/tokens` (el mismo mapa que `VisionOverlay`), así
- * que un cambio de paleta se hace una sola vez. Devuelve el formato
- * `'r, g, b'` porque los consumidores construyen `rgba(${…}, α)`; la firma no
- * cambia.
- */
+/** Color de acento (triple RGB) por zona de presión. */
 export function pressureZoneRgb(zone: WindowPressureZone): string {
   switch (zone) {
     case 'LIGHT':
-      return COLOR.warning.rgb.join(', '); // ámbar — falta apoyo
+      return '251, 191, 36'; // ámbar — falta apoyo
     case 'IDEAL':
-      return COLOR.success.rgb.join(', '); // verde — campana en su máximo
+      return '34, 197, 94'; // verde — campana en su máximo
     case 'HEAVY':
-      return COLOR.danger.rgb.join(', '); // rojo — pulsación extinguida
+      return '248, 113, 113'; // rojo — pulsación extinguida
     default:
-      return COLOR.textDim.rgb.join(', '); // gris — sin dato (honesto)
+      return '148, 163, 184'; // gris — sin dato (honesto)
   }
 }
 
-/** Color de acento por tono de guía (mismo mapa que `pressureZoneRgb`). */
+/** Color de acento por tono de guía. */
 export function toneRgb(tone: GuidanceTone): string {
   switch (tone) {
     case 'ok':
-      return COLOR.success.rgb.join(', ');
+      return '34, 197, 94';
     case 'info':
-      return COLOR.info.rgb.join(', ');
+      return '56, 189, 248';
     case 'warn':
-      return COLOR.warning.rgb.join(', ');
+      return '251, 191, 36';
     case 'danger':
-      return COLOR.danger.rgb.join(', ');
+      return '248, 113, 113';
   }
 }

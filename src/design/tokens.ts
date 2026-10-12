@@ -37,7 +37,6 @@ export type SemanticRole =
   | 'vitalsSpO2'
   | 'alarmLow'
   | 'vitalsBP'
-  | 'vitalsHRV'
   | 'alarmMedium'
   | 'focus'
   | 'success'
@@ -152,13 +151,6 @@ export const COLOR: Readonly<Record<SemanticRole, ColorToken>> = Object.freeze({
   alarmLow: ALARM_LOW,
   vitalsBP: ALARM_MEDIUM,
   alarmMedium: ALARM_MEDIUM,
-  /**
-   * HRV (variabilidad de la frecuencia cardíaca). Violeta heredado del canvas
-   * 3D/2D (`CLINICAL_PALETTE.TEXT_VIOLET`): se NOMBRA un color que ya existía
-   * en el renderer para que el gráfico de Poincaré y las etiquetas de HRV
-   * dejen de llevar literales propios. No es un color nuevo.
-   */
-  vitalsHRV: fromHex('#a78bfa'),
 
   /** Anillo de foco: cian para separarse del verde del trazo. */
   focus: make(0.82, 0.13, 210),
