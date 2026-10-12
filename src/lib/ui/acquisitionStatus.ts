@@ -68,7 +68,9 @@ export function resolveStatusBadge(
   // conserva el comportamiento anterior.
   if (cue) {
     const q = quality ?? 0;
-    const live = cue.signalLive ?? true;
+    // Fail-closed: sin dato de señal viva no hay verde. Todos los llamadores
+    // de producción lo pasan explícito; el descuidado obtiene ESTABILIZANDO.
+    const live = cue.signalLive ?? false;
     const ADEQUATE_SQI = VITAL_THRESHOLDS.QUALITY.ADEQUATE_SQI;
     switch (cue.kind) {
       case 'PLACE':
@@ -78,7 +80,6 @@ export function resolveStatusBadge(
       case 'CENTER':
         return { text: 'CENTRA LA YEMA', color: '#f59e0b', rgb: '245, 158, 11' };
       case 'RELEASE':
-      case 'PRESS':
         return { text: 'AJUSTA LA PRESIÓN', color: '#fbbf24', rgb: '251, 191, 36' };
       case 'STABILIZE':
         return { text: 'ESTABILIZANDO', color: '#38bdf8', rgb: '56, 189, 248' };

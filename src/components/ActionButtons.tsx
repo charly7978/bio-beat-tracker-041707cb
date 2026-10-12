@@ -289,7 +289,7 @@ export function ActionButtons({
                 ? 'Vibración activada · un pulso por latido medido'
                 : 'Vibración desactivada'
             }
-            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[9px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
+            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[11px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
               hapticsEnabled
                 ? 'border-cyan-400/60 bg-cyan-950/60 text-cyan-200'
                 : 'border-white/10 bg-white/[0.03] text-zinc-500'
@@ -313,7 +313,7 @@ export function ActionButtons({
                 ? 'Sonido activado · un tono por latido medido'
                 : 'Sonido desactivado'
             }
-            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[9px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
+            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[11px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
               audioEnabled
                 ? 'border-amber-400/60 bg-amber-950/60 text-amber-200'
                 : 'border-white/10 bg-white/[0.03] text-zinc-500'
@@ -338,7 +338,7 @@ export function ActionButtons({
                 ? 'Estela activada · la onda brilla sutil'
                 : 'Estela desactivada · trazo nítido'
             }
-            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[9px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
+            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg font-mono text-[11px] font-bold tracking-wider uppercase border transition-colors duration-300 active:scale-[0.95] ${
               phosphorEnabled
                 ? 'border-emerald-400/60 bg-emerald-950/60 text-emerald-200'
                 : 'border-white/10 bg-white/[0.03] text-zinc-500'

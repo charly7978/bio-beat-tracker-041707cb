@@ -110,6 +110,37 @@ describe('placementHonesty (conjunción: nunca HOLD/verde con posición mala)', 
     expect(badge.text).toBe('PERFUSIÓN ÓPTIMA');
   });
 
+  it('NaN jamás da HOLD ni verde (peor caso, no centrado)', () => {
+    const cue = resolveFingerPlacementCue({
+      detected: true,
+      pressureZone: 'IDEAL',
+      hasLandmarks: false,
+      tipOffset: null,
+      placement: { lensCoverage: NaN, tipOffset: { x: NaN, y: NaN }, borderLeak: NaN, stability: NaN },
+      signalLive: true,
+    });
+    expect(cue.kind).not.toBe('HOLD');
+    const badge = resolveStatusBadge('VALID', true, 'STABLE_CONTACT', 90, 0, { kind: cue.kind, signalLive: true });
+    expect(badge.text).not.toBe('PERFUSIÓN ÓPTIMA');
+  });
+
+  it('inestable aunque centrado → STABILIZE (quietud antes que verde)', () => {
+    const cue = resolveFingerPlacementCue({
+      detected: true,
+      pressureZone: 'IDEAL',
+      hasLandmarks: false,
+      tipOffset: null,
+      placement: { ...GOOD_GEO, stability: 0.1 },
+      signalLive: true,
+    });
+    expect(cue.kind).toBe('STABILIZE');
+  });
+
+  it('badge fail-closed: HOLD sin signalLive explícito no da verde', () => {
+    const badge = resolveStatusBadge('VALID', true, 'STABLE_CONTACT', 90, 0, { kind: 'HOLD' });
+    expect(badge.text).not.toBe('PERFUSIÓN ÓPTIMA');
+  });
+
   it('badge verde ⟺ HOLD + live + SQI≥12', () => {
     const green = resolveStatusBadge('VALID', true, 'STABLE_CONTACT', 45, 0, { kind: 'HOLD', signalLive: true });
     expect(green.text).toBe('PERFUSIÓN ÓPTIMA');
@@ -121,13 +152,15 @@ describe('placementHonesty (conjunción: nunca HOLD/verde con posición mala)', 
     expect(center.text).toBe('CENTRA LA YEMA');
   });
 
-  it('fuzz invariante: 500 campos aleatorios, verde solo con todo OK', () => {
+  it('fuzz invariante: 800 casos (presión/detección/campo/stage), verde solo con todo OK', () => {
     let seed = 1234567;
     const rnd = (): number => {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
       return seed / 0x7fffffff;
     };
-    for (let i = 0; i < 500; i++) {
+    const zones = ['LIGHT', 'IDEAL', 'HEAVY', 'UNKNOWN'] as const;
+    const stages = ['SEARCHING', 'STABILIZING', 'READY'] as const;
+    for (let i = 0; i < 800; i++) {
       const placement = {
         lensCoverage: rnd(),
         tipOffset: { x: rnd() * 2 - 1, y: rnd() * 2 - 1 },
@@ -136,22 +169,31 @@ describe('placementHonesty (conjunción: nunca HOLD/verde con posición mala)', 
       };
       const live = rnd() > 0.5;
       const q = Math.floor(rnd() * 100);
+      const detected = rnd() > 0.2;
+      const pressureZone = zones[Math.floor(rnd() * zones.length)];
+      const acquisitionStage = stages[Math.floor(rnd() * stages.length)];
       const cue = resolveFingerPlacementCue({
-        detected: true,
-        pressureZone: 'IDEAL',
+        detected,
+        pressureZone,
         hasLandmarks: false,
         tipOffset: null,
         placement,
         signalLive: live,
+        acquisitionStage,
       });
-      const badge = resolveStatusBadge('VALID', true, 'STABLE_CONTACT', q, 0, { kind: cue.kind, signalLive: live });
+      const badge = resolveStatusBadge('VALID', detected, 'STABLE_CONTACT', q, 0, { kind: cue.kind, signalLive: live });
       if (badge.text === 'PERFUSIÓN ÓPTIMA') {
         expect(cue.kind).toBe('HOLD');
+        expect(detected).toBe(true);
+        expect(pressureZone).toBe('IDEAL');
         expect(live).toBe(true);
         expect(q).toBeGreaterThanOrEqual(12);
         expect(placement.lensCoverage).toBeGreaterThanOrEqual(0.8);
         expect(placement.borderLeak).toBeLessThanOrEqual(0.3);
+        expect(placement.stability).toBeGreaterThanOrEqual(0.55);
       }
+      // Sin detección jamás hay HOLD.
+      if (!detected) expect(cue.kind).not.toBe('HOLD');
     }
   });
 });

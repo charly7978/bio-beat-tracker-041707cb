@@ -395,10 +395,12 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ? `Midiendo. Pulso ${bpm != null && bpm > 0 ? `${Math.round(bpm)} por minuto` : 'aún sin valor'}. Calidad ${Math.round(quality)} por ciento. ${contactState === 'NO_CONTACT' ? 'Cubre el lente trasero con la yema.' : ''} ${windowCue.action}.`
       : 'En espera. Cubre el lente trasero con la yema sin presionar.';
     // Cambio grande = anuncio inmediato (sin esperar los 5s): aparece/desaparece
-    // el pulso, salto ≥5 BPM, cambio de contacto, cruce de umbral SQI 30/60 o
-    // toggle Iniciar/Detener (el SR debe reflejar la acción al instante).
+    // el pulso, salto ≥5 BPM, cambio de contacto, cruce de umbral SQI 30/60,
+    // cambio de instrucción de guía (el usuario debe saber QUÉ ajustar al
+    // instante, no 5s tarde) o toggle Iniciar/Detener.
     const q = Math.round(quality);
     const lastQ = typeof lastRec.quality === 'number' ? lastRec.quality : -1;
+    const lastRecCue = lastRec as { cueAction?: string };
     const crossedThreshold = (a: number, b: number): boolean =>
       (a > 30) !== (b > 30) || (a > 60) !== (b > 60);
     const bigChange = next !== last.text && (
@@ -406,15 +408,17 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       Math.abs((bpm ?? 0) - (lastRec.bpm ?? 0)) >= 5 ||
       lastRec.contactState !== contactState ||
       lastRec.isMonitoring !== isMonitoring ||
+      lastRecCue.cueAction !== windowCue.action ||
       (lastQ >= 0 && crossedThreshold(q, lastQ))
     );
     if (next !== last.text && (now - last.at >= 5000 || last.at === 0 || bigChange)) {
       lastAnnounceRef.current = { text: next, at: now } as { text: string; at: number };
-      const rec = lastAnnounceRef.current as { bpm?: number; quality?: number; contactState?: string; isMonitoring?: boolean };
+      const rec = lastAnnounceRef.current as { bpm?: number; quality?: number; contactState?: string; isMonitoring?: boolean; cueAction?: string };
       rec.bpm = bpm ?? 0;
       rec.quality = q;
       rec.contactState = contactState;
       rec.isMonitoring = isMonitoring;
+      rec.cueAction = windowCue.action;
       setAnnouncedText(next);
     }
   }, [bpm, quality, contactState, isMonitoring, measurementMode, acquisitionStatus, diagnostics, isFingerDetected]);

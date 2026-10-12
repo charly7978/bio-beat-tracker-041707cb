@@ -232,13 +232,16 @@ export interface FingerCueInput {
   signalLive?: boolean;
 }
 
-/** Umbrales por defecto (espejan PLACEMENT_GEOMETRY; el procesador es la fuente). */
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+
+/** Umbrales (fuente única: VITAL_THRESHOLDS.PLACEMENT_GEOMETRY, reexportados). */
 export const PLACEMENT_DEFAULTS = {
-  LENS_COVERAGE_MIN: 0.80,
-  BORDER_LEAK_MAX: 0.30,
-  /** Mitades de caja por eje: 0.085/0.5 en X, 0.095/0.5 en Y (paridad con RETICLE_TOLERANCE). */
-  CENTER_TOLERANCE_X: 0.17,
-  CENTER_TOLERANCE_Y: 0.19,
+  LENS_COVERAGE_MIN: VITAL_THRESHOLDS.PLACEMENT_GEOMETRY.LENS_COVERAGE_MIN,
+  BORDER_LEAK_MAX: VITAL_THRESHOLDS.PLACEMENT_GEOMETRY.BORDER_LEAK_MAX,
+  /** Mitades de caja por eje (paridad con RETICLE_TOLERANCE asimétrico). */
+  CENTER_TOLERANCE_X: VITAL_THRESHOLDS.PLACEMENT_GEOMETRY.CENTER_TOLERANCE,
+  CENTER_TOLERANCE_Y: VITAL_THRESHOLDS.PLACEMENT_GEOMETRY.CENTER_TOLERANCE_Y,
+  STABILITY_MIN: VITAL_THRESHOLDS.PLACEMENT_GEOMETRY.STABILITY_MIN,
 } as const;
 
 /**
@@ -266,9 +269,16 @@ export function resolveFingerPlacementCue(input: FingerCueInput): PlacementCue &
 
   // 2. Geometría sobre caja fija: cobertura y fuga mandan sobre la presión,
   // porque sin sellado óptico la campana AC/DC no es interpretable.
+  // Guardia NaN: un campo corrupto (no finito) se trata como peor caso
+  // (COVER_MORE), nunca como centrado. Un NaN jamás da HOLD/verde.
   const geo = placement ?? null;
   if (geo) {
-    if (geo.lensCoverage < PLACEMENT_DEFAULTS.LENS_COVERAGE_MIN) {
+    const cov = typeof geo.lensCoverage === 'number' && Number.isFinite(geo.lensCoverage) ? geo.lensCoverage : -1;
+    const leak = typeof geo.borderLeak === 'number' && Number.isFinite(geo.borderLeak) ? geo.borderLeak : 2;
+    const ox = geo.tipOffset && Number.isFinite(geo.tipOffset.x) ? geo.tipOffset.x : 2;
+    const oy = geo.tipOffset && Number.isFinite(geo.tipOffset.y) ? geo.tipOffset.y : 2;
+    const stab = typeof geo.stability === 'number' && Number.isFinite(geo.stability) ? geo.stability : 0;
+    if (cov < PLACEMENT_DEFAULTS.LENS_COVERAGE_MIN) {
       return {
         kind: 'COVER_MORE',
         action: 'CUBRE EL LENTE COMPLETO',
@@ -276,7 +286,7 @@ export function resolveFingerPlacementCue(input: FingerCueInput): PlacementCue &
         tone: 'warn',
       };
     }
-    if (geo.borderLeak > PLACEMENT_DEFAULTS.BORDER_LEAK_MAX) {
+    if (leak > PLACEMENT_DEFAULTS.BORDER_LEAK_MAX) {
       return {
         kind: 'COVER_MORE',
         action: 'SELLA LOS BORDES',
@@ -289,18 +299,27 @@ export function resolveFingerPlacementCue(input: FingerCueInput): PlacementCue &
     // hacia abajo), así que la corrección apunta al NORTE (↑). Eje X análogo.
     const tolX = PLACEMENT_DEFAULTS.CENTER_TOLERANCE_X;
     const tolY = PLACEMENT_DEFAULTS.CENTER_TOLERANCE_Y;
-    if (Math.abs(geo.tipOffset.x) > tolX || Math.abs(geo.tipOffset.y) > tolY) {
+    if (Math.abs(ox) > tolX || Math.abs(oy) > tolY) {
       const arrows: string[] = [];
-      if (geo.tipOffset.y > tolY) arrows.push('↑');
-      else if (geo.tipOffset.y < -tolY) arrows.push('↓');
-      if (geo.tipOffset.x > tolX) arrows.push('←');
-      else if (geo.tipOffset.x < -tolX) arrows.push('→');
+      if (oy > tolY) arrows.push('↑');
+      else if (oy < -tolY) arrows.push('↓');
+      if (ox > tolX) arrows.push('←');
+      else if (ox < -tolX) arrows.push('→');
       const dir = arrows.length > 0 ? ` ${arrows.join('')}` : '';
       return {
         kind: 'CENTER',
         action: `MUEVE EL DEDO${dir}`,
         detail: 'Centra la yema en el anillo',
         tone: 'warn',
+      };
+    }
+    // 3c. Inestable (recolocándose) aunque centrado: quietud antes que verde.
+    if (stab < PLACEMENT_DEFAULTS.STABILITY_MIN) {
+      return {
+        kind: 'STABILIZE',
+        action: acquisitionStage === 'STABILIZING' ? 'QUIETO · ESTABILIZANDO' : 'NO MUEVAS EL DEDO',
+        detail: 'Sostén la posición un instante',
+        tone: 'info',
       };
     }
   }
