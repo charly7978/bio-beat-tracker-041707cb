@@ -839,6 +839,32 @@ const Index = () => {
   const sqiStatus = sqiValue > 60 ? 'good' : sqiValue > 30 ? 'weak' : 'none';
   const sqiColor = sqiStatus === 'good' ? COLOR.success.css : sqiStatus === 'weak' ? COLOR.warning.css : COLOR.textDim.css;
 
+  const isMonitoring = session.isMonitoring;
+  const monitoringBg = isMonitoring
+    ? `color-mix(in oklch, ${COLOR.alarmHigh.css} 20%, transparent)`
+    : `color-mix(in oklch, ${COLOR.signalTrace.css} 15%, transparent)`;
+  const monitoringBorder = isMonitoring
+    ? `color-mix(in oklch, ${COLOR.alarmHigh.css} 40%, transparent)`
+    : `color-mix(in oklch, ${COLOR.signalTrace.css} 30%, transparent)`;
+  const monitoringColor = isMonitoring ? COLOR.alarmHigh.css : COLOR.signalTrace.css;
+
+  const isGym = measurementMode === 'gym';
+  const modeBg = isGym
+    ? `color-mix(in oklch, ${COLOR.alarmMedium.css} 20%, transparent)`
+    : `color-mix(in oklch, ${COLOR.signalTrace.css} 15%, transparent)`;
+  const modeBorder = isGym
+    ? `color-mix(in oklch, ${COLOR.alarmMedium.css} 50%, transparent)`
+    : `color-mix(in oklch, ${COLOR.signalTrace.css} 30%, transparent)`;
+  const modeColor = isGym ? COLOR.alarmMedium.css : COLOR.signalTrace.css;
+
+  const validationAccepted = session.validationVerdict?.accepted ?? false;
+  const validationBg = validationAccepted
+    ? `color-mix(in oklch, ${COLOR.success.css} 5%, transparent)`
+    : `color-mix(in oklch, ${COLOR.warning.css} 5%, transparent)`;
+  const validationBorder = validationAccepted
+    ? `color-mix(in oklch, ${COLOR.success.css} 30%, transparent)`
+    : `color-mix(in oklch, ${COLOR.warning.css} 30%, transparent)`;
+
   return (
     <div
       className="fixed inset-0 flex flex-col"
@@ -1135,11 +1161,9 @@ const Index = () => {
                 className="rounded-xl flex items-center justify-center"
                 style={{
                   padding: SPACE.xs,
-                  background: session.isMonitoring
-                    ? `color-mix(in oklch, ${COLOR.alarmHigh.css} 20%, transparent)`
-                    : `color-mix(in oklch, ${COLOR.signalTrace.css} 15%, transparent)`,
-                  color: session.isMonitoring ? COLOR.alarmHigh.css : COLOR.signalTrace.css,
-                  border: `1px solid ${session.isMonitoring ? `color-mix(in oklch, ${COLOR.alarmHigh.css} 40%, transparent)` : `color-mix(in oklch, ${COLOR.signalTrace.css} 30%, transparent)}`,
+                  background: monitoringBg,
+                  color: monitoringColor,
+                  border: `1px solid ${monitoringBorder}`,
                 }}
               >
                 <Heart
@@ -1234,12 +1258,10 @@ const Index = () => {
                 fontFamily: 'var(--font-mono)',
                 fontWeight: 700,
                 letterSpacing: '0.06em',
-                color: measurementMode === 'gym' ? COLOR.alarmMedium.css : COLOR.signalTrace.css,
-                background: measurementMode === 'gym'
-                  ? `color-mix(in oklch, ${COLOR.alarmMedium.css} 20%, transparent)`
-                  : `color-mix(in oklch, ${COLOR.signalTrace.css} 15%, transparent)`,
-                border: `1px solid ${measurementMode === 'gym' ? `color-mix(in oklch, ${COLOR.alarmMedium.css} 50%, transparent)` : `color-mix(in oklch, ${COLOR.signalTrace.css} 30%, transparent)}`,
-                boxShadow: measurementMode === 'gym' ? SHADOW.sm : undefined,
+                color: modeColor,
+                background: modeBg,
+                border: `1px solid ${modeBorder}`,
+                boxShadow: isGym ? SHADOW.sm : undefined,
               }}
             >
               {measurementMode === 'gym' ? (
@@ -1618,10 +1640,8 @@ const Index = () => {
                     <div
                       className="rounded-2xl p-3 space-y-1.5"
                       style={{
-                        background: session.validationVerdict.accepted
-                          ? `color-mix(in oklch, ${COLOR.success.css} 5%, transparent)`
-                          : `color-mix(in oklch, ${COLOR.warning.css} 5%, transparent)`,
-                        border: `1px solid ${session.validationVerdict.accepted ? `color-mix(in oklch, ${COLOR.success.css} 30%, transparent)` : `color-mix(in oklch, ${COLOR.warning.css} 30%, transparent)}`,
+                        background: validationBg,
+                        border: `1px solid ${validationBorder}`,
                         boxShadow: SHADOW.sm,
                       }}
                     >

@@ -1,11 +1,7 @@
 import { logError } from '@/utils/logger';
 import React from 'react';
+import { COLOR } from '@/design/tokens';
 
-/**
- * Error boundary raíz: última línea de defensa cuando falla el renderizado
- * del árbol completo (incluidos los boundaries por dominio de App.tsx).
- * Render exacto preservado de la clase inline original de App.tsx.
- */
 interface RootErrorBoundaryProps {
   children: React.ReactNode;
 }
@@ -33,14 +29,14 @@ export class RootErrorBoundary extends React.Component<RootErrorBoundaryProps, R
       return (
         <div style={{
           display: 'flex', flexDirection: 'column', alignItems: 'center',
-          justifyContent: 'center', height: '100vh', background: '#000', color: '#fff',
+          justifyContent: 'center', height: '100vh', background: COLOR.bg.hex, color: COLOR.textPrimary.hex,
           fontFamily: 'system-ui', gap: '16px'
         }}>
           <p style={{ fontSize: '18px' }}>Error de renderizado</p>
           <button
             onClick={() => window.location.reload()}
             style={{
-              padding: '12px 24px', background: '#ef4444', color: '#fff',
+              padding: '12px 24px', background: COLOR.danger.hex, color: COLOR.textPrimary.hex,
               border: 'none', borderRadius: '8px', fontSize: '16px', cursor: 'pointer'
             }}
           >

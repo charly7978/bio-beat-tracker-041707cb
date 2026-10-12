@@ -62,9 +62,23 @@
      *
      * Los nombres son los canónicos de los paquetes variables ("X Variable").
      */
-    --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-sans: "Inter Variable", system-ui, -applesystem, "Segoe UI", Roboto, sans-serif;
     --font-heading: "Outfit Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
     --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Consolas, monospace;
+
+    --acq-valid: #34d399;
+    --acq-valid-border: rgba(52, 211, 153, 0.45);
+    --acq-warmup: #fbbf24;
+    --acq-warmup-border: rgba(251, 191, 36, 0.45);
+    --acq-error: #f87171;
+    --acq-error-border: rgba(248, 113, 113, 0.45);
+    --acq-torch: #fcd34d;
+    --acq-torch-border: rgba(252, 211, 77, 0.45);
+    --acq-motion: #fb923c;
+    --acq-motion-border: rgba(251, 146, 60, 0.45);
+    --acq-exp: #fcd34d;
+    --acq-exp-bg: rgba(245, 158, 11, 0.2);
+    --acq-exp-border: rgba(245, 158, 11, 0.3);
   }
 
   .dark {
@@ -183,28 +197,28 @@
    cámara/señal en vivo, resultado, historial y cuenta. */
 @layer utilities {
   .acq-valid {
-    color: #34d399;
-    border-color: rgba(52, 211, 153, 0.45);
+    color: var(--acq-valid);
+    border-color: var(--acq-valid-border);
   }
 
   .acq-warmup {
-    color: #fbbf24;
-    border-color: rgba(251, 191, 36, 0.45);
+    color: var(--acq-warmup);
+    border-color: var(--acq-warmup-border);
   }
 
   .acq-nofinger {
-    color: #f87171;
-    border-color: rgba(248, 113, 113, 0.45);
+    color: var(--acq-error);
+    border-color: var(--acq-error-border);
   }
 
   .acq-torch {
-    color: #fcd34d;
-    border-color: rgba(252, 211, 77, 0.45);
+    color: var(--acq-torch);
+    border-color: var(--acq-torch-border);
   }
 
   .acq-motion {
-    color: #fb923c;
-    border-color: rgba(251, 146, 60, 0.45);
+    color: var(--acq-motion);
+    border-color: var(--acq-motion-border);
   }
 
   /* Etiqueta persistente de estimación experimental (bienestar, no médica).
@@ -215,9 +229,9 @@
     padding: 2px 8px;
     border-radius: 9999px;
     letter-spacing: 0.06em;
-    background: rgba(245, 158, 11, 0.2);
-    color: #fcd34d;
-    border: 1px solid rgba(245, 158, 11, 0.3);
+    background: var(--acq-exp-bg);
+    color: var(--acq-exp);
+    border: 1px solid var(--acq-exp-border);
     text-transform: uppercase;
     white-space: nowrap;
   }

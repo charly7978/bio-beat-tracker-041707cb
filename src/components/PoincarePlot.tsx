@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { cappedDevicePixelRatio } from '@/lib/device/platform';
+import { COLOR, TYPE } from '@/design/tokens';
 
 interface PoincarePlotProps {
   rrIntervals: number[];
@@ -30,7 +31,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     ctx.scale(dpr, dpr);
 
     // Limpiar canvas
-    ctx.fillStyle = '#020617'; // bg-slate-950
+    ctx.fillStyle = COLOR.bg.hex;
     ctx.fillRect(0, 0, width, height);
 
     // Filtrar intervalos RR fisiológicos (ej. 300ms a 1500ms)
@@ -39,7 +40,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     if (validRR.length < 2) {
       // Dibujar estado de datos insuficientes
       ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
-      ctx.font = '11px sans-serif';
+      ctx.font = `${TYPE.MICRO}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText('Datos de ritmo insuficientes', width / 2, height / 2);
       ctx.fillText('para graficar Poincaré', width / 2, height / 2 + 16);
@@ -105,8 +106,8 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       ctx.stroke();
 
       // Etiquetas de los ejes
-      ctx.fillStyle = '#64748b'; // slate-500
-      ctx.font = '8px monospace';
+      ctx.fillStyle = COLOR.textDim.hex;
+      ctx.font = `${TYPE.MICRO}px monospace`;
       ctx.setLineDash([]);
       ctx.textAlign = 'center';
       ctx.fillText(`${Math.round(val)}`, x, height - plotMargin + 10);
@@ -117,8 +118,8 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     ctx.setLineDash([]);
 
     // Dibujar etiquetas de los ejes
-    ctx.font = 'bold 8px sans-serif';
-    ctx.fillStyle = '#94a3b8'; // slate-400
+    ctx.font = `bold ${TYPE.MICRO}px sans-serif`;
+    ctx.fillStyle = COLOR.textSecondary.hex;
     ctx.textAlign = 'center';
     ctx.fillText('RR n (ms)', width / 2, height - 4);
     ctx.save();
@@ -189,7 +190,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
 
       // Mostrar valores SD1/SD2 en la esquina superior izquierda
       ctx.fillStyle = 'rgba(139, 92, 246, 0.85)';
-      ctx.font = 'bold 8px monospace';
+      ctx.font = `bold ${TYPE.MICRO}px monospace`;
       ctx.textAlign = 'left';
       ctx.fillText(`SD1 (corto plazo): ${Math.round(sd1)}ms`, plotMargin + 4, plotMargin + 10);
       ctx.fillText(`SD2 (largo plazo): ${Math.round(sd2)}ms`, plotMargin + 4, plotMargin + 20);
@@ -207,7 +208,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       ctx.arc(x, y, isIrregular ? 3.5 : 2.5, 0, Math.PI * 2);
       
       if (isIrregular) {
-        ctx.fillStyle = '#f43f5e'; // rose-500
+        ctx.fillStyle = COLOR.danger.hex;
         ctx.strokeStyle = 'rgba(244, 63, 94, 0.6)';
         ctx.lineWidth = 1.5;
         ctx.stroke();
@@ -222,15 +223,15 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
   }, [rrIntervals, width, height]);
 
   return (
-    <div className="relative flex flex-col items-center justify-center p-3 rounded-2xl glass-card border border-white/10 shadow-2xl overflow-hidden">
+    <div className="relative flex flex-col items-center justify-center p-3 rounded-2xl border shadow-2xl overflow-hidden glass-card" style={{ borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` }}>
       <div className="flex items-center gap-1.5 mb-2">
-        <div className="w-2 h-2 rounded-full bg-violet-400 animate-pulse" />
-        <span className="text-[10px] font-bold text-violet-300 tracking-wider uppercase">
+        <div className="w-2 h-2 rounded-full animate-pulse" style={{ background: `color-mix(in oklch, ${COLOR.alarmLow.css} 60%, transparent)` }} />
+        <span className="font-bold tracking-wider uppercase" style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-mono)', color: `color-mix(in oklch, ${COLOR.alarmLow.css} 70%, transparent)` }}>
           Espacio HRV (Gráfico de Poincaré)
         </span>
       </div>
-      <canvas ref={canvasRef} className="rounded-xl border border-zinc-800/80 shadow-inner" />
-      <div className="text-[9px] text-zinc-400 mt-2 max-w-[220px] text-center leading-relaxed">
+      <canvas ref={canvasRef} className="rounded-xl shadow-inner" style={{ border: `1px solid color-mix(in oklch, ${COLOR.border.css} 30%, transparent)` }} />
+      <div className="mt-2 max-w-[220px] text-center leading-relaxed" style={{ fontSize: TYPE.MICRO, fontFamily: 'var(--font-mono)', color: COLOR.textDim.css }}>
         Diagonal: ritmo sinusal constante. Dispersión perpendicular: modulación autonómica (HRV).
       </div>
     </div>

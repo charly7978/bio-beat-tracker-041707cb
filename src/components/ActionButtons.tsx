@@ -90,6 +90,42 @@ export function ActionButtons({
     transition: 'all 180ms cubic-bezier(0.2, 0, 0, 1)',
   } as const;
 
+  const gpuStyle = webgpuAvail === 'yes'
+    ? { background: `color-mix(in oklch, ${COLOR.info.css} 15%, transparent)`, color: COLOR.info.css, borderColor: `color-mix(in oklch, ${COLOR.info.css} 40%, transparent)`, boxShadow: SHADOW.sm }
+    : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` };
+
+  const encStyle = encryptionReady
+    ? { background: `color-mix(in oklch, ${COLOR.warning.css} 15%, transparent)`, color: COLOR.warning.css, borderColor: `color-mix(in oklch, ${COLOR.warning.css} 40%, transparent)`, boxShadow: SHADOW.sm }
+    : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` };
+
+  const healthStyle = healthAvail === 'yes'
+    ? { background: `color-mix(in oklch, ${COLOR.alarmLow.css} 15%, transparent)`, color: COLOR.alarmLow.css, borderColor: `color-mix(in oklch, ${COLOR.alarmLow.css} 40%, transparent)`, boxShadow: SHADOW.sm }
+    : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` };
+
+  const riskStyle = riskResult === 'IMMEDIATE'
+    ? { background: `color-mix(in oklch, ${COLOR.alarmHigh.css} 20%, transparent)`, color: COLOR.alarmHigh.css, borderColor: `color-mix(in oklch, ${COLOR.alarmHigh.css} 50%, transparent)`, animation: 'pulse 2s infinite' }
+    : riskResult === 'SOON'
+    ? { background: `color-mix(in oklch, ${COLOR.warning.css} 20%, transparent)`, color: COLOR.warning.css, borderColor: `color-mix(in oklch, ${COLOR.warning.css} 50%, transparent)` }
+    : riskResult === 'MONITOR'
+    ? { background: `color-mix(in oklch, ${COLOR.alarmMedium.css} 20%, transparent)`, color: COLOR.alarmMedium.css, borderColor: `color-mix(in oklch, ${COLOR.alarmMedium.css} 50%, transparent)` }
+    : { background: `color-mix(in oklch, ${COLOR.success.css} 20%, transparent)`, color: COLOR.success.css, borderColor: `color-mix(in oklch, ${COLOR.success.css} 50%, transparent)` };
+
+  const primaryBg = isMonitoring
+    ? `linear-gradient(135deg, ${COLOR.alarmHigh.css} 0%, color-mix(in oklch, ${COLOR.alarmHigh.css} 80%, ${COLOR.alarmMedium.css}) 100%)`
+    : `linear-gradient(135deg, ${COLOR.success.css} 0%, color-mix(in oklch, ${COLOR.success.css} 80%, ${COLOR.alarmLow.css}) 100%)`;
+
+  const primaryBorder = isMonitoring
+    ? `color-mix(in oklch, ${COLOR.alarmHigh.css} 60%, transparent)`
+    : `color-mix(in oklch, ${COLOR.success.css} 60%, transparent)`;
+
+  const toggle3DColor = is3DEnabled ? COLOR.alarmLow.css : COLOR.textSecondary.css;
+  const toggle3DBg = is3DEnabled ? `color-mix(in oklch, ${COLOR.alarmLow.css} 15%, transparent)` : `color-mix(in oklch, ${COLOR.surfaceRaised.css} 40%, transparent)`;
+  const toggle3DBorder = is3DEnabled ? `color-mix(in oklch, ${COLOR.alarmLow.css} 40%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`;
+
+  const resetColor = isMonitoring ? COLOR.textDim.css : COLOR.textSecondary.css;
+  const resetBg = isMonitoring ? `color-mix(in oklch, ${COLOR.bg.css} 30%, transparent)` : `color-mix(in oklch, ${COLOR.surfaceRaised.css} 30%, transparent)`;
+  const resetBorder = isMonitoring ? `color-mix(in oklch, ${COLOR.border.css} 10%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)`;
+
   return (
     <div
       className="fixed bottom-0 left-0 right-0 z-20 flex flex-col items-center justify-end pointer-events-none"
@@ -101,38 +137,17 @@ export function ActionButtons({
     >
       {!isMonitoring && (
         <div className="flex items-center gap-1.5 justify-center mb-1.5 pointer-events-auto">
-          <span
-            style={{
-              ...badgeBase,
-              ...(webgpuAvail === 'yes'
-                ? { background: `color-mix(in oklch, ${COLOR.info.css} 15%, transparent)`, color: COLOR.info.css, borderColor: `color-mix(in oklch, ${COLOR.info.css} 40%, transparent)`, boxShadow: SHADOW.sm }
-                : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` }),
-            }}
-          >
+          <span style={{ ...badgeBase, ...gpuStyle }}>
             <Cpu className="w-2.5 h-2.5" />
             GPU{webgpuAvail === 'yes' ? '·ON' : ''}
           </span>
 
-          <span
-            style={{
-              ...badgeBase,
-              ...(encryptionReady
-                ? { background: `color-mix(in oklch, ${COLOR.warning.css} 15%, transparent)`, color: COLOR.warning.css, borderColor: `color-mix(in oklch, ${COLOR.warning.css} 40%, transparent)`, boxShadow: SHADOW.sm }
-                : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` }),
-            }}
-          >
+          <span style={{ ...badgeBase, ...encStyle }}>
             <Shield className="w-2.5 h-2.5" />
             {encryptionReady ? 'AES-256' : 'ENC—'}
           </span>
 
-          <span
-            style={{
-              ...badgeBase,
-              ...(healthAvail === 'yes'
-                ? { background: `color-mix(in oklch, ${COLOR.alarmLow.css} 15%, transparent)`, color: COLOR.alarmLow.css, borderColor: `color-mix(in oklch, ${COLOR.alarmLow.css} 40%, transparent)`, boxShadow: SHADOW.sm }
-                : { background: `color-mix(in oklch, ${COLOR.surface.css} 60%, transparent)`, color: COLOR.textDim.css, borderColor: `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)` }),
-            }}
-          >
+          <span style={{ ...badgeBase, ...healthStyle }}>
             <Activity className="w-2.5 h-2.5" />
             HEALTH{healthAvail === 'yes' ? '·SYNC' : ''}
           </span>
@@ -140,16 +155,7 @@ export function ActionButtons({
           {riskResult && (
             <span
               title="Nivel de seguimiento del pulso medido (bienestar experimental, no diagnóstico)"
-              style={{
-                ...badgeBase,
-                ...(riskResult === 'IMMEDIATE'
-                  ? { background: `color-mix(in oklch, ${COLOR.alarmHigh.css} 20%, transparent)`, color: COLOR.alarmHigh.css, borderColor: `color-mix(in oklch, ${COLOR.alarmHigh.css} 50%, transparent)`, animation: 'pulse 2s infinite' }
-                  : riskResult === 'SOON'
-                  ? { background: `color-mix(in oklch, ${COLOR.warning.css} 20%, transparent)`, color: COLOR.warning.css, borderColor: `color-mix(in oklch, ${COLOR.warning.css} 50%, transparent)` }
-                  : riskResult === 'MONITOR'
-                  ? { background: `color-mix(in oklch, ${COLOR.alarmMedium.css} 20%, transparent)`, color: COLOR.alarmMedium.css, borderColor: `color-mix(in oklch, ${COLOR.alarmMedium.css} 50%, transparent)` }
-                  : { background: `color-mix(in oklch, ${COLOR.success.css} 20%, transparent)`, color: COLOR.success.css, borderColor: `color-mix(in oklch, ${COLOR.success.css} 50%, transparent)` }),
-              }}
+              style={{ ...badgeBase, ...riskStyle }}
             >
               <Brain className="w-2.5 h-2.5" />
               AI·{riskResult}
@@ -182,10 +188,8 @@ export function ActionButtons({
             fontFamily: 'var(--font-mono)',
             letterSpacing: '0.08em',
             color: COLOR.textPrimary.css,
-            background: isMonitoring
-              ? `linear-gradient(135deg, ${COLOR.alarmHigh.css} 0%, color-mix(in oklch, ${COLOR.alarmHigh.css} 80%, ${COLOR.alarmMedium.css}) 100%)`
-              : `linear-gradient(135deg, ${COLOR.success.css} 0%, color-mix(in oklch, ${COLOR.success.css} 80%, ${COLOR.alarmLow.css}) 100%)`,
-            border: `1px solid color-mix(in oklch, ${isMonitoring ? COLOR.alarmHigh.css : COLOR.success.css} 60%, transparent)`,
+            background: primaryBg,
+            border: `1px solid ${primaryBorder}`,
             boxShadow: SHADOW.lg,
             animation: !isMonitoring ? 'phase-breathe 2.4s ease-in-out infinite' : undefined,
             cursor: 'pointer',
@@ -230,9 +234,9 @@ export function ActionButtons({
           style={{
             ...toggleBase,
             minHeight: TOUCH.COMFORTABLE,
-            color: is3DEnabled ? COLOR.alarmLow.css : COLOR.textSecondary.css,
-            background: is3DEnabled ? `color-mix(in oklch, ${COLOR.alarmLow.css} 15%, transparent)` : `color-mix(in oklch, ${COLOR.surfaceRaised.css} 40%, transparent)`,
-            border: `1px solid ${is3DEnabled ? `color-mix(in oklch, ${COLOR.alarmLow.css} 40%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)}`,
+            color: toggle3DColor,
+            background: toggle3DBg,
+            border: `1px solid ${toggle3DBorder}`,
             boxShadow: is3DEnabled ? SHADOW.md : undefined,
           }}
         >
@@ -251,9 +255,9 @@ export function ActionButtons({
           style={{
             ...toggleBase,
             minHeight: TOUCH.COMFORTABLE,
-            color: isMonitoring ? COLOR.textDim.css : COLOR.textSecondary.css,
-            background: isMonitoring ? `color-mix(in oklch, ${COLOR.bg.css} 30%, transparent)` : `color-mix(in oklch, ${COLOR.surfaceRaised.css} 30%, transparent)`,
-            border: `1px solid ${isMonitoring ? `color-mix(in oklch, ${COLOR.border.css} 10%, transparent)` : `color-mix(in oklch, ${COLOR.border.css} 20%, transparent)}`,
+            color: resetColor,
+            background: resetBg,
+            border: `1px solid ${resetBorder}`,
             opacity: isMonitoring ? 0.5 : 1,
             cursor: isMonitoring ? 'not-allowed' : 'pointer',
           }}
