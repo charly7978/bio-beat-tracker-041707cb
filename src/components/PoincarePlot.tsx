@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { cappedDevicePixelRatio } from '@/lib/device/platform';
 import { COLOR, TYPE } from '@/design/tokens';
 
@@ -14,6 +14,53 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
   height = 240,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // Cálculo puro de HRV fuera del effect para que el aria-label del canvas
+  // pueda referenciar SD1/SD2 (fuente única, sin duplicación).
+  const hrv = useMemo(() => {
+    const validRR = rrIntervals.filter((rr) => rr >= 300 && rr <= 1500);
+    const pairs: { x: number; y: number }[] = [];
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+
+    for (let i = 0; i < validRR.length - 1; i++) {
+      const x = validRR[i];
+      const y = validRR[i + 1];
+      pairs.push({ x, y });
+      minVal = Math.min(minVal, x, y);
+      maxVal = Math.max(maxVal, x, y);
+    }
+
+    const n = pairs.length;
+    let sumDiffSq = 0;
+    let sumSumSq = 0;
+    let sumX = 0;
+    let sumY = 0;
+    for (const p of pairs) {
+      sumX += p.x;
+      sumY += p.y;
+    }
+    const meanX = n > 0 ? sumX / n : 0;
+    const meanY = n > 0 ? sumY / n : 0;
+
+    for (const p of pairs) {
+      const diff = p.x - p.y;
+      const sumTerm = p.x + p.y - (meanX + meanY);
+      sumDiffSq += diff * diff;
+      sumSumSq += sumTerm * sumTerm;
+    }
+
+    return {
+      validRR,
+      pairs,
+      minVal,
+      maxVal,
+      meanX,
+      meanY,
+      sd1: n > 1 ? Math.sqrt(sumDiffSq / (2 * (n - 1))) : 0,
+      sd2: n > 1 ? Math.sqrt(sumSumSq / (2 * (n - 1))) : 0,
+    };
+  }, [rrIntervals]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -34,8 +81,8 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     ctx.fillStyle = COLOR.bg.hex;
     ctx.fillRect(0, 0, width, height);
 
-    // Filtrar intervalos RR fisiológicos (ej. 300ms a 1500ms)
-    const validRR = rrIntervals.filter((rr) => rr >= 300 && rr <= 1500);
+    // Filtrar intervalos RR fisiológicos (ej. 300ms a 1500ms) — cálculo en hrv.
+    const { validRR, pairs, meanX, meanY, sd1, sd2 } = hrv;
 
     if (validRR.length < 2) {
       // Dibujar estado de datos insuficientes
@@ -47,18 +94,8 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       return;
     }
 
-    // Generar pares RR_i vs RR_i+1
-    const pairs: { x: number; y: number }[] = [];
-    let minVal = Infinity;
-    let maxVal = -Infinity;
-
-    for (let i = 0; i < validRR.length - 1; i++) {
-      const x = validRR[i];
-      const y = validRR[i + 1];
-      pairs.push({ x, y });
-      minVal = Math.min(minVal, x, y);
-      maxVal = Math.max(maxVal, x, y);
-    }
+    const minVal = hrv.minVal;
+    const maxVal = hrv.maxVal;
 
     // Establecer límites de escala con margen
     const padding = 100; // ms
@@ -136,34 +173,10 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     ctx.lineTo(toX(maxScale), toY(maxScale));
     ctx.stroke();
 
-    // 3. Calcular métricas SD1 y SD2 de HRV
-    let sumDiffSq = 0;
-    let sumSumSq = 0;
-    const n = pairs.length;
-
-    // Calcular medias
-    let sumX = 0;
-    let sumY = 0;
-    for (const p of pairs) {
-      sumX += p.x;
-      sumY += p.y;
-    }
-    const meanX = sumX / n;
-    const meanY = sumY / n;
-
-    // Desviaciones cuadráticas
-    for (const p of pairs) {
-      const diff = p.x - p.y;
-      const sumTerm = p.x + p.y - (meanX + meanY);
-      sumDiffSq += diff * diff;
-      sumSumSq += sumTerm * sumTerm;
-    }
-
-    const sd1 = n > 1 ? Math.sqrt((sumDiffSq / (2 * (n - 1)))) : 0;
-    const sd2 = n > 1 ? Math.sqrt((sumSumSq / (2 * (n - 1)))) : 0;
+    // 3. Métricas SD1/SD2 provienen de hrv (cálculo único, ver useMemo arriba).
 
     // 4. Dibujar Elipse de Confianza Poincaré (si hay suficientes puntos)
-    if (n >= 4) {
+    if (pairs.length >= 4) {
       ctx.save();
       // El centro de la elipse es el centro geométrico de los puntos (meanX, meanY)
       const cx = toX(meanX);
@@ -220,7 +233,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       ctx.fill();
     });
 
-  }, [rrIntervals, width, height]);
+  }, [hrv, width, height]);
 
   return (
     <div
@@ -239,7 +252,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       <canvas
         ref={canvasRef}
         role="img"
-        aria-label={`Gráfico de Poincaré de variabilidad cardíaca. SD1: ${Math.round(sd1)} ms, SD2: ${Math.round(sd2)} ms. Diagonal indica ritmo constante; dispersión perpendicular indica modulación autonómica.`}
+        aria-label={`Gráfico de Poincaré de variabilidad cardíaca. SD1: ${Math.round(hrv.sd1)} ms, SD2: ${Math.round(hrv.sd2)} ms. Diagonal indica ritmo constante; dispersión perpendicular indica modulación autonómica.`}
         className="rounded-xl shadow-inner"
         style={{ border: `1px solid color-mix(in oklch, ${COLOR.border.css} 30%, transparent)` }}
       />
