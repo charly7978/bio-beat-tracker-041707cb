@@ -85,7 +85,9 @@ export function updateFieldEMA(
   const rawA = finiteOr(alpha, 0.25);
   const a = rawA < 0 ? 0 : rawA > 1 ? 1 : rawA;
   for (let i = 0; i < n; i++) {
-    out[i] = prev[i]! + (curr[i]! - prev[i]!) * a;
+    const p = finiteOr(prev[i], 0);
+    const c = finiteOr(curr[i], 0);
+    out[i] = p + (c - p) * a;
   }
   return out;
 }

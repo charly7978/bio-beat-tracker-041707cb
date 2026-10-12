@@ -66,6 +66,12 @@ export function resolveStatusBadge(
   // viva no puede degradarse a "ligero" por un contactState ruidoso de un
   // frame (el cue ya juzgó posición+presión+señal). Sin cue (legacy) se
   // conserva el comportamiento anterior.
+  // NOTA (deuda FASE 3, escala única de confianza): el badge verde exige
+  // ADEQUATE_SQI (12, pulso estimable) mientras la guía de fase avisa con
+  // LOW_SQI (30, precaución de calidad). En SQI∈[12,30) coexisten verde de
+  // POSICIÓN + aviso de CALIDAD: son semánticas complementarias (dónde vs
+  // cuánto), no contradictorias, pero la unificación en una sola escala va
+  // en FASE 3.
   if (cue) {
     const q = quality ?? 0;
     // Fail-closed: sin dato de señal viva no hay verde. Todos los llamadores
