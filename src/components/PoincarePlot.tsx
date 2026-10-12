@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { cappedDevicePixelRatio } from '@/lib/device/platform';
-import { COLOR, TYPE } from '@/design/tokens';
+import { COLOR, TYPE, FONT } from '@/design/tokens';
+import { rgba, mix } from '@/design/color';
 
 interface PoincarePlotProps {
   rrIntervals: number[];
@@ -86,8 +87,8 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
 
     if (validRR.length < 2) {
       // Dibujar estado de datos insuficientes
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
-      ctx.font = `${TYPE.MICRO}px sans-serif`;
+      ctx.fillStyle = rgba(COLOR.textDim.hex, 0.4);
+      ctx.font = `${TYPE.MICRO}px ${FONT.sans}`;
       ctx.textAlign = 'center';
       ctx.fillText('Datos de ritmo insuficientes', width / 2, height / 2);
       ctx.fillText('para graficar Poincaré', width / 2, height / 2 + 16);
@@ -120,7 +121,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     };
 
     // 1. Dibujar cuadricula de fondo y límites
-    ctx.strokeStyle = 'rgba(51, 65, 85, 0.25)'; // slate-700/25
+    ctx.strokeStyle = rgba(COLOR.border.hex, 0.25);
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
 
@@ -144,7 +145,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
 
       // Etiquetas de los ejes
       ctx.fillStyle = COLOR.textDim.hex;
-      ctx.font = `${TYPE.MICRO}px monospace`;
+      ctx.font = `${TYPE.MICRO}px ${FONT.mono}`;
       ctx.setLineDash([]);
       ctx.textAlign = 'center';
       ctx.fillText(`${Math.round(val)}`, x, height - plotMargin + 10);
@@ -155,7 +156,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     ctx.setLineDash([]);
 
     // Dibujar etiquetas de los ejes
-    ctx.font = `bold ${TYPE.MICRO}px sans-serif`;
+    ctx.font = `bold ${TYPE.MICRO}px ${FONT.sans}`;
     ctx.fillStyle = COLOR.textSecondary.hex;
     ctx.textAlign = 'center';
     ctx.fillText('RR n (ms)', width / 2, height - 4);
@@ -166,7 +167,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
     ctx.restore();
 
     // 2. Dibujar Línea de Identidad (Identidad Diagonal x = y)
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.15)'; // slate-400/15
+    ctx.strokeStyle = rgba(COLOR.textDim.hex, 0.15);
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(toX(minScale), toY(minScale));
@@ -192,8 +193,8 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       const ry = sd1 * pixelPerMs; // Semieje menor perpendicular (SD1)
 
       // Dibujar la elipse de dispersión
-      ctx.strokeStyle = 'rgba(139, 92, 246, 0.4)'; // violet-500/40
-      ctx.fillStyle = 'rgba(139, 92, 246, 0.05)'; // violet-500/5
+      ctx.strokeStyle = rgba(COLOR.vitalsHRV.hex, 0.4); // HRV
+      ctx.fillStyle = rgba(COLOR.vitalsHRV.hex, 0.05);
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
@@ -201,9 +202,9 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       ctx.stroke();
       ctx.restore();
 
-      // Mostrar valores SD1/SD2 en la esquina superior izquierda
-      ctx.fillStyle = 'rgba(139, 92, 246, 0.85)';
-      ctx.font = `bold ${TYPE.MICRO}px monospace`;
+    // Mostrar valores SD1/SD2 en la esquina superior izquierda
+    ctx.fillStyle = rgba(COLOR.vitalsHRV.hex, 0.85);
+    ctx.font = `bold ${TYPE.MICRO}px ${FONT.mono}`;
       ctx.textAlign = 'left';
       ctx.fillText(`SD1 (corto plazo): ${Math.round(sd1)}ms`, plotMargin + 4, plotMargin + 10);
       ctx.fillText(`SD2 (largo plazo): ${Math.round(sd2)}ms`, plotMargin + 4, plotMargin + 20);
@@ -222,13 +223,15 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       
       if (isIrregular) {
         ctx.fillStyle = COLOR.danger.hex;
-        ctx.strokeStyle = 'rgba(244, 63, 94, 0.6)';
+        ctx.strokeStyle = rgba(COLOR.danger.hex, 0.6);
         ctx.lineWidth = 1.5;
         ctx.stroke();
       } else {
-        // Degradado de color según el índice temporal para ver la evolución
+        // Degradado de color según el índice temporal para ver la evolución.
+        // Mezcla perceptual en OKLCH entre los dos roles extremos, no un
+        // recorrido sRGB calculado a mano.
         const progress = idx / pairs.length;
-        ctx.fillStyle = `rgb(${Math.floor(16 + progress * 80)}, ${Math.floor(185 - progress * 20)}, ${Math.floor(129 + progress * 80)})`; // emerald a cyan
+        ctx.fillStyle = mix(COLOR.success.hex, COLOR.info.hex, progress); // success → info
       }
       ctx.fill();
     });

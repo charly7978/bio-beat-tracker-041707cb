@@ -45,7 +45,8 @@ import {
 import { acquireVideoFrame } from './videoFrame';
 import { resolveStatusBadge } from './acquisitionStatus';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { TYPE } from '@/design/tokens';
+import { TYPE, COLOR } from '@/design/tokens';
+import { rgba } from '@/design/color';
 import {
   FACE_ROI,
   IDEAL_FACE_TARGET,
@@ -161,9 +162,13 @@ const C = {
  * (`CLINICAL_PALETTE.SIGNAL` = '#00FF41', `SIGNAL_ARR` = '#FF3333').
  * Los triples RGB permiten construir variantes de alpha; los strings de
  * pasada completa se leen directamente de la paleta exportada.
+ *
+ * Los triples se DERIVAN de los tokens (`COLOR.signalTrace` / `COLOR.alarmHigh`,
+ * valores idénticos a `CLINICAL_PALETTE`), de modo que el color tiene una sola
+ * fuente de verdad sin cambiar un solo píxel.
  */
-const SIGNAL_RGB = '0, 255, 65';
-const ARR_RGB = '255, 51, 51';
+const SIGNAL_RGB = COLOR.signalTrace.rgb.join(', ');
+const ARR_RGB = COLOR.alarmHigh.rgb.join(', ');
 
 function smoothstep(min: number, max: number, value: number): number {
   const x = Math.max(0, Math.min(1, (value - min) / (max - min)));
@@ -311,8 +316,8 @@ export function drawGrid3D(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     proj.horizonY,
     plot.w * (0.60 + pulseScale * 0.25)
   );
-  horizonGlow.addColorStop(0, `rgba(6, 182, 212, ${0.30 + pulseScale * 0.15})`);
-  horizonGlow.addColorStop(0.35, `rgba(34, 197, 94, ${0.14 + pulseScale * 0.08})`);
+  horizonGlow.addColorStop(0, rgba(COLOR.info.hex, 0.30 + pulseScale * 0.15));
+  horizonGlow.addColorStop(0.35, rgba(COLOR.success.hex, 0.14 + pulseScale * 0.08));
   horizonGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = horizonGlow;
   ctx.fillRect(plot.x, plot.y, plot.w, proj.horizonY + 80);
@@ -710,20 +715,20 @@ export function drawFloorOpticalLens3D(
   // Color del aura por FASE (redundancia forma+color, IEC 60601-1-8):
   // alerta roja, movimiento ámbar, presencia cian→verde, búsqueda ámbar.
   if (phase === 'ALERT') {
-    aura.addColorStop(0, `rgba(248, 113, 113, ${0.32 + pulse * 0.26})`);
-    aura.addColorStop(0.55, 'rgba(248, 113, 113, 0.10)');
+    aura.addColorStop(0, rgba(COLOR.danger.hex, 0.32 + pulse * 0.26));
+    aura.addColorStop(0.55, rgba(COLOR.danger.hex, 0.10));
     aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
   } else if (phase === 'MOTION') {
-    aura.addColorStop(0, `rgba(245, 158, 11, ${0.30 + breath})`);
-    aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.09)');
+    aura.addColorStop(0, rgba(COLOR.warning.hex, 0.30 + breath));
+    aura.addColorStop(0.55, rgba(COLOR.warning.hex, 0.09));
     aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
   } else if (isDetected) {
-    aura.addColorStop(0, `rgba(6, 182, 212, ${0.30 + pulse * 0.30})`);
-    aura.addColorStop(0.55, `rgba(34, 197, 94, ${0.14 + pulse * 0.16})`);
+    aura.addColorStop(0, rgba(COLOR.alarmLow.hex, 0.30 + pulse * 0.30));
+    aura.addColorStop(0.55, rgba(COLOR.success.hex, 0.14 + pulse * 0.16));
     aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
   } else {
-    aura.addColorStop(0, `rgba(245, 158, 11, ${0.24 + breath})`);
-    aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.07)');
+    aura.addColorStop(0, rgba(COLOR.warning.hex, 0.24 + breath));
+    aura.addColorStop(0.55, rgba(COLOR.warning.hex, 0.07));
     aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
   }
   ctx.save();
@@ -757,7 +762,7 @@ export function drawFloorOpticalLens3D(
       const ringR = innerRx * (0.7 + age * 1.1);
       ctx.beginPath();
       ctx.ellipse(cx, cy, ringR, ringR * tiltRatio, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(251, 191, 36, ${((1 - age) * 0.45).toFixed(3)})`;
+      ctx.strokeStyle = rgba(COLOR.warning.hex, (1 - age) * 0.45);
       ctx.lineWidth = 1.6;
       ctx.stroke();
     }
@@ -807,8 +812,8 @@ export function drawFloorOpticalLens3D(
     const innerGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, innerRx);
     const glowPulse = reduced ? 0.10 : 0.08 + pulse * 0.12 + (phase === 'SEARCHING' ? 0.06 : 0);
     innerGlow.addColorStop(0, isDetected
-      ? `rgba(6, 182, 212, ${glowPulse.toFixed(3)})`
-      : `rgba(245, 158, 11, ${(glowPulse * 0.8).toFixed(3)})`);
+      ? rgba(COLOR.alarmLow.hex, glowPulse)
+      : rgba(COLOR.warning.hex, glowPulse * 0.8));
     innerGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = innerGlow;
     ctx.fillRect(cx - innerRx, cy - innerRy, innerRx * 2, innerRy * 2);
@@ -816,7 +821,7 @@ export function drawFloorOpticalLens3D(
 
   // Partículas flotantes de ambiente vivo (6, deriva orbital lenta, cero allocs).
   if (!reduced) {
-    ctx.fillStyle = isDetected ? 'rgba(103, 232, 249, 0.16)' : 'rgba(251, 191, 36, 0.14)';
+    ctx.fillStyle = isDetected ? rgba(COLOR.alarmLow.hex, 0.16) : rgba(COLOR.warning.hex, 0.14);
     for (let pi2 = 0; pi2 < 6; pi2++) {
       const ang = pi2 * 1.047 + now * 0.00021 * (1 + (pi2 % 2));
       const rad = 0.55 + 0.10 * Math.sin(pi2 * 2.3 + now * 0.001);
@@ -858,7 +863,7 @@ export function drawFloorOpticalLens3D(
 
   ctx.beginPath();
   ctx.ellipse(cx, cy, innerRx * 0.90, innerRy * 0.90, 0, Math.PI * 0.35, Math.PI * 0.65);
-  ctx.strokeStyle = 'rgba(103, 232, 249, 0.18)';
+  ctx.strokeStyle = rgba(COLOR.alarmLow.hex, 0.18);
   ctx.lineWidth = 0.8;
   ctx.stroke();
 
@@ -873,13 +878,15 @@ export function drawFloorOpticalLens3D(
 
   const trailGrad = ctx.createLinearGradient(0, scanBeamY - ribbonDepth, 0, scanBeamY + ribbonDepth);
   trailGrad.addColorStop(0, 'rgba(0, 242, 255, 0)');
-  trailGrad.addColorStop(0.5, isDetected ? 'rgba(0, 242, 255, 0.22)' : 'rgba(245, 158, 11, 0.16)');
+  trailGrad.addColorStop(0.5, isDetected ? 'rgba(0, 242, 255, 0.22)' : rgba(COLOR.warning.hex, 0.16));
   trailGrad.addColorStop(1, 'rgba(0, 242, 255, 0)');
   ctx.fillStyle = trailGrad;
   ctx.fillRect(cx - innerRx * 0.76, scanBeamY - ribbonDepth, innerRx * 1.52, ribbonDepth * 2);
 
-  ctx.strokeStyle = isDetected ? 'rgba(0, 242, 255, 0.85)' : 'rgba(245, 158, 11, 0.75)';
-  ctx.shadowColor = isDetected ? '#00f2ff' : '#f59e0b';
+  ctx.strokeStyle = isDetected ? 'rgba(0, 242, 255, 0.85)' : rgba(COLOR.warning.hex, 0.75);
+  // `#00f2ff` es el cian propio del proyector (decisión estética documentada),
+  // el ámbar sale del token warning.
+  ctx.shadowColor = isDetected ? '#00f2ff' : COLOR.warning.hex;
   ctx.shadowBlur = 0;
   ctx.lineWidth = 1.0;
   ctx.beginPath();
@@ -915,7 +922,7 @@ export function drawFloorOpticalLens3D(
   ctx.lineWidth = 2;
   ctx.strokeStyle = isDetected
     ? `rgba(0, 242, 255, ${(0.45 + rimBreathe).toFixed(3)})`
-    : `rgba(245, 158, 11, ${(0.45 + rimBreathe).toFixed(3)})`;
+    : rgba(COLOR.warning.hex, 0.45 + rimBreathe);
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   ctx.stroke();
@@ -924,7 +931,7 @@ export function drawFloorOpticalLens3D(
   if (phase === 'ALERT') {
     const flash = reduced ? 0.45 : 0.35 + 0.25 * Math.sin(now * 0.025);
     ctx.lineWidth = 2.4;
-    ctx.strokeStyle = `rgba(248, 113, 113, ${flash.toFixed(3)})`;
+    ctx.strokeStyle = rgba(COLOR.danger.hex, flash);
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx + 3, ry + 3 * tiltRatio, 0, 0, Math.PI * 2);
     ctx.stroke();
@@ -948,7 +955,7 @@ export function drawFloorOpticalLens3D(
   // Marcas cardinales del bisel (arriba/abajo/izq/der). ESTÁTICAS: el dial
   // giraba indefinidamente sin codificar nada — movimiento continuo sin
   // significado es ruido, y además ignoraba prefers-reduced-motion.
-  ctx.strokeStyle = 'rgba(103, 232, 249, 0.45)';
+  ctx.strokeStyle = rgba(COLOR.alarmLow.hex, 0.45);
   ctx.lineWidth = 1;
   const cardLen = 4.5;
   for (let q = 0; q < 4; q++) {
@@ -1019,7 +1026,10 @@ export function drawFloorOpticalLens3D(
   ctx.fillStyle = badge.color;
   ctx.fill();
 
-  ctx.fillStyle = isDetected ? '#ffffff' : '#fde68a';
+  // Texto del badge: blanco cuando la señal ya es válida, ámbar del token
+  // `warning` mientras el usuario todavía tiene que actuar (redundancia
+  // forma+color: el color del punto ya viene del badge semántico).
+  ctx.fillStyle = isDetected ? '#ffffff' : COLOR.warning.hex;
   ctx.textAlign = 'center';
   ctx.fillText(badgeText, cx + 7, badgeY + 15.5);
 
@@ -1029,7 +1039,7 @@ export function drawFloorOpticalLens3D(
   if (hint && hintY < state.layout.plot.y + state.layout.plot.h - 4) {
     const hintText = hint.length > 42 ? `${hint.slice(0, 41)}…` : hint;
     ctx.font = `11px ${FONT}`;
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+    ctx.fillStyle = rgba(COLOR.textPrimary.hex, 0.85);
     ctx.fillText(hintText, cx, hintY);
   }
 
@@ -1077,8 +1087,8 @@ function getFaceGradient(
       g.addColorStop(0.55, `rgba(${SIGNAL_RGB}, 0.15)`);
       g.addColorStop(1, `rgba(${SIGNAL_RGB}, 0.24)`);
     } else {
-      g.addColorStop(0, 'rgba(148, 163, 184, 0.03)');
-      g.addColorStop(1, 'rgba(148, 163, 184, 0.09)');
+      g.addColorStop(0, rgba(COLOR.textDim.hex, 0.03));
+      g.addColorStop(1, rgba(COLOR.textDim.hex, 0.09));
     }
     FACE_GRAD = g;
     FACE_GRAD_KEY = key;
@@ -1106,8 +1116,8 @@ function getReflectGradient(
       g.addColorStop(0.6, `rgba(${SIGNAL_RGB}, 0.06)`);
       g.addColorStop(1, `rgba(${SIGNAL_RGB}, 0)`);
     } else {
-      g.addColorStop(0, 'rgba(148, 163, 184, 0.06)');
-      g.addColorStop(1, 'rgba(148, 163, 184, 0)');
+      g.addColorStop(0, rgba(COLOR.textDim.hex, 0.06));
+      g.addColorStop(1, rgba(COLOR.textDim.hex, 0));
     }
     REFLECT_GRAD = g;
     REFLECT_GRAD_KEY = key;
@@ -1326,7 +1336,7 @@ export function drawWaveRibbon3D(
 
   // 1) Brillo de CONTACTO: la línea de pie emite luz sobre la grilla.
   ctx.lineWidth = 3;
-  ctx.strokeStyle = revealed ? CLINICAL_PALETTE.SIGNAL_DIM : 'rgba(148, 163, 184, 0.18)';
+  ctx.strokeStyle = revealed ? CLINICAL_PALETTE.SIGNAL_DIM : rgba(COLOR.textDim.hex, 0.18);
   ctx.beginPath();
   ctx.moveTo(POOL_FOOT_X[0], POOL_FOOT_Y[0]);
   for (let i = 1; i < pathN; i++) ctx.lineTo(POOL_FOOT_X[i], POOL_FOOT_Y[i]);
@@ -1352,11 +1362,11 @@ export function drawWaveRibbon3D(
   ctx.lineTo(POOL_CREST_X[pathN - 1], POOL_CREST_Y[pathN - 1]);
   traceSmoothPathRev(ctx, POOL_CREST_X, POOL_CREST_Y, 0, pathN - 1);
   ctx.closePath();
-  ctx.fillStyle = revealed ? `rgba(${SIGNAL_RGB}, 0.16)` : 'rgba(148, 163, 184, 0.08)';
+  ctx.fillStyle = revealed ? `rgba(${SIGNAL_RGB}, 0.16)` : rgba(COLOR.textDim.hex, 0.08);
   ctx.fill();
   ctx.beginPath();
   traceSmoothPath(ctx, POOL_BACK_X, POOL_BACK_Y, 0, pathN - 1);
-  ctx.strokeStyle = revealed ? `rgba(${SIGNAL_RGB}, 0.55)` : 'rgba(148, 163, 184, 0.35)';
+  ctx.strokeStyle = revealed ? `rgba(${SIGNAL_RGB}, 0.55)` : rgba(COLOR.textDim.hex, 0.35);
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -1620,7 +1630,7 @@ export function drawWaveRibbon3D(
   ctx.arc(headX, headY, headDotR, 0, Math.PI * 2);
   ctx.fillStyle = revealed
     ? headArr ? CLINICAL_PALETTE.SIGNAL_ARR_DIM : CLINICAL_PALETTE.SIGNAL_DIM
-    : 'rgba(148, 163, 184, 0.18)';
+    : rgba(COLOR.textDim.hex, 0.18);
   ctx.fill();
 
   ctx.beginPath();
@@ -1709,7 +1719,7 @@ function drawWindowHeader(
   ctx.strokeStyle = `rgba(${ledRgb}, 0.55)`;
   ctx.stroke();
   ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+  ctx.fillStyle = rgba(COLOR.textPrimary.hex, 0.85);
   ctx.textAlign = 'left';
   ctx.fillText(label, cx - rx * 0.54, y);
   void tiltRatio;
@@ -1856,7 +1866,7 @@ function drawFingerGuide3D(
   }
   // Anillo de bloqueo: centrado + detectado = verde sólido (confirmación).
   if (isDetected && tipVisible && cue.kind === 'HOLD' && state.traceRevealed) {
-    ctx.strokeStyle = 'rgba(34, 197, 94, 0.85)';
+    ctx.strokeStyle = rgba(COLOR.success.hex, 0.85);
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.ellipse(cx, cy, outer + 3, (outer + 3) * tiltRatio, 0, 0, Math.PI * 2);
@@ -1896,11 +1906,11 @@ function drawFingerGuide3D(
     const tipR = 3.2 + pulse * 1.6;
     ctx.beginPath();
     ctx.arc(tipX, tipY, tipR + 2.5, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.fillStyle = rgba(COLOR.info.hex, 0.25);
     ctx.fill();
     ctx.beginPath();
     ctx.arc(tipX, tipY, tipR, 0, Math.PI * 2);
-    ctx.fillStyle = '#e0f2fe';
+    ctx.fillStyle = '#ffffff';
     ctx.fill();
 
     // ROI viva: región que el medidor usaría con esta mano (semilla derivada
@@ -2023,7 +2033,7 @@ function drawPressureGauge(
   // Etiqueta textual de la zona activa (una sola, sin % inventado).
   ctx.font = `bold ${TYPE.MICRO}px ${FONT}`;
   ctx.textAlign = 'center';
-  ctx.fillStyle = zone === 'UNKNOWN' ? 'rgba(148, 163, 184, 0.75)' : `rgba(${zoneRgb}, 0.96)`;
+  ctx.fillStyle = zone === 'UNKNOWN' ? rgba(COLOR.textDim.hex, 0.75) : `rgba(${zoneRgb}, 0.96)`;
   const label = `PRESIÓN · ${pressureZoneLabel(zone)}`;
   ctx.fillText(trimToWidth(ctx, label, rx * 1.7), cx, cy + ry * 0.88);
   // Pulso de la etiqueta cuando la presión está fuera de rango (llamado).
@@ -2104,7 +2114,7 @@ function drawFaceGuide3D(
         : undefined,
   });
   const cueRgb = toneRgb(cue.tone);
-  const maskRgb = cue.tone === 'ok' ? '34, 197, 94' : cueRgb;
+  const maskRgb = cue.tone === 'ok' ? COLOR.success.rgb.join(', ') : cueRgb;
 
   ctx.save();
   ctx.globalAlpha = presence;
@@ -2114,8 +2124,8 @@ function drawFaceGuide3D(
   const ghostPulse = reduced ? 0.5 : 0.45 + pulse * 0.25;
   ctx.setLineDash([4, 3]);
   ctx.strokeStyle = live
-    ? `rgba(56, 189, 248, ${(facePresent ? 0.30 : ghostPulse).toFixed(3)})`
-    : `rgba(245, 158, 11, ${ghostPulse.toFixed(3)})`;
+    ? `rgba(${cueRgb}, ${(facePresent ? 0.30 : ghostPulse).toFixed(3)})`
+    : rgba(COLOR.warning.hex, ghostPulse);
   ctx.lineWidth = 1.4;
   ctx.beginPath();
   ctx.ellipse(target.cx, target.cy, target.rx, target.ry, 0, 0, Math.PI * 2);
@@ -2164,13 +2174,14 @@ function drawFaceGuide3D(
         true,
       );
       const g = ctx.createRadialGradient(r.cx, r.cy, 0, r.cx, r.cy, Math.max(r.rx, r.ry));
-      g.addColorStop(0, `rgba(34, 197, 94, ${(beat * 0.55).toFixed(3)})`);
-      g.addColorStop(1, 'rgba(34, 197, 94, 0)');
+      g.addColorStop(0, `rgba(${SIGNAL_RGB}, ${(beat * 0.55).toFixed(3)})`);
+      g.addColorStop(1, `rgba(${SIGNAL_RGB}, 0)`);
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = `rgba(34, 197, 94, ${(0.35 + pulse * 0.3).toFixed(3)})`;
+
+      ctx.strokeStyle = `rgba(${SIGNAL_RGB}, ${(0.35 + pulse * 0.3).toFixed(3)})`;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2);

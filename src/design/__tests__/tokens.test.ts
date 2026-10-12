@@ -32,6 +32,7 @@ const NON_TEXT_ROLES: SemanticRole[] = [
   'vitalsSpO2',
   'alarmLow',
   'vitalsBP',
+  'vitalsHRV',
   'alarmMedium',
   'borderStrong',
   'focus',
@@ -297,5 +298,11 @@ describe('tokens — continuidad visual con la paleta heredada', () => {
 
   it('conserva el cian de SpO₂', () => {
     expect(COLOR.vitalsSpO2.hex).toBe('#67e8f9');
+  });
+
+  it('conserva el violeta de HRV del renderer (ahora token vitalsHRV)', () => {
+    // #a78bfa era CLINICAL_PALETTE.TEXT_VIOLET en el canvas 2D/3D: el Poincaré y
+    // las etiquetas de HRV lo llevaban como literal. Se nombra, no se inventa.
+    expect(COLOR.vitalsHRV.hex).toBe('#a78bfa');
   });
 });

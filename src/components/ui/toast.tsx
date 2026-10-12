@@ -4,9 +4,14 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { COLOR, RADIUS, SHADOW, SPACE, TYPE } from "@/design/tokens"
+import { rgba } from "@/design/color"
 
 const ToastProvider = ToastPrimitives.Provider
 
+/**
+ * Viewport: SOLO posicionamiento (z-index del token de capas, sin color).
+ */
 const ToastViewport = React.forwardRef<
   React.ElementRef<typeof ToastPrimitives.Viewport>,
   React.ComponentPropsWithoutRef<typeof ToastPrimitives.Viewport>
@@ -22,14 +27,21 @@ const ToastViewport = React.forwardRef<
 ))
 ToastViewport.displayName = ToastPrimitives.Viewport.displayName
 
+/**
+ * Layout y animación del toast. El COLOR no vive aquí: sale de
+ * `src/design/tokens` (ver `toastVars`), porque el sistema de diseño es la
+ * única fuente. Las clases de paleta shadcn/Tailwind que tenía este componente
+ * (`bg-background`, `bg-destructive`, `text-red-300`, `ring-red-400`…)
+ * desaparecieron: eran un segundo lenguaje visual dentro de una app cuyo
+ * monitor habla OKLCH con roles semánticos.
+ */
 const toastVariants = cva(
   "group pointer-events-auto relative flex w-full items-center justify-between space-x-4 overflow-hidden rounded-md border p-6 pr-8 shadow-lg transition-all data-[swipe=cancel]:translate-x-0 data-[swipe=end]:translate-x-[var(--radix-toast-swipe-end-x)] data-[swipe=move]:translate-x-[var(--radix-toast-swipe-move-x)] data-[swipe=move]:transition-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[swipe=end]:animate-out data-[state=closed]:fade-out-80 data-[state=closed]:slide-out-to-right-full data-[state=open]:slide-in-from-top-full data-[state=open]:sm:slide-in-from-bottom-full",
   {
     variants: {
       variant: {
-        default: "border bg-background text-foreground",
-        destructive:
-          "destructive group border-destructive bg-destructive text-destructive-foreground",
+        default: "",
+        destructive: "",
       },
     },
     defaultVariants: {
@@ -37,6 +49,29 @@ const toastVariants = cva(
     },
   }
 )
+
+type ToastVariant = "default" | "destructive" | null | undefined
+
+/**
+ * Variables CSS del toast: superficie, borde, acento y texto. Se publican como
+ * custom properties en el root para que Title/Description/Action/Close hereden
+ * el acento de la variante SIN un contexto nuevo ni prop drilling (la API
+ * pública de `toast({ variant: 'destructive' })` no cambia).
+ */
+function toastVars(variant: ToastVariant): React.CSSProperties {
+  const destructive = variant === "destructive";
+  return {
+    background: `color-mix(in oklch, ${COLOR.surface.css} 95%, transparent)`,
+    borderColor: destructive ? rgba(COLOR.danger.hex, 0.5) : COLOR.border.css,
+    borderRadius: RADIUS.md,
+    boxShadow: SHADOW.xl,
+    // Sobrescriben el `p-6 pr-8` de Tailwind con la escala de espaciado.
+    padding: `${SPACE.lg}px ${SPACE.xl}px ${SPACE.lg}px ${SPACE.lg}px`,
+    ["--toast-border" as string]: destructive ? rgba(COLOR.danger.hex, 0.5) : COLOR.border.css,
+    ["--toast-accent" as string]: destructive ? COLOR.danger.css : COLOR.textPrimary.css,
+    ["--toast-title" as string]: destructive ? COLOR.danger.css : COLOR.textPrimary.css,
+  };
+}
 
 const Toast = React.forwardRef<
   React.ElementRef<typeof ToastPrimitives.Root>,
@@ -47,6 +82,7 @@ const Toast = React.forwardRef<
     <ToastPrimitives.Root
       ref={ref}
       className={cn(toastVariants({ variant }), className)}
+      style={toastVars(variant)}
       {...props}
     />
   )
@@ -60,9 +96,17 @@ const ToastAction = React.forwardRef<
   <ToastPrimitives.Action
     ref={ref}
     className={cn(
-      "inline-flex h-8 shrink-0 items-center justify-center rounded-md border bg-transparent px-3 text-sm font-medium ring-offset-background transition-colors hover:bg-secondary focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 group-[.destructive]:border-muted/40 group-[.destructive]:hover:border-destructive/30 group-[.destructive]:hover:bg-destructive group-[.destructive]:hover:text-destructive-foreground group-[.destructive]:focus:ring-destructive",
+      "inline-flex shrink-0 items-center justify-center rounded-md border bg-transparent text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
       className
     )}
+    style={{
+      minHeight: 32,
+      padding: `${SPACE.xs}px ${SPACE.md}px`,
+      borderColor: "var(--toast-border)",
+      color: "var(--toast-title)",
+      borderRadius: RADIUS.sm,
+      fontSize: TYPE.LABEL,
+    }}
     {...props}
   />
 ))
@@ -75,13 +119,18 @@ const ToastClose = React.forwardRef<
   <ToastPrimitives.Close
     ref={ref}
     className={cn(
-      "absolute right-2 top-2 rounded-md p-1 text-foreground/50 opacity-0 transition-opacity hover:text-foreground focus:opacity-100 focus:outline-none focus:ring-2 group-hover:opacity-100 group-[.destructive]:text-red-300 group-[.destructive]:hover:text-red-50 group-[.destructive]:focus:ring-red-400 group-[.destructive]:focus:ring-offset-red-600",
+      "absolute right-2 top-2 rounded-md p-1 transition-opacity focus:outline-none focus:ring-2 group-hover:opacity-100",
       className
     )}
+    style={{
+      color: COLOR.textDim.css,
+      opacity: 0.6,
+      borderRadius: RADIUS.sm,
+    }}
     toast-close=""
     {...props}
   >
-    <X className="h-4 w-4" />
+    <X style={{ width: 16, height: 16 }} />
   </ToastPrimitives.Close>
 ))
 ToastClose.displayName = ToastPrimitives.Close.displayName
@@ -92,7 +141,8 @@ const ToastTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Title
     ref={ref}
-    className={cn("text-sm font-semibold", className)}
+    className={cn("", className)}
+    style={{ fontSize: TYPE.LABEL, fontFamily: "var(--font-sans)", color: "var(--toast-title)" }}
     {...props}
   />
 ))
@@ -104,7 +154,8 @@ const ToastDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Description
     ref={ref}
-    className={cn("text-sm opacity-90", className)}
+    className={cn("", className)}
+    style={{ fontSize: TYPE.MICRO, fontFamily: "var(--font-sans)", color: COLOR.textSecondary.css, opacity: 0.9 }}
     {...props}
   />
 ))

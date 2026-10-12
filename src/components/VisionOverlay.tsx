@@ -5,6 +5,8 @@ import { scoreFaceGeometry, faceRoisFromDetection } from '@/lib/vision/faceGeome
 import { mapFingerGuidance, mapFaceGuidance } from '@/lib/vision/guidanceMapper';
 import type { ContactState } from '@/types/signal';
 import type { ContactVerdict } from '@/lib/optics/contactModel';
+import { COLOR, TYPE, FONT, type ColorToken } from '@/design/tokens';
+import { rgba } from '@/design/color';
 
 function toContactVerdict(state: ContactState): ContactVerdict {
   switch (state) {
@@ -27,19 +29,32 @@ interface VisionOverlayProps {
   className?: string;
 }
 
-const FINGER_GUIDE_COLORS = {
-  ok: 'rgba(34, 197, 94, 0.9)',
-  info: 'rgba(56, 189, 248, 0.9)',
-  warn: 'rgba(251, 191, 36, 0.9)',
-  danger: 'rgba(248, 113, 113, 0.9)',
+/**
+ * Color de la guía por tono. Fuente única: los roles semánticos de tokens
+ * (`ok`→success, `info`→info, `warn`→warning, `danger`→danger), el mismo mapa
+ * que usa `toneRgb` en `lib/ui/previewWindow.ts`. El string `rgba()` se
+ * construye con el helper del sistema de diseño (alfa 0.9, el que tenía el
+ * literal original).
+ */
+const FINGER_GUIDE_TOKENS: Record<'ok' | 'info' | 'warn' | 'danger', ColorToken> = {
+  ok: COLOR.success,
+  info: COLOR.info,
+  warn: COLOR.warning,
+  danger: COLOR.danger,
 };
 
-const FACE_GUIDE_COLORS = {
-  ok: 'rgba(34, 197, 94, 0.9)',
-  info: 'rgba(56, 189, 248, 0.9)',
-  warn: 'rgba(245, 158, 11, 0.9)',
-  danger: 'rgba(248, 113, 113, 0.9)',
+const FACE_GUIDE_TOKENS: Record<'ok' | 'info' | 'warn' | 'danger', ColorToken> = {
+  ok: COLOR.success,
+  info: COLOR.info,
+  warn: COLOR.warning,
+  danger: COLOR.danger,
 };
+
+const GUIDE_ALPHA = 0.9;
+
+function guideColor(token: ColorToken, alpha: number = GUIDE_ALPHA): string {
+  return rgba(token.hex, alpha);
+}
 
 function drawFingerGuide(
   ctx: CanvasRenderingContext2D,
@@ -53,7 +68,8 @@ function drawFingerGuide(
   const geo = scoreFingerGeometry(hand.landmarks);
   const seed = fingerRoiFromLandmarks(hand.landmarks);
   const cue = mapFingerGuidance(geo, toContactVerdict(verdict));
-  const color = FINGER_GUIDE_COLORS[cue.tone];
+  const token = FINGER_GUIDE_TOKENS[cue.tone];
+  const color = guideColor(token);
 
   ctx.save();
   ctx.globalAlpha = 0.9;
@@ -72,7 +88,7 @@ function drawFingerGuide(
 
   // Core
   const coreGrad = ctx.createRadialGradient(opticalX, opticalY, 0, opticalX, opticalY, core);
-  coreGrad.addColorStop(0, color.replace('0.9', '0.4'));
+  coreGrad.addColorStop(0, guideColor(token, 0.4));
   coreGrad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = coreGrad;
   ctx.beginPath();
@@ -112,7 +128,7 @@ function drawFingerGuide(
   const tipR = 6;
   ctx.beginPath();
   ctx.arc(tipX, tipY, tipR + 3, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+  ctx.fillStyle = guideColor(COLOR.info, 0.25);
   ctx.fill();
   ctx.beginPath();
   ctx.arc(tipX, tipY, tipR, 0, Math.PI * 2);
@@ -127,7 +143,7 @@ function drawFingerGuide(
     const roiRy = seed.nh * height / 2;
 
     ctx.setLineDash([3, 3]);
-    ctx.strokeStyle = `rgba(56, 189, 248, ${(0.35 + 0.2).toFixed(3)})`;
+    ctx.strokeStyle = guideColor(COLOR.info, 0.55);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.ellipse(roiX, roiY, roiRx, roiRy, 0, 0, Math.PI * 2);
@@ -136,12 +152,12 @@ function drawFingerGuide(
   }
 
   // Instruction text
-  ctx.font = 'bold 12px "JetBrains Mono", monospace';
+  ctx.font = `bold ${TYPE.LABEL}px ${FONT.mono}`;
   ctx.textAlign = 'center';
   ctx.fillStyle = color;
   ctx.fillText(cue.action, width / 2, height - 40);
-  ctx.font = '11px "JetBrains Mono", monospace';
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+  ctx.font = `${TYPE.MICRO}px ${FONT.mono}`;
+  ctx.fillStyle = guideColor(COLOR.textPrimary, 0.85);
   ctx.fillText(cue.detail, width / 2, height - 20);
 
   ctx.restore();
@@ -157,8 +173,9 @@ function drawFaceGuide(
 
   const geo = scoreFaceGeometry(face.box, face.keypoints);
   const cue = mapFaceGuidance(geo, face.present);
-  const color = FACE_GUIDE_COLORS[cue.tone];
-  const maskColor = cue.tone === 'ok' ? 'rgba(34, 197, 94, 0.9)' : color;
+  const token = FACE_GUIDE_TOKENS[cue.tone];
+  const color = guideColor(token);
+  const maskColor = cue.tone === 'ok' ? guideColor(COLOR.success) : color;
 
   const seeds = faceRoisFromDetection(face.box, face.keypoints);
 
@@ -179,13 +196,13 @@ function drawFaceGuide(
 
   ctx.setLineDash([6, 4]);
   ctx.strokeStyle = face.present
-    ? `rgba(56, 189, 248, ${face.present ? '0.30' : '0.45'})`
-    : `rgba(245, 158, 11, 0.45)`;
+    ? guideColor(COLOR.info, 0.3)
+    : guideColor(COLOR.warning, 0.45);
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.ellipse(targetX, targetY, targetRx, targetRy, 0, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.setLineDash([])
+  ctx.setLineDash([]);
 
   // Target ROIs (forehead + cheeks)
   for (const roi of [{ x: 0.25 + 0.11, y: 0.15 + 0.04, w: 0.5 * 0.56, h: 0.7 * 0.2 },
@@ -194,7 +211,7 @@ function drawFaceGuide(
     const ry = roi.y * height + roi.h * height / 2;
     const rrx = roi.w * width / 2;
     const rry = roi.h * height / 2;
-    ctx.strokeStyle = `rgba(56, 189, 248, ${face.present ? '0.18' : '0.30'})`;
+    ctx.strokeStyle = guideColor(COLOR.info, face.present ? 0.18 : 0.3);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.ellipse(rx, ry, rrx, rry, 0, 0, Math.PI * 2);
@@ -221,14 +238,14 @@ function drawFaceGuide(
     const rry = roi.nh * height / 2;
 
     const grad = ctx.createRadialGradient(rx, ry, 0, rx, ry, Math.max(rrx, rry));
-    grad.addColorStop(0, `rgba(34, 197, 94, ${(0.25 + 0.35).toFixed(3)})`);
-    grad.addColorStop(1, 'rgba(34, 197, 94, 0)');
+    grad.addColorStop(0, guideColor(COLOR.success, 0.6));
+    grad.addColorStop(1, guideColor(COLOR.success, 0));
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.ellipse(rx, ry, rrx, rry, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = `rgba(34, 197, 94, ${(0.35 + 0.3).toFixed(3)})`;
+    ctx.strokeStyle = guideColor(COLOR.success, 0.65);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.ellipse(rx, ry, rrx, rry, 0, 0, Math.PI * 2);
@@ -246,7 +263,9 @@ function drawFaceGuide(
     const fromCenterY = height / 2;
 
     ctx.setLineDash([3, 5]);
-    ctx.strokeStyle = `rgba(${cue.tone === 'ok' ? '34, 197, 94' : cue.tone === 'warn' ? '245, 158, 11' : '56, 189, 248'}, 0.7)`;
+    // Tono del vector = tono de la guía (la máscara usa success para `ok`).
+    const vectorToken = cue.tone === 'ok' ? COLOR.success : token;
+    ctx.strokeStyle = guideColor(vectorToken, 0.7);
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(fromCenterX, fromCenterY);
@@ -269,27 +288,27 @@ function drawFaceGuide(
   }
 
   // Instruction text
-  ctx.font = 'bold 12px "JetBrains Mono", monospace';
+  ctx.font = `bold ${TYPE.LABEL}px ${FONT.mono}`;
   ctx.textAlign = 'center';
   ctx.fillStyle = color;
   ctx.fillText(cue.action, width / 2, height - 40);
-  ctx.font = '11px "JetBrains Mono", monospace';
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+  ctx.font = `${TYPE.MICRO}px ${FONT.mono}`;
+  ctx.fillStyle = guideColor(COLOR.textPrimary, 0.85);
   ctx.fillText(cue.detail, width / 2, height - 20);
 
   // Mode label
-  ctx.font = 'bold 10px "JetBrains Mono", monospace';
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+  ctx.font = `bold ${TYPE.LABEL}px ${FONT.mono}`;
+  ctx.fillStyle = guideColor(COLOR.textPrimary, 0.85);
   ctx.textAlign = 'left';
   ctx.fillText('rPPG FACIAL', 16, 24);
   // LED indicator
-  const ledColor = face.present ? '34, 197, 94' : '245, 158, 11';
+  const ledToken = face.present ? COLOR.success : COLOR.warning;
   ctx.beginPath();
   ctx.arc(16 - 12, 18, 3, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(${ledColor}, 0.95)`;
+  ctx.fillStyle = guideColor(ledToken, 0.95);
   ctx.fill();
   ctx.lineWidth = 1;
-  ctx.strokeStyle = `rgba(${ledColor}, 0.55)`;
+  ctx.strokeStyle = guideColor(ledToken, 0.55);
   ctx.stroke();
 
   ctx.restore();
@@ -321,8 +340,8 @@ export function VisionOverlay({
 
       if (status === 'DISABLED' || status === 'UNLOADED' || status === 'LOADING') {
         // Show loading/disabled state
-        ctx.font = '12px "JetBrains Mono", monospace';
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
+        ctx.font = `${TYPE.LABEL}px ${FONT.mono}`;
+        ctx.fillStyle = guideColor(COLOR.textDim, 0.75);
         ctx.textAlign = 'center';
         ctx.fillText(
           status === 'LOADING' ? 'Cargando modelos de visión...' :

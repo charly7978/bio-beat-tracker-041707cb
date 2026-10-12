@@ -16,6 +16,7 @@ import {
   toneRgb,
   type WindowGeom,
 } from '../previewWindow';
+import { COLOR } from '@/design/tokens';
 
 /** Geometría de ventana representativa (lo que produce `elevatedLensGeom`). */
 const GEOM: WindowGeom = {
@@ -229,14 +230,20 @@ describe('previewWindow — etiquetas y colores (texto único canvas/accesibilid
     const ideal = pressureZoneRgb('IDEAL');
     const heavy = pressureZoneRgb('HEAVY');
     expect(new Set([light, ideal, heavy]).size).toBe(3);
-    expect(pressureZoneRgb('UNKNOWN')).toMatch(/148, 163, 184/);
+    expect(pressureZoneRgb('UNKNOWN')).toBe(COLOR.textDim.rgb.join(', '));
   });
 
-  it('toneRgb cubre los cuatro tonos', () => {
-    expect(toneRgb('ok')).toBe('34, 197, 94');
-    expect(toneRgb('info')).toBe('56, 189, 248');
-    expect(toneRgb('warn')).toBe('251, 191, 36');
-    expect(toneRgb('danger')).toBe('248, 113, 113');
+  it('los colores de zona derivan de los tokens, no de literales propios', () => {
+    expect(pressureZoneRgb('LIGHT')).toBe(COLOR.warning.rgb.join(', '));
+    expect(pressureZoneRgb('IDEAL')).toBe(COLOR.success.rgb.join(', '));
+    expect(pressureZoneRgb('HEAVY')).toBe(COLOR.danger.rgb.join(', '));
+  });
+
+  it('toneRgb cubre los cuatro tonos con los mismos tokens', () => {
+    expect(toneRgb('ok')).toBe(COLOR.success.rgb.join(', '));
+    expect(toneRgb('info')).toBe(COLOR.info.rgb.join(', '));
+    expect(toneRgb('warn')).toBe(COLOR.warning.rgb.join(', '));
+    expect(toneRgb('danger')).toBe(COLOR.danger.rgb.join(', '));
   });
 
   it('las ROIs fisiológicas cubren frente y pómulos, no ojos ni boca', () => {

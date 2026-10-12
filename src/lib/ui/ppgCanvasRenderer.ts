@@ -2011,7 +2011,7 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const hrv = state.hrv;
   const arrCnt = state.props.arrhythmiaCount ?? 0;
 
-  ctx.font = `bold ${compact ? 9 : 10}px ${FONT_MONO}`;
+  ctx.font = `bold ${TYPE.MICRO}px ${FONT_MONO}`;
   ctx.fillStyle = CLINICAL_PALETTE.HR;
   ctx.textAlign = 'left';
   ctx.fillText(

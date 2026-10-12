@@ -81,17 +81,5 @@ export default {
   },
   plugins: [
     require("tailwindcss-animate"),
-    function ({ addUtilities }) {
-      const newUtilities = {
-        ".text-gradient-soft": {
-          background: "linear-gradient(to bottom, #FFFFFF, #F2FCE2)",
-          "-webkit-background-clip": "text",
-          "background-clip": "text",
-          color: "transparent",
-          "text-shadow": "0 0 5px rgba(255,255,255,0.3)",
-        },
-      };
-      addUtilities(newUtilities);
-    },
   ],
 } satisfies Config;

@@ -233,6 +233,7 @@ export interface FingerCueInput {
 }
 
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { COLOR } from '@/design/tokens';
 
 /** Umbrales (fuente única: VITAL_THRESHOLDS.PLACEMENT_GEOMETRY, reexportados). */
 export const PLACEMENT_DEFAULTS = {
@@ -527,30 +528,38 @@ export function pressureZoneSpoken(zone: WindowPressureZone): string {
   }
 }
 
-/** Color de acento (triple RGB) por zona de presión. */
+/**
+ * Color de acento (triple RGB) por zona de presión.
+ *
+ * Fuente única del color de guía del proyector 3D: deriva de los roles
+ * semánticos de `src/design/tokens` (el mismo mapa que `VisionOverlay`), así
+ * que un cambio de paleta se hace una sola vez. Devuelve el formato
+ * `'r, g, b'` porque los consumidores construyen `rgba(${…}, α)`; la firma no
+ * cambia.
+ */
 export function pressureZoneRgb(zone: WindowPressureZone): string {
   switch (zone) {
     case 'LIGHT':
-      return '251, 191, 36'; // ámbar — falta apoyo
+      return COLOR.warning.rgb.join(', '); // ámbar — falta apoyo
     case 'IDEAL':
-      return '34, 197, 94'; // verde — campana en su máximo
+      return COLOR.success.rgb.join(', '); // verde — campana en su máximo
     case 'HEAVY':
-      return '248, 113, 113'; // rojo — pulsación extinguida
+      return COLOR.danger.rgb.join(', '); // rojo — pulsación extinguida
     default:
-      return '148, 163, 184'; // gris — sin dato (honesto)
+      return COLOR.textDim.rgb.join(', '); // gris — sin dato (honesto)
   }
 }
 
-/** Color de acento por tono de guía. */
+/** Color de acento por tono de guía (mismo mapa que `pressureZoneRgb`). */
 export function toneRgb(tone: GuidanceTone): string {
   switch (tone) {
     case 'ok':
-      return '34, 197, 94';
+      return COLOR.success.rgb.join(', ');
     case 'info':
-      return '56, 189, 248';
+      return COLOR.info.rgb.join(', ');
     case 'warn':
-      return '251, 191, 36';
+      return COLOR.warning.rgb.join(', ');
     case 'danger':
-      return '248, 113, 113';
+      return COLOR.danger.rgb.join(', ');
   }
 }

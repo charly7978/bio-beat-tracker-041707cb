@@ -197,6 +197,9 @@ describe('D2 — ninguna fuente del monitor baja del piso', () => {
   const CANVAS_SOURCES = [
     'src/lib/ui/ppgCanvasRenderer.ts',
     'src/lib/ui/ppg3dProjection.ts',
+    // La guía de visión pinta sobre canvas del preview: es superficie viva y
+    // también debe respetar el piso (tenía un `bold 10px`).
+    'src/components/VisionOverlay.tsx',
   ].map((rel) => ({ rel, src: readFileSync(join(process.cwd(), rel), 'utf8') }));
 
   it('no hay tamaños literales por debajo de 11 px en ctx.font', () => {
@@ -204,8 +207,14 @@ describe('D2 — ninguna fuente del monitor baja del piso', () => {
       const offenders: string[] = [];
       for (const line of src.split(/\r?\n/)) {
         if (!/ctx\.font\s*=/.test(line)) continue;
-        for (const m of line.matchAll(/(\d+(?:\.\d+)?)px/g)) {
-          if (Number(m[1]) < 11) offenders.push(`${m[1]}px en: ${line.trim()}`);
+        // Se marcan TODOS los literales numéricos de la línea, no solo los que
+        // van pegados a `px`. El regex antiguo (`(\d+)px`) se colaba de
+        // `${compact ? 9 : 10}px`: los dígitos no tocan `px` por la
+        // interpolación, así que un 9 px real pasaba desapercibido. En una
+        // línea de `ctx.font` un literal < 11 solo puede ser un tamaño: los
+        // pesos son 400/600/700/800 y los tamaños variables van como variable.
+        for (const m of line.matchAll(/(\d+(?:\.\d+)?)/g)) {
+          if (Number(m[1]) < 11) offenders.push(`${m[1]} en: ${line.trim()}`);
         }
       }
       expect(offenders, `${rel} tiene fuentes bajo el piso:\n  ${offenders.join('\n  ')}`)
