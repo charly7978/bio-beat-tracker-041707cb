@@ -40,11 +40,15 @@ const warnings = [];
 // Colores permitidos: los de CLINICAL_PALETTE (canvas) + blanco/negro base
 // + #020814 (tinta documentada del fallback de .glass-phase para color-mix,
 //   usada una sola vez con comentario; no es un sembrado por uso).
+// + #3adaf2 (fallback hex de `--focus-ring` en index.css, declarado una sola
+//   vez con comentario y con su forma oklch canónica en la línea siguiente;
+//   la paridad con el token la verifica domTokens.test.ts, no este script).
 const ALLOWED_HEX = new Set([
   '#00ff41', '#ff3333', '#fde047', '#67e8f9',
   '#ffffff', '#000000', '#050505',
   '#64748b', '#94a3b8',
   '#020814',
+  '#3adaf2',
 ]);
 
 // Patrones de colores sembrados

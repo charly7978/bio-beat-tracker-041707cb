@@ -188,6 +188,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   });
 
   const sweepPulseRef = useRef(0);
+  /** Cerrojo de flanco del latido: el renderer solo nace el pulso en 0→1. */
+  const prevPeakRef = useRef(false);
   const lastPeakProcessedRef = useRef(0);
   const arrActiveUntilRef = useRef(0);
   /** Latch: la onda se revela solo cuando la adquisición llega a READY (señal estable). */
@@ -855,6 +857,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         amplitudeStats: amplitudeStatsRef.current,
         waveGain: waveGainRef.current,
         sweepPulse: sweepPulseRef.current,
+        prevIsPeak: prevPeakRef.current,
         ibiDisplay: ibiDisplayRef.current,
         buffer: dataBufferRef.current,
         lastArrhythmiaCount: lastArrhythmiaCountRef.current,
@@ -904,6 +907,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
 
       sweepPulseRef.current = reducedMotionRef.current ? 0 : renderState.sweepPulse;
+      prevPeakRef.current = p.isPeak;
       lastPeakProcessedRef.current = renderState.lastPeakProcessedTime;
       arrActiveUntilRef.current = renderState.arrActiveUntil;
       lastArrhythmiaCountRef.current = renderState.lastArrhythmiaCount;

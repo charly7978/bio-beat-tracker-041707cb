@@ -185,7 +185,23 @@ export const CARDIAC_WAVE_CONFIG = {
   HEAD_PULSE_INNER_RADIUS: 2.0,
   WAVE_PAD_TOP: 24,
   WAVE_PAD_BOTTOM: 42,
-  SWEEP_PULSE_DECAY: 0.91,
+  /**
+   * Constante de tiempo de la envolvente visual del latido (ms). El pulso
+   * nace en 1 en el flanco del pico y decae como exp(-edad/TAU) por RELOJ DE
+   * PARED: a 200 ms vale 0.37, a 600 ms 0.05 (bajo el umbral de las ondas de
+   * choque). Sustituye al antiguo decaimiento por frame (0.91^n), que latía
+   * distinto a 60 que a 30 fps y se repicaba mientras `isPeak` seguía en 1.
+   */
+  PULSE_TAU_MS: 200,
+  /**
+   * Fallback de latido con marcador fusionado (ms). El marcador dura ~300 ms
+   * (`ROUTER.BEAT_MARKER_MS`); por encima de ~200 ppm los marcadores se
+   * fusionan y no hay flanco 0→1 que detectar. Si el nivel sigue alto pasado
+   * este umbral, se registra un latido igualmente: la envolvente late a ritmo
+   * aproximado en vez de quedarse muda. Auto-limitado (al disparar renace el
+   * nacimiento y el siguiente exige otros 350 ms).
+   */
+  PULSE_SUSTAINED_MS: 350,
   PEAK_DEBOUNCE_MS: 250,
   DEFAULT_RR_INTERVAL_MS: 800,
   MIN_ARR_DURATION_MS: 400,
@@ -533,6 +549,14 @@ export interface PpgRenderState {
   amplitudeStats: AmplitudeStats;
   waveGain: number;
   sweepPulse: number;
+  /**
+   * `isPeak` del frame anterior (cerrojo de flanco del latido). El renderer
+   * solo registra el nacimiento del pulso en la transición 0→1: con el
+   * marcador en 1 durante ~300 ms, sin este cerrojo el mismo latido repicaba
+   * al cruzar el debounce y el círculo temblaba. Opcional por compatibilidad:
+   * ausente equivale a "flanco siempre" (llamantes sin loop persistente).
+   */
+  prevIsPeak?: boolean;
   ibiDisplay: number;
   buffer: CircularBuffer | null;
   lastArrhythmiaCount: number;
@@ -1498,33 +1522,42 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const p = state.props;
 
   if (p.preserveResults && !p.isFingerDetected) return;
-  if (p.isPeak) state.sweepPulse = 1;
 
-  if (p.isPeak) {
-    const peakAge = state.now - state.lastPeakProcessedTime;
-    if (peakAge > CARDIAC_WAVE_CONFIG.PEAK_DEBOUNCE_MS) {
-      state.lastPeakProcessedTime = state.now;
-      const currentCount = p.arrhythmiaCount || 0;
-      const rrArr = p.rrIntervals;
-      const lastRR = rrArr && rrArr.length > 0 ? rrArr[rrArr.length - 1] : 0;
-      const isNewArr = currentCount > state.lastArrhythmiaCount;
+  // Flanco de pico con debounce + cerrojo de nivel: el nacimiento del pulso
+  // visual (y el push a beatHistory) ocurre UNA vez por latido. Sin el
+  // cerrojo, el marcador en 1 durante ~300 ms cruzaba el debounce (250 ms) y
+  // el MISMO latido repicaba y duplicaba su entrada en beatHistory. Antes el
+  // kick era por NIVEL cada frame + re-kicks del DSP a mitad del decaimiento:
+  // la envolvente saltaba de forma irregular y el círculo de la ventana, los
+  // halos, las ondas de choque y el tamaño del número HR TEMBLABAN.
+  // (El RR mínimo fisiológico es 270 ms > debounce: un latido real siempre
+  // rearma el flanco a tiempo.)
+  const peakAge = state.now - state.lastPeakProcessedTime;
+  const peakEdge = p.isPeak && state.prevIsPeak !== true;
+  const sustainedNewBeat =
+    p.isPeak && peakAge > CARDIAC_WAVE_CONFIG.PULSE_SUSTAINED_MS;
+  if ((peakEdge || sustainedNewBeat) && peakAge > CARDIAC_WAVE_CONFIG.PEAK_DEBOUNCE_MS) {
+    state.lastPeakProcessedTime = state.now;
+    const currentCount = p.arrhythmiaCount || 0;
+    const rrArr = p.rrIntervals;
+    const lastRR = rrArr && rrArr.length > 0 ? rrArr[rrArr.length - 1] : 0;
+    const isNewArr = currentCount > state.lastArrhythmiaCount;
 
-      if (isNewArr) {
-        state.lastArrhythmiaCount = currentCount;
-        state.pendingTrendArr = true;
-        const retroRR = lastRR > 0 ? lastRR : CARDIAC_WAVE_CONFIG.DEFAULT_RR_INTERVAL_MS;
-        const retroDuration = Math.min(Math.max(retroRR, CARDIAC_WAVE_CONFIG.MIN_ARR_DURATION_MS), CARDIAC_WAVE_CONFIG.MAX_ARR_DURATION_MS);
-        // El punto actual se empujó con isArr=false (arrActiveUntil aún no estaba
-        // extendido: carrera de un frame). markArrhythmiaBack lo re-marca
-        // retroactivamente junto a beatHistory/pendingTrendArr: sin pérdida.
-        buffer.markArrhythmiaBack(retroDuration * CARDIAC_WAVE_CONFIG.ARR_RETRO_ALIGN_FACTOR);
-        state.arrActiveUntil = state.now + retroDuration * CARDIAC_WAVE_CONFIG.ARR_ANTERO_ALIGN_FACTOR;
-      }
-      const storedRR = isPhysiologicalRR(lastRR) ? Math.round(lastRR) : 0;
-      state.beatHistory.push({ isArrhythmia: isNewArr, time: state.now - VISUAL_DELAY_MS, rr: storedRR });
-      if (state.beatHistory.length > BEAT_HISTORY_MAX) {
-        state.beatHistory = state.beatHistory.slice(-BEAT_HISTORY_MAX);
-      }
+    if (isNewArr) {
+      state.lastArrhythmiaCount = currentCount;
+      state.pendingTrendArr = true;
+      const retroRR = lastRR > 0 ? lastRR : CARDIAC_WAVE_CONFIG.DEFAULT_RR_INTERVAL_MS;
+      const retroDuration = Math.min(Math.max(retroRR, CARDIAC_WAVE_CONFIG.MIN_ARR_DURATION_MS), CARDIAC_WAVE_CONFIG.MAX_ARR_DURATION_MS);
+      // El punto actual se empujó con isArr=false (arrActiveUntil aún no estaba
+      // extendido: carrera de un frame). markArrhythmiaBack lo re-marca
+      // retroactivamente junto a beatHistory/pendingTrendArr: sin pérdida.
+      buffer.markArrhythmiaBack(retroDuration * CARDIAC_WAVE_CONFIG.ARR_RETRO_ALIGN_FACTOR);
+      state.arrActiveUntil = state.now + retroDuration * CARDIAC_WAVE_CONFIG.ARR_ANTERO_ALIGN_FACTOR;
+    }
+    const storedRR = isPhysiologicalRR(lastRR) ? Math.round(lastRR) : 0;
+    state.beatHistory.push({ isArrhythmia: isNewArr, time: state.now - VISUAL_DELAY_MS, rr: storedRR });
+    if (state.beatHistory.length > BEAT_HISTORY_MAX) {
+      state.beatHistory = state.beatHistory.slice(-BEAT_HISTORY_MAX);
     }
   }
 
@@ -1595,7 +1628,12 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 
   // Sin clip() por frame (operación costosa): clamping manual + coords enteras.
   // Sin save/restore externo en modo 2D: cero state changes innecesarios.
-  state.sweepPulse *= CARDIAC_WAVE_CONFIG.SWEEP_PULSE_DECAY;
+  // Envolvente temporal real del latido: exp(-edad/TAU) por reloj de pared.
+  // Idéntica a 60 que a 30 fps, sin repicado y sin meseta congelada: el círculo
+  // de la ventana, los halos y el pop del número laten suave, no tiemblan.
+  state.sweepPulse = Math.exp(
+    -Math.max(0, state.now - state.lastPeakProcessedTime) / CARDIAC_WAVE_CONFIG.PULSE_TAU_MS,
+  );
   const headCoord = coords[coordCount - 1];
   const plotX0 = Math.round(plot.x);
   const plotX1 = Math.round(plot.x + plot.w);
