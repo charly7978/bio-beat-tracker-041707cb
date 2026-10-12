@@ -13,6 +13,7 @@
 
 import React, { Component, ReactNode } from 'react';
 import { WifiOff, CloudOff, RefreshCw, Database } from 'lucide-react';
+import { ErrorPanel, errorButtonClass } from './ErrorPanel';
 
 interface Props {
   children: ReactNode;
@@ -155,47 +156,39 @@ export class NetworkErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="flex flex-col items-center justify-center min-h-[400px] p-6 bg-yellow-950/20 border border-yellow-900/30 rounded-lg">
-          {isOffline ? (
-            <WifiOff className="w-16 h-16 text-yellow-500 mb-4" />
-          ) : (
-            <CloudOff className="w-16 h-16 text-yellow-500 mb-4" />
-          )}
-          <h3 className="text-xl font-semibold text-yellow-400 mb-2">
-            {isOffline ? 'Sin Conexión a Internet' : 'Error de Red'}
-          </h3>
-          <p className="text-yellow-300/70 text-center mb-4 max-w-md">
-            {isOffline
+        <ErrorPanel
+          tone="warning"
+          icon={isOffline ? <WifiOff /> : <CloudOff />}
+          title={isOffline ? 'Sin Conexión a Internet' : 'Error de Red'}
+          description={
+            isOffline
               ? 'La aplicación está funcionando en modo offline. Los datos se sincronizarán cuando se restablezca la conexión.'
-              : 'Hubo un error de conexión. Los datos se han guardado localmente.'}
-          </p>
-          
+              : 'Hubo un error de conexión. Los datos se han guardado localmente.'
+          }
+          detail={this.state.error?.message}
+        >
           {pendingOperations > 0 && (
             <div className="flex items-center gap-2 text-yellow-300/70 mb-4">
               <Database className="w-4 h-4" />
               {pendingOperations} operaciones pendientes de sincronización
             </div>
           )}
-          
+
           {isSyncing && (
             <div className="flex items-center gap-2 text-yellow-300 mb-4">
               <RefreshCw className="w-4 h-4 animate-spin" />
               Sincronizando datos...
             </div>
           )}
-          
-          <div className="text-xs text-yellow-400/50 mb-4 font-mono max-w-md break-all">
-            {this.state.error?.message}
-          </div>
-          
+
           <button
             onClick={this.handleReset}
-            className="flex items-center gap-2 px-4 py-2 bg-yellow-600 hover:bg-yellow-700 text-white rounded-lg transition-colors"
+            className={errorButtonClass('warning', 'primary')}
           >
             <RefreshCw className="w-4 h-4" />
             {isOffline ? 'Verificar Conexión' : 'Reintentar'}
           </button>
-        </div>
+        </ErrorPanel>
       );
     }
 

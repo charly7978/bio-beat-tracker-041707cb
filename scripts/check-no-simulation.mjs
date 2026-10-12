@@ -86,7 +86,10 @@ const malformedMarkers = [];
 for (const file of walk(ROOT)) {
   const text = readFileSync(file, "utf8");
   const lines = text.split(/\r?\n/);
-  const fileRel = relative(".", file);
+  // Normalizar a barras "/" porque `relative()` devuelve "\" en Windows y la
+  // allowlist usa "/"; sin esto la entrada nunca matchea y el guardrail falla
+  // en Windows aunque la entrada sea válida (bug multiplataforma).
+  const fileRel = relative(".", file).replaceAll("\\", "/");
   lines.forEach((line, i) => {
     const marker = inlineMarkerValid(line);
     if (marker.present) {

@@ -14,6 +14,7 @@
 
 import React, { Component, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Activity } from 'lucide-react';
+import { ErrorPanel, errorButtonClass } from './ErrorPanel';
 
 interface Props {
   children: ReactNode;
@@ -149,22 +150,17 @@ export class SignalProcessingErrorBoundary extends Component<Props, State> {
       const canRetry = this.state.retryCount < maxRetries;
 
       return (
-        <div className="flex flex-col items-center justify-center min-h-[400px] p-6 bg-red-950/20 border border-red-900/30 rounded-lg">
-          <AlertTriangle className="w-16 h-16 text-red-500 mb-4" />
-          <h3 className="text-xl font-semibold text-red-400 mb-2">
-            Error en Procesamiento de Señal
-          </h3>
-          <p className="text-red-300/70 text-center mb-4 max-w-md">
-            El sistema de procesamiento de señal ha encontrado un error. 
-            Esto no afecta otras funciones de la aplicación.
-          </p>
-          <div className="text-xs text-red-400/50 mb-4 font-mono max-w-md break-all">
-            {this.state.error?.message}
-          </div>
-          <div className="text-xs text-red-400/30 mb-4">
+        <ErrorPanel
+          tone="danger"
+          icon={<AlertTriangle />}
+          title="Error en Procesamiento de Señal"
+          description="El sistema de procesamiento de señal ha encontrado un error. Esto no afecta otras funciones de la aplicación."
+          detail={this.state.error?.message}
+        >
+          <p className="text-xs text-muted-foreground mb-4">
             Intento {this.state.retryCount} de {maxRetries}
-          </div>
-          
+          </p>
+
           {this.state.isRetrying ? (
             <div className="flex items-center gap-2 text-red-300">
               <RefreshCw className="w-4 h-4 animate-spin" />
@@ -175,7 +171,7 @@ export class SignalProcessingErrorBoundary extends Component<Props, State> {
               {canRetry && (
                 <button
                   onClick={this.handleRetry}
-                  className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors"
+                  className={errorButtonClass('danger', 'primary')}
                 >
                   <RefreshCw className="w-4 h-4" />
                   Reintentar
@@ -184,7 +180,7 @@ export class SignalProcessingErrorBoundary extends Component<Props, State> {
               {this.state.inDegradedMode && this.props.enableDegradedMode && (
                 <button
                   onClick={this.handleDegradedMode}
-                  className="flex items-center gap-2 px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg transition-colors"
+                  className={errorButtonClass('warning', 'primary')}
                 >
                   <Activity className="w-4 h-4" />
                   Modo Degradado
@@ -192,13 +188,13 @@ export class SignalProcessingErrorBoundary extends Component<Props, State> {
               )}
               <button
                 onClick={this.handleReset}
-                className="flex items-center gap-2 px-4 py-2 bg-red-800 hover:bg-red-900 text-white rounded-lg transition-colors"
+                className={errorButtonClass('danger', 'secondary')}
               >
                 Reiniciar Manual
               </button>
             </div>
           )}
-        </div>
+        </ErrorPanel>
       );
     }
 

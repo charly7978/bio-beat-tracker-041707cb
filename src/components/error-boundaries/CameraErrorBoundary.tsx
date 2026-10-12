@@ -13,6 +13,7 @@
 
 import React, { Component, ReactNode } from 'react';
 import { Camera, AlertCircle, RefreshCw, ShieldAlert } from 'lucide-react';
+import { ErrorPanel, errorButtonClass } from './ErrorPanel';
 
 interface Props {
   children: ReactNode;
@@ -159,29 +160,23 @@ export class CameraErrorBoundary extends Component<Props, State> {
       const canRetry = this.state.retryCount < maxRetries;
 
       return (
-        <div className="flex flex-col items-center justify-center min-h-[400px] p-6 bg-blue-950/20 border border-blue-900/30 rounded-lg">
-          {isPermissionError ? (
-            <ShieldAlert className="w-16 h-16 text-blue-500 mb-4" />
-          ) : (
-            <Camera className="w-16 h-16 text-blue-500 mb-4" />
-          )}
-          <h3 className="text-xl font-semibold text-blue-400 mb-2">
-            {isPermissionError ? 'Permisos de Cámara Denegados' : 'Error de Cámara'}
-          </h3>
-          <p className="text-blue-300/70 text-center mb-4 max-w-md">
-            {isPermissionError
+        <ErrorPanel
+          tone="info"
+          icon={isPermissionError ? <ShieldAlert /> : <Camera />}
+          title={isPermissionError ? 'Permisos de Cámara Denegados' : 'Error de Cámara'}
+          description={
+            isPermissionError
               ? 'La aplicación necesita permisos para acceder a la cámara. Por favor, habilite los permisos en la configuración del navegador.'
               : isHardwareError
               ? 'No se detectó ninguna cámara en el dispositivo.'
-              : 'No se pudo acceder a la cámara. Intente reiniciar o usar una cámara alternativa.'}
-          </p>
-          <div className="text-xs text-blue-400/50 mb-4 font-mono max-w-md break-all">
-            {this.state.error?.message}
-          </div>
-          <div className="text-xs text-blue-400/30 mb-4">
+              : 'No se pudo acceder a la cámara. Intente reiniciar o usar una cámara alternativa.'
+          }
+          detail={this.state.error?.message}
+        >
+          <p className="text-xs text-muted-foreground mb-4">
             Intento {this.state.retryCount} de {maxRetries}
-          </div>
-          
+          </p>
+
           {this.state.isRetrying ? (
             <div className="flex items-center gap-2 text-blue-300">
               <RefreshCw className="w-4 h-4 animate-spin" />
@@ -192,7 +187,7 @@ export class CameraErrorBoundary extends Component<Props, State> {
               {!isPermissionError && canRetry && (
                 <button
                   onClick={this.handleRetry}
-                  className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+                  className={errorButtonClass('info', 'primary')}
                 >
                   <RefreshCw className="w-4 h-4" />
                   Reintentar
@@ -201,7 +196,7 @@ export class CameraErrorBoundary extends Component<Props, State> {
               {this.props.onAlternativeCamera && (
                 <button
                   onClick={this.handleAlternativeCamera}
-                  className="flex items-center gap-2 px-4 py-2 bg-blue-800 hover:bg-blue-900 text-white rounded-lg transition-colors"
+                  className={errorButtonClass('info', 'secondary')}
                 >
                   <AlertCircle className="w-4 h-4" />
                   Cámara Alternativa
@@ -209,13 +204,13 @@ export class CameraErrorBoundary extends Component<Props, State> {
               )}
               <button
                 onClick={this.handleReset}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-800 hover:bg-blue-900 text-white rounded-lg transition-colors"
+                className={errorButtonClass('info', 'secondary')}
               >
                 Reiniciar Manual
               </button>
             </div>
           )}
-        </div>
+        </ErrorPanel>
       );
     }
 

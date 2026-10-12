@@ -11,7 +11,7 @@
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.app.json --noEmit",
-    "test": "vitest run",
+    "test": "node scripts/run-vitest.mjs run",
     "check:orphans": "node scripts/check-orphan-imports.mjs",
     "check:feedback": "node scripts/check-feedback.mjs",
     "check:architecture": "node scripts/check-architecture.mjs",

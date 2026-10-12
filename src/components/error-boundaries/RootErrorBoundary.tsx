@@ -1,9 +1,15 @@
 import React from 'react';
+import { AlertOctagon } from 'lucide-react';
+import { ErrorPanel, errorButtonClass } from './ErrorPanel';
 
 /**
  * Error boundary raíz: última línea de defensa cuando falla el renderizado
  * del árbol completo (incluidos los boundaries por dominio de App.tsx).
- * Render exacto preservado de la clase inline original de App.tsx.
+ *
+ * A partir de ahora comparte la cáscara `ErrorPanel` (antes tenía un render
+ * inline con estilos crudos `#000`/`#ef4444`, ajenos al sistema de diseño y
+ * sin `role="alert"`). Se conserva el comportamiento: pantalla completa y
+ * recarga de la app.
  */
 interface RootErrorBoundaryProps {
   children: React.ReactNode;
@@ -30,22 +36,20 @@ export class RootErrorBoundary extends React.Component<RootErrorBoundaryProps, R
   render() {
     if (this.state.hasError) {
       return (
-        <div style={{
-          display: 'flex', flexDirection: 'column', alignItems: 'center',
-          justifyContent: 'center', height: '100vh', background: '#000', color: '#fff',
-          fontFamily: 'system-ui', gap: '16px'
-        }}>
-          <p style={{ fontSize: '18px' }}>Error de renderizado</p>
+        <ErrorPanel
+          tone="danger"
+          icon={<AlertOctagon />}
+          title="Error de renderizado"
+          description="La aplicación ha encontrado un problema inesperado. Para volver a un estado seguro, recárgala."
+          className="min-h-screen"
+        >
           <button
             onClick={() => window.location.reload()}
-            style={{
-              padding: '12px 24px', background: '#ef4444', color: '#fff',
-              border: 'none', borderRadius: '8px', fontSize: '16px', cursor: 'pointer'
-            }}
+            className={errorButtonClass('danger', 'primary')}
           >
             Recargar App
           </button>
-        </div>
+        </ErrorPanel>
       );
     }
     return this.props.children;
