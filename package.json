@@ -15,9 +15,11 @@
     "check:orphans": "node scripts/check-orphan-imports.mjs",
     "check:feedback": "node scripts/check-feedback.mjs",
     "check:architecture": "node scripts/check-architecture.mjs",
+    "check:typography": "node scripts/check-typography.mjs",
+    "check:colors": "node scripts/check-colors.mjs",
     "check:no-sim": "node scripts/check-no-simulation.mjs",
     "check:no-sim:dist": "node scripts/check-no-simulation-dist.mjs",
-    "check:all": "npm run lint && npm run typecheck && npm run check:orphans && npm run check:architecture && npm run check:feedback && npm run check:no-sim && npm run test && npm run build && npm run check:no-sim:dist",
+    "check:all": "npm run lint && npm run typecheck && npm run check:orphans && npm run check:architecture && npm run check:typography && npm run check:colors && npm run check:feedback && npm run check:no-sim && npm run test && npm run build && npm run check:no-sim:dist",
     "preview": "vite preview"
   },
   "dependencies": {
