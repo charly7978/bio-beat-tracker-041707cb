@@ -1930,12 +1930,14 @@ export function drawLiveFingerOpticalLens(
     let statusRgb = '245, 158, 11';
     if (isDetected) {
       const isSaturated = (diag?.sqm as Record<string, number> | undefined)?.saturationRatio && (diag?.sqm as Record<string, number>).saturationRatio > VITAL_THRESHOLDS.QUALITY.CLIPPING_SATURATION_RATIO;
-      if (isSaturated) {
-        statusText = 'ISQUEMIA / SOBREPRESIÓN';
+      // AU-3 AURORA: guía de presión explícita — el usuario nunca adivina.
+      const fPressure = diag?.fingerPressure;
+      if (isSaturated || fPressure === 'HEAVY') {
+        statusText = fPressure === 'HEAVY' && !isSaturated ? 'PRESIÓN ALTA · AFLOJÁ EL DEDO' : 'ISQUEMIA / SOBREPRESIÓN';
         statusColor = '#ef4444';
         statusRgb = '239, 68, 68';
-      } else if (p.contactState === 'UNSTABLE_CONTACT' || (p.quality ?? 0) < 30) {
-        statusText = 'CONTACTO LIGERO';
+      } else if (fPressure === 'LIGHT' || p.contactState === 'UNSTABLE_CONTACT' || (p.quality ?? 0) < 30) {
+        statusText = 'CONTACTO LIGERO · PRESIONÁ SUAVE';
         statusColor = '#f59e0b';
         statusRgb = '245, 158, 11';
       } else {

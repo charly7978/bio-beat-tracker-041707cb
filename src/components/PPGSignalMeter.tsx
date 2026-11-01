@@ -21,6 +21,11 @@ import {
 import { drawGrid3D } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
+import {
+  createPressureGuideState,
+  updatePressureGuide,
+  firePressureHaptics,
+} from '@/lib/finger/pressureGuide';
 import { ActionButtons } from './ActionButtons';
 
 export interface PPGSignalMeterProps {
@@ -74,6 +79,8 @@ export interface PPGSignalMeterProps {
       fusedPeakCount?: number;
       rejectedPeaks?: Array<{ index: number; reason: string; detector: string }>;
     };
+    /** AU-3 AURORA: presión del dedo estimada (LIGHT/IDEAL/HEAVY) con guía háptica. */
+    fingerPressure?: 'LIGHT' | 'IDEAL' | 'HEAVY';
   };
 }
 
@@ -295,6 +302,29 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       dataBufferRef.current?.clear();
     }
   }, [preserveResults, isFingerDetected, faceDetected, measurementMode]);
+
+  // ── AU-3 AURORA: guía de presión háptica con histéresis ──
+  // Solo en modo dedo y midiendo: la zona HEAVY confirmada genera un buzz
+  // único ("aflojá") y la vuelta a IDEAL apaga el aviso. Sin spam por frame.
+  const pressureGuideStateRef = useRef<ReturnType<typeof createPressureGuideState> | null>(null);
+  useEffect(() => {
+    if (measurementMode !== 'finger' || !isMonitoring) {
+      pressureGuideStateRef.current = null;
+      return;
+    }
+    if (!pressureGuideStateRef.current) {
+      pressureGuideStateRef.current = createPressureGuideState();
+    }
+    const zone = diagnostics?.fingerPressure;
+    if (!zone) return;
+    const result = updatePressureGuide(pressureGuideStateRef.current, zone);
+    pressureGuideStateRef.current = result.state;
+    const buzzed = pressureGuideStateRef.current.lastZone === 'HEAVY' && result.showHeavyWarning;
+    if (buzzed) {
+      const prevWarned = result.state.warnedHeavy && pressureGuideStateRef.current.heavyStreak <= 1;
+      if (prevWarned) void firePressureHaptics(true, false);
+    }
+  }, [measurementMode, isMonitoring, diagnostics?.fingerPressure]);
 
   const recomputeLayout = useCallback(() => {
     const canvas = canvasRef.current;

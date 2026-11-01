@@ -12,6 +12,17 @@ import {
   SESSION_LATCH,
   updateMeasurementSessionLatch,
 } from '@/lib/measurement/measurementSessionLatch';
+import {
+  createElasticSessionState,
+  updateElasticSession,
+  type ElasticSessionState,
+} from '@/lib/measurement/elasticSessionLatch';
+import {
+  createBreathGateState,
+  updateBreathGate,
+  type BreathGateState,
+} from '@/lib/measurement/breathGate';
+import { TremorCanceller } from '@/lib/tremor/tremorCancel';
 import { evaluateMeasurementReadiness } from '@/lib/measurement/measurementReadiness';
 import { bpmFromEmittedRr } from '@/lib/measurement/peakEmitPolicy';
 import {
@@ -186,6 +197,17 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const vitalSignsFrameCounter = useRef<number>(0);
   const unstableFrameCounter = useRef<number>(0);
   const measurementLatchRef = useRef(createMeasurementSessionLatch());
+  // AU-2 AURORA: memoria elástica — un micro-corte < TTL no destruye la sesión.
+  const elasticSessionRef = useRef<ElasticSessionState>(createElasticSessionState());
+  /** Momento (performance.now) de la última reanudación elástica (UI: "REANUDANDO…"). */
+  const elasticResumeAtRef = useRef(0);
+  // AU-4: respiro-gate — la inestabilidad sincronizada con respiración no rompe el latch.
+  const breathGateRef = useRef<BreathGateState>(createBreathGateState());
+  /** Fase respiratoria más reciente conocida (0..1) o null si el módulo respira no la dio. */
+  const lastBreathPhaseRef = useRef<number | null>(null);
+  // AU-5: TREMOR-CANCEL en modo observación (no muta señal clínica).
+  const tremorCancellerRef = useRef<TremorCanceller | null>(null);
+  const tremorPpgPrevRef = useRef(0);
   const lastRrSnapshotRef = useRef<{ intervals: number[]; lastPeakTime: number | null } | null>(null);
   const lastGoodBpmRef = useRef(0);
   const lastBpmSeenAtRef = useRef(0);
@@ -274,6 +296,10 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const resetFingerContactSession = useCallback(() => {
     heartBeatApiRef.current.reset();
     measurementLatchRef.current = createMeasurementSessionLatch();
+    elasticSessionRef.current = createElasticSessionState(); // AU-2: reset total ⇒ sin copia
+    elasticResumeAtRef.current = 0;
+    breathGateRef.current = createBreathGateState(); // AU-4
+    tremorCancellerRef.current?.reset(); // AU-5
     lastGoodBpmRef.current = 0;
     lastBpmSeenAtRef.current = 0;
     lastRrSnapshotRef.current = null;
@@ -308,6 +334,10 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     lastArrhythmiaCountForBeatsRef.current = 0;
     unstableFrameCounter.current = 0;
     measurementLatchRef.current = createMeasurementSessionLatch();
+    elasticSessionRef.current = createElasticSessionState(); // AU-2
+    elasticResumeAtRef.current = 0;
+    breathGateRef.current = createBreathGateState(); // AU-4
+    tremorCancellerRef.current?.reset(); // AU-5
     lastGoodBpmRef.current = 0;
     lastBpmSeenAtRef.current = 0;
     prevHasUsableContactRef.current = false;
@@ -363,7 +393,10 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       !prevHasUsableContactRef.current &&
       noContactSessionFramesRef.current >= CONTACT_REGAIN_RESET_MIN_FRAMES
     ) {
-      resetFingerContactSession();
+      // AU-4: el respiro-gate decide si este "corte" era respiración — si fue
+      // gated, no destruye la sesión (no llama resetFingerContactSession).
+      const wasBreathGated = breathGateRef.current.consecutiveGated > 0;
+      if (!wasBreathGated) resetFingerContactSession();
     }
     prevHasUsableContactRef.current = hasUsableContact;
 
@@ -400,6 +433,43 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       (diag && typeof diag === 'object' && diag.sqm && typeof diag.sqm.sqi === 'number'
         ? diag.sqm.sqi
         : lastSignal.quality) || 0;
+
+    // ── AU-4: respiro-gate — actualiza la fase respiratoria conocida ──
+    // La respiración ACC llega pre-estimada en la señal ({rpm, quality}); la
+    // fase la aproximamos con el acumulador de rpm (rpm/60 Hz → fase 0..1).
+    if (lastSignal.accelRespiration && lastSignal.accelRespiration.quality > 0) {
+      const rpm = lastSignal.accelRespiration.rpm;
+      if (rpm > 0) {
+        const prev = lastBreathPhaseRef.current ?? 0;
+        lastBreathPhaseRef.current = (prev + rpm / 60 / 30) % 1; // 30 fps aprox
+      }
+    }
+    const breathGate = updateBreathGate(breathGateRef.current, {
+      instability: lastSignal.motionArtifact ? 0.8 : (contactState === 'UNSTABLE_CONTACT' ? 0.5 : 0),
+      breathPhase: lastBreathPhaseRef.current,
+    });
+    breathGateRef.current = breathGate.state;
+
+    // ── AU-5: TREMOR-CANCEL en modo observación ──
+    // Perezoso: solo existe si hubo señal IMU alguna vez (accelRespiration ⇒
+    // DeviceMotion vivo). NUNCA reemplaza la señal clínica: solo mide coherencia.
+    if (!tremorCancellerRef.current && lastSignal.accelRespiration) {
+      tremorCancellerRef.current = new TremorCanceller();
+    }
+    if (tremorCancellerRef.current) {
+      try {
+        // Referencia IMU proxy: la desviación de la señal filtrada ya integra
+        // el temblor ópticamente; usamos |ΔPPG| como driver del identificador.
+        const prevPpg = tremorPpgPrevRef.current;
+        tremorPpgPrevRef.current = signalValue;
+        if (prevPpg !== 0) {
+          tremorCancellerRef.current.pushImu(Math.abs(signalValue - prevPpg));
+        }
+        tremorCancellerRef.current.process(signalValue);
+      } catch (tremorError) {
+        logWarn('useSignalRouter', 'TREMOR-CANCEL observación falló', tremorError);
+      }
+    }
 
     let hbInput = 0;
     if (presenceConfirmed) {
@@ -448,6 +518,24 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       nowT,
       heartBeatResult.isPeak,
     );
+    // ── AU-2 AURORA: memoria elástica alrededor del latch canónico ──
+    // El latch de arriba sigue siendo LA fuente de verdad (ningún consumidor
+    // cambia); la capa elástica solo ARCHIVA/RESTAURA su estado ante cortes.
+    const elastic = updateElasticSession({
+      state: elasticSessionRef.current,
+      hasUsableContact,
+      bpm: bpmForLatch,
+      rawSqi,
+      nowMs: nowT,
+      isPeak: heartBeatResult.isPeak,
+      updateLatch: updateMeasurementSessionLatch,
+    });
+    elasticSessionRef.current = elastic.state;
+    if (elastic.resumed) {
+      // Restaurar el latch canónico desde la copia elástica (reanudar, no reset).
+      measurementLatchRef.current = { ...elastic.state.latch };
+      elasticResumeAtRef.current = nowT;
+    }
     const latchPeakMs = measurementLatchRef.current.lastPeakMs;
     const peakRecent =
       presenceConfirmed &&
