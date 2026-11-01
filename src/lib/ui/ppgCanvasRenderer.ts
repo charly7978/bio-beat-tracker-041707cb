@@ -282,7 +282,7 @@ export interface PpgRenderProps {
   rrIntervals: number[];
   elapsedTime: number;
   perfusionIndex: number;
-  pressure?: { systolic: number; diastolic: number; confidence?: string; featureQuality?: number };
+  pressure?: { systolic: number; diastolic: number; confidence?: string; featureQuality?: number; uncertainty?: { sbpP5: number; sbpP95: number }; nexus?: { tauMs?: number; coherenceLevel?: string; sourcesUsed?: string[] } };
   bpStatus?: string;
   arrhythmiaStatus?: string;
   arrhythmiaCount: number;
@@ -762,10 +762,28 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   ctx.fillText('mmHg', card3X + 10, cardY + cardH - 8);
 
   if (sys > 0) {
+    // Banda de incertidumbre p5-p95 si está disponible
+    const unc = pressure?.uncertainty;
+    const nexus = pressure?.nexus;
+    let metaText = `MAP ${map} · PP ${pp}`;
+    
+    if (unc && typeof unc.sbpP5 === 'number' && typeof unc.sbpP95 === 'number') {
+      metaText += ` [${Math.round(unc.sbpP5)}–${Math.round(unc.sbpP95)}]`;
+    }
+    
+    if (nexus) {
+      const sources = nexus.sourcesUsed || [];
+      const sourceText = sources.length > 0 ? sources.join('+') : 'PWA';
+      if (nexus.tauMs) {
+        metaText += ` · τ${Math.round(nexus.tauMs)}ms`;
+      }
+      metaText += ` · ${sourceText}`;
+    }
+    
     ctx.font = `8px ${FONT_MONO}`;
     ctx.fillStyle = 'rgba(148, 163, 184, 0.9)';
     ctx.textAlign = 'right';
-    ctx.fillText(`MAP ${map} · PP ${pp}`, card3X + colW - 8, cardY + 18);
+    ctx.fillText(metaText, card3X + colW - 8, cardY + 18);
 
     // Etiqueta de RANGO (no diagnóstica): PA es estimación experimental.
     let bpLabel = '';

@@ -136,13 +136,12 @@ export const VITAL_THRESHOLDS = {
      * se ve como un ESCALÓN brusco del DC del rojo crudo entre frames, mucho mayor
      * que el incremento pulsátil (el pulso es lento: <1% del DC por frame). Se mapea
      * |ΔrawRed|/DC a un score [0..1] y se fusiona (max) con el motionScore del IMU
-     * que alimenta el supresor de emisión (peakEmitMotionSuppress). Conservador:
-     * zona muerta amplia + EMA lenta → solo el movimiento SOSTENIDO suprime; un
-     * latido aislado nunca alcanza el umbral.
+     * que alimenta el supresor de emisión (peakEmitMotionSuppress). Ajustado para tolerar
+     * micro-movimientos naturales humanos (respiración, temblor fisiológico).
      */
-    MOTION_DC_JUMP_DEADZONE: 0.065,
-    MOTION_DC_JUMP_SCALE: 0.15,
-    MOTION_SIGNAL_EMA_ALPHA: 0.15,
+    MOTION_DC_JUMP_DEADZONE: 0.12,  // Aumentado de 0.065 para tolerar micro-movimientos
+    MOTION_DC_JUMP_SCALE: 0.08,     // Reducido de 0.15 para menor sensibilidad
+    MOTION_SIGNAL_EMA_ALPHA: 0.08,  // Reducido de 0.15 para EMA más lenta, más estable
     /**
      * SQI POR SKEWNESS (Elgendi 2016, "Optimal SQI for PPG"): el índice de calidad
      * más fuerte. PPG limpio = skewness POSITIVA (subida sistólica abrupta → cola a

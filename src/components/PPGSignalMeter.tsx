@@ -50,7 +50,7 @@ export interface PPGSignalMeterProps {
   rrIntervals?: number[];
   elapsedTime?: number;
   perfusionIndex?: number;
-  pressure?: { systolic: number; diastolic: number; confidence?: string; featureQuality?: number };
+  pressure?: { systolic: number; diastolic: number; confidence?: string; featureQuality?: number; uncertainty?: { sbpP5: number; sbpP95: number }; nexus?: { tauMs?: number; coherenceLevel?: string; sourcesUsed?: string[] } };
   bpStatus?: string | undefined;
   arrhythmiaCount?: number;
   contactState?: string;

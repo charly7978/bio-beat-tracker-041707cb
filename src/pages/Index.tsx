@@ -828,7 +828,9 @@ const Index = () => {
       typeof router.vitalSigns.bloodPressure.diagnostics?.featureQuality === 'number'
         ? router.vitalSigns.bloodPressure.diagnostics.featureQuality
         : undefined,
-  }), [router.vitalSigns.bloodPressure.value, router.vitalSigns.bloodPressure.status, router.vitalSigns.bloodPressure.diagnostics?.featureQuality]);
+    uncertainty: router.vitalSigns.bloodPressure.diagnostics?.uncertainty as { sbpP5?: number; sbpP95?: number } | undefined,
+    nexus: router.vitalSigns.bloodPressure.diagnostics?.nexus as { tauMs?: number; coherenceLevel?: string; sourcesUsed?: string[] } | undefined,
+  }), [router.vitalSigns.bloodPressure.value, router.vitalSigns.bloodPressure.status, router.vitalSigns.bloodPressure.diagnostics?.featureQuality, router.vitalSigns.bloodPressure.diagnostics?.uncertainty, router.vitalSigns.bloodPressure.diagnostics?.nexus]);
 
   const contactStateValue = useMemo(() => (
     lastSignal?.contactState ??
