@@ -234,6 +234,8 @@ export interface PpgLayout {
   plot: { x: number; y: number; w: number; h: number; centerY: number };
   trend: { x: number; y: number; w: number; h: number };
   footer: { x: number; y: number; w: number; h: number };
+  /** Offset de zoom/pan para las ondas cardíacas (transformación de viewport) */
+  waveViewport: { offsetX: number; scale: number };
 }
 
 export interface HrvDisplay {

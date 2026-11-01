@@ -204,6 +204,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     plot: { x: 0, y: 0, w: 0, h: 0, centerY: 0 },
     trend: { x: 0, y: 0, w: 0, h: 0 },
     footer: { x: 0, y: 0, w: 0, h: 0 },
+    waveViewport: { offsetX: 0, scale: 1 },
+  });
+
+  // Estado de interactividad táctil para zoom/pan
+  const touchStateRef = useRef({
+    active: false,
+    lastX: 0,
+    lastY: 0,
+    initialScale: 1,
+    initialDistance: 0,
   });
 
   useEffect(() => {
@@ -347,28 +357,31 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ctx.imageSmoothingQuality = 'medium';
     }
 
-    const header = { x: 0, y: 0, w: cssW, h: 40 };
-    const metricsH = Math.max(90, Math.min(106, Math.round(cssH * 0.11)));
+    const header = { x: 0, y: 0, w: cssW, h: 36 }; // Header compacto
+    const metricsH = Math.max(68, Math.min(84, Math.round(cssH * 0.08))); // Métricas reducidas
     const metrics = { x: 0, y: header.h, w: cssW, h: metricsH };
 
-    const lowerH = Math.max(64, Math.min(82, Math.round(cssH * 0.09)));
-    const footerH = 46;
+    const footerH = 40; // Footer más compacto
     const safeAreaBottom = getSafeAreaBottom();
-    const buttonsH = 88 + safeAreaBottom; // Bottom clinical deck unificado
-    const plotY = header.h + metricsH;
-    const plotH = cssH - plotY - lowerH - footerH - buttonsH;
+    const buttonsH = 84 + safeAreaBottom; // Bottom deck más compacto
 
-    const plotX = 12;
+    // DRASTICO: ondas cardíacas ocupan 60% de la pantalla
+    const plotY = header.h + metricsH;
+    const plotH = Math.round(cssH * 0.60); // 60% de la altura para ondas
+
+    const plotX = 8;
     const plotW = cssW - plotX * 2;
-    const plot = { x: plotX, y: plotY + 4, w: plotW, h: Math.max(160, plotH - 4), centerY: 0 };
+    const plot = { x: plotX, y: plotY, w: plotW, h: Math.max(200, plotH), centerY: 0 };
     plot.centerY = plot.y + plot.h / 2;
 
-    const lowerY = plot.y + plot.h + 4;
-    const trend = { x: plotX, y: lowerY, w: plotW, h: Math.max(56, lowerH - 4) };
+    // Tendencia compacta en el espacio restante
+    const remainingH = cssH - plotY - plotH - footerH - buttonsH;
+    const trendH = Math.max(48, remainingH);
+    const trend = { x: plotX, y: plot.y + plot.h + 8, w: plotW, h: trendH };
 
     const footer = { x: 0, y: cssH - buttonsH - footerH, w: cssW, h: footerH };
 
-    layoutRef.current = { width: cssW, height: cssH, header, metrics, plot, trend, footer };
+    layoutRef.current = { width: cssW, height: cssH, header, metrics, plot, trend, footer, waveViewport: { offsetX: 0, scale: 1 } };
   }, []);
 
   useLayoutEffect(() => {
@@ -380,6 +393,101 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     const ro = new ResizeObserver(() => recomputeLayout());
     if (containerRef.current) ro.observe(containerRef.current);
     window.addEventListener('orientationchange', handleOrientation);
+
+    // Agregar interactividad táctil para zoom/pan de ondas cardíacas
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const handleTouchStart = (e: TouchEvent) => {
+        const touch = e.touches[0];
+        const rect = canvas.getBoundingClientRect();
+        const layout = layoutRef.current;
+        const plot = layout.plot;
+
+        // Verificar si el toque está en el área de ondas
+        if (touch.clientX >= rect.left + plot.x && touch.clientX <= rect.left + plot.x + plot.w &&
+            touch.clientY >= rect.top + plot.y && touch.clientY <= rect.top + plot.y + plot.h) {
+          if (e.touches.length === 2) {
+            // Pinch zoom
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            touchStateRef.current = {
+              active: true,
+              lastX: 0,
+              lastY: 0,
+              initialScale: layout.waveViewport.scale,
+              initialDistance: distance,
+            };
+          } else if (e.touches.length === 1) {
+            // Pan
+            touchStateRef.current = {
+              active: true,
+              lastX: touch.clientX,
+              lastY: touch.clientY,
+              initialScale: layout.waveViewport.scale,
+              initialDistance: 0,
+            };
+          }
+        }
+      };
+
+      const handleTouchMove = (e: TouchEvent) => {
+        if (!touchStateRef.current.active) return;
+        e.preventDefault();
+
+        const layout = layoutRef.current;
+        const touch = e.touches[0];
+
+        if (e.touches.length === 2) {
+          // Pinch zoom
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          const distance = Math.sqrt(dx * dx + dy * dy);
+          const scaleChange = distance / touchStateRef.current.initialDistance;
+          const newScale = Math.max(0.5, Math.min(3, touchStateRef.current.initialScale * scaleChange));
+          layout.waveViewport.scale = newScale;
+        } else if (e.touches.length === 1) {
+          // Pan horizontal
+          const deltaX = touch.clientX - touchStateRef.current.lastX;
+          layout.waveViewport.offsetX += deltaX * 0.5;
+          touchStateRef.current.lastX = touch.clientX;
+        }
+      };
+
+      const handleTouchEnd = () => {
+        touchStateRef.current.active = false;
+      };
+
+      const handleWheel = (e: WheelEvent) => {
+        const rect = canvas.getBoundingClientRect();
+        const layout = layoutRef.current;
+        const plot = layout.plot;
+
+        // Verificar si el wheel está en el área de ondas
+        if (e.clientX >= rect.left + plot.x && e.clientX <= rect.left + plot.x + plot.w &&
+            e.clientY >= rect.top + plot.y && e.clientY <= rect.top + plot.y + plot.h) {
+          e.preventDefault();
+          const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
+          const newScale = Math.max(0.5, Math.min(3, layout.waveViewport.scale * zoomFactor));
+          layout.waveViewport.scale = newScale;
+        }
+      };
+
+      canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+      canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+      canvas.addEventListener('touchend', handleTouchEnd);
+      canvas.addEventListener('wheel', handleWheel, { passive: false });
+
+      return () => {
+        ro.disconnect();
+        window.removeEventListener('orientationchange', handleOrientation);
+        canvas.removeEventListener('touchstart', handleTouchStart);
+        canvas.removeEventListener('touchmove', handleTouchMove);
+        canvas.removeEventListener('touchend', handleTouchEnd);
+        canvas.removeEventListener('wheel', handleWheel);
+      };
+    }
+
     return () => {
       ro.disconnect();
       window.removeEventListener('orientationchange', handleOrientation);

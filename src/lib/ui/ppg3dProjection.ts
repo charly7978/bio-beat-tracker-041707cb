@@ -52,14 +52,14 @@ export interface Projector {
   floorPoint: (xWorld: number, zWorld: number) => ProjPoint;
 }
 
-// Calibración de cámara virtual en perspectiva
-const Z_NEAR = 1.0;
-const Z_FAR = 5.6;
-const HORIZON_FRAC = 0.08;
-const NEAR_MARGIN_PX = 32;
-const MAX_LIFT_FRAC = 0.65;
-const WAVE_D_FRONT = 0.05;
-const WAVE_D_BACK = 0.20;
+// Calibración de cámara virtual en perspectiva - mejorada para mayor profundidad y detalle
+const Z_NEAR = 0.8;
+const Z_FAR = 6.0;
+const HORIZON_FRAC = 0.06;
+const NEAR_MARGIN_PX = 24;
+const MAX_LIFT_FRAC = 0.72; // Aumentado para mayor elevación de la onda
+const WAVE_D_FRONT = 0.03; // Más cerca para mayor detalle
+const WAVE_D_BACK = 0.28; // Más profundidad para efecto 3D volumétrico
 
 const C = {
   signal: '34, 197, 94',
@@ -793,8 +793,141 @@ export function drawWaveRibbon3D(
     s = e;
   }
 
-  // 4) Cresta trasera suave
+  // 4) Cresta trasera suave con bloom de alta intensidad
   if (revealed) {
+    ctx.beginPath();
+    ctx.moveTo(POOL_PB_X[0], POOL_PB_Y[0]);
+    for (let i = 1; i < n; i++) {
+      ctx.lineTo(POOL_PB_X[i], POOL_PB_Y[i]);
+    }
+    ctx.strokeStyle = `rgba(${C.signalBright}, ${0.45 + pulse * 0.25})`;
+    ctx.lineWidth = 2.4;
+    ctx.shadowColor = `rgba(${C.signal}, ${0.60 + pulse * 0.30})`;
+    ctx.shadowBlur = 16 + pulse * 8;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  // 5) Cresta frontal con bisel luminoso y detalle ultra-fino
+  if (revealed) {
+    ctx.beginPath();
+    ctx.moveTo(POOL_PF_X[0], POOL_PF_Y[0]);
+    traceSmoothPath(POOL_PF_X, POOL_PF_Y, 0, n - 1);
+    ctx.strokeStyle = `rgba(${C.signalBright}, ${0.70 + pulse * 0.18})`;
+    ctx.lineWidth = 1.8;
+    ctx.shadowColor = `rgba(${C.cyan}, ${0.75 + pulse * 0.20})`;
+    ctx.shadowBlur = 12 + pulse * 6;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Núcleo blanco brillante de alta fidelidad
+    ctx.beginPath();
+    ctx.moveTo(POOL_PF_X[0], POOL_PF_Y[0]);
+    traceSmoothPath(POOL_PF_X, POOL_PF_Y, 0, n - 1);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.50 + pulse * 0.20})`;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
+
+  // 6) Fiduciales flotantes con columnas láser y anillos de impacto en el piso - mejorados
+  if (revealed && state.props.quality > 50) {
+    const fiducials = detectPhysiologicalFiducials(coords, geom.midValue, geom.waveH);
+
+    // Sistólicos (SYS) con columna láser brillante
+    for (const pk of fiducials.systolicPeaks) {
+      const idx = coords.indexOf(pk);
+      if (idx < 0 || idx >= n) continue;
+      const px = POOL_PF_X[idx];
+      const py = POOL_PF_Y[idx];
+      const floorX = POOL_PFLOOR_X[idx];
+      const floorY = POOL_PFLOOR_Y[idx];
+
+      // Columna láser vertical
+      const laserGrad = ctx.createLinearGradient(px, py, px, floorY);
+      laserGrad.addColorStop(0, `rgba(${C.cyan}, ${0.55 + pulse * 0.20})`);
+      laserGrad.addColorStop(0.7, `rgba(${C.signal}, ${0.35 + pulse * 0.15})`);
+      laserGrad.addColorStop(1, 'rgba(6, 182, 212, 0.10)');
+      ctx.strokeStyle = laserGrad;
+      ctx.lineWidth = 1.2;
+      ctx.shadowColor = `rgba(${C.cyan}, ${0.60 + pulse * 0.25})`;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px, floorY);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Anillo de impacto en el piso
+      const ringScale = POOL_PF_SCALE[idx];
+      const ringRadius = 8 * ringScale;
+      ctx.beginPath();
+      ctx.ellipse(floorX, floorY, ringRadius, ringRadius * 0.6, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(${C.cyan}, ${0.50 + pulse * 0.20})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Marcador de pico con brillo intenso
+      ctx.beginPath();
+      ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${C.signalBright}, ${0.85 + pulse * 0.15})`;
+      ctx.shadowColor = `rgba(${C.signal}, ${0.70 + pulse * 0.25})`;
+      ctx.shadowBlur = 10;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    // Diastólicos (DIA) con marcadores más sutiles
+    for (const tr of fiducials.diastolicTroughs) {
+      const idx = coords.indexOf(tr);
+      if (idx < 0 || idx >= n) continue;
+      const px = POOL_PF_X[idx];
+      const py = POOL_PF_Y[idx];
+      const floorX = POOL_PFLOOR_X[idx];
+      const floorY = POOL_PFLOOR_Y[idx];
+
+      // Columna láser más tenue
+      const laserGrad = ctx.createLinearGradient(px, py, px, floorY);
+      laserGrad.addColorStop(0, `rgba(148, 163, 184, ${0.35 + pulse * 0.10})`);
+      laserGrad.addColorStop(1, 'rgba(148, 163, 184, 0.05)');
+      ctx.strokeStyle = laserGrad;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px, floorY);
+      ctx.stroke();
+
+      // Anillo de impacto en el piso
+      const ringScale = POOL_PF_SCALE[idx];
+      const ringRadius = 5 * ringScale;
+      ctx.beginPath();
+      ctx.ellipse(floorX, floorY, ringRadius, ringRadius * 0.6, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Marcador de valle
+      ctx.beginPath();
+      ctx.arc(px, py, 2.0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.60)';
+      ctx.fill();
+    }
+
+    // Muescas Dícrotas (DIC) con marcadores cian
+    for (const dn of fiducials.dicroticNotches) {
+      const idx = coords.indexOf(dn);
+      if (idx < 0 || idx >= n) continue;
+      const px = POOL_PF_X[idx];
+      const py = POOL_PF_Y[idx];
+
+      ctx.beginPath();
+      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${C.cyan}, ${0.75 + pulse * 0.15})`;
+      ctx.shadowColor = `rgba(${C.cyan}, ${0.60 + pulse * 0.20})`;
+      ctx.shadowBlur = 6;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
     ctx.beginPath();
     traceSmoothPath(POOL_PB_X, POOL_PB_Y, 0, n - 1);
     ctx.strokeStyle = `rgba(${C.signal}, 0.35)`;
