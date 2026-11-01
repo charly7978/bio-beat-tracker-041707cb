@@ -203,55 +203,61 @@ export class BloodPressureProcessor {
     // ventanas): el resultado físico local sigue siendo la base, y la fuente
     // cross-site entra con SU propia incertidumbre. Si la fusión no supera la
     // garantía fisiológica, se cae con elegancia al resultado físico local.
-    if (this.pendingCrossSite !== null && this.pendingCrossSiteSubMeta !== null) {
+    // MEJORA: siempre empujar PWA al Kalman para acumular evidencia, incluso sin cross-site.
+    const nowMs = performance.now();
+    this.fusionCore.resetIfStale(nowMs, this.FUSION_TTL_MS);
+    this.fusionCore.pushObservation(
+      pwaObservationFromEstimate(dbp + (sbp - dbp) / 3, sbp - dbp, fq, nowMs),
+    );
+
+    // Capturar meta antes de consumir
+    const nexusSubMeta = this.pendingCrossSiteSubMeta;
+    if (this.pendingCrossSite !== null && nexusSubMeta !== null) {
       const cross = this.pendingCrossSite;
-      const subMeta = this.pendingCrossSiteSubMeta;
       this.pendingCrossSite = null;
       this.pendingCrossSiteSubMeta = null;
-      this.fusionCore.resetIfStale(cross.timestampMs, this.FUSION_TTL_MS);
-      this.fusionCore.pushObservation(
-        pwaObservationFromEstimate(dbp + (sbp - dbp) / 3, sbp - dbp, fq, cross.timestampMs),
-      );
       this.fusionCore.pushObservation(cross);
-      const fused = this.fusionCore.getState();
-      if (
-        fused.systolic !== null &&
-        fused.diastolic !== null &&
-        fused.map !== null &&
-        fused.pulsePressure !== null &&
-        fused.sbpBand !== null &&
-        fused.dbpBand !== null &&
-        fused.confidence !== null &&
-        isPhysiologicalBp(fused.systolic, fused.diastolic)
-      ) {
-        this.lastSBP = fused.systolic;
-        this.lastDBP = fused.diastolic;
-        this.staleFrames = 0;
-        const uncertainty: BPUncertainty = {
-          sbpP5: Math.round(fused.sbpBand.p5),
-          sbpP95: Math.round(fused.sbpBand.p95),
-          dbpP5: Math.round(fused.dbpBand.p5),
-          dbpP95: Math.round(fused.dbpBand.p95),
-        };
-        return {
-          systolic: Math.round(fused.systolic),
-          diastolic: Math.round(fused.diastolic),
-          map: Math.round(fused.map),
-          pulsePressure: Math.round(fused.pulsePressure),
-          confidence: fused.confidence,
-          cyclesUsed: this.cycleBuffer.length,
-          featureQuality: fq,
-          uncertainty,
-          nexus: {
-            coherenceLevel: subMeta.coherenceLevel,
-            coherenceScore: subMeta.coherenceScore,
-            tauMs: subMeta.tauMs,
-            sourcesUsed: fused.sourcesUsed,
-          },
-        };
-      }
-      // Fusión no válida: continuar con el resultado físico local (fallback)
     }
+
+    const fused = this.fusionCore.getState();
+    if (
+      fused.systolic !== null &&
+      fused.diastolic !== null &&
+      fused.map !== null &&
+      fused.pulsePressure !== null &&
+      fused.sbpBand !== null &&
+      fused.dbpBand !== null &&
+      fused.confidence !== null &&
+      isPhysiologicalBp(fused.systolic, fused.diastolic)
+    ) {
+      this.lastSBP = fused.systolic;
+      this.lastDBP = fused.diastolic;
+      this.staleFrames = 0;
+      const uncertainty: BPUncertainty = {
+        sbpP5: Math.round(fused.sbpBand.p5),
+        sbpP95: Math.round(fused.sbpBand.p95),
+        dbpP5: Math.round(fused.dbpBand.p5),
+        dbpP95: Math.round(fused.dbpBand.p95),
+      };
+      const nexusMeta = nexusSubMeta ? {
+        coherenceLevel: nexusSubMeta.coherenceLevel,
+        coherenceScore: nexusSubMeta.coherenceScore,
+        tauMs: nexusSubMeta.tauMs,
+        sourcesUsed: fused.sourcesUsed,
+      } : undefined;
+      return {
+        systolic: Math.round(fused.systolic),
+        diastolic: Math.round(fused.diastolic),
+        map: Math.round(fused.map),
+        pulsePressure: Math.round(fused.pulsePressure),
+        confidence: fused.confidence,
+        cyclesUsed: this.cycleBuffer.length,
+        featureQuality: fq,
+        uncertainty,
+        ...(nexusMeta ? { nexus: nexusMeta } : {}),
+      };
+    }
+    // Fusión no válida: continuar con el resultado físico local (fallback)
 
     this.lastSBP = sbp;
     this.lastDBP = dbp;

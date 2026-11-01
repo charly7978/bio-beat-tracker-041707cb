@@ -115,10 +115,14 @@ describe('BloodPressureProcessor', () => {
       expect(fused.uncertainty.dbpP95).toBeGreaterThanOrEqual(fused.diastolic);
     }
 
-    // Semántica consume-una-vez: SIN re-emisión, la siguiente estimación es
-    // el camino físico local puro (sin metadatos NEXUS).
+    // Semántica consume-una-vez: SIN re-emisión, la siguiente estimación no tiene
+    // metadatos NEXUS (τ y coherencia), pero el Kalman sigue acumulando evidencia
+    // del PWA, así que la banda de incertidumbre sigue presente.
     const plain = proc.estimate(syntheticPpgBuffer(8, 30, 8), rr, 30);
     expect(plain.nexus).toBeUndefined();
-    expect(plain.uncertainty).toBeUndefined();
+    // El Kalman sigue vivo con TTL de 120s, así que la banda de incertidumbre persiste
+    expect(plain.uncertainty).toBeDefined();
+    expect(plain.uncertainty.sbpP5).toBeLessThanOrEqual(plain.systolic);
+    expect(plain.uncertainty.sbpP95).toBeGreaterThanOrEqual(plain.systolic);
   });
 });

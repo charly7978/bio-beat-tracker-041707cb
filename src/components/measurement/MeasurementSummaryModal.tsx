@@ -129,12 +129,15 @@ export function MeasurementSummaryModal({
                   })()}
                 </div>
                 {(() => {
-                  const nx = vitalSigns.bloodPressure.diagnostics?.nexus as { tauMs?: number; coherenceLevel?: string } | undefined;
-                  return nx && typeof nx.tauMs === 'number' ? (
+                  const nx = vitalSigns.bloodPressure.diagnostics?.nexus as { tauMs?: number; coherenceLevel?: string; sourcesUsed?: string[] } | undefined;
+                  if (!nx) return null;
+                  const sources = nx.sourcesUsed || [];
+                  const sourceText = sources.length > 0 ? sources.join(' + ') : 'PWA';
+                  return (
                     <div className="text-[9px] font-mono text-zinc-500 mt-0.5">
-                      τ {Math.round(nx.tauMs)} ms · {nx.coherenceLevel}
+                      {nx.tauMs ? `τ ${Math.round(nx.tauMs)} ms · ` : ''}{nx.coherenceLevel} · {sourceText}
                     </div>
-                  ) : null;
+                  );
                 })()}
               </div>
             </div>

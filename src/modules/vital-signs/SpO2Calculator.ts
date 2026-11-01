@@ -70,6 +70,25 @@ export class SpO2Calculator {
   private blueAcHistory: number[] = [];
   private readonly ICA_WINDOW_SIZE = 64;
 
+  constructor() {
+    this.loadPersonalModel();
+  }
+
+  /** Carga el modelo personal de SpO2 desde CalibrationManager al iniciar sesión. */
+  private loadPersonalModel(): void {
+    const calib = CalibrationManager.getInstance();
+    const model = calib.getActiveSpo2PersonalModel();
+    if (model) {
+      this.personalModel = model;
+      log.info(`[SpO2] Modelo personal cargado: ${model.nPairs} pares, residuo=${model.residualStd.toFixed(2)}`);
+    }
+  }
+
+  /** Recarga el modelo personal (para invocar tras ajustar un nuevo modelo). */
+  reloadPersonalModel(): void {
+    this.loadPersonalModel();
+  }
+
   /** Calcula SpO2 a partir de los canales RGB. Retorna 0 si no hay señal válida. */
   calculate(raw: RGBData, frameCount: number, sampleRate = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE, currentHr?: number): SpO2Result {
     const spoCfg = VITAL_THRESHOLDS.SPO2;
