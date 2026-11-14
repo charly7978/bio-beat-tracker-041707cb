@@ -1,70 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
-};
-
-interface VitalSignsInput {
-  heartRate?: number;
-  spo2?: number;
-  systolic?: number;
-  diastolic?: number;
-  arrhythmiaCount?: number;
-  quality: number;
-  confidence?: string;
-}
-
-function validateInput(data: unknown): { valid: boolean; error?: string; parsed?: VitalSignsInput } {
-  if (!data || typeof data !== "object") {
-    return { valid: false, error: "Missing request body" };
-  }
-
-  const d = data as Record<string, unknown>;
-
-  const hasAnyVital = d.heartRate || d.spo2 || d.systolic || d.diastolic;
-  if (!hasAnyVital) {
-    return { valid: false, error: "At least one vital sign required" };
-  }
-
-  const heartRate = d.heartRate ? Number(d.heartRate) : undefined;
-  const spo2 = d.spo2 ? Number(d.spo2) : undefined;
-  const systolic = d.systolic ? Number(d.systolic) : undefined;
-  const diastolic = d.diastolic ? Number(d.diastolic) : undefined;
-
-  if (heartRate !== undefined && (heartRate < 20 || heartRate > 300)) {
-    return { valid: false, error: "heartRate must be between 20 and 300" };
-  }
-  if (spo2 !== undefined && (spo2 < 50 || spo2 > 100)) {
-    return { valid: false, error: "spo2 must be between 50 and 100" };
-  }
-  if (systolic !== undefined && (systolic < 50 || systolic > 300)) {
-    return { valid: false, error: "systolic must be between 50 and 300" };
-  }
-  if (diastolic !== undefined && (diastolic < 30 || diastolic > 200)) {
-    return { valid: false, error: "diastolic must be between 30 and 200" };
-  }
-
-  const quality = Number(d.quality) || 0;
-  if (quality < 40) {
-    return { valid: false, error: "quality too low for analysis (minimum 40)" };
-  }
-
-  return {
-    valid: true,
-    parsed: {
-      heartRate,
-      spo2,
-      systolic,
-      diastolic,
-      arrhythmiaCount: Number(d.arrhythmiaCount) || 0,
-      quality,
-      confidence: (["HIGH","MEDIUM","LOW","INVALID","INSUFFICIENT"] as const).includes(d.confidence as never) ? (d.confidence as string) : undefined,
-    },
-  };
-}
+import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
+import { validateInput, type VitalSignsInput } from "./validation.ts";
 
 function buildPrompt(v: VitalSignsInput): string {
   let vitalsText = `## Datos de Signos Vitales del Paciente\n`;
@@ -124,6 +62,12 @@ serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+      status: 405, headers: { ...corsHeaders, "Content-Type": "application/json", Allow: "POST, OPTIONS" },
+    });
+  }
+
   try {
     // Require authenticated user
     const authHeader = req.headers.get("Authorization");
@@ -155,7 +99,12 @@ serve(async (req) => {
       );
     }
 
-    const body = await req.json();
+    let body: unknown;
+    try { body = await req.json(); } catch {
+      return new Response(JSON.stringify({ error: "Invalid JSON body" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     const validation = validateInput(body);
 
     if (!validation.valid || !validation.parsed) {
@@ -185,8 +134,8 @@ serve(async (req) => {
 
     if (!aiResponse.ok) {
       const status = aiResponse.status;
-      const errText = await aiResponse.text();
-      console.error("AI gateway error:", status, errText);
+      await aiResponse.text();
+      console.error("AI gateway error:", status);
 
       if (status === 429) {
         return new Response(

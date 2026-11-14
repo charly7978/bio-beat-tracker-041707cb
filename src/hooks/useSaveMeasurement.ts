@@ -58,6 +58,14 @@ async function encryptLocalMeasurements(data: unknown): Promise<string> {
   return btoa(String.fromCharCode(...combined));
 }
 
+export async function appendLocalMeasurement(measurement: Record<string, unknown>): Promise<void> {
+  await withLocalHistoryLock(async () => {
+    const localMeasurements = await decryptLocalMeasurementsUnlocked();
+    localMeasurements.push({ ...measurement, id: `local_${crypto.randomUUID()}` });
+    localStorage.setItem(LOCAL_STORAGE_KEY, await encryptLocalMeasurements(localMeasurements));
+  });
+}
+
 function parseLegacyMeasurements(raw: string): unknown[] | null {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -210,20 +218,10 @@ export const useSaveMeasurement = () => {
 
       if (authError || !user) {
         console.log('⚠️ Guardando medición localmente (cifrado AES-GCM)...');
-        await withLocalHistoryLock(async () => {
-          const localMeasurements = await decryptLocalMeasurementsUnlocked();
-          localMeasurements.push({
-            id: `local_${Date.now()}`,
-            heart_rate: hr,
-            spo2,
-            systolic: sys,
-            diastolic: dia,
-            arrhythmia_count: vs.arrhythmia.value?.count ?? 0,
-            quality: sq,
-            measured_at: new Date().toISOString(),
-          });
-          const encrypted = await encryptLocalMeasurements(localMeasurements);
-          localStorage.setItem(LOCAL_STORAGE_KEY, encrypted);
+        await appendLocalMeasurement({
+          heart_rate: hr, spo2, systolic: sys, diastolic: dia,
+          arrhythmia_count: vs.arrhythmia.value?.count ?? 0,
+          quality: sq, measured_at: new Date().toISOString(),
         });
         savedLocally = true;
 
@@ -256,20 +254,10 @@ export const useSaveMeasurement = () => {
           });
 
           // Fallback a localStorage cifrado si falla la escritura en la nube
-          await withLocalHistoryLock(async () => {
-            const localMeasurements = await decryptLocalMeasurementsUnlocked();
-            localMeasurements.push({
-              id: `local_${Date.now()}`,
-              heart_rate: hr,
-              spo2,
-              systolic: sys,
-              diastolic: dia,
-              arrhythmia_count: vs.arrhythmia.value?.count ?? 0,
-              quality: sq,
-              measured_at: new Date().toISOString(),
-            });
-            const encrypted = await encryptLocalMeasurements(localMeasurements);
-            localStorage.setItem(LOCAL_STORAGE_KEY, encrypted);
+          await appendLocalMeasurement({
+            heart_rate: hr, spo2, systolic: sys, diastolic: dia,
+            arrhythmia_count: vs.arrhythmia.value?.count ?? 0,
+            quality: sq, measured_at: new Date().toISOString(),
           });
 
           toast({

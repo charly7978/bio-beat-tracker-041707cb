@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { decryptLocalMeasurements } from '../useSaveMeasurement';
+import { appendLocalMeasurement, decryptLocalMeasurements } from '../useSaveMeasurement';
 
 const STORAGE_KEY = 'local_measurements';
 
@@ -41,6 +41,16 @@ describe('decryptLocalMeasurements', () => {
     localStorage.setItem(STORAGE_KEY, btoa(String.fromCharCode(...combined)));
 
     await expect(decryptLocalMeasurements()).resolves.toEqual(history);
+  });
+
+  it('appends through one encrypted save path without losing earlier measurements', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([{ id: 'old', heart_rate: 72 }]));
+    await appendLocalMeasurement({ heart_rate: 81.25, spo2: 94 });
+    const history = await decryptLocalMeasurements();
+    expect(history).toHaveLength(2);
+    expect(history[0]).toEqual({ id: 'old', heart_rate: 72 });
+    expect(history[1]).toMatchObject({ heart_rate: 81.25, spo2: 94 });
+    expect(localStorage.getItem(STORAGE_KEY)).not.toContain('heart_rate');
   });
 
   it('reports unreadable data instead of treating it as an empty history', async () => {

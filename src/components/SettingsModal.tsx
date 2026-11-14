@@ -8,6 +8,7 @@ import {
   Check,
   AlertTriangle,
 } from 'lucide-react';
+import { buildCalibrationUpdates } from '@/lib/measurement/calibrationUpdates';
 import { CalibrationManager } from '@/modules/vital-signs/CalibrationManager';
 import { supabase } from '@/integrations/supabase/client';
 import { clearLocalMeasurements, decryptLocalMeasurements } from '@/hooks/useSaveMeasurement';
@@ -50,9 +51,9 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState<'profile' | 'calibration' | 'history' | 'account'>('profile');
 
   // Perfil antropométrico
-  const [age, setAge] = useState<string>('35');
-  const [height, setHeight] = useState<string>('172');
-  const [weight, setWeight] = useState<string>('70');
+  const [age, setAge] = useState<string>('');
+  const [height, setHeight] = useState<string>('');
+  const [weight, setWeight] = useState<string>('');
   const [gender, setGender] = useState<'male' | 'female'>('male');
 
   // Calibración manual
@@ -104,7 +105,7 @@ export function SettingsModal({
       if (user) {
         const { data, error } = await supabase
           .from('measurements')
-          .select('*')
+          .select('id,heart_rate,spo2,systolic,diastolic,arrhythmia_count,quality,measured_at')
           .eq('user_id', user.id)
           .order('measured_at', { ascending: false });
         if (error) throw error;
@@ -131,7 +132,6 @@ export function SettingsModal({
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setCurrentUser(session?.user ?? null);
-      if (isOpen) void fetchHistory();
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -200,7 +200,7 @@ export function SettingsModal({
       }
 
       const lastBP = lastValidResults?.bloodPressure.value;
-      if (lastBP) {
+      if (lastBP && lastValidResults?.bloodPressure.status === 'VALID') {
         const sbpOffset = sysVal - lastBP.systolic;
         const dbpOffset = diaVal - lastBP.diastolic;
 
@@ -229,7 +229,7 @@ export function SettingsModal({
       }
 
       const lastSpo2 = lastValidResults?.spo2.value;
-      if (lastSpo2) {
+      if (lastSpo2 && lastValidResults?.spo2.status === 'VALID') {
         const spo2Offset = spo2Val - lastSpo2;
 
         calib.addProfile({
@@ -253,30 +253,15 @@ export function SettingsModal({
       setRefSpo2('');
 
       if (lastValidResults) {
-        const updatedBP = calib.applyBloodPressureCalibration(
-          lastValidResults.bloodPressure.value?.systolic ?? 120,
-          lastValidResults.bloodPressure.value?.diastolic ?? 80
-        );
+        const bp = lastValidResults.bloodPressure.value;
         const activeSpo2 = calib.getActiveProfile('SPO2');
-        const spo2Off = activeSpo2 ? (activeSpo2.coefficients.spo2Offset ?? 0) : 0;
-        const updatedSpo2 = lastValidResults.spo2.value
-          ? Math.min(99, Math.max(88, lastValidResults.spo2.value + spo2Off))
-          : 98;
-
-        onCalibrationUpdated({
-          bloodPressure: {
-            ...lastValidResults.bloodPressure,
-            value: { systolic: updatedBP.systolic, diastolic: updatedBP.diastolic },
-            status: 'VALID',
-            calibration: calib.getCalibrationInfo('BP'),
-          },
-          spo2: {
-            ...lastValidResults.spo2,
-            value: updatedSpo2,
-            status: 'VALID',
-            calibration: calib.getCalibrationInfo('SPO2'),
-          },
+        const updates = buildCalibrationUpdates(lastValidResults, {
+          bp: calibratedBP && bp ? calib.applyBloodPressureCalibration(bp.systolic, bp.diastolic) : undefined,
+          spo2Offset: calibratedSpo2 ? (activeSpo2?.coefficients.spo2Offset ?? 0) : undefined,
         });
+        if (updates.bloodPressure) updates.bloodPressure.calibration = calib.getCalibrationInfo('BP');
+        if (updates.spo2) updates.spo2.calibration = calib.getCalibrationInfo('SPO2');
+        onCalibrationUpdated(updates);
       }
 
       toast({

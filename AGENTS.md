@@ -33,5 +33,7 @@ PPG por contacto (dedo sobre cámara trasera + flash) en Vite + React 18 + TS, c
 - No inventes presión absoluta (mmHg/N): la cámara no mide fuerza. `HEAVY` exige lente sellada + AC colapsada/plana; en la zona intermedia se mantiene el veredicto (histéresis) para no pedir "aprieta más" cuando la AC ya cayó.
 
 ## Riesgos y limitaciones
+- Edge proxy compatibility must validate each user session and forward that user's JWT with the public key; never use administrative credentials or cross-user caches, so database row policies remain effective.
+- Calibration presentation updates must preserve measurement status, precision and missing values; never fill missing modalities or clamp outputs to normal ranges, because calibration is not evidence of a measurement.
 - SpO₂ y PA no tienen validación clínica: la PA usa un MLP con etiquetas sintéticas generadas en `training/` (Python); nunca presentes estados `VALID` como exactitud clínica.
 - `docs/medical-validation.md` NO existe en este repo; si un protocolo lo cita como referencia, es aspiracional, no una fuente real.
