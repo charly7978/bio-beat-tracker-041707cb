@@ -109,6 +109,7 @@ export class VitalSignsProcessor {
   /** Condiciones ópticas medidas del frame (CCT y presión de contacto). */
   private opticalEnvironment: OpticalEnvironment = { ...DEFAULT_OPTICAL_ENVIRONMENT };
   private lastBpIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
+  private lastBpMeasuredIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
   private lastBpCalibrationWeight = 0;
   private lastBpPressureQuality = 1;
 
@@ -749,7 +750,9 @@ export class VitalSignsProcessor {
         signalQuality: { ...commonSQM },
         diagnostics: {
           featureQuality: this.lastBPFeatureQuality,
-          morphologyIndices: { ...this.lastBpIndices },
+          // Índices medidos (sin calibrar): son los que usa el ajuste de referencia.
+          morphologyIndices: { ...this.lastBpMeasuredIndices },
+          appliedMorphologyIndices: { ...this.lastBpIndices },
           calibrationWeight: this.lastBpCalibrationWeight,
           pressureQuality: this.lastBpPressureQuality,
           opticalEnvironment: { ...this.opticalEnvironment },
@@ -885,6 +888,11 @@ export class VitalSignsProcessor {
         resistanceIndex: bpEstimate.resistanceIndex,
         complianceIndex: bpEstimate.complianceIndex,
         reflectionIndex: bpEstimate.reflectionIndex,
+      };
+      this.lastBpMeasuredIndices = {
+        resistanceIndex: bpEstimate.measuredResistanceIndex,
+        complianceIndex: bpEstimate.measuredComplianceIndex,
+        reflectionIndex: bpEstimate.measuredReflectionIndex,
       };
       this.lastBpCalibrationWeight = bpEstimate.calibrationWeight;
       this.lastBpPressureQuality = bpEstimate.pressureQuality;

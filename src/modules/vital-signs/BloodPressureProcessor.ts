@@ -28,6 +28,10 @@ export interface BPEstimate {
   resistanceIndex: number;
   complianceIndex: number;
   reflectionIndex: number;
+  /** Índices medidos antes de aplicar la calibración física. */
+  measuredResistanceIndex: number;
+  measuredComplianceIndex: number;
+  measuredReflectionIndex: number;
   /** Peso [0..1] del ajuste físico calibrado. */
   calibrationWeight: number;
   /** Calidad del apoyo en presión para la morfología [0..1]. */
@@ -57,6 +61,7 @@ export class BloodPressureProcessor {
   private anthropometric: AnthropometricProfile | null = null;
   private opticalEnvironment: OpticalEnvironment = { ...DEFAULT_OPTICAL_ENVIRONMENT };
   private lastIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
+  private lastMeasuredIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
   private lastCalibrationWeight = 0;
   private lastPressureQuality = 1;
 
@@ -93,6 +98,7 @@ export class BloodPressureProcessor {
       systolic: 0, diastolic: 0, map: 0, pulsePressure: 0,
       confidence: 'INSUFFICIENT', cyclesUsed: 0, featureQuality: 0,
       resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0,
+      measuredResistanceIndex: 0, measuredComplianceIndex: 0, measuredReflectionIndex: 0,
       calibrationWeight: 0, pressureQuality: 0,
     };
 
@@ -157,6 +163,11 @@ export class BloodPressureProcessor {
       resistanceIndex: raw.resistanceIndex,
       complianceIndex: raw.complianceIndex,
       reflectionIndex: raw.reflectionIndex,
+    };
+    this.lastMeasuredIndices = {
+      resistanceIndex: raw.measuredResistanceIndex,
+      complianceIndex: raw.measuredComplianceIndex,
+      reflectionIndex: raw.measuredReflectionIndex,
     };
     this.lastCalibrationWeight = raw.calibrationWeight;
     this.lastPressureQuality = raw.pressureQuality;
@@ -223,6 +234,9 @@ export class BloodPressureProcessor {
       resistanceIndex: this.lastIndices.resistanceIndex,
       complianceIndex: this.lastIndices.complianceIndex,
       reflectionIndex: this.lastIndices.reflectionIndex,
+      measuredResistanceIndex: this.lastMeasuredIndices.resistanceIndex,
+      measuredComplianceIndex: this.lastMeasuredIndices.complianceIndex,
+      measuredReflectionIndex: this.lastMeasuredIndices.reflectionIndex,
       calibrationWeight: this.lastCalibrationWeight,
       pressureQuality: this.lastPressureQuality,
     };
@@ -262,6 +276,9 @@ export class BloodPressureProcessor {
       resistanceIndex: this.lastIndices.resistanceIndex,
       complianceIndex: this.lastIndices.complianceIndex,
       reflectionIndex: this.lastIndices.reflectionIndex,
+      measuredResistanceIndex: this.lastMeasuredIndices.resistanceIndex,
+      measuredComplianceIndex: this.lastMeasuredIndices.complianceIndex,
+      measuredReflectionIndex: this.lastMeasuredIndices.reflectionIndex,
       calibrationWeight: this.lastCalibrationWeight,
       pressureQuality: this.lastPressureQuality,
     };
@@ -308,6 +325,7 @@ export class BloodPressureProcessor {
     this.staleFrames = 0;
     this.estimateHistory = [];
     this.lastIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
+    this.lastMeasuredIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
     this.lastCalibrationWeight = 0;
     this.lastPressureQuality = 1;
   }

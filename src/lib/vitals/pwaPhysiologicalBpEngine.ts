@@ -49,6 +49,10 @@ export interface PwaBpRaw {
   resistanceIndex: number;
   complianceIndex: number;
   reflectionIndex: number;
+  /** Índices medidos antes de aplicar la calibración física. */
+  measuredResistanceIndex: number;
+  measuredComplianceIndex: number;
+  measuredReflectionIndex: number;
   /** Peso [0..1] del ajuste físico calibrado en la estimación. */
   calibrationWeight: number;
   /** Calidad del apoyo en presión para la morfología [0..1] (0.5 = óptimo). */
@@ -269,6 +273,9 @@ export function estimatePhysiologicalBp(
 
   // 2. PHYSICS-BASED: Modelo Hemodinámico Físico de 3 elementos (Windkessel)
   const indices = computePhysiologicalIndices(f, ctx, profile);
+  const measuredResistanceIndex = indices.resistanceIndex;
+  const measuredComplianceIndex = indices.complianceIndex;
+  const measuredReflectionIndex = indices.reflectionIndex;
 
   // La referencia de tensiómetro no se suma como offset: fija la resistencia y
   // la compliancia físicas que reproducen su MAP y su presión de pulso. El peso
@@ -344,6 +351,9 @@ export function estimatePhysiologicalBp(
     resistanceIndex,
     complianceIndex,
     reflectionIndex,
+    measuredResistanceIndex,
+    measuredComplianceIndex,
+    measuredReflectionIndex,
     calibrationWeight: calibrated.calibrationWeight,
     pressureQuality: calibrated.pressureQuality,
   };
