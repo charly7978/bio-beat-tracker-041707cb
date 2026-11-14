@@ -17,6 +17,7 @@ import {
   resolveSpo2OpticalState,
   type BpMorphologyIndices,
   type OpticalEnvironment,
+  type SpO2OpticalState,
 } from '@/lib/vitals/opticalCalibrationModel';
 import { supabase } from '@/integrations/supabase/client';
 import { clearLocalMeasurements, decryptLocalMeasurements } from '@/hooks/useSaveMeasurement';
@@ -231,6 +232,13 @@ export function SettingsModal({
         });
         return;
       }
+      if ((bpMeasurement.signalQuality?.sqi ?? 0) < 50) {
+        toast({
+          title: 'Señal insuficiente',
+          description: 'La calidad de señal de la medición es baja. Repite la medición antes de calibrar.',
+        });
+        return;
+      }
 
       const rawIndices = bpMeasurement.diagnostics?.morphologyIndices as
         | Partial<BpMorphologyIndices>
@@ -300,8 +308,16 @@ export function SettingsModal({
         });
         return;
       }
+      if ((spo2Measurement.signalQuality?.sqi ?? 0) < 50) {
+        toast({
+          title: 'Señal insuficiente',
+          description: 'La calidad de señal de la medición es baja. Repite la medición antes de calibrar.',
+        });
+        return;
+      }
 
-      const rawRatio = spo2Measurement.diagnostics?.rValue;
+      const opticalModel = spo2Measurement.diagnostics?.opticalModel as SpO2OpticalState | undefined;
+      const rawRatio = opticalModel?.ratio ?? spo2Measurement.diagnostics?.rValue;
       spo2Ratio = typeof rawRatio === 'number' && Number.isFinite(rawRatio) ? rawRatio : NaN;
       if (!Number.isFinite(spo2Ratio)) {
         toast({

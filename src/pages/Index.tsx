@@ -192,8 +192,13 @@ const Index = () => {
     if (!exposureLockedRef.current && cs === 'STABLE_CONTACT') {
       exposureLockedRef.current = true;
       cameraRef.current?.optimizeForFinger?.(lastRawRedRef.current);
+      // Tras el lock ISP, refrescar la CCT medida para que la mBLL use la
+      // temperatura de color realmente fijada, no la de la escena previa.
+      const hintTimer = window.setTimeout(syncCameraHints, 1500);
+      return () => window.clearTimeout(hintTimer);
     }
-  }, [lastSignal?.contactState]);
+    return undefined;
+  }, [lastSignal?.contactState, syncCameraHints]);
 
   // Recuperar recorte sostenido mientras AE sigue automático. También se recibe
   // fotometría en NO_CONTACT: un ROI recortado aún no puede confirmar pulso.

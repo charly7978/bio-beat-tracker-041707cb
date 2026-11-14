@@ -312,6 +312,8 @@ export function applyBpPhysicalCalibration(input: {
   indices: BpMorphologyIndices;
   environment?: Partial<OpticalEnvironment> | null;
   calibration?: BpPhysicalCalibration | null;
+  /** Calidad morfológica [0..100]; una señal pobre no debe heredar la referencia. */
+  signalQuality?: number;
 }): BpCalibrationApplication {
   const environment = normalizeOpticalEnvironment(input.environment);
   const calibration = input.calibration ?? null;
@@ -326,8 +328,11 @@ export function applyBpPhysicalCalibration(input: {
     };
   }
 
+  const signalGate = input.signalQuality === undefined
+    ? 1
+    : clamp((input.signalQuality - 30) / 50, 0, 1);
   const condition = calibrationConditionWeight(environment, calibration.referenceEnvironment);
-  const weight = clamp01(condition * O.CALIBRATION_MAX_WEIGHT);
+  const weight = clamp01(condition * O.CALIBRATION_MAX_WEIGHT * signalGate);
   return {
     resistanceIndex: clamp01(
       input.indices.resistanceIndex +

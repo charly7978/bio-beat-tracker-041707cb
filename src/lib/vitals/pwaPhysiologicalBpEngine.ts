@@ -280,11 +280,13 @@ export function estimatePhysiologicalBp(
   // La referencia de tensiómetro no se suma como offset: fija la resistencia y
   // la compliancia físicas que reproducen su MAP y su presión de pulso. El peso
   // decae si la presión de contacto o la CCT actuales se alejan de las de
-  // calibración.
+  // calibración, y también si la morfología del ciclo no es fiable.
+  const fq = assessFeatureQualityLocal(f);
   const calibrated = applyBpPhysicalCalibration({
     indices,
     environment: optical?.environment ?? null,
     calibration: optical?.calibration ?? null,
+    signalQuality: fq,
   });
   const resistanceIndex = calibrated.resistanceIndex;
   const complianceIndex = calibrated.complianceIndex;
@@ -299,7 +301,6 @@ export function estimatePhysiologicalBp(
   const dbpWindkessel = mapPhys - (1 / 3) * ppPhys;
 
   // 3. FUSIÓN ADAPTATIVA: Ponderación basada en la calidad del ciclo detectado
-  const fq = assessFeatureQualityLocal(f);
   // Con calidad de pulso alta (fq >= 72), confiamos más en la precisión del MLP.
   // Con calidad baja o ruido (fq < 48), nos aferramos al modelo físico hemodinámico Windkessel.
   // Una calibración física válida reduce el peso del MLP: la referencia real
