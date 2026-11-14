@@ -55,7 +55,11 @@ export interface PulseFieldReading {
   proven: boolean;
   /** Prueba continua [0..1] (media geométrica de coherencia×extensión×signo×periodicidad×amplitud). */
   proof: number;
-  /** Pulso proyectado en densidad óptica (>0 = más oscuro). 0 si no hay evidencia. */
+  /**
+   * Pulso proyectado en densidad óptica (>0 = más oscuro), compensado por la
+   * ganancia de los filtros del campo a la frecuencia detectada (misma amplitud
+   * que la absorbancia real). 0 si no hay evidencia.
+   */
   pulse: number;
   /** Pulso en las unidades de las demás fuentes del procesador (pulse × OUTPUT_GAIN). */
   pulseScaled: number;
@@ -100,6 +104,8 @@ export class PulseCoherenceField {
   private readonly frameValid = new Uint8Array(N_TILES);
   private readonly weights = new Float32Array(N_TILES);
   private readonly zNow = new Float64Array(N_TILES);
+  /** Pendiente típica |Δ| por tesela (EMA): escala del recorte adaptativo. */
+  private readonly slew = new Float64Array(N_TILES);
 
   // Ventana de la señal proyectada
   private readonly ring = new Float32Array(P.WINDOW);
@@ -142,6 +148,7 @@ export class PulseCoherenceField {
     this.active.fill(0);
     this.weights.fill(0);
     this.zNow.fill(0);
+    this.slew.fill(0);
     this.ring.fill(0);
     this.ringLen = 0;
     this.ringHead = 0;
@@ -185,12 +192,19 @@ export class PulseCoherenceField {
     this.sampleTiles(data, width, height, stride);
 
     // ── Δ por tesela (log-OD) y detección de evento global ────────────────────
+    // Umbrales ADAPTATIVOS: un tope fijo por frame recorta pulsos fuertes a fps
+    // bajos (5 % a 15 fps cambia ~2.7 %/frame). El recorte escala con el tiempo
+    // entre frames y con la pendiente reciente de cada tesela (un pulso senoidal
+    // tiene pico de |Δ| = π/2 × su media, así que SLEW_FACTOR × media nunca lo toca).
+    const baseClip = P.STEP_CLIP * dt * 30;
+    const eventRatio = P.EVENT_STEP / P.STEP_CLIP;
     let valid = 0;
     let jumping = 0;
     for (let k = 0; k < N_TILES; k++) {
       if (this.frameValid[k] === 0) continue;
       valid++;
-      if (this.hasPrev[k] === 1 && Math.abs(this.zNow[k] - this.prevX[k]) > P.EVENT_STEP) jumping++;
+      const clipK = Math.max(baseClip, P.SLEW_FACTOR * this.slew[k]);
+      if (this.hasPrev[k] === 1 && Math.abs(this.zNow[k] - this.prevX[k]) > clipK * eventRatio) jumping++;
     }
     const event = valid >= 4 && jumping / valid >= P.EVENT_FRACTION;
     // Un salto global se ELIMINA (Δ = 0 en ese frame): el escalón no entra al
@@ -211,10 +225,13 @@ export class PulseCoherenceField {
       }
       const x = this.zNow[k];
       let delta = 0;
-      if (this.hasPrev[k] === 1 && !event) {
-        delta = x - this.prevX[k];
-        if (delta > P.STEP_CLIP) delta = P.STEP_CLIP;
-        else if (delta < -P.STEP_CLIP) delta = -P.STEP_CLIP;
+      if (this.hasPrev[k] === 1) {
+        const clipK = Math.max(baseClip, P.SLEW_FACTOR * this.slew[k]);
+        const rawDelta = x - this.prevX[k];
+        // La escala aprende del |Δ| acotado: un salto aislado apenas la mueve.
+        const bounded = Math.min(Math.abs(rawDelta), clipK * eventRatio);
+        this.slew[k] += Math.min(1, dt / P.SLEW_TAU_S) * (bounded - this.slew[k]);
+        if (!event) delta = rawDelta > clipK ? clipK : rawDelta < -clipK ? -clipK : rawDelta;
       }
       this.prevX[k] = x;
       this.hasPrev[k] = 1;
@@ -502,10 +519,23 @@ export class PulseCoherenceField {
     }
   }
 
+  /**
+   * Magnitud combinada de los dos filtros de 1 polo (paso alto + paso bajo) a la
+   * frecuencia dominante detectada. Sin periodicidad no hay frecuencia que
+   * compensar → 1. Acotada para no amplificar ruido si la frecuencia es dudosa.
+   */
+  private filterGain(): number {
+    if (this.rateHz <= 0 || this.periodicity < P.PERIODICITY_MIN) return 1;
+    const hp = this.rateHz / P.HP_HZ;
+    const lp = this.rateHz / P.LP_HZ;
+    const gain = (hp / Math.sqrt(1 + hp * hp)) / Math.sqrt(1 + lp * lp);
+    return Math.min(1, Math.max(0.5, gain));
+  }
+
   private snapshot(tsMs: number, pulse: number, settling: boolean): PulseFieldReading {
     let activeTiles = 0;
     for (let k = 0; k < N_TILES; k++) if (this.frameValid[k] === 1) activeTiles++;
-    const out = this.state !== 'ABSENT' ? pulse : 0;
+    const out = this.state !== 'ABSENT' ? pulse / this.filterGain() : 0;
     return {
       state: this.state,
       proven: this.state === 'PROVEN',

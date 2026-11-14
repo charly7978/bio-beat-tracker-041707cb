@@ -63,7 +63,48 @@ function drive(
   return out;
 }
 
+/** Fracción de la energía de `x` (desde `from`) que es la sinusoide de `hz`. */
+function cardiacPowerFraction(x: number[], hz: number, from: number): number {
+  let s = 0;
+  let c = 0;
+  let p = 0;
+  let n = 0;
+  for (let i = from; i < x.length; i++) {
+    const th = (2 * Math.PI * hz * i) / FS;
+    s += x[i] * Math.sin(th);
+    c += x[i] * Math.cos(th);
+    p += x[i] * x[i];
+    n++;
+  }
+  return p > 0 ? ((2 * Math.hypot(s, c)) / n) ** 2 / 2 / (p / n) : 0;
+}
+
 describe('Campo de coherencia de pulso en el procesador', () => {
+  it.each([
+    ['saltos de AE del 5 %', (i: number) => (Math.floor(i / 75) % 2 ? 1.05 : 1)],
+    ['saltos de AE del 3 %', (i: number) => (Math.floor(i / 50) % 2 ? 1.03 : 1)],
+    [
+      'rampas de AE del 6 %',
+      (i: number) => {
+        const ph = (i % 120) / 120;
+        return 1 + 0.06 * Math.min(1, Math.max(0, (ph - 0.4) / 0.2)) * (ph < 0.8 ? 1 : 0);
+      },
+    ],
+  ])('la señal de pulso del procesador conserva la onda cardiaca con %s', (_n, gain) => {
+    // Antes (mediana por región con línea base lenta) la fracción de potencia
+    // cardiaca caía a 0.55–0.75 con estas perturbaciones.
+    const out: ProcessedSignal[] = [];
+    const proc = new PPGSignalProcessor((s) => out.push(s));
+    proc.start();
+    const rand = rng(5);
+    for (let i = 0; i < 20 * FS; i++) {
+      const pulse = 0.015 * Math.sin((2 * Math.PI * 1.25 * i) / FS);
+      proc.processFrame(frame(rand, [200, 80, 60], pulse, gain(i)), 1000 + (i * 1000) / FS);
+    }
+    const series = out.map((s) => s.filteredValue ?? 0);
+    expect(cardiacPowerFraction(series, 1.25, 8 * FS)).toBeGreaterThan(0.85);
+  });
+
   it('dedo con balance de blancos atípico (firma RGB falla) se acepta por su pulso', () => {
     // R≈G≈B: ninguna firma de hemoglobina lo reconocería.
     const out = drive([150, 140, 135], 0.02, () => 1);

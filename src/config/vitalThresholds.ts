@@ -362,10 +362,13 @@ export const VITAL_THRESHOLDS = {
     /** Paso alto (deriva/AE lento) y paso bajo (ruido de cuantización), en Hz. */
     HP_HZ: 0.5,
     LP_HZ: 5.0,
-    /** Δ de log-intensidad por frame que se recorta antes de integrar. */
+    /** Piso del recorte de Δ de log-intensidad, por frame a 30 fps (escala con dt). */
     STEP_CLIP: 0.01,
-    /** |Δ| por frame que cuenta como salto de iluminación/posición. */
+    /** Piso del |Δ| que cuenta como salto de iluminación/posición (misma escala). */
     EVENT_STEP: 0.015,
+    /** Recorte adaptativo = SLEW_FACTOR × media reciente de |Δ| de la tesela. */
+    SLEW_FACTOR: 3,
+    SLEW_TAU_S: 1.0,
     /** Fracción de teselas con salto simultáneo que declara un evento global. */
     EVENT_FRACTION: 0.4,
     /** Ventana informativa (`settling`) y sin actualizar la covarianza tras un evento. */
@@ -405,6 +408,9 @@ export const VITAL_THRESHOLDS = {
     PROOF_PROBE: 0.2,
     ENTER_MS: 1200,
     EXIT_MS: 1500,
+    /** Rampas de la mezcla del pulso del campo en la cadena de señal (ms). */
+    BLEND_IN_MS: 1000,
+    BLEND_OUT_MS: 500,
     /** Escala para emitir el pulso en las mismas unidades que las otras fuentes. */
     OUTPUT_GAIN: 4400,
   },

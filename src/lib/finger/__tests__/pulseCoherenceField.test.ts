@@ -126,6 +126,15 @@ describe('PulseCoherenceField — el contacto se prueba por fisiología', () => 
     expect(coherentPower / (power / used)).toBeGreaterThan(0.6);
   });
 
+  it('el pulso emitido conserva la amplitud real de absorbancia (filtros compensados)', () => {
+    const r = run(14, { pulseAmp: 0.015, pulseHz: 1.2 });
+    const tail = r.slice(8 * FS);
+    const rms = Math.sqrt(tail.reduce((a, x) => a + x.pulse * x.pulse, 0) / tail.length);
+    // Sinusoide de amplitud 0.015 → RMS 0.0106 (la medida en log difiere <1%).
+    expect(rms).toBeGreaterThan(0.0106 * 0.85);
+    expect(rms).toBeLessThan(0.0106 * 1.15);
+  });
+
   it('temblor en antifase (bordes que se desplazan) no se prueba', () => {
     const columnSign = (x: number) => (x < W / 2 ? 1 : -1);
     expect(everProven(run(12, { pulseAmp: 0.02, columnSign }))).toBe(false);

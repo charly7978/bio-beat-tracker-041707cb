@@ -279,6 +279,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
    */
   private readonly pulseField = new PulseCoherenceField();
   private pulseFieldReading: PulseFieldReading | null = null;
+  /** Peso [0..1] del pulso del campo en la señal de pulso (mezcla gradual). */
+  private pulseFieldBlend = 0;
+  private pulseFieldBlendTs = 0;
 
   constructor(
     public onSignalReady?: (signal: ProcessedSignal) => void,
@@ -534,8 +537,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
     // Observaciones normalizadas en soporte común. La mezcla queda fija: no
     // cambia escala/offset en función de la fase ni de la colocación.
-    const pulse = (observation.red.pulse * (1 - OPTICAL_ANALYSIS_DEFAULTS.greenWeight) +
+    const observedPulse = (observation.red.pulse * (1 - OPTICAL_ANALYSIS_DEFAULTS.greenWeight) +
       observation.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.greenWeight);
+    // Con pulso coherente DEMOSTRADO, el filtro espacial adaptado del campo
+    // sustituye (mezcla gradual, sin escalón de fuente) a la mediana por región:
+    // los saltos/rampas de AE por debajo de maxLogStep no se cuelan en el pulso.
+    const pulse = this.blendFieldPulse(observedPulse, timestamp);
     const pulseSource = { value: pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain,
       label: 'SPATIAL_RG', strength: Math.abs(pulse) * 1000 };
     const morphSource = observation.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain;
@@ -761,6 +768,24 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         } as SignalQualityMetrics,
       },
     });
+  }
+
+  /**
+   * Mezcla `observed` con el pulso del campo. El peso sube solo con `proven` y
+   * baja en cuanto deja de estarlo; ambos pulsos están en la misma unidad (log de
+   * intensidad, >0 = más oscuro) y en fase, así que la mezcla no genera escalones.
+   */
+  private blendFieldPulse(observed: number, timestamp: number): number {
+    const field = this.pulseFieldReading;
+    const P = VITAL_THRESHOLDS.PULSE_FIELD;
+    const dt = this.pulseFieldBlendTs > 0 ? Math.max(0, timestamp - this.pulseFieldBlendTs) : 0;
+    this.pulseFieldBlendTs = timestamp;
+    const up = field?.proven === true;
+    const step = dt / (up ? P.BLEND_IN_MS : P.BLEND_OUT_MS);
+    this.pulseFieldBlend = clamp(this.pulseFieldBlend + (up ? step : -step), 0, 1);
+    const w = this.pulseFieldBlend;
+    if (w <= 0 || !field) return observed;
+    return observed * (1 - w) + field.pulse * w;
   }
 
   private getFingerConfirmFrames(): number {
@@ -1435,6 +1460,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.pixelRoi.reset();
     this.pulseField.reset();
     this.pulseFieldReading = null;
+    this.pulseFieldBlend = 0;
+    this.pulseFieldBlendTs = 0;
     resetPlacementEvidence();
     this.lastPlacementEvidence = null;
     this.resetSignalTrackingBuffers();
