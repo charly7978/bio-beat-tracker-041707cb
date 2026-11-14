@@ -22,6 +22,7 @@ import {
   type AdaptivePixelRoiFrame,
   redSeriesCoefficientOfVariation,
 } from '../../lib/signal/adaptivePixelRoi';
+import { PulseCoherenceField, type PulseFieldReading } from '../../lib/finger/pulseCoherenceField';
 import {
   hasFingerHemoglobinSignature,
   calibrateZlo,
@@ -271,6 +272,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   // fusiona PI/periodicidad/SQI/cobertura/movimiento en una confianza firme.
   private readonly acquisitionState: AcquisitionState = createAcquisitionState();
 
+  /**
+   * Campo de coherencia de pulso: prueba fisiológica de contacto (oscilación
+   * cardiaca coherente en fase sobre teselas fijas). Corre en TODO frame, también
+   * sin contacto: es el detector, no un consumidor de la detección.
+   */
+  private readonly pulseField = new PulseCoherenceField();
+  private pulseFieldReading: PulseFieldReading | null = null;
+
   constructor(
     public onSignalReady?: (signal: ProcessedSignal) => void,
     public onError?: (error: ProcessingError) => void
@@ -331,6 +340,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const endRoi = ppgPerf.start('roi');
     const roi = this.extractROI(imageData, timestamp);
     endRoi();
+    this.pulseFieldReading = this.pulseField.observe(
+      imageData.data,
+      imageData.width,
+      imageData.height,
+      timestamp,
+      this.pixelStride,
+    );
 
     const observation = roi.spatialObservation;
     const photometricStep = observation.valid && [observation.red, observation.green]
@@ -924,7 +940,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // fluctua frame a frame con el AE).
     const piOk = this.cachedPI >= Q.STABLE_MIN_PI;
     const periodicOk = this.cachedPeriodicity >= Q.WAVE_PERIODICITY_REF && piOk;
-    const pulseEvidenced = piOk && (pulseOk || periodicOk);
+    // Prueba fisiológica independiente del color: un pulso coherente en fase
+    // sobre varias teselas basta aunque la firma RGB falle en esta cámara.
+    const fieldProven = this.pulseFieldReading?.proven === true;
+    // Veto: PI/CV/periodicidad del escalar se disparan con saltos de AE y flash.
+    // Esa evidencia solo vale si el campo ve al menos un indicio de pulso
+    // coherente en fase (PROBING/PROVEN); en ABSENT no hay latido que confirmar
+    // (priorizar "sin lectura" sobre una lectura falsa).
+    const fieldSeesPulse = this.pulseFieldReading?.state !== 'ABSENT';
+    const pulseEvidenced = fieldProven || (fieldSeesPulse && piOk && (pulseOk || periodicOk));
     const covOk = this.smoothedCoverage >= Q.STABLE_MIN_COVERAGE * (padLike ? 0.82 : 1);
 
     if (pulseEvidenced) {
@@ -1008,6 +1032,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const spatial = this.fingerSpatial(roi);
     const F = VITAL_THRESHOLDS.FINGER;
 
+    if (this.pulseFieldReading?.proven === true && !isOpenFlashWithoutContact(smoothed)) return true;
+
     if (this.fingerDetected) {
       if (ensembleScore > F.ENSEMBLE_FINGER_THRESHOLD * 0.8) return true;
       if (passesFingerMaintain(raw, smoothed, spatial, ensembleScore)) return true;
@@ -1090,9 +1116,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // Contacto: vÃ­a COLOR (hemoglobina) o vÃ­a PULSATILIDAD (universal).
     // La vÃ­a pulsÃ¡til es prioritaria: un pulso claro + brillo mÃ­nimo = dedo, incluso
     // si la firma de color falla por balance de blancos/presiÃ³n/colocaciÃ³n.
+    const fingerByField =
+      this.pulseFieldReading?.proven === true && !isOpenFlashWithoutContact(raw);
     const fingerByPulse =
-      (pulsatileContact || this.lastEnsembleScore > F.ENSEMBLE_FINGER_THRESHOLD * 0.7) &&
-      spatial.coverageRatio >= F.MIN_COVERAGE * 0.5;
+      fingerByField ||
+      ((pulsatileContact || this.lastEnsembleScore > F.ENSEMBLE_FINGER_THRESHOLD * 0.7) &&
+        spatial.coverageRatio >= F.MIN_COVERAGE * 0.5);
     if (!passesLiveFingerContact(raw, smoothed, spatial, this.lastEnsembleScore)) {
       return fingerByPulse;
     }
@@ -1123,10 +1152,23 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     },
   ) {
     const coverageRatio = roi.coverageRatio;
+    const field = this.pulseFieldReading;
     return {
       continuity: { epoch: this.analysisEpoch, valid: this.analysisValid, reason: this.analysisReason,
         overlap: roi.spatialObservation.overlapRatio, agreement: roi.spatialObservation.regionAgreement },
       placementEvidence: this.lastPlacementEvidence ?? undefined,
+      pulseField: field
+        ? {
+            state: field.state,
+            proof: field.proof,
+            coherence: field.coherence,
+            extent: field.extent,
+            signConsistency: field.signConsistency,
+            periodicity: field.periodicity,
+            rateHz: field.rateHz,
+            amplitude: field.amplitude,
+          }
+        : undefined,
       message:
         extras?.message ??
         `BUSCANDO DEDO · cobertura ${(coverageRatio * 100).toFixed(0)}%`,
@@ -1391,6 +1433,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   reset(): void {
     this.pixelRoi.reset();
+    this.pulseField.reset();
+    this.pulseFieldReading = null;
     resetPlacementEvidence();
     this.lastPlacementEvidence = null;
     this.resetSignalTrackingBuffers();

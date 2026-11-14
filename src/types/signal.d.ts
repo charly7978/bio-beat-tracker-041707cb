@@ -68,6 +68,17 @@ export interface ProcessedSignal {
      * lo agrega con la colocación; no se admite un campo de presión paralelo.
      */
     placementEvidence?: import('../lib/finger/fingerPlacementEvidence').FingerPlacementEvidence;
+    /** Prueba fisiológica de contacto (campo de coherencia de pulso). */
+    pulseField?: {
+      state: 'ABSENT' | 'PROBING' | 'PROVEN';
+      proof: number;
+      coherence: number;
+      extent: number;
+      signConsistency: number;
+      periodicity: number;
+      rateHz: number;
+      amplitude: number;
+    };
     status?: import('./measurements').MeasurementStatus;
     sqm?: Partial<import('./measurements').SignalQualityMetrics>;
     /** Estado de la estabilizaciÃ³n de adquisiciÃ³n (fase inicial de colocaciÃ³n). */

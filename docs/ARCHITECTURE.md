@@ -75,6 +75,17 @@ La medición **no asume** torch ni FPS solicitados: baja `confidence` o bloquea 
 - **No se acepta dedo solo por color**: hace falta evidencia pulsátil (perfusión, estabilidad temporal).
 - Estados: `NO_CONTACT`, `UNSTABLE_CONTACT`, `VALID_CONTACT`, saturación, movimiento, etc.
 
+### Campo de coherencia de pulso (`src/lib/finger/pulseCoherenceField.ts`)
+
+Prueba fisiológica de contacto, independiente del color. Corre en TODO frame (también sin contacto) dentro de `PPGSignalProcessor`; umbrales en `VITAL_THRESHOLDS.PULSE_FIELD`.
+
+- Rejilla FIJA 6×6 sobre el cuadrado central (la membresía no parpadea → sin escalones por píxeles que entran/salen de la máscara).
+- Dominio `-ln(G)` (densidad óptica): ganancia/AE/flash son aditivos y el pulso queda en unidades independientes del sensor.
+- Paso alto por integración de Δ recortados (`STEP_CLIP`); un salto en ≥40% de teselas es un EVENTO y su Δ se descarta (el escalón no entra, sin reiniciar filtros).
+- Covarianza espacial online → vector propio dominante. `κ` (coherencia), número efectivo de teselas (extensión), consistencia de signo (el pulso oscurece todo a la vez; el temblor desplaza bordes con signos opuestos) y periodicidad 40–200 lpm por autocorrelación. Prueba = media geométrica; estados `ABSENT → PROBING → PROVEN` con histéresis.
+- Integración: (1) `PROVEN` acepta contacto aunque la firma RGB falle (otra cámara/balance de blancos); (2) la evidencia de PI/CV/periodicidad del escalar solo vale si el campo ve al menos `PROBING` (veto anti saltos de AE para `STABLE_CONTACT`); (3) el pulso proyectado (filtro espacial adaptado v/σ, `pulseScaled`) queda disponible en la lectura del campo, pero hoy NO alimenta la cadena de señal: solo decide contacto.
+- Sin evidencia: `pulse = 0`. No estima ningún vital ni presión.
+
 ## Detección de picos
 
 ### Elgendi (`ElgendiPeakDetector.ts`)

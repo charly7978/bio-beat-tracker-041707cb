@@ -75,7 +75,10 @@ describe('STABLE_CONTACT no se alcanza sin pulso real (anti falso-positivo)', ()
       processFrameAt30Fps(makeFrame(64, 64,
         Math.round(180 + 8 * s),
         Math.round(95 + 5 * s),
-        Math.round(75 + 4 * s)));
+        Math.round(75 + 4 * s)),
+        // Reloj de 30 fps (como `presentationTime` en la app): sin timestamps el
+        // procesador usa performance.now() y los 300 frames caerían en pocos ms.
+        1000 + (i * 1000) / 30);
     }
     const states = signals.map(s => s.contactState);
     expect(states).toContain('STABLE_CONTACT');
