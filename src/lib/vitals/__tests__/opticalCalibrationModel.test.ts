@@ -143,12 +143,12 @@ describe('physical optical calibration', () => {
     expect(far.calibrationWeight).toBeLessThan(0.5);
   });
 
-  it('never claims full condition match without a measured illuminant temperature', () => {
+  it('treats two missing illuminant temperatures as the same nominal condition', () => {
     const weight = calibrationConditionWeight(
       { ...NEUTRAL, illuminantCctK: null },
       { ...NEUTRAL, illuminantCctK: null },
     );
-    expect(weight).toBeCloseTo(0.85, 6);
+    expect(weight).toBeCloseTo(1, 6);
   });
 
   it('reports pressure morphology quality peaked at the transmural optimum', () => {

@@ -141,11 +141,15 @@ export function calibrationConditionWeight(
   const dp = (environment.contactPressureScore - reference.contactPressureScore) / pressureTolerance;
   const pressureWeight = Math.exp(-0.5 * dp * dp);
 
-  let temperatureWeight = 0.85;
+  let temperatureWeight = 0.9;
   if (environment.illuminantCctK !== null && reference.illuminantCctK !== null) {
     const dt = (environment.illuminantCctK - reference.illuminantCctK) /
       Math.max(1, O.CALIBRATION_TEMP_TOLERANCE_K);
     temperatureWeight = Math.exp(-0.5 * dt * dt);
+  } else if (environment.illuminantCctK === null && reference.illuminantCctK === null) {
+    // Ambos usan la CCT nominal del mismo modelo óptico: las condiciones son
+    // equivalentes aunque el ISP no publique el valor.
+    temperatureWeight = 1;
   }
   return clamp01(pressureWeight * temperatureWeight);
 }
