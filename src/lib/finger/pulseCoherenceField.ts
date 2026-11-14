@@ -255,8 +255,10 @@ export class PulseCoherenceField {
     }
 
     // ── Proyección adaptada ───────────────────────────────────────────────────
+    // Proyectar siempre que exista vector espacial adaptado (incluso durante
+    // micro-eventos, donde zNow conserva el delta acotado a 0 sin escalón).
     let pulse = 0;
-    if (!settling && this.haveVec) {
+    if (this.haveVec) {
       let num = 0;
       let den = 0;
       for (let k = 0; k < N_TILES; k++) {
@@ -489,7 +491,9 @@ export class PulseCoherenceField {
     const factorSign = ramp(this.signC, P.SIGN_MIN, P.SIGN_GOOD);
     const factorPer = ramp(this.periodicity, P.PERIODICITY_MIN, P.PERIODICITY_GOOD);
     let factorAmp = ramp(this.amplitude, P.AMPLITUDE_MIN, P.AMPLITUDE_GOOD);
-    if (this.amplitude > P.AMPLITUDE_MAX) factorAmp = 0;
+    if (this.amplitude > P.AMPLITUDE_MAX) {
+      factorAmp = ramp(2 * P.AMPLITUDE_MAX - this.amplitude, 0, P.AMPLITUDE_MAX);
+    }
     const factorAlive = ramp(this.cease, P.CEASE_MIN, P.CEASE_GOOD);
 
     const product = factorCoh * factorExt * factorSign * factorPer * factorAmp * factorAlive;

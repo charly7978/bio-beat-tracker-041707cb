@@ -1,4 +1,4 @@
-﻿import type { ProcessedSignal, ProcessingError, SignalProcessor as SignalProcessorInterface, ContactState } from '../../types/signal';
+import type { ProcessedSignal, ProcessingError, SignalProcessor as SignalProcessorInterface, ContactState } from '../../types/signal';
 import { BandpassFilter } from './BandpassFilter';
 import { PPGSignalSplitter } from './PPGSignalSplitter';
 import { createLogger, ppgPerf } from '../../utils/logger';
@@ -283,6 +283,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private pulseFieldBlend = 0;
   private pulseFieldBlendTs = 0;
 
+  // Continuidad e inercia fisiológica anti-ringing y micro-bridging
+  private invalidObservationStreak = 0;
+  private lastRawPulseValue = 0;
+  private hasLastRawPulse = false;
+  private lastRawMorphValue = 0;
+  private hasLastRawMorph = false;
+
   constructor(
     public onSignalReady?: (signal: ProcessedSignal) => void,
     public onError?: (error: ProcessingError) => void
@@ -356,10 +363,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       .some(channel => Math.abs(channel.fractionalChange) > OPTICAL_ANALYSIS_DEFAULTS.maxLogStep);
     const observationValid = observation.valid && !captureState?.settling && !photometricStep;
     const cameraChanged = captureState && this.lastCameraRevision !== null && captureState.revision !== this.lastCameraRevision;
-    if (this.lastSpatialEpoch !== observation.epoch || cameraChanged || (this.analysisValid && !observationValid)) {
+    if (this.lastSpatialEpoch !== observation.epoch || cameraChanged || photometricStep || (this.analysisValid && !observationValid)) {
       this.beginAnalysisEpoch();
     }
-    if (photometricStep || cameraChanged) this.pixelRoi.reset();
+    if (cameraChanged) this.pixelRoi.reset();
     this.lastSpatialEpoch = observation.epoch;
     if (captureState) this.lastCameraRevision = captureState.revision;
     this.analysisValid = observationValid;
@@ -494,6 +501,38 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
 
     if (!observationValid) {
+      this.invalidObservationStreak++;
+      if (
+        this.fingerDetected &&
+        this.invalidObservationStreak <= 3 &&
+        this.filteredBuffer.length >= 20
+      ) {
+        // Micro-bridging: amortiguación inercial que preserva la onda ante jitter transitorio
+        const decay = Math.pow(0.88, this.invalidObservationStreak);
+        const lastTail = this.filteredBuffer.tail(1)[0] ?? 0;
+        const bridgedFiltered = lastTail * decay;
+        const bridgedQuality = Math.round(this.signalQuality * decay);
+        this.onSignalReady({
+          timestamp,
+          rawValue: bridgedFiltered,
+          filteredValue: bridgedFiltered,
+          displayValue: bridgedFiltered,
+          quality: bridgedQuality,
+          fingerDetected: true,
+          contactState: this.contactState,
+          motionArtifact,
+          roi: this.signalRoiFromMetrics(roi),
+          perfusionIndex: this.cachedPI,
+          rawRed: roi.rawRed,
+          rawGreen: roi.rawGreen,
+          rawBlue: roi.rawBlue,
+          diagnostics: this.buildFingerDiagnostics(roi, motionArtifact, 'WARMUP', {
+            message: 'CALIBRANDO FOTOMETRÍA',
+          }),
+        });
+        return;
+      }
+
       this.signalQuality = 0;
       this.stepAcquisition(false);
       this.onSignalReady({ timestamp, rawValue: 0, filteredValue: 0, displayValue: 0, quality: 0,
@@ -503,6 +542,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         diagnostics: this.buildFingerDiagnostics(roi, motionArtifact, 'NO_VALID_SIGNAL') });
       return;
     }
+    this.invalidObservationStreak = 0;
 
     this.analysisAnchor ??= { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue };
     const measuredRed = this.analysisAnchor.red * Math.exp(-observation.red.pulse);
@@ -554,13 +594,37 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const pulseValue = pulseSource.value * jitterScale;
     const morphValue = morphSource * jitterScale;
 
-    this.rawBuffer.push(pulseValue);
+    // Acotamiento fisiológico de gradiente (Anti-Ringing Slew Limiter):
+    // La hemodinámica microvascular tiene una velocidad de cambio acotada. Saltos
+    // mecánicos bruscos se comprimen logarítmicamente para impedir el ringing IIR.
+    const maxDelta = (OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain * 0.045) * (30 / Math.max(12, this.estimatedSampleRate));
+    let boundedPulse = pulseValue;
+    if (this.hasLastRawPulse) {
+      const dP = pulseValue - this.lastRawPulseValue;
+      if (Math.abs(dP) > maxDelta) {
+        boundedPulse = this.lastRawPulseValue + Math.sign(dP) * (maxDelta + Math.log1p(Math.abs(dP) - maxDelta));
+      }
+    }
+    this.lastRawPulseValue = boundedPulse;
+    this.hasLastRawPulse = true;
+
+    let boundedMorph = morphValue;
+    if (this.hasLastRawMorph) {
+      const dM = morphValue - this.lastRawMorphValue;
+      if (Math.abs(dM) > maxDelta) {
+        boundedMorph = this.lastRawMorphValue + Math.sign(dM) * (maxDelta + Math.log1p(Math.abs(dM) - maxDelta));
+      }
+    }
+    this.lastRawMorphValue = boundedMorph;
+    this.hasLastRawMorph = true;
+
+    this.rawBuffer.push(boundedPulse);
 
     const endFilt = ppgPerf.start('bandpass');
     // Un único acondicionamiento lineal tras normalizar cada píxel. El AGC
     // siguiente es sólo presentación y no vuelve a SQI ni a los estimadores.
-    const filtered = this.bandpassFilter.filter(pulseValue);
-    const morphFiltered = this.morphBandpassFilter.filter(morphValue);
+    const filtered = this.bandpassFilter.filter(boundedPulse);
+    const morphFiltered = this.morphBandpassFilter.filter(boundedMorph);
     const enhanced = applyPulseAgc(
       this.pulseAgcState,
       filtered,
@@ -944,7 +1008,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
  *    el estado degrada a UNSTABLE: la validacion es CONTINUA, no solo al adquirir.
  */
   private reconcileStableContact(): void {
-    if (!this.fingerDetected || !this.lastInstantFinger) {
+    if (!this.fingerDetected || (!this.lastInstantFinger && this.instantLostStreak > 2)) {
       if (this.contactState === 'STABLE_CONTACT') {
         this.contactState = 'UNSTABLE_CONTACT';
       }
@@ -1407,6 +1471,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   private resetSignalTrackingBuffers(): void {
     this.analysisAnchor = null;
+    this.hasLastRawPulse = false;
+    this.lastRawPulseValue = 0;
+    this.hasLastRawMorph = false;
+    this.lastRawMorphValue = 0;
+    this.invalidObservationStreak = 0;
     this.rawBuffer.reset();
     this.filteredBuffer.reset();
     this.filteredTimestampBuffer.reset();
