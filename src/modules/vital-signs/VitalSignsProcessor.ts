@@ -1017,6 +1017,7 @@ export class VitalSignsProcessor {
     this.rgbData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
     this.opticalEnvironment = { ...DEFAULT_OPTICAL_ENVIRONMENT };
     this.lastBpIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
+    this.lastBpMeasuredIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
     this.lastBpCalibrationWeight = 0;
     this.lastBpPressureQuality = 1;
     this.lastPpgPerfusionIndex = 0;
