@@ -2,6 +2,9 @@
  * Perfil de cámara en runtime.
  * Una política común, ajustada por cadencia observada; la marca no prueba calidad.
  */
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+
+const OPTICAL = VITAL_THRESHOLDS.OPTICAL;
 export interface CameraRuntimeHints {
   /** Captura web sin garantía fotométrica: mantiene la tolerancia de contacto. */
   constrained: boolean;
@@ -14,9 +17,17 @@ export interface CameraRuntimeHints {
   instantLostToNoContact: number;
   bufferResetAfterNoContact: number;
   gateRangeScale: number;
+  /**
+   * Temperatura de color del iluminante (K) expuesta por el ISP. Es una
+   * magnitud óptica medida; null cuando la plataforma no la publica.
+   */
+  illuminantCctK: number | null;
 }
 
-const TOLERANT_DEFAULT: Omit<CameraRuntimeHints, 'torchReliable' | 'constrained'> = {
+const TOLERANT_DEFAULT: Omit<
+  CameraRuntimeHints,
+  'torchReliable' | 'constrained' | 'illuminantCctK'
+> = {
   minPiScale: 0.1,
   ensembleConfScale: 0.5,
   liveFingerMissGrace: 32,
@@ -37,6 +48,18 @@ export function inferCameraRuntimeHints(
   const torchActive = cameraDiag?.torchActive === true;
   const torchReliable = torchSupported && torchActive;
 
+  const settings = cameraDiag?.settings && typeof cameraDiag.settings === 'object'
+    ? cameraDiag.settings as Record<string, unknown>
+    : undefined;
+  const rawCct = settings?.colorTemperature ?? cameraDiag?.colorTemperature;
+  const illuminantCctK =
+    typeof rawCct === 'number' &&
+    Number.isFinite(rawCct) &&
+    rawCct >= OPTICAL.MIN_ILLUMINANT_CCT_K &&
+    rawCct <= OPTICAL.MAX_ILLUMINANT_CCT_K
+      ? rawCct
+      : null;
+
   const constrained = true;
 
   let profile = { ...TOLERANT_DEFAULT };
@@ -52,6 +75,7 @@ export function inferCameraRuntimeHints(
   return {
     constrained,
     torchReliable,
+    illuminantCctK,
     ...profile,
   };
 }

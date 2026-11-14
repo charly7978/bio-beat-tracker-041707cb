@@ -86,6 +86,12 @@ interface VitalSignsProcessorAPI {
   resetRespirationWindow: () => void;
   setPlacementMode: (mode: FingerPlacementMode) => void;
   setRGBData: (data: RGBData) => void;
+  setOpticalEnvironment: (environment: {
+    illuminantCctK?: number | null;
+    contactPressureScore?: number;
+    blanching?: number;
+    seal?: number;
+  }) => void;
   getRGBStats: () => { redAC: number; redDC: number; greenAC: number; greenDC: number; blueAC?: number; blueDC?: number; rgRatio: number; ratioOfRatios: number };
 }
 
@@ -776,6 +782,17 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     if (dspDue) {
       vitalSignsFrameCounter.current = 0;
       const rgbStats = processVitalSigns.getRGBStats();
+
+      // Condiciones ópticas medidas del frame: CCT del iluminante (cámara) y
+      // presión de contacto (modelo transmural). Alimentan la mBLL y el ajuste
+      // físico de PA; no son constantes inventadas.
+      const framePressure = diag?.placementEvidence;
+      processVitalSigns.setOpticalEnvironment({
+        illuminantCctK: cameraHintsRef.current.illuminantCctK ?? null,
+        contactPressureScore: framePressure?.pressureScore,
+        blanching: framePressure?.blanching,
+        seal: framePressure?.seal,
+      });
 
       if (rgbStats.redDC > 0 && rgbStats.greenDC > 0) {
         processVitalSigns.setRGBData({

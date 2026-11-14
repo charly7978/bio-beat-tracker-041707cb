@@ -3,6 +3,7 @@ import { VitalSignsProcessor, VitalSignsResult, RGBData } from '../modules/vital
 import { createDefaultVitalSignsResult } from '../lib/vitals/defaultVitalSignsResult';
 import type { SignalQualityMetrics } from '../types/measurements';
 import type { TimedSignalSample } from '../lib/signal/timedSamples';
+import type { OpticalEnvironment } from '../lib/vitals/opticalCalibrationModel';
 
 /**
  * HOOK DE SIGNOS VITALES - OPTIMIZADO
@@ -45,6 +46,10 @@ export const useVitalSignsProcessor = () => {
 
   const setPlacementMode = useCallback((mode: import('../types/signal').FingerPlacementMode) => {
     processorRef.current?.setPlacementMode(mode);
+  }, []);
+
+  const setOpticalEnvironment = useCallback((environment: Partial<OpticalEnvironment>) => {
+    processorRef.current?.setOpticalEnvironment(environment);
   }, []);
   
   const processSignal = useCallback((
@@ -138,6 +143,7 @@ export const useVitalSignsProcessor = () => {
     resetRespirationWindow,
     setPlacementMode,
     setRGBData,
+    setOpticalEnvironment,
     reset,
     fullReset,
     startCalibration,

@@ -6,6 +6,11 @@
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { clamp } from '@/utils/math';
 import { MLP_WEIGHTS } from './mlpWeights';
+import {
+  applyBpPhysicalCalibration,
+  type BpPhysicalCalibration,
+  type OpticalEnvironment,
+} from './opticalCalibrationModel';
 
 export interface PwaMedianFeatures {
   bDivA: number;
@@ -44,6 +49,15 @@ export interface PwaBpRaw {
   resistanceIndex: number;
   complianceIndex: number;
   reflectionIndex: number;
+  /** Peso [0..1] del ajuste físico calibrado en la estimación. */
+  calibrationWeight: number;
+  /** Calidad del apoyo en presión para la morfología [0..1] (0.5 = óptimo). */
+  pressureQuality: number;
+}
+
+export interface BpOpticalContext {
+  calibration?: BpPhysicalCalibration | null;
+  environment?: Partial<OpticalEnvironment> | null;
 }
 
 function norm01(value: number, low: number, high: number): number {
@@ -216,7 +230,7 @@ export function estimatePhysiologicalBp(
   f: PwaMedianFeatures,
   ctx: PwaBpContext,
   profile?: AnthropometricProfile | null,
-  calibrationOffsets?: { sbpOffset: number; dbpOffset: number } | null,
+  optical?: BpOpticalContext | null,
 ): PwaBpRaw {
   const p = profile ?? { ageYears: 35, heightCm: 172, weightKg: 70, isMale: true };
   const heightFactor = p.heightCm > 0 ? p.heightCm / 100 : 1.72;
@@ -250,30 +264,24 @@ export function estimatePhysiologicalBp(
   ];
 
   const mlp = runMlpBpModel(normInputs);
-  let sbpMlp = mlp.sbp;
-  let dbpMlp = mlp.dbp;
-
-  // Adaptación de ganancia del MLP por calibración de referencia
-  if (calibrationOffsets) {
-    const sbpGain = 1.0 + (calibrationOffsets.sbpOffset / 120.0);
-    const dbpGain = 1.0 + (calibrationOffsets.dbpOffset / 80.0);
-    sbpMlp *= sbpGain;
-    dbpMlp *= dbpGain;
-  }
+  const sbpMlp = mlp.sbp;
+  const dbpMlp = mlp.dbp;
 
   // 2. PHYSICS-BASED: Modelo Hemodinámico Físico de 3 elementos (Windkessel)
   const indices = computePhysiologicalIndices(f, ctx, profile);
-  let resistanceIndex = indices.resistanceIndex;
-  let complianceIndex = indices.complianceIndex;
-  const reflectionIndex = indices.reflectionIndex;
 
-  // Adaptación interna de parámetros físicos basado en offsets de calibración activa
-  if (calibrationOffsets) {
-    const rAdjust = calibrationOffsets.sbpOffset * 0.0015;
-    const cAdjust = -calibrationOffsets.dbpOffset * 0.0025;
-    resistanceIndex = clamp(resistanceIndex + rAdjust, 0, 1);
-    complianceIndex = clamp(complianceIndex + cAdjust, 0.05, 1);
-  }
+  // La referencia de tensiómetro no se suma como offset: fija la resistencia y
+  // la compliancia físicas que reproducen su MAP y su presión de pulso. El peso
+  // decae si la presión de contacto o la CCT actuales se alejan de las de
+  // calibración.
+  const calibrated = applyBpPhysicalCalibration({
+    indices,
+    environment: optical?.environment ?? null,
+    calibration: optical?.calibration ?? null,
+  });
+  const resistanceIndex = calibrated.resistanceIndex;
+  const complianceIndex = calibrated.complianceIndex;
+  const reflectionIndex = calibrated.reflectionIndex;
 
   const mapPhys = VITAL_THRESHOLDS.BP.MAP_MIN + resistanceIndex * (VITAL_THRESHOLDS.BP.MAP_MAX - VITAL_THRESHOLDS.BP.MAP_MIN);
   const ppPhys = VITAL_THRESHOLDS.BP.PP_MIN + 
@@ -287,18 +295,38 @@ export function estimatePhysiologicalBp(
   const fq = assessFeatureQualityLocal(f);
   // Con calidad de pulso alta (fq >= 72), confiamos más en la precisión del MLP.
   // Con calidad baja o ruido (fq < 48), nos aferramos al modelo físico hemodinámico Windkessel.
-  const wMlp = clamp((fq - 40) / 40, 0.25, 0.85);
+  // Una calibración física válida reduce el peso del MLP: la referencia real
+  // restringe el estado hemodinámico y la rama física es la que la reproduce.
+  const baseMlpWeight = clamp((fq - 40) / 40, 0.25, 0.85);
+  const wMlp = clamp(
+    baseMlpWeight * (1 - VITAL_THRESHOLDS.OPTICAL.BP_CALIBRATION_FUSION_WEIGHT * calibrated.calibrationWeight),
+    0.08,
+    0.85,
+  );
 
   let sbp = sbpMlp * wMlp + sbpWindkessel * (1.0 - wMlp);
   let dbp = dbpMlp * wMlp + dbpWindkessel * (1.0 - wMlp);
 
-  if (profile) {
-    // Si no está calibrado, aplicamos pequeñas compensaciones de sexo por literatura
-    if (!calibrationOffsets) {
-      const genderFactor = profile.isMale ? 1.0 : 0.92;
-      sbp *= genderFactor;
-      dbp *= (profile.isMale ? 1.0 : 0.95);
-    }
+  if (profile && calibrated.calibrationWeight <= 0) {
+    // Sin calibración física, la compensación de sexo documentada sigue siendo
+    // una corrección poblacional, no una calibración del dispositivo.
+    const genderFactor = profile.isMale ? 1.0 : 0.92;
+    sbp *= genderFactor;
+    dbp *= (profile.isMale ? 1.0 : 0.95);
+  }
+
+  // La referencia del tensiómetro restringe dos agregados físicos: la MAP y la
+  // presión de pulso. Se corrigen en ese espacio (no como offsets de SBP/DBP),
+  // conservando la morfología medida. Con condiciones coincidentes el peso es 1
+  // y el modelo reproduce la referencia; al alejarse, la corrección se desvanece.
+  if (optical?.calibration && calibrated.calibrationWeight > 0) {
+    const mapModel = dbp + (sbp - dbp) / 3;
+    const ppModel = sbp - dbp;
+    const w = calibrated.calibrationWeight;
+    const mapCorrected = mapModel + (optical.calibration.mapRef - mapModel) * w;
+    const ppCorrected = ppModel + (optical.calibration.ppRef - ppModel) * w;
+    dbp = mapCorrected - ppCorrected / 3;
+    sbp = mapCorrected + (2 / 3) * ppCorrected;
   }
 
   // Garantizar coherencia hemodinámica directa de la fusión
@@ -316,6 +344,8 @@ export function estimatePhysiologicalBp(
     resistanceIndex,
     complianceIndex,
     reflectionIndex,
+    calibrationWeight: calibrated.calibrationWeight,
+    pressureQuality: calibrated.pressureQuality,
   };
 }
 

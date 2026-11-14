@@ -17,19 +17,19 @@ function results(spo2: number | null, bp: { systolic: number; diastolic: number 
 
 describe('calibration reading integrity', () => {
   it('never fills a missing measurement with 98 or 120/80', () => {
-    expect(buildCalibrationUpdates(results(null, null), { bp: { systolic: 120, diastolic: 80 }, spo2Offset: 2 })).toEqual({});
+    expect(buildCalibrationUpdates(results(null, null), { bp: { systolic: 120, diastolic: 80 }, spo2Value: 98 })).toEqual({});
   });
   it('does not clamp a real oxygen result into a normal range', () => {
-    expect(buildCalibrationUpdates(results(85, null), { spo2Offset: -2 }).spo2?.value).toBe(83);
+    expect(buildCalibrationUpdates(results(85, null), { spo2Value: 83 }).spo2?.value).toBe(83);
   });
   it('preserves floating point precision and does not modify the original reading', () => {
     const raw = results(95.25, { systolic: 131.25, diastolic: 84.5 });
-    const update = buildCalibrationUpdates(raw, { spo2Offset: 0.5 });
+    const update = buildCalibrationUpdates(raw, { spo2Value: 95.75 });
     expect(update.spo2?.value).toBe(95.75);
     expect(raw.spo2.value).toBe(95.25);
     expect(update.bloodPressure).toBeUndefined();
   });
   it('does not promote low quality measurements to VALID', () => {
-    expect(buildCalibrationUpdates(results(95, { systolic: 120, diastolic: 80 }, 'LOW_SIGNAL_QUALITY'), { bp: { systolic: 125, diastolic: 85 }, spo2Offset: 2 })).toEqual({});
+    expect(buildCalibrationUpdates(results(95, { systolic: 120, diastolic: 80 }, 'LOW_SIGNAL_QUALITY'), { bp: { systolic: 125, diastolic: 85 }, spo2Value: 97 })).toEqual({});
   });
 });

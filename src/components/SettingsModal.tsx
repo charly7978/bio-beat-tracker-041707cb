@@ -10,6 +10,14 @@ import {
 } from 'lucide-react';
 import { buildCalibrationUpdates } from '@/lib/measurement/calibrationUpdates';
 import { CalibrationManager } from '@/modules/vital-signs/CalibrationManager';
+import {
+  buildBpPhysicalCalibration,
+  buildSpo2OpticalProfile,
+  normalizeOpticalEnvironment,
+  resolveSpo2OpticalState,
+  type BpMorphologyIndices,
+  type OpticalEnvironment,
+} from '@/lib/vitals/opticalCalibrationModel';
 import { supabase } from '@/integrations/supabase/client';
 import { clearLocalMeasurements, decryptLocalMeasurements } from '@/hooks/useSaveMeasurement';
 import { toast } from '@/hooks/use-toast';
@@ -187,36 +195,94 @@ export function SettingsModal({
     const spo2Val = parseInt(refSpo2, 10);
     const calib = CalibrationManager.getInstance();
 
+    if (!lastValidResults) {
+      toast({
+        title: 'Sin medición',
+        description: 'Completa una medición con señal óptica válida antes de calibrar.',
+      });
+      return;
+    }
+
+    const spo2Measurement = lastValidResults.spo2;
+    const bpMeasurement = lastValidResults.bloodPressure;
+    const environment = normalizeOpticalEnvironment(
+      (bpMeasurement.diagnostics?.opticalEnvironment ??
+        spo2Measurement.diagnostics?.opticalEnvironment) as Partial<OpticalEnvironment> | undefined,
+    );
+    const now = Date.now();
+
     let calibratedBP = false;
     let calibratedSpo2 = false;
+    let spo2Ratio = NaN;
+    let spo2Profile: ReturnType<typeof buildSpo2OpticalProfile> = null;
 
-    if (sysVal && diaVal) {
-      if (sysVal < 70 || sysVal > 220 || diaVal < 40 || diaVal > 130) {
+    if (sysVal || diaVal) {
+      if (!(sysVal && diaVal) || sysVal < 70 || sysVal > 220 || diaVal < 40 || diaVal > 130) {
         toast({
           title: 'Valores fuera de rango',
           description: 'Sistólica: 70-220 mmHg, Diastólica: 40-130 mmHg.',
         });
         return;
       }
-
-      const lastBP = lastValidResults?.bloodPressure.value;
-      if (lastBP && lastValidResults?.bloodPressure.status === 'VALID') {
-        const sbpOffset = sysVal - lastBP.systolic;
-        const dbpOffset = diaVal - lastBP.diastolic;
-
-        calib.addProfile({
-          id: `bp_${Date.now()}`,
-          type: 'BP',
-          deviceId: 'camera_ppg',
-          modelName: 'PWA Engine v4',
-          coefficients: { sbpOffset, dbpOffset },
-          referenceValues: { systolic: sysVal, diastolic: diaVal },
-          createdAt: Date.now(),
-          expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
-          method: 'cuff_reference',
+      if (bpMeasurement.value === null) {
+        toast({
+          title: 'Medición no calibrable',
+          description: 'No hay una estimación de presión arterial vigente. Repite la medición.',
         });
-        calibratedBP = true;
+        return;
       }
+
+      const rawIndices = bpMeasurement.diagnostics?.morphologyIndices as
+        | Partial<BpMorphologyIndices>
+        | undefined;
+      const indices: BpMorphologyIndices | null =
+        rawIndices &&
+        Number.isFinite(rawIndices.resistanceIndex) &&
+        Number.isFinite(rawIndices.complianceIndex) &&
+        Number.isFinite(rawIndices.reflectionIndex)
+          ? {
+            resistanceIndex: rawIndices.resistanceIndex!,
+            complianceIndex: rawIndices.complianceIndex!,
+            reflectionIndex: rawIndices.reflectionIndex!,
+          }
+          : null;
+
+      if (!indices) {
+        toast({
+          title: 'Medición no calibrable',
+          description: 'No hay índices morfológicos de esta medición. Repite la medición con el dedo bien apoyado.',
+        });
+        return;
+      }
+
+      const optical = buildBpPhysicalCalibration({
+        referenceSystolic: sysVal,
+        referenceDiastolic: diaVal,
+        indices,
+        environment,
+        createdAt: now,
+      });
+      if (!optical) {
+        toast({
+          title: 'Referencia incompatible',
+          description: 'La referencia no produce un estado hemodinámico fisiológico coherente.',
+        });
+        return;
+      }
+
+      calib.addProfile({
+        id: `bp_${now}`,
+        type: 'BP',
+        deviceId: 'camera_ppg',
+        modelName: 'Windkessel físico (referencia de tensiómetro)',
+        coefficients: {},
+        referenceValues: { systolic: sysVal, diastolic: diaVal },
+        optical,
+        createdAt: now,
+        expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+        method: 'cuff_reference_windkessel',
+      });
+      calibratedBP = true;
     }
 
     if (spo2Val) {
@@ -227,24 +293,51 @@ export function SettingsModal({
         });
         return;
       }
-
-      const lastSpo2 = lastValidResults?.spo2.value;
-      if (lastSpo2 && lastValidResults?.spo2.status === 'VALID') {
-        const spo2Offset = spo2Val - lastSpo2;
-
-        calib.addProfile({
-          id: `spo2_${Date.now()}`,
-          type: 'SPO2',
-          deviceId: 'camera_ppg',
-          modelName: 'Beer-Lambert Camera Proxy',
-          coefficients: { spo2Offset },
-          referenceValues: { spo2: spo2Val },
-          createdAt: Date.now(),
-          expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
-          method: 'oximeter_reference',
+      if (spo2Measurement.value === null) {
+        toast({
+          title: 'Medición no calibrable',
+          description: 'No hay una estimación de SpO₂ vigente. Repite la medición.',
         });
-        calibratedSpo2 = true;
+        return;
       }
+
+      const rawRatio = spo2Measurement.diagnostics?.rValue;
+      spo2Ratio = typeof rawRatio === 'number' && Number.isFinite(rawRatio) ? rawRatio : NaN;
+      if (!Number.isFinite(spo2Ratio)) {
+        toast({
+          title: 'Medición no calibrable',
+          description: 'No hay cociente óptico R de esta medición. Repite la medición con señal estable.',
+        });
+        return;
+      }
+
+      spo2Profile = buildSpo2OpticalProfile({
+        referenceSpo2: spo2Val,
+        ratio: spo2Ratio,
+        environment,
+        createdAt: now,
+      });
+      if (!spo2Profile) {
+        toast({
+          title: 'Referencia incompatible',
+          description: 'La referencia no produce una relación de camino pulsátil físicamente válida.',
+        });
+        return;
+      }
+
+      calib.addProfile({
+        id: `spo2_${now}`,
+        type: 'SPO2',
+        deviceId: 'camera_ppg',
+        modelName: 'Beer–Lambert modificada (HbO2/Hb)',
+        coefficients: {},
+        referenceValues: { spo2: spo2Val },
+        optical: spo2Profile,
+        createdAt: now,
+        expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+        method: 'oximeter_reference_mbll',
+      });
+      calibratedSpo2 = true;
     }
 
     if (calibratedBP || calibratedSpo2) {
@@ -252,21 +345,34 @@ export function SettingsModal({
       setRefDia('');
       setRefSpo2('');
 
-      if (lastValidResults) {
-        const bp = lastValidResults.bloodPressure.value;
-        const activeSpo2 = calib.getActiveProfile('SPO2');
-        const updates = buildCalibrationUpdates(lastValidResults, {
-          bp: calibratedBP && bp ? calib.applyBloodPressureCalibration(bp.systolic, bp.diastolic) : undefined,
-          spo2Offset: calibratedSpo2 ? (activeSpo2?.coefficients.spo2Offset ?? 0) : undefined,
+      const updates: Partial<VitalSignsResult> = {};
+      if (calibratedBP) {
+        updates.bloodPressure = {
+          ...lastValidResults.bloodPressure,
+          calibration: calib.getCalibrationInfo('BP'),
+        };
+      }
+      if (calibratedSpo2) {
+        const opticalState = spo2Profile
+          ? resolveSpo2OpticalState({
+            ratio: spo2Ratio,
+            environment,
+            profile: spo2Profile,
+          })
+          : null;
+        const next = buildCalibrationUpdates(lastValidResults, {
+          spo2Value: opticalState?.saturationPct,
         });
-        if (updates.bloodPressure) updates.bloodPressure.calibration = calib.getCalibrationInfo('BP');
-        if (updates.spo2) updates.spo2.calibration = calib.getCalibrationInfo('SPO2');
+        const spo2Update = next.spo2 ?? lastValidResults.spo2;
+        updates.spo2 = { ...spo2Update, calibration: calib.getCalibrationInfo('SPO2') };
+      }
+      if (updates.bloodPressure || updates.spo2) {
         onCalibrationUpdated(updates);
       }
 
       toast({
-        title: 'Calibración guardada',
-        description: 'Los factores de calibración han sido actualizados y están vigentes.',
+        title: 'Calibración física guardada',
+        description: 'El modelo se ajustó con la referencia real y las condiciones ópticas medidas.',
         duration: 3500,
       });
     } else {
@@ -506,6 +612,12 @@ export function SettingsModal({
                   <Activity className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Calibración Cruzada con Dispositivo Clínico</span>
                 </div>
+
+                <p className="text-[10px] text-zinc-500 leading-relaxed">
+                  Modelo físico: inversión Beer–Lambert modificada (HbO₂/Hb) para SpO₂ y
+                  Windkessel para presión arterial. La referencia ajusta los parámetros
+                  físicos con la temperatura de color y la presión de contacto medidas.
+                </p>
 
                 <div className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-3.5 space-y-3.5">
                   {lastValidResults ? (

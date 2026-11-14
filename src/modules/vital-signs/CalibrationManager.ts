@@ -1,7 +1,14 @@
 import { CalibrationInfo } from '../../types/measurements';
 import type { AnthropometricProfile } from '@/lib/vitals/pwaPhysiologicalBpEngine';
+import type {
+  BpPhysicalCalibration,
+  OpticalEnvironment,
+  SpO2OpticalCalibration,
+} from '@/lib/vitals/opticalCalibrationModel';
 
 export type CalibrationType = 'SPO2' | 'BP' | 'DEVICE' | 'PPG_BASELINE';
+
+export type CalibrationOpticalProfile = SpO2OpticalCalibration | BpPhysicalCalibration;
 
 export interface CalibrationProfile {
   id: string;
@@ -10,6 +17,12 @@ export interface CalibrationProfile {
   modelName: string;
   coefficients: Record<string, number>;
   referenceValues: Record<string, number>;
+  /**
+   * Ajuste físico derivado de una medida de referencia real. Es la única
+   * fuente que puede aplicar una calibración: si falta, el perfil es legado y
+   * no se usa para modificar ninguna lectura.
+   */
+  optical?: CalibrationOpticalProfile;
   createdAt: number;
   expiresAt: number;
   method: string;
@@ -120,42 +133,56 @@ export class CalibrationManager {
   }
 
   public getCalibrationInfo(type: CalibrationType): CalibrationInfo {
-    let profile = this.getActiveProfile(type);
-    if (!profile) {
-      const candidates = Array.from(this.profiles.values())
-        .filter((p) => p.type === type)
-        .sort((a, b) => b.createdAt - a.createdAt);
-      profile = candidates[0];
-    }
     const now = Date.now();
-    const expired = !!(profile && profile.expiresAt <= now);
+    const candidates = Array.from(this.profiles.values())
+      .filter((p) => p.type === type)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const active = this.getActiveProfile(type);
+    const latest = active ?? candidates[0];
+    const physical = candidates.find((p) => !!p.optical && p.expiresAt > now);
+    const expired = !!(latest && latest.expiresAt <= now);
     return {
       required: type === 'BP' || type === 'SPO2',
-      available: !!profile && !expired,
+      available: !!physical,
       expired,
-      profileId: profile?.id,
-      lastCalibrationAt: profile?.createdAt,
-      expiresAt: profile?.expiresAt,
-      method: profile?.method
+      profileId: (physical ?? latest)?.id,
+      lastCalibrationAt: (physical ?? latest)?.createdAt,
+      expiresAt: (physical ?? latest)?.expiresAt,
+      method: (physical ?? latest)?.method
     };
   }
 
-  /** Aplica offsets de perfil BP vigente (referencia tensiómetro). */
-  public applyBloodPressureCalibration(
-    systolic: number,
-    diastolic: number,
-  ): { systolic: number; diastolic: number; applied: boolean } {
-    const profile = this.getActiveProfile('BP');
-    if (!profile || profile.expiresAt <= Date.now()) {
-      return { systolic, diastolic, applied: false };
-    }
-    const sbpOff = profile.coefficients.sbpOffset ?? profile.coefficients.systolicOffset ?? 0;
-    const dbpOff = profile.coefficients.dbpOffset ?? profile.coefficients.diastolicOffset ?? 0;
-    return {
-      systolic: systolic + sbpOff,
-      diastolic: diastolic + dbpOff,
-      applied: sbpOff !== 0 || dbpOff !== 0,
-    };
+  private latestPhysicalProfile(
+    type: CalibrationType,
+    model: 'MBLL_V1' | 'WINDKESSEL_V1',
+  ): CalibrationProfile | null {
+    const now = Date.now();
+    const active = this.getActiveProfile(type);
+    if (active?.optical?.model === model && active.expiresAt > now) return active;
+    const valid = Array.from(this.profiles.values())
+      .filter((p) => p.type === type && p.expiresAt > now && p.optical?.model === model)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    return valid[0] ?? null;
+  }
+
+  /** Perfil óptico SpO2 vigente (mBLL) o null si no hay calibración física. */
+  public getSpo2OpticalCalibration(): SpO2OpticalCalibration | null {
+    const profile = this.latestPhysicalProfile('SPO2', 'MBLL_V1');
+    return profile?.optical?.model === 'MBLL_V1' ? profile.optical : null;
+  }
+
+  /** Calibración física de PA vigente (Windkessel) o null. */
+  public getBpPhysicalCalibration(): BpPhysicalCalibration | null {
+    const profile = this.latestPhysicalProfile('BP', 'WINDKESSEL_V1');
+    return profile?.optical?.model === 'WINDKESSEL_V1' ? profile.optical : null;
+  }
+
+  /** Condiciones ópticas registradas en la calibración vigente. */
+  public getCalibrationEnvironment(type: CalibrationType): OpticalEnvironment | null {
+    const model = type === 'SPO2' ? 'MBLL_V1' : type === 'BP' ? 'WINDKESSEL_V1' : null;
+    if (!model) return null;
+    const profile = this.latestPhysicalProfile(type, model);
+    return profile?.optical?.referenceEnvironment ?? null;
   }
 
   public reset(): void {

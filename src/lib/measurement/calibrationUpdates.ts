@@ -3,7 +3,7 @@ import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor
 /** Only update an actually measured modality; never manufacture a valid reading. */
 export function buildCalibrationUpdates(
   results: VitalSignsResult,
-  adjustments: { bp?: { systolic: number; diastolic: number }; spo2Offset?: number },
+  adjustments: { bp?: { systolic: number; diastolic: number }; spo2Value?: number },
 ): Partial<VitalSignsResult> {
   const updates: Partial<VitalSignsResult> = {};
   const bp = results.bloodPressure;
@@ -13,10 +13,9 @@ export function buildCalibrationUpdates(
     updates.bloodPressure = { ...bp, value: adjustments.bp };
   }
   const spo2 = results.spo2;
-  if (adjustments.spo2Offset !== undefined && Number.isFinite(adjustments.spo2Offset) &&
+  if (adjustments.spo2Value !== undefined && Number.isFinite(adjustments.spo2Value) &&
       spo2.status === 'VALID' && spo2.value !== null && Number.isFinite(spo2.value)) {
-    const value = spo2.value + adjustments.spo2Offset;
-    if (Number.isFinite(value)) updates.spo2 = { ...spo2, value };
+    updates.spo2 = { ...spo2, value: adjustments.spo2Value };
   }
   return updates;
 }

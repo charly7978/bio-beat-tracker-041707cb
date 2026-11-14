@@ -21,18 +21,63 @@ export const VITAL_THRESHOLDS = {
     CRITICAL_LOW: 90,
     R_VALUE_MIN: 0.1,
     R_VALUE_MAX: 2.5,
-    /** SpO2 = intercept − slope × R_mediana (calibración smartphone) */
-    R_MODEL_INTERCEPT: 103,
-    R_MODEL_SLOPE: 11,
-    /** Coeficientes del modelo cuadrático mejorado */
-    R_MODEL_A: -3.5,
-    R_MODEL_B: -7.5,
-    R_MODEL_C: 104,
     DISPLAY_CAP: 100,
     R_HISTORY_SAMPLES: 15,
     MIN_PI_PERCENT: 0.02,
     MIN_RED_DC: 10,
     MIN_GREEN_DC: 5,
+  },
+
+  /**
+   * ÓPTICA FÍSICA (Beer–Lambert modificada) — fuente única del modelo óptico.
+   *
+   * La saturación se obtiene de la inversión exacta de la ley de Beer–Lambert
+   * modificada con los coeficientes de extinción molar de HbO2/Hb (Prahl,
+   * OMLC; datos de Gratzer y Kollias) y la relación de camino pulsátil entre
+   * canales. No hay polinomios ni offsets inventados.
+   *
+   * La "temperatura" del modelo es la temperatura de color correlacionada
+   * (CCT) del iluminante, medida por la cámara (`colorTemperature` del track
+   * cuando el ISP la expone). La CCT desplaza el centroide efectivo de cada
+   * canal, y con él los coeficientes de extinción efectivos: es una magnitud
+   * óptica medida, no una temperatura corporal estimada.
+   *
+   * La "presión" es el grado continuo del modelo transmural ya medido por el
+   * pipeline (0 = apoyo leve, 0.5 = óptimo, 1 = excesivo). El estudio con
+   * manguito digital (Sirkiä et al., Biomed. Eng. Adv. 7:100123, 2024) mide
+   * hasta ~1.9 puntos porcentuales de variación de SpO2 con la presión de
+   * contacto; el modelo convierte ese sesgo publicado en un ajuste de la
+   * relación de camino pulsátil, no en un offset de SpO2.
+   */
+  OPTICAL: {
+    /** CCT nominal del flash LED blanco cuando el ISP no expone `colorTemperature`. */
+    DEFAULT_ILLUMINANT_CCT_K: 5500,
+    MIN_ILLUMINANT_CCT_K: 1500,
+    MAX_ILLUMINANT_CCT_K: 15000,
+    /** Modelo de canal de cámara: centro y ancho FWHM (nm) del filtro de color. */
+    RED_CENTER_NM: 660,
+    RED_FWHM_NM: 60,
+    GREEN_CENTER_NM: 550,
+    GREEN_FWHM_NM: 50,
+    /**
+     * Relación nominal de camino pulsátil verde/rojo para geometría de
+     * transmisión con dedo. Es una constante geométrica del sensor: un perfil
+     * calibrado con oxímetro la reemplaza por la del dispositivo del usuario.
+     */
+    NOMINAL_PATH_RATIO: 0.0128,
+    PATH_RATIO_MIN: 0.0005,
+    PATH_RATIO_MAX: 0.5,
+    /** Variación máxima publicada de SpO2 con la presión de contacto (pp). */
+    PRESSURE_BIAS_PCT_FULL_SCALE: 1.9,
+    /** Tope de la corrección por presión (pp) para no extrapolar la evidencia. */
+    PRESSURE_BIAS_MAX_PCT: 2.5,
+    /** Tolerancias de validez del perfil: fuera de ellas el peso cae. */
+    CALIBRATION_PRESSURE_TOLERANCE: 0.20,
+    CALIBRATION_TEMP_TOLERANCE_K: 1500,
+    /** Peso máximo del ajuste físico calibrado (1 = reproduce la referencia). */
+    CALIBRATION_MAX_WEIGHT: 1.0,
+    /** Peso del ajuste físico BP cuando la calibración es plenamente válida. */
+    BP_CALIBRATION_FUSION_WEIGHT: 0.65,
   },
   
   /** Geometría dedo: unificar punta (HR/SpO2) y almohadilla (PA) */

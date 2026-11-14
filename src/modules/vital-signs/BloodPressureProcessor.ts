@@ -10,6 +10,11 @@ import {
   type PwaMedianFeatures,
 } from '@/lib/vitals/pwaPhysiologicalBpEngine';
 import { CalibrationManager } from './CalibrationManager';
+import {
+  DEFAULT_OPTICAL_ENVIRONMENT,
+  normalizeOpticalEnvironment,
+  type OpticalEnvironment,
+} from '@/lib/vitals/opticalCalibrationModel';
 
 export interface BPEstimate {
   systolic: number;
@@ -19,6 +24,14 @@ export interface BPEstimate {
   confidence: 'HIGH' | 'MEDIUM' | 'LOW' | 'INSUFFICIENT';
   cyclesUsed: number;
   featureQuality: number;
+  /** Índices físicos usados por el modelo Windkessel (calibrables). */
+  resistanceIndex: number;
+  complianceIndex: number;
+  reflectionIndex: number;
+  /** Peso [0..1] del ajuste físico calibrado. */
+  calibrationWeight: number;
+  /** Calidad del apoyo en presión para la morfología [0..1]. */
+  pressureQuality: number;
 }
 
 const BUFFER_MAX = 24;
@@ -42,9 +55,17 @@ export class BloodPressureProcessor {
   private estimateHistory: number[] = [];
 
   private anthropometric: AnthropometricProfile | null = null;
+  private opticalEnvironment: OpticalEnvironment = { ...DEFAULT_OPTICAL_ENVIRONMENT };
+  private lastIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
+  private lastCalibrationWeight = 0;
+  private lastPressureQuality = 1;
 
   setPlacementMode(mode: FingerPlacementMode): void {
     this.placementMode = mode;
+  }
+
+  setOpticalEnvironment(environment: Partial<OpticalEnvironment> | null | undefined): void {
+    this.opticalEnvironment = normalizeOpticalEnvironment(environment);
   }
 
   setAnthropometric(profile: AnthropometricProfile | null): void {
@@ -71,6 +92,8 @@ export class BloodPressureProcessor {
     const insufficient: BPEstimate = {
       systolic: 0, diastolic: 0, map: 0, pulsePressure: 0,
       confidence: 'INSUFFICIENT', cyclesUsed: 0, featureQuality: 0,
+      resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0,
+      calibrationWeight: 0, pressureQuality: 0,
     };
 
     if (!Number.isFinite(sampleRate) || sampleRate < 20 || sampleRate > 60) {
@@ -118,27 +141,38 @@ export class BloodPressureProcessor {
     const cyclePeriodMs = Math.max(280, mf.sutMs + mf.diastolicPhaseMs);
 
     const calib = CalibrationManager.getInstance();
-    const activeBpProfile = calib.getActiveProfile('BP');
-    const calibrationOffsets = activeBpProfile && activeBpProfile.expiresAt > Date.now() ? {
-      sbpOffset: activeBpProfile.coefficients.sbpOffset ?? activeBpProfile.coefficients.systolicOffset ?? 0,
-      dbpOffset: activeBpProfile.coefficients.dbpOffset ?? activeBpProfile.coefficients.diastolicOffset ?? 0,
-    } : null;
-
-    const raw = estimatePhysiologicalBp(mf, { hr, rmssd: rrVar.rmssd, cyclePeriodMs }, this.anthropometric, calibrationOffsets);
+    const raw = estimatePhysiologicalBp(
+      mf,
+      { hr, rmssd: rrVar.rmssd, cyclePeriodMs },
+      this.anthropometric,
+      {
+        calibration: calib.getBpPhysicalCalibration(),
+        environment: this.opticalEnvironment,
+      },
+    );
     let sbp = raw.systolic;
     let dbp = raw.diastolic;
+
+    this.lastIndices = {
+      resistanceIndex: raw.resistanceIndex,
+      complianceIndex: raw.complianceIndex,
+      reflectionIndex: raw.reflectionIndex,
+    };
+    this.lastCalibrationWeight = raw.calibrationWeight;
+    this.lastPressureQuality = raw.pressureQuality;
 
     if (!isPhysiologicalBp(sbp, dbp)) {
       return insufficient;
     }
 
-    const fq = this.assessFeatureQuality(mf, this.cycleBuffer.length);
+    const fqBase = this.assessFeatureQuality(mf, this.cycleBuffer.length);
+    // La morfología solo es fiable con un apoyo en presión próximo al óptimo:
+    // la presión de contacto deforma la onda (Sirkiä 2024). No se corrige el
+    // número: se baja la confianza cuando el apoyo no es válido.
+    const fq = Math.round(fqBase * (0.55 + 0.45 * raw.pressureQuality));
     let confidence: BPEstimate['confidence'] = 'LOW';
     if (fq >= VITAL_THRESHOLDS.BP.FEATURE_QUALITY_HIGH) confidence = 'HIGH';
     else if (fq >= VITAL_THRESHOLDS.BP.FEATURE_QUALITY_MEDIUM) confidence = 'MEDIUM';
-
-    // La estimación del motor ya incluye los ajustes del perfil antropométrico
-    // y de coherencia hemodinámica de forma nativa e integrada.
 
     if (this.lastSBP > 0) {
       sbp = this.lastSBP * (1 - EMA_ALPHA) + sbp * EMA_ALPHA;
@@ -165,33 +199,32 @@ export class BloodPressureProcessor {
 
     this.framesSinceLastEmit++;
     if (this.framesSinceLastEmit < EMIT_EVERY_N_FRAMES) {
-      const emitSbp = calibrationOffsets ? this.lastSBP - calibrationOffsets.sbpOffset : this.lastSBP;
-      const emitDbp = calibrationOffsets ? this.lastDBP - calibrationOffsets.dbpOffset : this.lastDBP;
-      return {
-        systolic: Math.round(emitSbp),
-        diastolic: Math.round(emitDbp),
-        map: Math.round(emitDbp + (emitSbp - emitDbp) / 3),
-        pulsePressure: Math.round(emitSbp - emitDbp),
-        confidence,
-        cyclesUsed: this.cycleBuffer.length,
-        featureQuality: fq,
-      };
+      return this.buildEmit(this.lastSBP, this.lastDBP, confidence, fq);
     }
     this.framesSinceLastEmit = 0;
 
+    return this.buildEmit(sbp, dbp, confidence, fq);
+  }
 
-
-    const finalSbp = calibrationOffsets ? sbp - calibrationOffsets.sbpOffset : sbp;
-    const finalDbp = calibrationOffsets ? dbp - calibrationOffsets.dbpOffset : dbp;
-
+  private buildEmit(
+    sbp: number,
+    dbp: number,
+    confidence: BPEstimate['confidence'],
+    fq: number,
+  ): BPEstimate {
     return {
-      systolic: Math.round(finalSbp),
-      diastolic: Math.round(finalDbp),
-      map: Math.round(finalDbp + (finalSbp - finalDbp) / 3),
-      pulsePressure: Math.round(finalSbp - finalDbp),
+      systolic: Math.round(sbp),
+      diastolic: Math.round(dbp),
+      map: Math.round(dbp + (sbp - dbp) / 3),
+      pulsePressure: Math.round(sbp - dbp),
       confidence,
       cyclesUsed: this.cycleBuffer.length,
       featureQuality: fq,
+      resistanceIndex: this.lastIndices.resistanceIndex,
+      complianceIndex: this.lastIndices.complianceIndex,
+      reflectionIndex: this.lastIndices.reflectionIndex,
+      calibrationWeight: this.lastCalibrationWeight,
+      pressureQuality: this.lastPressureQuality,
     };
   }
 
@@ -202,18 +235,6 @@ export class BloodPressureProcessor {
       this.estimateHistory.reduce((sum, v) => sum + (v - mean) ** 2, 0) / this.estimateHistory.length,
     );
     return variance < STALE_VARIANCE_THRESHOLD && confidence === 'LOW';
-  }
-
-  private buildThrottledEmit(confidence: BPEstimate['confidence'], fq: number): BPEstimate {
-    return {
-      systolic: Math.round(this.lastSBP),
-      diastolic: Math.round(this.lastDBP),
-      map: Math.round(this.lastDBP + (this.lastSBP - this.lastDBP) / 3),
-      pulsePressure: Math.round(this.lastSBP - this.lastDBP),
-      confidence,
-      cyclesUsed: this.cycleBuffer.length,
-      featureQuality: fq,
-    };
   }
 
   private staleOrInsufficient(insufficient: BPEstimate): BPEstimate {
@@ -230,23 +251,19 @@ export class BloodPressureProcessor {
       return insufficient;
     }
 
-    const calib = CalibrationManager.getInstance();
-    const activeBpProfile = calib.getActiveProfile('BP');
-    const sbpOff = activeBpProfile && activeBpProfile.expiresAt > Date.now()
-      ? (activeBpProfile.coefficients.sbpOffset ?? activeBpProfile.coefficients.systolicOffset ?? 0)
-      : 0;
-    const dbpOff = activeBpProfile && activeBpProfile.expiresAt > Date.now()
-      ? (activeBpProfile.coefficients.dbpOffset ?? activeBpProfile.coefficients.diastolicOffset ?? 0)
-      : 0;
-
     return {
-      systolic: Math.round(this.lastSBP - sbpOff),
-      diastolic: Math.round(this.lastDBP - dbpOff),
-      map: Math.round((this.lastDBP - dbpOff) + ((this.lastSBP - sbpOff) - (this.lastDBP - dbpOff)) / 3),
-      pulsePressure: Math.round((this.lastSBP - sbpOff) - (this.lastDBP - dbpOff)),
+      systolic: Math.round(this.lastSBP),
+      diastolic: Math.round(this.lastDBP),
+      map: Math.round(this.lastDBP + (this.lastSBP - this.lastDBP) / 3),
+      pulsePressure: Math.round(this.lastSBP - this.lastDBP),
       confidence: 'LOW',
       cyclesUsed: this.cycleBuffer.length,
       featureQuality: 0,
+      resistanceIndex: this.lastIndices.resistanceIndex,
+      complianceIndex: this.lastIndices.complianceIndex,
+      reflectionIndex: this.lastIndices.reflectionIndex,
+      calibrationWeight: this.lastCalibrationWeight,
+      pressureQuality: this.lastPressureQuality,
     };
   }
 
@@ -290,6 +307,9 @@ export class BloodPressureProcessor {
     this.lastConfidence = 'INSUFFICIENT';
     this.staleFrames = 0;
     this.estimateHistory = [];
+    this.lastIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
+    this.lastCalibrationWeight = 0;
+    this.lastPressureQuality = 1;
   }
 
 }

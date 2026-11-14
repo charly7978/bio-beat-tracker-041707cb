@@ -16,6 +16,11 @@ import { clamp } from '../../utils/math';
 import { estimateRespiratorySmartFusion } from '../../lib/vitals/respiratorySmartFusion';
 import type { FingerPlacementMode } from '../../types/signal';
 import { resampleTimedSignal, type TimedSignalSample } from '../../lib/signal/timedSamples';
+import {
+  DEFAULT_OPTICAL_ENVIRONMENT,
+  normalizeOpticalEnvironment,
+  type OpticalEnvironment,
+} from '../../lib/vitals/opticalCalibrationModel';
 
 const log = createLogger('VitalSignsProcessor');
 
@@ -101,6 +106,11 @@ export class VitalSignsProcessor {
 
   // RGB para SpO2
   private rgbData: RGBData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
+  /** Condiciones ópticas medidas del frame (CCT y presión de contacto). */
+  private opticalEnvironment: OpticalEnvironment = { ...DEFAULT_OPTICAL_ENVIRONMENT };
+  private lastBpIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
+  private lastBpCalibrationWeight = 0;
+  private lastBpPressureQuality = 1;
 
   // Gating de estabilidad (Consistencia)
   private stableFramesCount: number = 0;
@@ -187,6 +197,15 @@ export class VitalSignsProcessor {
 
   setRGBData(data: RGBData): void {
     this.rgbData = data;
+  }
+
+  /**
+   * Condiciones ópticas medidas en el frame:
+   *  - `illuminantCctK`: temperatura de color del iluminante expuesta por la cámara.
+   *  - `contactPressureScore`: grado continuo del modelo transmural.
+   */
+  setOpticalEnvironment(environment: Partial<OpticalEnvironment> | null | undefined): void {
+    this.opticalEnvironment = normalizeOpticalEnvironment(environment);
   }
 
   setPlacementMode(mode: FingerPlacementMode): void {
@@ -693,12 +712,15 @@ export class VitalSignsProcessor {
         status: spo2Status,
         reason:
           spo2Calib.available && !spo2Calib.expired
-            ? "Beer–Lambert ratio-of-ratios con perfil de referencia vigente"
-            : "Estimación ratio-of-ratios cámara+flash (no sustituye oxímetro certificado); calibre con oxímetro para uso clínico",
+            ? "Beer–Lambert modificada (HbO2/Hb) con perfil óptico del sensor vigente"
+            : "Inversión Beer–Lambert modificada con relación de camino nominal (CCT y presión medidas); calibre con oxímetro para uso clínico",
         signalQuality: { ...commonSQM },
         diagnostics: {
           rValue: (() => { const h = this.spo2Calculator.getRValueHistory(); return h.length ? h[h.length - 1] : undefined; })(),
           opticalTiming: this.spo2Calculator.getTimingDiagnostics(),
+          opticalModel: this.spo2Calculator.getOpticalDiagnostics(),
+          opticalEnvironment: { ...this.opticalEnvironment },
+          calibrationModel: 'MBLL_V1',
         },
         calibration: spo2Calib
       },
@@ -722,10 +744,17 @@ export class VitalSignsProcessor {
         status: bpStatus,
         reason:
           bpCalib.available && !bpCalib.expired
-            ? "PWA morfológica con perfil calibrado"
-            : "Estimación PWA desde morfología PPG (sin tensiómetro de referencia); valor orientativo",
+            ? "Windkessel físico ajustado con referencia de tensiómetro"
+            : "Estimación PWA desde morfología PPG (sin referencia de tensiómetro); valor orientativo",
         signalQuality: { ...commonSQM },
-        diagnostics: { featureQuality: this.lastBPFeatureQuality },
+        diagnostics: {
+          featureQuality: this.lastBPFeatureQuality,
+          morphologyIndices: { ...this.lastBpIndices },
+          calibrationWeight: this.lastBpCalibrationWeight,
+          pressureQuality: this.lastBpPressureQuality,
+          opticalEnvironment: { ...this.opticalEnvironment },
+          calibrationModel: 'WINDKESSEL_V1',
+        },
         calibration: bpCalib
       },
       respiration: {
@@ -806,10 +835,16 @@ export class VitalSignsProcessor {
       log.info(`[Stability] ${this.stableFramesCount} frames | ${confidence} | SQI:${this.measurements.signalQuality}`);
     }
 
-    // === SpO2 — Basado en física (Beer-Lambert), no estadística ===
+    // === SpO2 — Beer–Lambert modificada con temperatura y presión medidas ===
     // SpO2 usa ratios ópticos AC/DC directamente de la cámara.
     // Solo necesita datos RGB válidos y confidence no-INVALID.
-    const spo2 = this.spo2Calculator.calculate(this.rgbData, this.frameCount, sampleTimestampMs);
+    const spo2Profile = CalibrationManager.getInstance().getSpo2OpticalCalibration();
+    const spo2 = this.spo2Calculator.calculate(
+      this.rgbData,
+      this.frameCount,
+      sampleTimestampMs,
+      { environment: this.opticalEnvironment, profile: spo2Profile },
+    );
     const spo2Conf = this.getSpo2Confidence();
     if (spo2 > 0 && spo2 >= 70 && spo2 <= 100 && spo2Conf !== 'INVALID') {
       const isCoherent = this.lastCoherentSpO2 === 0 || Math.abs(spo2 - this.lastCoherentSpO2) < 5;
@@ -846,16 +881,17 @@ export class VitalSignsProcessor {
 
       this.lastBPConfidence = bpEstimate.confidence;
       this.lastBPFeatureQuality = bpEstimate.featureQuality;
+      this.lastBpIndices = {
+        resistanceIndex: bpEstimate.resistanceIndex,
+        complianceIndex: bpEstimate.complianceIndex,
+        reflectionIndex: bpEstimate.reflectionIndex,
+      };
+      this.lastBpCalibrationWeight = bpEstimate.calibrationWeight;
+      this.lastBpPressureQuality = bpEstimate.pressureQuality;
 
       if (bpEstimate.systolic > 0 && bpEstimate.confidence !== 'INSUFFICIENT') {
-        const calib = CalibrationManager.getInstance();
-        const adjusted = calib.applyBloodPressureCalibration(
-          bpEstimate.systolic,
-          bpEstimate.diastolic,
-        );
-
-        const finalSys = adjusted.systolic;
-        const finalDia = adjusted.diastolic;
+        const finalSys = bpEstimate.systolic;
+        const finalDia = bpEstimate.diastolic;
 
         const bpCfg = VITAL_THRESHOLDS.BP;
         const bpReady =
@@ -971,6 +1007,10 @@ export class VitalSignsProcessor {
       signalQuality: 0
     };
     this.rgbData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
+    this.opticalEnvironment = { ...DEFAULT_OPTICAL_ENVIRONMENT };
+    this.lastBpIndices = { resistanceIndex: 0, complianceIndex: 0, reflectionIndex: 0 };
+    this.lastBpCalibrationWeight = 0;
+    this.lastBpPressureQuality = 1;
     this.lastPpgPerfusionIndex = 0;
     this.displaySmoothing.reset();
     this.isCalibrating = false;

@@ -12,7 +12,15 @@ describe('VitalSignsProcessor', () => {
     proc.setRGBData({ redAC: 1, redDC: 100, greenAC: 1, greenDC: 80 });
     proc.processSignal(1, 80, 72, undefined, 0.005, { sqi: 80 }, 1,
       undefined, undefined, undefined, undefined, undefined, [], 12_345);
-    expect(calculate).toHaveBeenCalledWith(expect.any(Object), expect.any(Number), 12_345);
+    expect(calculate).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.any(Number),
+      12_345,
+      expect.objectContaining({
+        environment: expect.objectContaining({ contactPressureScore: 0.5 }),
+        profile: null,
+      }),
+    );
   });
   it('se inicializa con valores correctos', () => {
     const proc = new VitalSignsProcessor();

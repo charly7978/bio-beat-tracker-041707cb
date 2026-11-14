@@ -1,11 +1,17 @@
 import { createLogger } from '../../utils/logger';
 import { clamp } from '../../utils/math';
 import { VITAL_THRESHOLDS } from '../../config/vitalThresholds';
-import { CalibrationManager } from './CalibrationManager';
 import { fastICA } from '../../utils/ica';
 import { resampleTimedSignal } from '../../lib/signal/timedSamples';
 import { median } from '../../utils/stats';
 import { SPO2_TIMING_DEFAULTS } from '../../config/signalProcessing';
+import {
+  DEFAULT_OPTICAL_ENVIRONMENT,
+  resolveSpo2OpticalState,
+  type OpticalEnvironment,
+  type SpO2OpticalCalibration,
+  type SpO2OpticalState,
+} from '../../lib/vitals/opticalCalibrationModel';
 
 const log = createLogger('SpO2Calculator');
 
@@ -16,6 +22,11 @@ export interface RGBData {
   greenDC: number;
   blueAC?: number;
   blueDC?: number;
+}
+
+export interface SpO2OpticalInput {
+  environment?: OpticalEnvironment;
+  profile?: SpO2OpticalCalibration | null;
 }
 
 /**
@@ -60,6 +71,8 @@ function computeAutocorrelation(sig: number[], lag: number): number {
 export class SpO2Calculator {
   private rValueHistory: number[] = [];
   private readonly R_HISTORY_SAMPLES = VITAL_THRESHOLDS.SPO2.R_HISTORY_SAMPLES;
+  /** Último estado óptico resuelto (R, k, λ efectivas y sesgo de presión). */
+  private lastOpticalState: SpO2OpticalState | null = null;
 
   // Historiales deslizantes para BSS (ICA) y SNR
   private redAcHistory: number[] = [];
@@ -77,7 +90,15 @@ export class SpO2Calculator {
   private windowSampleLimit = SPO2_TIMING_DEFAULTS.windowSamples;
 
   /** Calcula SpO2 a partir de los canales RGB. Retorna 0 si no hay señal válida. */
-  calculate(raw: RGBData, frameCount: number, timestampMs?: number): number {
+  calculate(
+    raw: RGBData,
+    frameCount: number,
+    timestampMs?: number,
+    optical?: SpO2OpticalInput,
+  ): number {
+    // El diagnóstico óptico solo describe el frame actual: si no hay lectura,
+    // no debe quedar un estado anterior disponible para calibrar.
+    this.lastOpticalState = null;
     const spoCfg = VITAL_THRESHOLDS.SPO2;
     let { redAC, redDC, greenAC, greenDC, blueAC, blueDC } = raw;
 
@@ -308,35 +329,31 @@ export class SpO2Calculator {
     const sortedR = [...this.rValueHistory].sort((a, b) => a - b);
     const medianR = sortedR[Math.floor(sortedR.length / 2)] ?? 0;
 
-    // Modelo adaptativo: el término lineal y cuadrático se ajusta por la calidad de señal (PI promedio)
-    const avgPI = (piRed + piGreen + piBlue) / 3;
-    const piFactor = clamp(avgPI / 0.5, 0.7, 1.3);
+    // ── Inversión exacta de Beer–Lambert modificada ─────────────────────────
+    // R y la relación de camino pulsátil k determinan la saturación. La CCT del
+    // iluminante fija las longitudes de onda efectivas y la presión de contacto
+    // medida corrige k con el sesgo máximo publicado (1.9 pp). No hay suma de
+    // offsets ni polinomio empírico.
+    const opticalState = resolveSpo2OpticalState({
+      ratio: medianR,
+      environment: optical?.environment ?? DEFAULT_OPTICAL_ENVIRONMENT,
+      profile: optical?.profile ?? null,
+    });
+    this.lastOpticalState = opticalState;
+    if (!opticalState || !Number.isFinite(opticalState.saturationPct)) return 0;
 
-    // ── Modelo Cuadrático de SpO2 Mejorado (Task 4) ──
-    const A = spoCfg.R_MODEL_A ?? -3.5;
-    const B = spoCfg.R_MODEL_B ?? -7.5;
-    const C = spoCfg.R_MODEL_C ?? 104;
-
-    const adjB = B / piFactor;
-    const adjA = A / piFactor;
-
-    let spo2 = Math.min(
+    const spo2 = Math.min(
       spoCfg.DISPLAY_CAP,
-      Math.max(
-        spoCfg.MIN_VALID,
-        C + adjB * medianR + adjA * medianR * medianR,
-      ),
+      Math.max(spoCfg.MIN_VALID, opticalState.saturationPct),
     );
 
-    const calib = CalibrationManager.getInstance();
-    const activeSpo2Profile = calib.getActiveProfile('SPO2');
-    if (spo2 > 0 && activeSpo2Profile) {
-      const spo2Offset = activeSpo2Profile.coefficients.spo2Offset ?? 0;
-      spo2 = clamp(spo2 + spo2Offset, spoCfg.MIN_VALID, spoCfg.DISPLAY_CAP);
-    }
-
     if (frameCount % 30 === 0) {
-      log.info(`[SpO2 Result] R_med:${medianR.toFixed(3)} -> SpO2:${spo2.toFixed(1)}% (n=${this.rValueHistory.length})`);
+      log.info(
+        `[SpO2 mBLL] R_med:${medianR.toFixed(3)} k:${opticalState.pathRatio.toFixed(5)} ` +
+        `λr:${opticalState.wavelengths.redNm.toFixed(1)} λg:${opticalState.wavelengths.greenNm.toFixed(1)} ` +
+        `Δp:${opticalState.pressureBiasPct.toFixed(2)}pp → SpO2:${spo2.toFixed(1)}% ` +
+        `(n=${this.rValueHistory.length})`,
+      );
     }
 
     return Number.isFinite(spo2) ? spo2 : 0;
@@ -348,6 +365,11 @@ export class SpO2Calculator {
 
   getTimingDiagnostics() {
     return { ...this.timing, timestamped: this.usingTimestamps === true, samples: this.redAcHistory.length };
+  }
+
+  /** Estado físico óptico del último cálculo mBLL (null antes del primer cálculo válido). */
+  getOpticalDiagnostics(): SpO2OpticalState | null {
+    return this.lastOpticalState ? { ...this.lastOpticalState } : null;
   }
 
   private acceptTimestamp(timestampMs: number | undefined): boolean {
@@ -416,6 +438,7 @@ export class SpO2Calculator {
     this.usingTimestamps = null;
     this.windowSampleLimit = this.ICA_WINDOW_SIZE;
     this.timing = { sampleRateHz: null, lagMin: null, lagMax: null, detectedLag: null };
+    this.lastOpticalState = null;
   }
 }
 
