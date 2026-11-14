@@ -1,4 +1,5 @@
 import { CalibrationInfo } from '../../types/measurements';
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { AnthropometricProfile } from '@/lib/vitals/pwaPhysiologicalBpEngine';
 import type {
   BpPhysicalCalibration,
@@ -139,7 +140,11 @@ export class CalibrationManager {
       .sort((a, b) => b.createdAt - a.createdAt);
     const active = this.getActiveProfile(type);
     const latest = active ?? candidates[0];
-    const physical = candidates.find((p) => !!p.optical && p.expiresAt > now);
+    const physical = type === 'SPO2'
+      ? candidates.find((p) => p.expiresAt > now && this.isUsablePhysical(p, 'MBLL_V1'))
+      : type === 'BP'
+        ? candidates.find((p) => p.expiresAt > now && this.isUsablePhysical(p, 'WINDKESSEL_V1'))
+        : undefined;
     const expired = !!(latest && latest.expiresAt <= now);
     return {
       required: type === 'BP' || type === 'SPO2',
@@ -158,11 +163,31 @@ export class CalibrationManager {
   ): CalibrationProfile | null {
     const now = Date.now();
     const active = this.getActiveProfile(type);
-    if (active?.optical?.model === model && active.expiresAt > now) return active;
+    if (active && this.isUsablePhysical(active, model) && active.expiresAt > now) return active;
     const valid = Array.from(this.profiles.values())
-      .filter((p) => p.type === type && p.expiresAt > now && p.optical?.model === model)
+      .filter((p) => p.type === type && p.expiresAt > now && this.isUsablePhysical(p, model))
       .sort((a, b) => b.createdAt - a.createdAt);
     return valid[0] ?? null;
+  }
+
+  private isUsablePhysical(
+    profile: CalibrationProfile,
+    model: 'MBLL_V1' | 'WINDKESSEL_V1',
+  ): boolean {
+    const optical = profile.optical;
+    if (!optical || optical.model !== model) return false;
+    if (optical.model === 'MBLL_V1') {
+      return Number.isFinite(optical.pathRatio) &&
+        optical.pathRatio >= VITAL_THRESHOLDS.OPTICAL.PATH_RATIO_MIN &&
+        optical.pathRatio <= VITAL_THRESHOLDS.OPTICAL.PATH_RATIO_MAX &&
+        Number.isFinite(optical.referenceSpo2) &&
+        !!optical.referenceEnvironment;
+    }
+    return Number.isFinite(optical.resistanceRef) &&
+      Number.isFinite(optical.complianceRef) &&
+      Number.isFinite(optical.mapRef) &&
+      Number.isFinite(optical.ppRef) &&
+      !!optical.referenceEnvironment;
   }
 
   /** Perfil óptico SpO2 vigente (mBLL) o null si no hay calibración física. */

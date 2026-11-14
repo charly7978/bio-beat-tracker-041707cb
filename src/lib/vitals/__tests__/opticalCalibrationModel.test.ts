@@ -90,6 +90,18 @@ describe('physical optical calibration', () => {
     expect(buildSpo2OpticalProfile({ referenceSpo2: 97, ratio: 40 })).toBeNull();
   });
 
+  it('keeps the uncalibrated nominal geometry within a plausible saturation range', () => {
+    const state = resolveSpo2OpticalState({
+      ratio: 0.703,
+      environment: NEUTRAL,
+      profile: null,
+    });
+    expect(state).not.toBeNull();
+    expect(state!.saturationPct).toBeGreaterThan(90);
+    expect(state!.saturationPct).toBeLessThanOrEqual(100);
+    expect(state!.calibrated).toBe(false);
+  });
+
   it('fits Windkessel parameters that reproduce the cuff reference', () => {
     const calibration = buildBpPhysicalCalibration({
       referenceSystolic: 120,
