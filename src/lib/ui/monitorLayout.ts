@@ -17,7 +17,17 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const metrics = wide
     ? { x: width - 236, y: 80, w: 212, h: height - buttonsH - footerH - 94 }
     : { x: 0, y: header.h, w: width, h: landscape && width >= 640 ? 0 : focus ? 58 : short ? 64 : 78 };
-  const plotY = wide ? 114 : header.h + metrics.h + 48;
+  // En vertical la guía vive en un carril propio (no sobre la onda); en horizontal
+  // conserva su columna lateral. El carril resta muy poca altura al plot.
+  const captureLaneH = wide || landscape ? 0 : Math.max(52, Math.min(68, Math.round(height * 0.065)));
+  const captureLane = captureLaneH
+    ? { x: margin, y: header.h + metrics.h + 8, w: width - margin * 2, h: captureLaneH }
+    : undefined;
+  const plotY = wide
+    ? 114
+    : captureLane
+      ? captureLane.y + captureLane.h + 10
+      : header.h + metrics.h + 48;
   const captureW = landscape && width >= 640 ? 206 : 0;
   const plotW = wide ? width - 284 : width - margin * 2 - captureW;
   const plotBottom = height - buttonsH - footerH - trendH - (landscape ? 12 : 62);
@@ -26,6 +36,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   return {
     width, height, header, metrics, plot,
     capturePreview: captureW ? { x: margin + plotW, y: plotY, w: captureW, h: plotH } : undefined,
+    captureLane,
     trend: { x: margin, y: plotBottom + 60, w: plotW, h: trendH },
     footer: { x: 0, y: height - buttonsH - footerH, w: width, h: footerH },
   };

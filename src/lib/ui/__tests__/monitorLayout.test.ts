@@ -36,4 +36,40 @@ describe('monitor layout', () => {
     expect(card.h).toBeGreaterThanOrEqual(120);
     expect(card.x + card.w).toBeLessThanOrEqual(layout.width);
   });
+
+  it('reserva un carril de captura por encima de la onda en vertical', () => {
+    for (const [w, h] of [[320, 568], [390, 844], [768, 1024]]) {
+      const layout = computeMonitorLayout(w, h);
+      expect(layout.captureLane).toBeDefined();
+      expect(layout.capturePreview).toBeUndefined();
+      const lane = layout.captureLane!;
+      expect(lane.w).toBeGreaterThan(200);
+      expect(lane.h).toBeGreaterThanOrEqual(48);
+      expect(lane.y).toBeGreaterThanOrEqual(layout.metrics.y + layout.metrics.h);
+      // El carril nunca invade el área de la onda.
+      expect(lane.y + lane.h).toBeLessThanOrEqual(layout.plot.y);
+      expect(lane.x).toBeGreaterThanOrEqual(0);
+      expect(lane.x + lane.w).toBeLessThanOrEqual(w);
+    }
+  });
+
+  it('conserva la columna lateral en horizontal y no crea carril', () => {
+    const layout = computeMonitorLayout(844, 390, 24);
+    expect(layout.captureLane).toBeUndefined();
+    expect(layout.capturePreview).toBeDefined();
+  });
+
+  it('desliza y encoge la guía dentro del carril al mejorar la colocación', () => {
+    const layout = computeMonitorLayout(390, 844);
+    const lane = layout.captureLane!;
+    const state = { layout: { ...layout, plot: { ...lane, centerY: lane.y + lane.h / 2 } } } as PpgRenderState;
+    const left = computeCapturePreviewLayout(state, { dock: 0 });
+    const right = computeCapturePreviewLayout(state, { dock: 1 });
+    expect(left.horizontal).toBe(true);
+    expect(right.horizontal).toBe(true);
+    expect(right.card.x).toBeGreaterThan(left.card.x);
+    expect(right.card.w).toBeLessThan(left.card.w);
+    expect(left.card.x).toBeGreaterThanOrEqual(lane.x);
+    expect(right.card.x + right.card.w).toBeLessThanOrEqual(lane.x + lane.w);
+  });
 });

@@ -611,16 +611,55 @@ export interface CapturePreviewLayout {
   video: CapturePreviewRect;
   text: CapturePreviewRect;
   compact: boolean;
+  /** True cuando el visor ocupa un carril ancho (vertical) y se dibuja en fila. */
+  horizontal: boolean;
 }
 
-/** Una superficie frontal estable: una mala captura nunca encoge la ayuda. */
-export function computeCapturePreviewLayout(state: PpgRenderState): CapturePreviewLayout {
-  const { plot, width } = state.layout;
-  const compact = width < 760 || plot.h < 260;
-  const w = Math.min(compact ? 190 : 260, Math.max(0, plot.w - 16));
-  const h = Math.min(compact ? 136 : 170, Math.max(0, plot.h - 16));
-  const x = plot.x + plot.w - w - 8;
-  const y = compact ? plot.y + plot.h - h - 8 : plot.y + 12;
+/**
+ * Geometría del visor de captura.
+ *
+ * Se adapta al espacio que le dio `computeMonitorLayout`:
+ *  - `captureLane` (vertical): carril ancho → disposición horizontal, compacta.
+ *  - `capturePreview` (horizontal): columna estrecha → disposición vertical.
+ *  - Sin reserva (fallback): se mantiene dentro del plot.
+ *
+ * `dock` [0..1] desliza y encoge la tarjeta dentro del carril (0 = izquierda,
+ * 1 = derecha) para que la guía se aparte a medida que la colocación mejora.
+ */
+export function computeCapturePreviewLayout(
+  state: PpgRenderState,
+  options: { dock?: number } = {},
+): CapturePreviewLayout {
+  const { plot, captureLane, capturePreview, width } = state.layout;
+  const host = captureLane ?? capturePreview ?? plot;
+  const dock = clamp(options.dock ?? 0.5, 0, 1);
+  const horizontal = host.w / Math.max(1, host.h) >= 2;
+
+  if (horizontal) {
+    const pad = 6;
+    const maxW = Math.max(0, host.w - pad * 2);
+    const w = maxW * (1 - 0.34 * dock);
+    const h = Math.max(0, host.h - pad * 2);
+    const x = host.x + pad + (maxW - w) * dock;
+    const y = host.y + pad;
+    const compact = h < 64;
+    const videoSize = Math.max(22, Math.min(h - 6, compact ? 34 : 46));
+    const video = { x: x + 8, y: y + (h - videoSize) / 2, w: videoSize, h: videoSize };
+    const textX = video.x + video.w + 10;
+    return {
+      card: { x, y, w, h },
+      video,
+      text: { x: textX, y: y + 4, w: Math.max(30, x + w - textX - 8), h: h - 8 },
+      compact,
+      horizontal,
+    };
+  }
+
+  const compact = width < 760 || host.h < 260;
+  const w = Math.min(compact ? 190 : 260, Math.max(0, host.w - 16));
+  const h = Math.min(compact ? 136 : 170, Math.max(0, host.h - 16));
+  const x = host.x + host.w - w - 8;
+  const y = compact ? host.y + host.h - h - 8 : host.y + 12;
   const videoW = compact ? 66 : 100;
   const videoH = compact ? 50 : 75;
   return {
@@ -628,6 +667,7 @@ export function computeCapturePreviewLayout(state: PpgRenderState): CapturePrevi
     video: { x: x + 10, y: y + 30, w: videoW, h: videoH },
     text: { x: x + videoW + 19, y: y + 30, w: w - videoW - 29, h: videoH },
     compact,
+    horizontal,
   };
 }
 
@@ -672,60 +712,29 @@ function captureText(
   return Math.min(maxLines, lines.length) * lineHeight;
 }
 
-/**
- * Previsualizador operativo dentro del monitor, común a 2D y 3D.
- * Se pinta después de la onda: ninguna grilla cruza las instrucciones.
- * Su iluminación responde a evidencia actual; el vídeo se dibuja una sola vez.
- */
-export function drawPreviewWell3D(
+/** Animación opcional del visor (posición y opacidad suavizadas por el componente). */
+export interface PreviewWellAnim {
+  /** 0 = izquierda (buscando), 1 = derecha (colocación lograda). */
+  dock?: number;
+  /** Opacidad de entrada [0..1]. */
+  alpha?: number;
+}
+
+function drawCaptureVideo(
   ctx: CanvasRenderingContext2D,
-  state: PpgRenderState,
   source: HTMLVideoElement | null,
-  _contactState?: string,
+  video: CapturePreviewRect,
+  accent: string,
+  hasVideo: boolean,
+  p: PpgRenderState['props'],
 ): void {
-  const { card, video, text, compact } = computeCapturePreviewLayout(state);
-  if (card.w < 160 || card.h < 120) return;
-  const p = state.props;
-  const hasVideo = p.isMonitoring && !!source && source.readyState >= 2
-    && source.videoWidth > 0 && source.videoHeight > 0;
-  const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
-  const view = deriveWellGuide({ evidence, acquisitionStage: p.diagnostics?.acquisitionStage,
-    hasVideo, nowMs: state.now, beatPulse: state.sweepPulse, reducedMotion: true });
-  const guidance = evidence?.guidance;
-  const critical = guidance?.action === 'RELEASE' || guidance?.action === 'FIX_SATURATION';
-  const ready = view.phase === 'LOCKED';
-  const accent = critical ? '#ff9d98' : ready ? '#83e6c9' : evidence ? '#f1d299' : '#9cb8cd';
-  const title = !p.isMonitoring ? 'Prepara tu captura' : !hasVideo ? 'Esperando cámara'
-    : !evidence ? 'Cubre cámara + flash' : view.instruction;
-  const detail = !p.isMonitoring ? 'Inicia y cubre cámara + flash.'
-    : !hasVideo ? 'Revisa el permiso de cámara.' : !evidence ? 'Apoya la yema sin apretar.' : view.detail;
-
   ctx.save();
-  ctx.beginPath(); ctx.rect(state.layout.plot.x, state.layout.plot.y, state.layout.plot.w, state.layout.plot.h); ctx.clip();
-  const body = ctx.createLinearGradient(card.x, card.y, card.x + card.w, card.y + card.h);
-  body.addColorStop(0, 'rgba(20, 38, 52, .97)'); body.addColorStop(1, 'rgba(7, 17, 28, .97)');
-  ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, 12);
-  ctx.fillStyle = body;
-  ctx.shadowColor = 'rgba(0, 0, 0, .45)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 5; ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = 'rgba(144, 188, 215, .34)'; ctx.lineWidth = 1; ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(card.x + 14, card.y + .5); ctx.lineTo(card.x + card.w - 14, card.y + .5);
-  ctx.strokeStyle = ready ? 'rgba(131,230,201,.7)' : 'rgba(169,205,226,.4)'; ctx.stroke();
-
-  ctx.font = `500 11px ${FONT}`; ctx.textAlign = 'left'; ctx.fillStyle = '#c4d9e7';
-  ctx.fillText('GUÍA DE CAPTURA', card.x + 11, card.y + 18);
-  const fps = p.isMonitoring ? p.diagnostics?.sqm?.fpsEffective : undefined;
-  ctx.font = `11px ${FONT}`; ctx.textAlign = 'right'; ctx.fillStyle = '#93aec1';
-  ctx.fillText(Number.isFinite(fps) ? `${Math.round(fps!)} fps` : '— fps', card.x + card.w - 11, card.y + 18);
-  ctx.textAlign = 'left';
-
-  ctx.save(); ctx.beginPath(); ctx.roundRect(video.x, video.y, video.w, video.h, 6); ctx.clip();
+  ctx.beginPath(); ctx.roundRect(video.x, video.y, video.w, video.h, 6); ctx.clip();
   ctx.fillStyle = '#040c14'; ctx.fillRect(video.x, video.y, video.w, video.h);
-  let imageRect = video;
   if (hasVideo && source) {
     const scale = Math.min(video.w / source.videoWidth, video.h / source.videoHeight);
     const w = source.videoWidth * scale; const h = source.videoHeight * scale;
-    imageRect = { x: video.x + (video.w - w) / 2, y: video.y + (video.h - h) / 2, w, h };
+    const imageRect = { x: video.x + (video.w - w) / 2, y: video.y + (video.h - h) / 2, w, h };
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(source, imageRect.x, imageRect.y, w, h);
     const roi = mapCapturePreviewRoi(p.diagnostics?.roi, p.diagnostics?.frameSize, imageRect);
@@ -740,25 +749,21 @@ export function drawPreviewWell3D(
     // Un sensor sin imagen muestra ausencia explícita, sin vídeo ni pulso retenidos.
     ctx.strokeStyle = '#345065'; ctx.lineWidth = 1;
     ctx.strokeRect(video.x + video.w * .28, video.y + video.h * .25, video.w * .44, video.h * .40);
-    ctx.beginPath(); ctx.arc(video.x + video.w / 2, video.y + video.h * .45, 5, 0, Math.PI * 2); ctx.stroke();
-    ctx.font = `11px ${FONT}`; ctx.fillStyle = '#9cb4c5'; ctx.textAlign = 'center';
-    ctx.fillText('Sin imagen', video.x + video.w / 2, video.y + video.h - 5, video.w - 4); ctx.textAlign = 'left';
+    ctx.beginPath(); ctx.arc(video.x + video.w / 2, video.y + video.h * .45, Math.min(5, video.w * .12), 0, Math.PI * 2); ctx.stroke();
+    ctx.font = `${Math.max(8, Math.min(11, Math.round(video.h * 0.22)))}px ${FONT}`;
+    ctx.fillStyle = '#9cb4c5'; ctx.textAlign = 'center';
+    ctx.fillText('Sin imagen', video.x + video.w / 2, video.y + video.h - 5, video.w - 4);
+    ctx.textAlign = 'left';
   }
   ctx.restore();
-  ctx.fillStyle = accent; ctx.font = `600 ${compact ? 12 : 13}px system-ui, sans-serif`;
-  const titleH = captureText(ctx, title, text.x, text.y + 11, text.w, compact ? 14 : 16, 2);
-  ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#b0c6d5';
-  captureText(ctx, detail, text.x, text.y + titleH + 14, text.w, 13, compact ? 2 : 3);
+}
 
-  const sqm = p.isMonitoring && hasVideo ? p.diagnostics?.sqm : undefined;
-  const light = typeof sqm?.saturationRatio === 'number' && typeof sqm?.underexposureRatio === 'number'
-    ? clamp(1 - sqm.saturationRatio - sqm.underexposureRatio, 0, 1) : undefined;
-  const meters = [
-    { label: 'Cubre', value: evidence?.seal },
-    { label: 'Quietud', value: evidence?.motion },
-    { label: 'Pulso', value: evidence?.pulsatility },
-    { label: 'Luz útil', value: light },
-  ];
+function drawCaptureMeters(
+  ctx: CanvasRenderingContext2D,
+  card: CapturePreviewRect,
+  meters: Array<{ label: string; value: number | undefined }>,
+  accent: string,
+): void {
   const cellW = (card.w - 20) / meters.length;
   const meterY = card.y + card.h - 36;
   ctx.beginPath(); ctx.moveTo(card.x + 10, meterY - 9); ctx.lineTo(card.x + card.w - 10, meterY - 9);
@@ -773,6 +778,144 @@ export function drawPreviewWell3D(
     ctx.fillStyle = '#2a4050'; ctx.fillRect(x, meterY + 23, cellW - 7, 2);
     if (measured) { ctx.fillStyle = accent; ctx.fillRect(x, meterY + 23, (cellW - 7) * level, 2); }
   });
+}
+
+/**
+ * Previsualizador operativo dentro del monitor, común a 2D y 3D.
+ * Se pinta después de la onda: ninguna grilla cruza las instrucciones.
+ *
+ * En vertical ocupa el carril reservado por `computeMonitorLayout` (no tapa la
+ * onda); en horizontal usa la columna lateral. La tarjeta se desliza y se
+ * encoge hacia la derecha a medida que la colocación mejora (`dock`), respira
+ * con transparencia y lleva un brillo animado; todo se congela con
+ * `prefers-reduced-motion`.
+ */
+export function drawPreviewWell3D(
+  ctx: CanvasRenderingContext2D,
+  state: PpgRenderState,
+  source: HTMLVideoElement | null,
+  _contactState?: string,
+  anim?: PreviewWellAnim,
+): void {
+  const p = state.props;
+  const nowMs = Number.isFinite(state.now) ? state.now : 0;
+  const hasVideo = p.isMonitoring && !!source && source.readyState >= 2
+    && source.videoWidth > 0 && source.videoHeight > 0;
+  const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
+  const reduced = state.reducedMotion === true;
+  const view = deriveWellGuide({ evidence, acquisitionStage: p.diagnostics?.acquisitionStage,
+    hasVideo, nowMs, beatPulse: state.sweepPulse, reducedMotion: reduced });
+  const quality = clamp((evidence?.seal ?? 0) * 0.6 + (evidence?.alignment ?? 0) * 0.4, 0, 1);
+  const dock = clamp(anim?.dock ?? quality, 0, 1);
+  const { card, video, text, compact, horizontal } = computeCapturePreviewLayout(state, { dock });
+  if (card.w < (horizontal ? 140 : 160) || card.h < (horizontal ? 40 : 120) || card.h <= 0) return;
+
+  const guidance = evidence?.guidance;
+  const critical = guidance?.action === 'RELEASE' || guidance?.action === 'FIX_SATURATION';
+  const ready = view.phase === 'LOCKED';
+  const accent = critical ? '#ff9d98' : ready ? '#83e6c9' : evidence ? '#f1d299' : '#9cb8cd';
+  const title = !p.isMonitoring ? 'Prepara tu captura' : !hasVideo ? 'Esperando cámara'
+    : !evidence ? 'Cubre cámara + flash' : view.instruction;
+  const detail = !p.isMonitoring ? 'Inicia y cubre cámara + flash.'
+    : !hasVideo ? 'Revisa el permiso de cámara.' : !evidence ? 'Apoya la yema sin apretar.' : view.detail;
+  const fps = p.isMonitoring ? p.diagnostics?.sqm?.fpsEffective : undefined;
+  const fpsLabel = Number.isFinite(fps) ? `${Math.round(fps!)} fps` : '— fps';
+  const sqm = p.isMonitoring && hasVideo ? p.diagnostics?.sqm : undefined;
+  const light = typeof sqm?.saturationRatio === 'number' && typeof sqm?.underexposureRatio === 'number'
+    ? clamp(1 - sqm.saturationRatio - sqm.underexposureRatio, 0, 1) : undefined;
+  const meters = [
+    { label: 'Cubre', value: evidence?.seal },
+    { label: 'Quietud', value: evidence?.motion },
+    { label: 'Pulso', value: evidence?.pulsatility },
+    { label: 'Luz útil', value: light },
+  ];
+
+  const breathe = reduced ? 1 : 0.97 + 0.03 * Math.sin(nowMs / 900);
+  const alpha = clamp(anim?.alpha ?? 1, 0, 1) * breathe;
+  if (alpha <= 0.01) return;
+
+  const host = state.layout.captureLane ?? state.layout.capturePreview ?? state.layout.plot;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(host.x, host.y, host.w, host.h); ctx.clip();
+  ctx.globalAlpha = alpha;
+
+  const body = ctx.createLinearGradient(card.x, card.y, card.x + card.w, card.y + card.h);
+  body.addColorStop(0, horizontal ? 'rgba(18, 34, 48, .84)' : 'rgba(20, 38, 52, .92)');
+  body.addColorStop(1, horizontal ? 'rgba(6, 14, 24, .88)' : 'rgba(7, 17, 28, .94)');
+  ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, horizontal ? 10 : 12);
+  ctx.fillStyle = body;
+  ctx.shadowColor = 'rgba(0, 0, 0, .45)'; ctx.shadowBlur = horizontal ? 10 : 14; ctx.shadowOffsetY = horizontal ? 3 : 5;
+  ctx.fill();
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+  ctx.strokeStyle = 'rgba(144, 188, 215, .34)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.beginPath();
+  if (horizontal) { ctx.moveTo(card.x + .5, card.y + 10); ctx.lineTo(card.x + .5, card.y + card.h - 10); }
+  else { ctx.moveTo(card.x + 14, card.y + .5); ctx.lineTo(card.x + card.w - 14, card.y + .5); }
+  ctx.strokeStyle = ready ? 'rgba(131,230,201,.7)' : 'rgba(169,205,226,.4)'; ctx.stroke();
+
+  if (horizontal) {
+    // Acento vertical de estado + vídeo + instrucción + barra de evidencia.
+    ctx.fillStyle = accent; ctx.fillRect(card.x, card.y + 8, 2.5, card.h - 16);
+    drawCaptureVideo(ctx, source, video, accent, hasVideo, p);
+
+    ctx.textAlign = 'left'; ctx.font = `600 10px ${FONT}`; ctx.fillStyle = '#c4d9e7';
+    ctx.fillText('GUÍA DE CAPTURA', text.x, text.y + 9, text.w * 0.7);
+    ctx.textAlign = 'right'; ctx.font = `10px ${FONT}`; ctx.fillStyle = '#93aec1';
+    ctx.fillText(fpsLabel, card.x + card.w - 8, text.y + 9);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = accent; ctx.font = `600 ${compact ? 11 : 12}px system-ui, sans-serif`;
+    const titleH = captureText(ctx, title, text.x, text.y + 23, text.w, compact ? 12 : 13, 1);
+    if (card.h >= 58) {
+      ctx.font = '10px system-ui, sans-serif'; ctx.fillStyle = '#b0c6d5';
+      captureText(ctx, detail, text.x, text.y + 23 + titleH + 9, text.w, 11, 1);
+    }
+
+    const barY = card.y + card.h - 7;
+    ctx.fillStyle = 'rgba(120,160,190,.22)'; ctx.fillRect(text.x, barY, text.w, 2.5);
+    const seal = evidence?.seal;
+    if (typeof seal === 'number' && Number.isFinite(seal)) {
+      ctx.fillStyle = accent; ctx.fillRect(text.x, barY, text.w * clamp(seal, 0, 1), 2.5);
+    } else if (!reduced) {
+      // Barra indeterminada: comunica "buscando" sin inventar un porcentaje.
+      const t = (nowMs % 1600) / 1600;
+      const x = text.x + (text.w + 50) * t - 50;
+      const sheenBar = ctx.createLinearGradient(Math.max(text.x, x), 0, Math.min(text.x + text.w, x + 50), 0);
+      sheenBar.addColorStop(0, 'rgba(131,230,201,0)');
+      sheenBar.addColorStop(1, accent);
+      ctx.fillStyle = sheenBar;
+      ctx.fillRect(Math.max(text.x, x), barY, Math.min(50, text.w), 2.5);
+    }
+  } else {
+    ctx.textAlign = 'left'; ctx.font = `500 11px ${FONT}`; ctx.fillStyle = '#c4d9e7';
+    ctx.fillText('GUÍA DE CAPTURA', card.x + 11, card.y + 18);
+    ctx.textAlign = 'right'; ctx.font = `11px ${FONT}`; ctx.fillStyle = '#93aec1';
+    ctx.fillText(fpsLabel, card.x + card.w - 11, card.y + 18);
+    ctx.textAlign = 'left';
+
+    drawCaptureVideo(ctx, source, video, accent, hasVideo, p);
+
+    ctx.fillStyle = accent; ctx.font = `600 ${compact ? 12 : 13}px system-ui, sans-serif`;
+    const titleH = captureText(ctx, title, text.x, text.y + 11, text.w, compact ? 14 : 16, 2);
+    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#b0c6d5';
+    captureText(ctx, detail, text.x, text.y + titleH + 14, text.w, 13, compact ? 2 : 3);
+    drawCaptureMeters(ctx, card, meters, accent);
+  }
+
+  // Brillo que recorre la tarjeta (sólo si hay movimiento permitido).
+  if (!reduced && card.w > 60) {
+    const span = card.w + 140;
+    const sx = card.x + ((nowMs / 16) % span) - 70;
+    const sheen = ctx.createLinearGradient(sx, 0, sx + 70, 0);
+    sheen.addColorStop(0, 'rgba(255,255,255,0)');
+    sheen.addColorStop(0.5, 'rgba(190,230,255,.055)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, horizontal ? 10 : 12); ctx.clip();
+    ctx.fillStyle = sheen; ctx.fillRect(card.x, card.y, card.w, card.h);
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 

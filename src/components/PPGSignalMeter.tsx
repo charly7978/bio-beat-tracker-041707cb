@@ -119,6 +119,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ecgInspectionRef = useRef<{ buffer: CircularBuffer; estimate?: EcgEstimate }>();
   /** <video> de la cámara cacheado para el pozo 3D (se re-resuelve si se desmonta). */
   const videoWellRef = useRef<HTMLVideoElement | null>(null);
+  /** Estado suavizado de la guía de captura (dock/opacidad); sólo presentación. */
+  const previewAnimRef = useRef({ dock: 0, alpha: 0, init: false });
+  const previewAnimAtRef = useRef(0);
 
   const propsRef = useRef({
     value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
@@ -524,10 +527,28 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           drawPulseMorphology(ctx, renderState);
         }
       }
-      // En horizontal, la guía ocupa una columna propia y conserva su altura.
-      const capture = fullLayout.capturePreview;
-      renderState.layout = capture ? { ...fullLayout, plot: { ...capture, centerY: capture.y + capture.h / 2 } } : mainLayout;
-      drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState);
+      // Guía de captura: carril reservado en vertical, columna lateral en
+      // horizontal. Se desliza hacia la derecha y se vuelve translúcida a medida
+      // que la colocación mejora; la animación es puramente visual.
+      const ev = p.diagnostics?.placementEvidence;
+      const targetDock = ev
+        ? Math.max(0, Math.min(1, (ev.seal ?? 0) * 0.6 + (ev.alignment ?? 0) * 0.4))
+        : 0;
+      const anim = previewAnimRef.current;
+      const dt = previewAnimAtRef.current > 0
+        ? Math.min(64, Math.max(1, now - previewAnimAtRef.current))
+        : 16;
+      previewAnimAtRef.current = now;
+      if (reducedMotionRef.current) {
+        anim.dock = targetDock;
+        anim.alpha = 1;
+      } else {
+        if (!anim.init) { anim.dock = targetDock; anim.alpha = 0; anim.init = true; }
+        anim.dock += (targetDock - anim.dock) * (1 - Math.exp(-dt / 140));
+        anim.alpha += (1 - anim.alpha) * (1 - Math.exp(-dt / 200));
+      }
+      renderState.layout = mainLayout;
+      drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, { dock: anim.dock, alpha: anim.alpha });
       renderState.layout = fullLayout;
       if (layoutRef.current.trend.h > 0) drawTrendStrip(ctx, renderState);
       if (layoutRef.current.footer.h > 0) drawFooter(ctx, renderState);

@@ -267,6 +267,11 @@ export const RR_TACHO_H = 34;
 export interface PpgLayout {
   /** En horizontal, la captura tiene su propio espacio junto a los canales. */
   capturePreview?: { x: number; y: number; w: number; h: number };
+  /**
+   * En vertical, carril reservado entre la barra de métricas y la onda. La guía
+   * se pinta aquí, así nunca se superpone a los canales cardíacos.
+   */
+  captureLane?: { x: number; y: number; w: number; h: number };
   width: number;
   height: number;
   header: { x: number; y: number; w: number; h: number };
