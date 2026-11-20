@@ -197,6 +197,11 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       },
     })
   );
+  // El verificador de cordura espera muestras POR LATIDO (~30 muestras ≈ 30 s),
+  // no por frame. `bpmLive` sólo cambia cuando entra un RR nuevo, así que sin
+  // este gate se empujaba el mismo BPM ~30 veces/s y el guard "CONSTANT" se
+  // disparaba sobre un ritmo sano y estable.
+  const lastSanitySampleRef = useRef<{ peakTime: number; bpm: number }>({ peakTime: -1, bpm: -1 });
   // Dedup de error de sanity: el ref es la única fuente de verdad (no hay UI que
   // renderice el mensaje; el aviso al usuario va por toast más abajo).
   const sanityErrorRef = useRef<string | null>(null);
@@ -241,6 +246,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       beatMarkerTimerRef.current = null;
     }
     bpmSanityRef.current.reset();
+    lastSanitySampleRef.current = { peakTime: -1, bpm: -1 };
     sanityErrorRef.current = null;
     displayFilterRef.current.reset();
     lastHrFilterInputRef.current = '';
@@ -279,6 +285,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     underexposedFramesRef.current = 0;
     artifactCheckFramesRef.current = 0;
     bpmSanityRef.current.reset();
+    lastSanitySampleRef.current = { peakTime: -1, bpm: -1 };
     sanityErrorRef.current = null;
     lastArrhythmiaData.current = null;
     arrhythmiaDetectedRef.current = false;
@@ -641,23 +648,31 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     if (hrReady && bpmOut > 0) {
       unstableFrameCounter.current = 0;
       if (bpmLive > 0) {
-        const verdict = bpmSanityRef.current.push(bpmLive);
-        if (verdict.ok === false) {
-          const msg = `BPM stream ${verdict.reason} (${verdict.detail})`;
-          if (sanityErrorRef.current !== verdict.reason) {
-            sanityErrorRef.current = verdict.reason;
-            const now = performance.now();
-            if (now - sanityToastAtRef.current > VITAL_THRESHOLDS.ROUTER.SANITY_TOAST_COOLDOWN_MS) {
-              sanityToastAtRef.current = now;
-              toast({
-                variant: "destructive",
-                title: "⚠ Señal sospechosa detectada",
-                description: msg,
-              });
+        // Nueva observación = nuevo latido (peakTime cambia) o BPM distinto.
+        // Entre latidos el BPM es constante por diseño; muestrear por frame lo
+        // haría parecer un stream "congelado".
+        const peakTime = heartBeatResult.rrData?.lastPeakTime ?? 0;
+        const lastSample = lastSanitySampleRef.current;
+        if (peakTime !== lastSample.peakTime || bpmLive !== lastSample.bpm) {
+          lastSanitySampleRef.current = { peakTime, bpm: bpmLive };
+          const verdict = bpmSanityRef.current.push(bpmLive);
+          if (verdict.ok === false) {
+            const msg = `BPM stream ${verdict.reason} (${verdict.detail})`;
+            if (sanityErrorRef.current !== verdict.reason) {
+              sanityErrorRef.current = verdict.reason;
+              const now = performance.now();
+              if (now - sanityToastAtRef.current > VITAL_THRESHOLDS.ROUTER.SANITY_TOAST_COOLDOWN_MS) {
+                sanityToastAtRef.current = now;
+                toast({
+                  variant: "destructive",
+                  title: "⚠ Señal sospechosa detectada",
+                  description: msg,
+                });
+              }
             }
+          } else if (sanityErrorRef.current) {
+            sanityErrorRef.current = null;
           }
-        } else if (sanityErrorRef.current) {
-          sanityErrorRef.current = null;
         }
       }
     } else {

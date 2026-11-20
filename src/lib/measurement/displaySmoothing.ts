@@ -23,28 +23,6 @@ export function smoothDisplayValue(
   return prev + (next - prev) * clamp(alpha, 0, 1);
 }
 
-export function smoothDisplayPair(
-  prev: { systolic: number; diastolic: number },
-  next: { systolic: number; diastolic: number },
-  alpha: number = DISPLAY_SMOOTH_ALPHAS.bp,
-): { systolic: number; diastolic: number } {
-  return {
-    systolic: smoothDisplayValue(prev.systolic, next.systolic, alpha),
-    diastolic: smoothDisplayValue(prev.diastolic, next.diastolic, alpha),
-  };
-}
-
-/** Mismo algoritmo para el canvas (PPGSignalMeter). */
-export function lerpDisplayValue(
-  cur: number,
-  tgt: number,
-  base: number,
-): number {
-  if (tgt <= 0) return smoothDisplayValue(cur, 0, base);
-  if (cur <= 0) return tgt;
-  return smoothDisplayValue(cur, tgt, base);
-}
-
 type DisplayField = 'heartRate' | 'spo2' | 'bloodPressure';
 const ALL_FIELDS: readonly DisplayField[] = ['heartRate', 'spo2', 'bloodPressure'];
 const WITHHELD = new Set(['LOW_SIGNAL_QUALITY', 'NO_VALID_SIGNAL', 'INSUFFICIENT_WINDOW', 'INVALID']);

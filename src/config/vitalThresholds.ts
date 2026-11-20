@@ -366,20 +366,6 @@ export const VITAL_THRESHOLDS = {
   },
 
   /**
-   * ACONDICIONADOR ACTIVO DE SEÑAL (DSP en vivo): estabiliza la línea base y hace
-   * denoise que PRESERVA los picos (edge-preserving). Trabaja la señal frame a frame.
-   * Unidades en la escala de `pulseSource` (~±95). Ver activeStabilizer.ts.
-   */
-  ACTIVE_STAB: {
-    /** EMA de la línea base (lenta: no se come el pulso, sí quita la deriva). */
-    BASELINE_ALPHA: 0.012,
-    /** Umbral de "flanco/pico": |Δ| por encima → se sigue (no se suaviza). */
-    EDGE_THRESHOLD: 6,
-    /** Suavizado mínimo en zona plana (peso a la muestra nueva con ruido chico). */
-    ALPHA_MIN: 0.30,
-  },
-
-  /**
    * ROI ADAPTATIVO POR PÍXEL + MÁSCARA BEER-LAMBERT DIFERENCIAL.
    *
    * Cada píxel muestreado mantiene su propia densidad óptica (OD) temporal en el

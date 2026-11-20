@@ -23,6 +23,38 @@ interface MeasurementData {
 const LOCAL_STORAGE_KEY = 'local_measurements';
 const LOCAL_HISTORY_LOCK_NAME = 'bio-beat-local-history';
 
+/**
+ * Codificación Base64 por bloques. `String.fromCharCode(...bytes)` sobre el
+ * buffer completo desborda la pila en cuanto el historial crece (miles de
+ * mediciones), así que se procesa en chunks de 32 KiB.
+ */
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(value: string) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** UUID v4 cuando el contexto es seguro; id aleatorio equivalente si no lo es. */
+function newMeasurementId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+  return out;
+}
+
 async function withLocalHistoryLock<T>(operation: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
   if (!locks) {
@@ -34,7 +66,7 @@ async function withLocalHistoryLock<T>(operation: () => Promise<T>): Promise<T> 
 async function getEncryptionKey(): Promise<CryptoKey> {
   const raw = localStorage.getItem('bb-crypto-key');
   if (raw) {
-    const keyData = Uint8Array.from(atob(raw), c => c.charCodeAt(0));
+    const keyData = base64ToBytes(raw);
     return crypto.subtle.importKey('raw', keyData, 'AES-GCM', false, ['encrypt', 'decrypt']);
   }
   const key = await crypto.subtle.generateKey(
@@ -43,7 +75,7 @@ async function getEncryptionKey(): Promise<CryptoKey> {
     ['encrypt', 'decrypt'],
   );
   const keyData = new Uint8Array(await crypto.subtle.exportKey('raw', key));
-  localStorage.setItem('bb-crypto-key', btoa(String.fromCharCode(...keyData)));
+  localStorage.setItem('bb-crypto-key', bytesToBase64(keyData));
   return key;
 }
 
@@ -55,13 +87,13 @@ async function encryptLocalMeasurements(data: unknown): Promise<string> {
   const combined = new Uint8Array(iv.length + ciphertext.byteLength);
   combined.set(iv);
   combined.set(new Uint8Array(ciphertext), iv.length);
-  return btoa(String.fromCharCode(...combined));
+  return bytesToBase64(combined);
 }
 
 export async function appendLocalMeasurement(measurement: Record<string, unknown>): Promise<void> {
   await withLocalHistoryLock(async () => {
     const localMeasurements = await decryptLocalMeasurementsUnlocked();
-    localMeasurements.push({ ...measurement, id: `local_${crypto.randomUUID()}` });
+    localMeasurements.push({ ...measurement, id: `local_${newMeasurementId()}` });
     localStorage.setItem(LOCAL_STORAGE_KEY, await encryptLocalMeasurements(localMeasurements));
   });
 }
@@ -87,9 +119,9 @@ async function decryptLocalMeasurementsUnlocked(): Promise<unknown[]> {
   }
 
   try {
-    const keyData = Uint8Array.from(atob(encodedKey), c => c.charCodeAt(0));
+    const keyData = base64ToBytes(encodedKey);
     const key = await crypto.subtle.importKey('raw', keyData, 'AES-GCM', false, ['encrypt', 'decrypt']);
-    const combined = Uint8Array.from(atob(raw), c => c.charCodeAt(0));
+    const combined = base64ToBytes(raw);
     const iv = combined.slice(0, 12);
     const ciphertext = combined.slice(12);
     const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
