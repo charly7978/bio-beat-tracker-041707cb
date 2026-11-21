@@ -75,9 +75,9 @@ La medición **no asume** torch ni FPS solicitados: baja `confidence` o bloquea 
 - **No se acepta dedo solo por color**: hace falta evidencia pulsátil (perfusión, estabilidad temporal).
 - Estados: `NO_CONTACT`, `UNSTABLE_CONTACT`, `VALID_CONTACT`, saturación, movimiento, etc.
 
-### Campo de coherencia de pulso (`src/lib/finger/pulseCoherenceField.ts`)
+### Cardiac Mode Lock-In (`src/lib/finger/cardiacModeLockIn.ts`)
 
-Prueba fisiológica de contacto, independiente del color. Corre en TODO frame (también sin contacto) dentro de `PPGSignalProcessor`; umbrales en `VITAL_THRESHOLDS.PULSE_FIELD`.
+Prueba fisiológica de contacto, independiente del color. Corre en TODO frame (también sin contacto) dentro de `PPGSignalProcessor`; umbrales en `VITAL_THRESHOLDS.CARDIAC_MODE`.
 
 - Rejilla FIJA 6×6 sobre el cuadrado central (la membresía no parpadea → sin escalones por píxeles que entran/salen de la máscara).
 - Dominio `-ln(G)` (densidad óptica): ganancia/AE/flash son aditivos y el pulso queda en unidades independientes del sensor.

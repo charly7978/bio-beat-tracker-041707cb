@@ -79,16 +79,35 @@ export interface ProcessedSignal {
      * lo agrega con la colocación; no se admite un campo de presión paralelo.
      */
     placementEvidence?: import('../lib/finger/fingerPlacementEvidence').FingerPlacementEvidence;
-    /** Prueba fisiológica de contacto (campo de coherencia de pulso). */
-    pulseField?: {
-      state: 'ABSENT' | 'PROBING' | 'PROVEN';
-      proof: number;
-      coherence: number;
-      extent: number;
-      signConsistency: number;
-      periodicity: number;
+    /** Prueba fisiológica de contacto (Cardiac Mode Lock-In). */
+    cardiacMode?: {
+      state: 'SEEKING' | 'COVERING' | 'SETTLING' | 'LOCKING' | 'TRACKING' | 'DEGRADED' | 'RELEASED';
+      proven: boolean;
+      evidence: number;
+      pulse: number;
+      pulseScaled: number;
+      phaseCoherence: number;
+      amplitudeCoherence: number;
+      chromaCoherence: number;
+      timeCoherence: number;
+      purity: number;
+      tissueContrast: number;
+      artifactRejection: number;
       rateHz: number;
       amplitude: number;
+      snr: number;
+      activeTiles: number;
+      tissueFraction: number;
+      registrationQuality: number;
+      motionCoherence: number;
+      pressureCoherence: number;
+      flickerRatio: number;
+      phaseGradient: { x: number; y: number };
+      reason: string;
+      settling: boolean;
+      sustainedMs?: number;
+      guidance?: { dx: number; dy: number; cover: number; confidence: number };
+      tileWeights?: Float32Array;
     };
     status?: import('./measurements').MeasurementStatus;
     sqm?: Partial<import('./measurements').SignalQualityMetrics>;

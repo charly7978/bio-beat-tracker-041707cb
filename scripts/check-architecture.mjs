@@ -21,11 +21,13 @@ const BANNED_BASENAMES = [
   /HeartBeatProcessorV2/i,
   /PPGProcessorV2/i,
   /PeakDetectorV2/i,
+  /PulseCoherenceField/i,
 ];
 
 const FORBIDDEN_PATHS = [
   'src/lib/ppg',
   'src/components/CameraPreview.tsx',
+  'src/lib/finger/pulseCoherenceField.ts',
 ];
 
 const REQUIRED_FILES = [
@@ -40,6 +42,7 @@ const REQUIRED_FILES = [
   'src/modules/signal-processing/PPGSignalProcessor.ts',
   'src/modules/vital-signs/CalibrationManager.ts',
   'src/lib/pressure/transmuralPressureModel.ts',
+  'src/lib/finger/cardiacModeLockIn.ts',
 ];
 
 const SINGLETON_EXPORTS = [

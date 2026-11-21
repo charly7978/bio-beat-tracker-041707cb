@@ -382,68 +382,72 @@ export const VITAL_THRESHOLDS = {
    * exigiendo perfusión real, así que este fallback nunca publica un latido falso.
    */
   /**
-   * CAMPO DE COHERENCIA DE PULSO (`src/lib/finger/pulseCoherenceField.ts`).
-   * El contacto se prueba por FISIOLOGÍA (una oscilación cardiaca coherente en
-   * fase sobre muchas teselas), no por color. Unidades de amplitud: densidad
-   * óptica (log de intensidad), independientes de la ganancia del sensor.
+   * CARDIAC MODE LOCK-IN (CML).
    */
-  PULSE_FIELD: {
-    /** Rejilla fija GRID×GRID sobre el cuadrado central (membresía sin parpadeo). */
+  CARDIAC_MODE: {
     GRID: 6,
-    /** Paso alto (deriva/AE lento) y paso bajo (ruido de cuantización), en Hz. */
     HP_HZ: 0.5,
     LP_HZ: 5.0,
-    /** Piso del recorte de Δ de log-intensidad, por frame a 30 fps (escala con dt). */
-    STEP_CLIP: 0.01,
-    /** Piso del |Δ| que cuenta como salto de iluminación/posición (misma escala). */
-    EVENT_STEP: 0.015,
-    /** Recorte adaptativo = SLEW_FACTOR × media reciente de |Δ| de la tesela. */
-    SLEW_FACTOR: 3,
-    SLEW_TAU_S: 1.0,
-    /** Fracción de teselas con salto simultáneo que declara un evento global. */
-    EVENT_FRACTION: 0.4,
-    /** Ventana informativa (`settling`) y sin actualizar la covarianza tras un evento. */
-    EVENT_BLANK_MS: 100,
-    /** Constante de tiempo de la covarianza espacial. */
-    COV_TAU_S: 2.5,
-    /** Piso de desviación típica por tesela para considerarla activa. */
-    SIGMA_FLOOR: 5e-5,
-    /** Fracción mínima de píxeles en rango útil para que una tesela cuente. */
+    DC_HZ: 0.35,
+    STEP_MIN_OD: 0.02,
+    STEP_MAD_FACTOR: 6,
+    STEP_BLANK_OD: 0.025,
+    STEP_BLANK_MS: 120,
+    MAX_GAP_MS: 350,
     TILE_VALID_FRACTION: 0.6,
     TILE_LOW: 6,
     TILE_HIGH: 250,
-    /** Ventana de periodicidad/amplitud (muestras) y mínimo para evaluar. */
     WINDOW: 128,
     MIN_WINDOW: 72,
-    /** Rango de frecuencia cardiaca buscado (Hz): 40–200 lpm. */
+    EVAL_EVERY: 3,
     RATE_MIN_HZ: 0.67,
     RATE_MAX_HZ: 3.33,
-    /** Rampas [min → good] de cada factor de prueba. */
-    KAPPA_MIN: 0.12,
-    KAPPA_GOOD: 0.45,
-    NEFF_MIN: 3,
-    NEFF_GOOD: 10,
-    SIGN_MIN: 0.55,
-    SIGN_GOOD: 0.9,
-    PERIODICITY_MIN: 0.25,
-    PERIODICITY_GOOD: 0.6,
-    AMPLITUDE_MIN: 1.5e-4,
-    AMPLITUDE_GOOD: 6e-4,
-    AMPLITUDE_MAX: 0.05,
-    /** Relación RMS(1 s)/RMS(ventana) bajo la cual el pulso "cesó". */
-    CEASE_MIN: 0.25,
-    CEASE_GOOD: 0.5,
-    /** Histéresis de la prueba. */
-    PROOF_ENTER: 0.5,
-    PROOF_EXIT: 0.3,
+    CARRIER_STEP_HZ: 0.02,
+    CARRIER_CANDIDATES: 4,
+    CARRIER_HARMONIC_RATIO: 0.8,
+    CARRIER_PRIOR_SIGMA_HZ: 0.12,
+    AMPLITUDE_MIN: 3e-4,
+    AMPLITUDE_MAX: 0.08,
+    AMP_CONCENTRATION_MIN: 0.25,
+    AMP_CONCENTRATION_GOOD: 0.6,
+    TISSUE_MIN: 0.16,
+    TISSUE_GOOD: 0.4,
+    CHROMA_CONTRAST_MIN: 0.08,
+    CHROMA_CONTRAST_GOOD: 0.3,
+    CHROMA_PHASE_MIN: 0,
+    CHROMA_PHASE_GOOD: 0.06,
+    TIME_MIN: 0.35,
+    TIME_GOOD: 0.8,
+    PURITY_MIN: 0.22,
+    PURITY_GOOD: 0.6,
+    SIGMA_FLOOR: 5e-5,
+    WEIGHT_CAP_RATIO: 4,
+    MOTION_AMP_MIN: 0.003,
+    MOTION_AMP_GOOD: 0.012,
+    MOTION_RATIO_MIN: 0.35,
+    MOTION_RATIO_GOOD: 0.6,
+    PRESSURE_RATIO_MIN: 0.45,
+    PRESSURE_RATIO_GOOD: 0.75,
+    PRESSURE_MIN_OD: 2e-4,
+    FLICKER_SEAL_MAX: 0.3,
+    FLICKER_RATIO_MIN: 0.6,
+    FLICKER_RATIO_GOOD: 1.0,
+    EXTERNAL_MOTION_MIN: 0.45,
+    EXTERNAL_MOTION_GOOD: 0.75,
+    PROOF_ENTER: 0.52,
+    PROOF_EXIT: 0.32,
     PROOF_PROBE: 0.2,
     ENTER_MS: 1200,
-    EXIT_MS: 1500,
-    /** Rampas de la mezcla del pulso del campo en la cadena de señal (ms). */
-    BLEND_IN_MS: 1000,
+    EXIT_MS: 1200,
+    TRACKING_DWELL_MS: 400,
+    RELEASE_MS: 700,
+    RELEASE_TISSUE: 0.08,
+    BLEND_IN_MS: 5000,
     BLEND_OUT_MS: 500,
-    /** Escala para emitir el pulso en las mismas unidades que las otras fuentes. */
     OUTPUT_GAIN: 4400,
+    FREQ_HOLD_MS: 900,
+    FREQ_JUMP_HZ: 0.35,
+    FREQ_SMOOTH_ALPHA: 0.35,
   },
 
   PIXEL_ROI: {

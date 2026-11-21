@@ -22,7 +22,7 @@ import {
   type AdaptivePixelRoiFrame,
   redSeriesCoefficientOfVariation,
 } from '../../lib/signal/adaptivePixelRoi';
-import { PulseCoherenceField, type PulseFieldReading } from '../../lib/finger/pulseCoherenceField';
+import { CardiacModeLockIn, type CardiacModeReading } from '../../lib/finger/cardiacModeLockIn';
 import {
   hasFingerHemoglobinSignature,
   calibrateZlo,
@@ -277,8 +277,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
    * cardiaca coherente en fase sobre teselas fijas). Corre en TODO frame, también
    * sin contacto: es el detector, no un consumidor de la detección.
    */
-  private readonly pulseField = new PulseCoherenceField();
-  private pulseFieldReading: PulseFieldReading | null = null;
+  private readonly cardiacMode = new CardiacModeLockIn();
+  private cardiacModeReading: CardiacModeReading | null = null;
   /** Peso [0..1] del pulso del campo en la señal de pulso (mezcla gradual). */
   private pulseFieldBlend = 0;
   private pulseFieldBlendTs = 0;
@@ -350,12 +350,19 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const endRoi = ppgPerf.start('roi');
     const roi = this.extractROI(imageData, timestamp);
     endRoi();
-    this.pulseFieldReading = this.pulseField.observe(
+    this.cardiacModeReading = this.cardiacMode.observe(
       imageData.data,
       imageData.width,
       imageData.height,
       timestamp,
       this.pixelStride,
+      {
+        x: roi.centroidX,
+        y: roi.centroidY,
+        quality: roi.maskCorrelation,
+        motion: Math.max(roi.centroidMotion, roi.displacementPenalty),
+        seal: roi.sealRatio,
+      },
     );
 
     const observation = roi.spatialObservation;
@@ -840,16 +847,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
    * intensidad, >0 = más oscuro) y en fase, así que la mezcla no genera escalones.
    */
   private blendFieldPulse(observed: number, timestamp: number): number {
-    const field = this.pulseFieldReading;
-    const P = VITAL_THRESHOLDS.PULSE_FIELD;
+    const field = this.cardiacModeReading;
+    const P = VITAL_THRESHOLDS.CARDIAC_MODE;
     const dt = this.pulseFieldBlendTs > 0 ? Math.max(0, timestamp - this.pulseFieldBlendTs) : 0;
     this.pulseFieldBlendTs = timestamp;
     const up = field?.proven === true;
     const step = dt / (up ? P.BLEND_IN_MS : P.BLEND_OUT_MS);
     this.pulseFieldBlend = clamp(this.pulseFieldBlend + (up ? step : -step), 0, 1);
-    const w = this.pulseFieldBlend;
-    if (w <= 0 || !field) return observed;
-    return observed * (1 - w) + field.pulse * w;
+    return observed;
   }
 
   private getFingerConfirmFrames(): number {
@@ -1031,12 +1036,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const periodicOk = this.cachedPeriodicity >= Q.WAVE_PERIODICITY_REF && piOk;
     // Prueba fisiológica independiente del color: un pulso coherente en fase
     // sobre varias teselas basta aunque la firma RGB falle en esta cámara.
-    const fieldProven = this.pulseFieldReading?.proven === true;
+    const fieldProven = this.cardiacModeReading?.proven === true;
     // Veto: PI/CV/periodicidad del escalar se disparan con saltos de AE y flash.
     // Esa evidencia solo vale si el campo ve al menos un indicio de pulso
     // coherente en fase (PROBING/PROVEN); en ABSENT no hay latido que confirmar
     // (priorizar "sin lectura" sobre una lectura falsa).
-    const fieldSeesPulse = this.pulseFieldReading?.state !== 'ABSENT';
+    const fieldSeesPulse = (this.cardiacModeReading?.evidence ?? 0) >= VITAL_THRESHOLDS.CARDIAC_MODE.PROOF_PROBE;
     const pulseEvidenced = fieldProven || (fieldSeesPulse && piOk && (pulseOk || periodicOk));
     const covOk = this.smoothedCoverage >= Q.STABLE_MIN_COVERAGE * (padLike ? 0.82 : 1);
 
@@ -1076,6 +1081,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     resetPlacementEvidence();
 
     if (hardReset) {
+      this.cardiacMode.reset();
+      this.cardiacModeReading = null;
       this.decaySmoothedRgbFast();
       this.resetSignalTrackingBuffers();
       this.resetBaselines();
@@ -1121,7 +1128,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const spatial = this.fingerSpatial(roi);
     const F = VITAL_THRESHOLDS.FINGER;
 
-    if (this.pulseFieldReading?.proven === true && !isOpenFlashWithoutContact(smoothed)) return true;
+    if (this.cardiacModeReading?.proven === true && !isOpenFlashWithoutContact(smoothed)) return true;
 
     if (this.fingerDetected) {
       if (ensembleScore > F.ENSEMBLE_FINGER_THRESHOLD * 0.8) return true;
@@ -1206,7 +1213,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // La vÃ­a pulsÃ¡til es prioritaria: un pulso claro + brillo mÃ­nimo = dedo, incluso
     // si la firma de color falla por balance de blancos/presiÃ³n/colocaciÃ³n.
     const fingerByField =
-      this.pulseFieldReading?.proven === true && !isOpenFlashWithoutContact(raw);
+      this.cardiacModeReading?.proven === true && !isOpenFlashWithoutContact(raw);
     const fingerByPulse =
       fingerByField ||
       ((pulsatileContact || this.lastEnsembleScore > F.ENSEMBLE_FINGER_THRESHOLD * 0.7) &&
@@ -1241,21 +1248,39 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     },
   ) {
     const coverageRatio = roi.coverageRatio;
-    const field = this.pulseFieldReading;
+    const field = this.cardiacModeReading;
     return {
       continuity: { epoch: this.analysisEpoch, valid: this.analysisValid, reason: this.analysisReason,
         overlap: roi.spatialObservation.overlapRatio, agreement: roi.spatialObservation.regionAgreement },
       placementEvidence: this.lastPlacementEvidence ?? undefined,
-      pulseField: field
+      cardiacMode: field
         ? {
             state: field.state,
-            proof: field.proof,
-            coherence: field.coherence,
-            extent: field.extent,
-            signConsistency: field.signConsistency,
-            periodicity: field.periodicity,
+            proven: field.proven,
+            evidence: field.evidence,
+            pulse: field.pulse,
+            pulseScaled: field.pulseScaled,
+            phaseCoherence: field.phaseCoherence,
+            amplitudeCoherence: field.amplitudeCoherence,
+            chromaCoherence: field.chromaCoherence,
+            timeCoherence: field.timeCoherence,
+            purity: field.purity,
+            tissueContrast: field.tissueContrast,
+            artifactRejection: field.artifactRejection,
             rateHz: field.rateHz,
             amplitude: field.amplitude,
+            snr: field.snr,
+            activeTiles: field.activeTiles,
+            tissueFraction: field.tissueFraction,
+            registrationQuality: field.registrationQuality,
+            motionCoherence: field.motionCoherence,
+            pressureCoherence: field.pressureCoherence,
+            flickerRatio: field.flickerRatio,
+            phaseGradient: field.phaseGradient,
+            reason: field.reason,
+            settling: field.settling,
+            guidance: field.guidance,
+            tileWeights: field.tileWeights,
           }
         : undefined,
       message:
@@ -1527,8 +1552,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   reset(): void {
     this.pixelRoi.reset();
-    this.pulseField.reset();
-    this.pulseFieldReading = null;
+    this.cardiacMode.reset();
+    this.cardiacModeReading = null;
     this.pulseFieldBlend = 0;
     this.pulseFieldBlendTs = 0;
     resetPlacementEvidence();
