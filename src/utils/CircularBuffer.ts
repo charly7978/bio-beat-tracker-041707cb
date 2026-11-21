@@ -4,6 +4,8 @@ interface PPGDataPoint {
   isArrhythmia: boolean;
   /** Canal óptico lineal anterior al AGC, para representar derivadas observadas. */
   sourceValue?: number;
+  /** No unir gráficamente este punto con el anterior: faltó evidencia óptica. */
+  breakBefore?: boolean;
 }
 
 /**
