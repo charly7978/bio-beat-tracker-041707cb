@@ -65,19 +65,44 @@ medición, estimación, calibración y falta de información.
 - Pruebas puras: contacto reciente, dedo retirado, escena roja, saturación,
   caducidad de la retención, reloj inválido.
 
-### Siguiente mecanismo a desarrollar
+### Registro óptico de tejido integrado en main (21/11/2026)
 
-**Separación entre movimiento y pulsación sobre una cuadrícula óptica.**
+La rutina de emparejamiento exclusivamente por píxel fijo en
+`adaptivePixelRoi.ts` fue **reemplazada en el mismo archivo**, no duplicada:
 
-Para cada celda k: conservar el nivel lento de reflectancia, la derivada
-temporal cromática, cobertura, consistencia con celdas vecinas y su
-trayectoria geométrica. Estimar movimiento global/subpíxel mediante
-flujo óptico o registro de textura estable. Compensar ese desplazamiento
-**antes** de comparar reflectancia temporal; no corregir el pulso por
-correlación con un movimiento que puede compartir banda de frecuencias.
-Combinar las celdas con coherencia pulsátil entre sí y rechazo de residuos
-ligados al movimiento. Mantener el canal original como comparación para
-evitar que una cancelación excesiva elimine latidos reales.
+- Construye una sola máscara de tejido por fotograma y la reutiliza en el DSP.
+- Busca, sobre esa máscara, una traslación pequeña de hasta dos celdas de
+  la cuadrícula en cada eje, usando correlación normalizada de textura RGB.
+  La correlación elimina desplazamientos de brillo global en la comparación.
+- Sólo transporta la historia medida de cada sitio óptico si hay textura
+  suficiente, continuidad temporal y una coincidencia inequívocamente mejor
+  que quedarse en la posición original.
+- Reutiliza in situ los arreglos preexistentes de RGB, medias de densidad
+  óptica, varianzas, DC, máscaras y timestamps. No genera un segundo
+  procesador de pulso ni una copia de todos los buffers.
+- Si el dedo permanece estable y la correlación supera el umbral de
+  coincidencia fija, termina la búsqueda de inmediato en lugar de recorrer
+  otras 24 traslaciones.
+- Cuando no hay desplazamiento verificable, sigue la ruta original de
+  observación sin inventar píxeles ni pulsaciones.
+- El diagnóstico `continuity.registration` publica desplazamiento en
+  píxeles, correlación y si se aplicó la corrección.
+- Las pruebas se agregaron al archivo de pruebas existente
+  `adaptivePixelRoi.test.ts`: traslación directa/inversa, escena
+  sin textura, cambios de brillo sin movimiento y pausas de captura.
+  Son pruebas automatizadas escritas; su ejecución y el desempeño
+  real dependen de una verificación independiente de GitHub Actions.
+
+**No se eliminó CardiacModeLockIn:** comprueba coherencia fisiológica
+de la onda en un campo de teselas, no realiza este emparejamiento
+geométrico de historias de píxeles. Las responsabilidades son distintas.
+
+### Próxima mejora, sin crear procesadores paralelos
+
+Validar en capturas reales la robustez ante movimiento subpíxel,
+presión de contacto cambiante y cambios de ISP. Sólo entonces incorporar
+estimación subpíxel o un registro no rígido dentro de la misma rutina,
+retirando el cálculo que quede sustituido y evitando dobles filtros.
 
 Criterios de aceptación: menos reinicios de adquisición por 60 s,
 menor tiempo entre último y siguiente latido confirmado tras un microslip,
