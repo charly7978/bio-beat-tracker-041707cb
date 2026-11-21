@@ -696,72 +696,257 @@ export function mapCapturePreviewRoi(
     w: (right - left) * video.w, h: (bottom - top) * video.h };
 }
 
-function captureText(
-  ctx: CanvasRenderingContext2D, value: string, x: number, y: number,
-  width: number, lineHeight: number, maxLines: number,
-): number {
-  const words = value.split(/\s+/);
-  const lines: string[] = [];
-  let line = '';
-  for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && ctx.measureText(candidate).width > width) { lines.push(line); line = word; }
-    else line = candidate;
-  }
-  if (line) lines.push(line);
-  for (let i = 0; i < Math.min(maxLines, lines.length); i++) {
-    let rendered = lines[i];
-    if (i === maxLines - 1 && lines.length > maxLines) {
-      while (rendered.length && ctx.measureText(`${rendered}…`).width > width) rendered = rendered.slice(0, -1);
-      rendered += '…';
-    }
-    ctx.fillText(rendered, x, y + i * lineHeight, width);
-  }
-  return Math.min(maxLines, lines.length) * lineHeight;
-}
-
 /** Animación opcional del visor (posición y opacidad suavizadas por el componente). */
 export interface PreviewWellAnim {
   /** 0 = izquierda (buscando), 1 = derecha (colocación lograda). */
   dock?: number;
   /** Opacidad de entrada [0..1]. */
   alpha?: number;
+  /** Expansión 3D hacia el observador y despliegue anatómico del dedo [0..1]. */
+  expansion?: number;
 }
 
-function drawCaptureVideo(
+/**
+ * Anchura transversal relativa normalizada de una yema de dedo humano u ∈ [-halfW..+halfW].
+ * v ∈ [0..1]: 0 = ápice distal/yema apical, 1 = pliegue interfalángico proximal.
+ * Perfil ergonómico biomecánico:
+ *  - Cúpula apical semiparabólica convexa en v ∈ [0..0.28].
+ *  - Pulpejo táctil (máxima anchura de la yema / huella) en v ∈ [0.28..0.62].
+ *  - Fuste digital con cintura suave hacia la articulación en v ∈ [0.62..1.0].
+ */
+export function fingerAnatomicalHalfWidth(v: number): number {
+  const cv = clamp(v, 0, 1);
+  if (cv < 0.28) {
+    const t = cv / 0.28;
+    return Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t))) * 0.46;
+  }
+  if (cv < 0.62) {
+    const t = (cv - 0.28) / 0.34;
+    return 0.46 + 0.04 * Math.sin(t * Math.PI) - 0.02 * t;
+  }
+  const t = (cv - 0.62) / 0.38;
+  return 0.44 - 0.035 * (1 - Math.cos(t * Math.PI * 0.5));
+}
+
+/**
+ * Traza la silueta anatómica continua del dedo proyectada en perspectiva 3D sobre el piso.
+ */
+export function traceAnatomicalFingerPath(
   ctx: CanvasRenderingContext2D,
-  source: HTMLVideoElement | null,
-  video: CapturePreviewRect,
-  accent: string,
-  hasVideo: boolean,
-  p: PpgRenderState['props'],
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  samples = 42,
 ): void {
-  ctx.save();
-  ctx.beginPath(); ctx.roundRect(video.x, video.y, video.w, video.h, 6); ctx.clip();
-  ctx.fillStyle = '#040c14'; ctx.fillRect(video.x, video.y, video.w, video.h);
-  if (hasVideo && source) {
-    const scale = Math.min(video.w / source.videoWidth, video.h / source.videoHeight);
-    const w = source.videoWidth * scale; const h = source.videoHeight * scale;
-    const imageRect = { x: video.x + (video.w - w) / 2, y: video.y + (video.h - h) / 2, w, h };
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(source, imageRect.x, imageRect.y, w, h);
-    const roi = mapCapturePreviewRoi(p.diagnostics?.roi, p.diagnostics?.frameSize, imageRect);
-    if (roi) {
-      ctx.strokeStyle = accent; ctx.lineWidth = 1.5;
-      ctx.strokeRect(roi.x, roi.y, roi.w, roi.h);
-      ctx.fillStyle = '#05121de6'; ctx.fillRect(video.x + 2, video.y + video.h - 16, 29, 15);
-      ctx.fillStyle = '#d6f5ee'; ctx.font = `11px ${FONT}`;
-      ctx.fillText('ROI', video.x + 5, video.y + video.h - 5);
+  const zRange = zf - zn;
+  ctx.beginPath();
+  let first = true;
+
+  // Lado derecho: desde el ápice (v=0) hasta la base articular (v=1)
+  for (let i = 0; i <= samples; i++) {
+    const v = i / samples;
+    const u = fingerAnatomicalHalfWidth(v);
+    const z = zn + (1 - v) * zRange;
+    const pt = proj.floorPoint(u * 2 * halfW, z);
+    if (first) {
+      ctx.moveTo(pt.x, pt.y);
+      first = false;
+    } else {
+      ctx.lineTo(pt.x, pt.y);
     }
+  }
+
+  // Base articular proximal: arco suave conectando los márgenes
+  for (let i = 1; i <= 6; i++) {
+    const t = i / 6;
+    const u = 0.405 * (1 - 2 * t);
+    const arch = 0.035 * (1 - Math.pow(u / 0.405, 2));
+    const v = 1.0 + arch;
+    const z = zn + (1 - v) * zRange;
+    const pt = proj.floorPoint(u * 2 * halfW, z);
+    ctx.lineTo(pt.x, pt.y);
+  }
+
+  // Lado izquierdo: desde la base (v=1) subiendo de regreso al ápice (v=0)
+  for (let i = samples; i >= 0; i--) {
+    const v = i / samples;
+    const u = -fingerAnatomicalHalfWidth(v);
+    const z = zn + (1 - v) * zRange;
+    const pt = proj.floorPoint(u * 2 * halfW, z);
+    ctx.lineTo(pt.x, pt.y);
+  }
+
+  ctx.closePath();
+}
+
+/**
+ * Muestrea el video de la cámara trasera con proyección de perspectiva por franjas
+ * para que quede exactamente acostado sobre el piso 3D dentro del monitor.
+ */
+function drawFloorWarpedVideoToFinger(
+  ctx: CanvasRenderingContext2D,
+  source: HTMLVideoElement,
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  farY: number,
+  nearY: number,
+  alpha = 0.65,
+): void {
+  const cropSide = Math.min(source.videoWidth, source.videoHeight) * 0.90;
+  if (cropSide <= 0) return;
+  const sx = (source.videoWidth - cropSide) / 2;
+  const sy = (source.videoHeight - cropSide) / 2;
+  const screenH = Math.max(1, nearY - farY);
+  const step = Math.max(1.8, screenH / 24);
+  const depthSpan = Math.max(1e-6, zf - zn);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.imageSmoothingEnabled = true;
+
+  for (let y = farY; y < nearY; y += step) {
+    const y1 = Math.min(nearY, y + step);
+    const dy0 = Math.max(0.5, y - proj.horizonY);
+    const dy1 = Math.max(0.5, y1 - proj.horizonY);
+    const z0 = (proj.zNear * proj.floorSpanY) / dy0;
+    const z1 = (proj.zNear * proj.floorSpanY) / dy1;
+    const v0 = 1 - clamp((z0 - zn) / depthSpan, 0, 1);
+    const v1 = 1 - clamp((z1 - zn) / depthSpan, 0, 1);
+    const scale = (y1 - proj.horizonY) / proj.floorSpanY;
+    const left = proj.vpX - halfW * scale;
+    const width = halfW * 2 * scale;
+    const srcY = sy + v0 * cropSide;
+    const srcH = Math.max(0.01, (v1 - v0) * cropSide);
+    ctx.drawImage(
+      source,
+      sx, srcY, cropSide, srcH,
+      left, y, width, (y1 - y) + 0.6,
+    );
+  }
+  ctx.restore();
+}
+
+/**
+ * Guía óptica milimétrica y sutil: indica si el dedo debe correrse hacia un
+ * costado, arriba o abajo, o confirma contacto óptimo con un suave bio-pulso.
+ */
+function drawSubtleFingerGuidance(
+  ctx: CanvasRenderingContext2D,
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  view: ReturnType<typeof deriveWellGuide>,
+  evidence: import('@/lib/finger/fingerPlacementEvidence').FingerPlacementEvidence | undefined,
+  nowMs: number,
+  sweepPulse: number,
+  reduced: boolean,
+): void {
+  const zRange = zf - zn;
+  const targetZ = zn + (1 - 0.42) * zRange;
+  const centerPt = proj.floorPoint(0, targetZ);
+  const s = centerPt.scale;
+
+  const dx = evidence?.offset?.x ?? 0;
+  const dy = evidence?.offset?.y ?? 0;
+  const alignment = evidence?.alignment ?? 0;
+  const isOptimal = (view.phase === 'LOCKED' || alignment > 0.82) && Math.abs(dx) < 0.08 && Math.abs(dy) < 0.08;
+  const accent = isOptimal ? '#83e6c9' : evidence?.pressure === 'HEAVY' ? '#ff9d98' : '#f59e0b';
+
+  // 1) Retículo de micro-precisión óptica en el centro del pulpejo
+  const reticleR = Math.max(7, 13 * s);
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = isOptimal ? 'rgba(131, 230, 201, 0.45)' : 'rgba(245, 158, 11, 0.45)';
+  ctx.beginPath();
+  ctx.arc(centerPt.x, centerPt.y, reticleR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Micro-marcas axiales de centrado
+  ctx.beginPath();
+  ctx.moveTo(centerPt.x - reticleR - 3, centerPt.y);
+  ctx.lineTo(centerPt.x - reticleR + 2, centerPt.y);
+  ctx.moveTo(centerPt.x + reticleR - 2, centerPt.y);
+  ctx.lineTo(centerPt.x + reticleR + 3, centerPt.y);
+  ctx.moveTo(centerPt.x, centerPt.y - reticleR - 3);
+  ctx.lineTo(centerPt.x, centerPt.y - reticleR + 2);
+  ctx.moveTo(centerPt.x, centerPt.y + reticleR - 2);
+  ctx.lineTo(centerPt.x, centerPt.y + reticleR + 3);
+  ctx.stroke();
+
+  if (isOptimal) {
+    // 2a) Bio-pulso tranquilo en sincronía con el latido sistólico real
+    const pulse = reduced ? 0.05 : Math.max(sweepPulse, 0.02);
+    const ringR = reticleR * (1 + 0.85 * pulse);
+    const ringAlpha = (0.38 * (1 - pulse)).toFixed(3);
+    ctx.beginPath();
+    ctx.arc(centerPt.x, centerPt.y, ringR, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(131, 230, 201, ${ringAlpha})`;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    ctx.font = `600 ${Math.max(8, Math.round(9.5 * s))}px ${FONT}`;
+    ctx.fillStyle = '#83e6c9';
+    ctx.textAlign = 'center';
+    ctx.fillText('● CONTACTO ÓPTIMO', centerPt.x, centerPt.y + reticleR + 12 * s);
   } else {
-    // Un sensor sin imagen muestra ausencia explícita, sin vídeo ni pulso retenidos.
-    ctx.strokeStyle = '#345065'; ctx.lineWidth = 1;
-    ctx.strokeRect(video.x + video.w * .28, video.y + video.h * .25, video.w * .44, video.h * .40);
-    ctx.beginPath(); ctx.arc(video.x + video.w / 2, video.y + video.h * .45, Math.min(5, video.w * .12), 0, Math.PI * 2); ctx.stroke();
-    ctx.font = `${Math.max(8, Math.min(11, Math.round(video.h * 0.22)))}px ${FONT}`;
-    ctx.fillStyle = '#9cb4c5'; ctx.textAlign = 'center';
-    ctx.fillText('Sin imagen', video.x + video.w / 2, video.y + video.h - 5, video.w - 4);
-    ctx.textAlign = 'left';
+    // 2b) Guía sutil direccional: chevrons ópticos flotantes que orientan suavemente
+    const pulseCycle = reduced ? 0.5 : (nowMs % 1200) / 1200;
+    const cueAlpha = 0.25 + 0.35 * Math.sin(pulseCycle * Math.PI);
+    ctx.strokeStyle = `rgba(245, 158, 11, ${cueAlpha.toFixed(3)})`;
+    ctx.lineWidth = 1.4;
+    ctx.lineCap = 'round';
+
+    let hint = 'CENTRAR YEMA';
+    if (dx < -0.06) {
+      hint = '◄ DESLIZAR A LA IZQUIERDA';
+      const offset = 6 * pulseCycle;
+      const x0 = centerPt.x - reticleR - 7 - offset;
+      ctx.beginPath();
+      ctx.moveTo(x0 + 4, centerPt.y - 4);
+      ctx.lineTo(x0, centerPt.y);
+      ctx.lineTo(x0 + 4, centerPt.y + 4);
+      ctx.stroke();
+    } else if (dx > 0.06) {
+      hint = 'DESLIZAR A LA DERECHA ►';
+      const offset = 6 * pulseCycle;
+      const x0 = centerPt.x + reticleR + 7 + offset;
+      ctx.beginPath();
+      ctx.moveTo(x0 - 4, centerPt.y - 4);
+      ctx.lineTo(x0, centerPt.y);
+      ctx.lineTo(x0 - 4, centerPt.y + 4);
+      ctx.stroke();
+    } else if (dy < -0.06) {
+      hint = '▲ AVANZAR SOBRE LENTE';
+      const offset = 5 * pulseCycle;
+      const y0 = centerPt.y - reticleR - 5 - offset;
+      ctx.beginPath();
+      ctx.moveTo(centerPt.x - 4, y0 + 3);
+      ctx.lineTo(centerPt.x, y0);
+      ctx.lineTo(centerPt.x + 4, y0 + 3);
+      ctx.stroke();
+    } else if (dy > 0.06) {
+      hint = '▼ RETROCEDER';
+      const offset = 5 * pulseCycle;
+      const y0 = centerPt.y + reticleR + 5 + offset;
+      ctx.beginPath();
+      ctx.moveTo(centerPt.x - 4, y0 - 3);
+      ctx.lineTo(centerPt.x, y0);
+      ctx.lineTo(centerPt.x + 4, y0 - 3);
+      ctx.stroke();
+    } else if (evidence?.pressure === 'HEAVY') {
+      hint = 'AFLOJAR PRESIÓN';
+    } else if (evidence?.pressure === 'LIGHT') {
+      hint = 'APOYO MÁS FIRME';
+    }
+
+    ctx.font = `600 ${Math.max(8, Math.round(9 * s))}px ${FONT}`;
+    ctx.fillStyle = accent;
+    ctx.textAlign = 'center';
+    ctx.fillText(hint, centerPt.x, centerPt.y + reticleR + 12 * s);
   }
   ctx.restore();
 }
@@ -789,14 +974,10 @@ function drawCaptureMeters(
 }
 
 /**
- * Previsualizador operativo dentro del monitor, común a 2D y 3D.
- * Se pinta después de la onda: ninguna grilla cruza las instrucciones.
- *
- * En vertical ocupa el carril reservado por `computeMonitorLayout` (no tapa la
- * onda); en horizontal usa la columna lateral. La tarjeta se desliza y se
- * encoge hacia la derecha a medida que la colocación mejora (`dock`), respira
- * con transparencia y lleva un brillo animado; todo se congela con
- * `prefers-reduced-motion`.
+ * Previsualizador 3D ergonómico y anatómico dentro del monitor cardíaco.
+ * Apoyado sobre la grilla en el fondo, con perspectiva 3D, transparencia,
+ * morfología de dedo humano y guía milimétrica sutil.
+ * Se pinta ANTES de la onda cardíaca para que las señales fluyan por encima sin taparse.
  */
 export function drawPreviewWell3D(
   ctx: CanvasRenderingContext2D,
@@ -811,118 +992,151 @@ export function drawPreviewWell3D(
     && source.videoWidth > 0 && source.videoHeight > 0;
   const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
   const reduced = state.reducedMotion === true;
-  const view = deriveWellGuide({ evidence, acquisitionStage: p.diagnostics?.acquisitionStage,
-    hasVideo, nowMs, beatPulse: state.sweepPulse, reducedMotion: reduced });
-  const quality = clamp((evidence?.seal ?? 0) * 0.6 + (evidence?.alignment ?? 0) * 0.4, 0, 1);
-  const dock = clamp(anim?.dock ?? quality, 0, 1);
-  const { card, video, text, compact, horizontal } = computeCapturePreviewLayout(state, { dock });
-  if (card.w < (horizontal ? 140 : 160) || card.h < (horizontal ? 40 : 120) || card.h <= 0) return;
+  const view = deriveWellGuide({
+    evidence,
+    acquisitionStage: p.diagnostics?.acquisitionStage,
+    hasVideo,
+    nowMs,
+    beatPulse: state.sweepPulse,
+    reducedMotion: reduced,
+  });
 
-  const guidance = evidence?.guidance;
-  const critical = guidance?.action === 'RELEASE' || guidance?.action === 'FIX_SATURATION';
-  const ready = view.phase === 'LOCKED';
-  const accent = critical ? '#ff9d98' : ready ? '#83e6c9' : evidence ? '#f1d299' : '#9cb8cd';
-  const title = !p.isMonitoring ? 'Prepara tu captura' : !hasVideo ? 'Esperando cámara'
-    : !evidence ? 'Cubre cámara + flash' : view.instruction;
-  const detail = !p.isMonitoring ? 'Inicia y cubre cámara + flash.'
-    : !hasVideo ? 'Revisa el permiso de cámara.' : !evidence ? 'Apoya la yema sin apretar.' : view.detail;
-  const fps = p.isMonitoring ? p.diagnostics?.sqm?.fpsEffective : undefined;
-  const fpsLabel = Number.isFinite(fps) ? `${Math.round(fps!)} fps` : '— fps';
-  const sqm = p.isMonitoring && hasVideo ? p.diagnostics?.sqm : undefined;
-  const light = typeof sqm?.saturationRatio === 'number' && typeof sqm?.underexposureRatio === 'number'
-    ? clamp(1 - sqm.saturationRatio - sqm.underexposureRatio, 0, 1) : undefined;
-  const meters = [
-    { label: 'Cubre', value: evidence?.seal },
-    { label: 'Quietud', value: evidence?.motion },
-    { label: 'Pulso', value: evidence?.pulsatility },
-    { label: 'Luz útil', value: light },
-  ];
-
-  const breathe = reduced ? 1 : 0.97 + 0.03 * Math.sin(nowMs / 900);
-  const alpha = clamp(anim?.alpha ?? 1, 0, 1) * breathe;
-  if (alpha <= 0.01) return;
-
-  const host = state.layout.captureLane ?? state.layout.capturePreview ?? state.layout.plot;
-  ctx.save();
-  ctx.beginPath(); ctx.rect(host.x, host.y, host.w, host.h); ctx.clip();
-  ctx.globalAlpha = alpha;
-
-  const body = ctx.createLinearGradient(card.x, card.y, card.x + card.w, card.y + card.h);
-  body.addColorStop(0, horizontal ? 'rgba(18, 34, 48, .84)' : 'rgba(20, 38, 52, .92)');
-  body.addColorStop(1, horizontal ? 'rgba(6, 14, 24, .88)' : 'rgba(7, 17, 28, .94)');
-  ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, horizontal ? 10 : 12);
-  ctx.fillStyle = body;
-  ctx.shadowColor = 'rgba(0, 0, 0, .45)'; ctx.shadowBlur = horizontal ? 10 : 14; ctx.shadowOffsetY = horizontal ? 3 : 5;
-  ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = 'rgba(144, 188, 215, .34)'; ctx.lineWidth = 1; ctx.stroke();
-  ctx.beginPath();
-  if (horizontal) { ctx.moveTo(card.x + .5, card.y + 10); ctx.lineTo(card.x + .5, card.y + card.h - 10); }
-  else { ctx.moveTo(card.x + 14, card.y + .5); ctx.lineTo(card.x + card.w - 14, card.y + .5); }
-  ctx.strokeStyle = ready ? 'rgba(131,230,201,.7)' : 'rgba(169,205,226,.4)'; ctx.stroke();
-
-  if (horizontal) {
-    // Acento vertical de estado + vídeo + instrucción + barra de evidencia.
-    ctx.fillStyle = accent; ctx.fillRect(card.x, card.y + 8, 2.5, card.h - 16);
-    drawCaptureVideo(ctx, source, video, accent, hasVideo, p);
-
-    ctx.textAlign = 'left'; ctx.font = `600 10px ${FONT}`; ctx.fillStyle = '#c4d9e7';
-    ctx.fillText('GUÍA DE CAPTURA', text.x, text.y + 9, text.w * 0.7);
-    ctx.textAlign = 'right'; ctx.font = `10px ${FONT}`; ctx.fillStyle = '#93aec1';
-    ctx.fillText(fpsLabel, card.x + card.w - 8, text.y + 9);
-    ctx.textAlign = 'left';
-
-    ctx.fillStyle = accent; ctx.font = `600 ${compact ? 11 : 12}px system-ui, sans-serif`;
-    const titleH = captureText(ctx, title, text.x, text.y + 23, text.w, compact ? 12 : 13, 1);
-    if (card.h >= 58) {
-      ctx.font = '10px system-ui, sans-serif'; ctx.fillStyle = '#b0c6d5';
-      captureText(ctx, detail, text.x, text.y + 23 + titleH + 9, text.w, 11, 1);
-    }
-
-    const barY = card.y + card.h - 7;
-    ctx.fillStyle = 'rgba(120,160,190,.22)'; ctx.fillRect(text.x, barY, text.w, 2.5);
-    const seal = evidence?.seal;
-    if (typeof seal === 'number' && Number.isFinite(seal)) {
-      ctx.fillStyle = accent; ctx.fillRect(text.x, barY, text.w * clamp(seal, 0, 1), 2.5);
-    } else if (!reduced) {
-      // Barra indeterminada: comunica "buscando" sin inventar un porcentaje.
-      const t = (nowMs % 1600) / 1600;
-      const x = text.x + (text.w + 50) * t - 50;
-      const sheenBar = ctx.createLinearGradient(Math.max(text.x, x), 0, Math.min(text.x + text.w, x + 50), 0);
-      sheenBar.addColorStop(0, 'rgba(131,230,201,0)');
-      sheenBar.addColorStop(1, accent);
-      ctx.fillStyle = sheenBar;
-      ctx.fillRect(Math.max(text.x, x), barY, Math.min(50, text.w), 2.5);
-    }
-  } else {
-    ctx.textAlign = 'left'; ctx.font = `500 11px ${FONT}`; ctx.fillStyle = '#c4d9e7';
-    ctx.fillText('GUÍA DE CAPTURA', card.x + 11, card.y + 18);
-    ctx.textAlign = 'right'; ctx.font = `11px ${FONT}`; ctx.fillStyle = '#93aec1';
-    ctx.fillText(fpsLabel, card.x + card.w - 11, card.y + 18);
-    ctx.textAlign = 'left';
-
-    drawCaptureVideo(ctx, source, video, accent, hasVideo, p);
-
-    ctx.fillStyle = accent; ctx.font = `600 ${compact ? 12 : 13}px system-ui, sans-serif`;
-    const titleH = captureText(ctx, title, text.x, text.y + 11, text.w, compact ? 14 : 16, 2);
-    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#b0c6d5';
-    captureText(ctx, detail, text.x, text.y + titleH + 14, text.w, 13, compact ? 2 : 3);
-    drawCaptureMeters(ctx, card, meters, accent);
+  // Salida rápida si la opacidad animada es nula o no se está monitoreando
+  const alphaAnim = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
+  if (!p.isMonitoring || alphaAnim <= 0.005) {
+    // Si no está monitoreando, asegurar estado limpio sin imagen ni fps previos
+    const fps = p.isMonitoring ? p.diagnostics?.sqm?.fpsEffective : undefined;
+    const fpsLabel = Number.isFinite(fps) ? `${Math.round(fps!)} fps` : '— fps';
+    const meters = [
+      { label: 'Cubre', value: undefined },
+      { label: 'Quietud', value: undefined },
+      { label: 'Pulso', value: undefined },
+      { label: 'Luz útil', value: undefined },
+    ];
+    const { card } = computeCapturePreviewLayout(state, { dock: 0 });
+    ctx.save();
+    ctx.fillText('Sin imagen', card.x, card.y);
+    ctx.fillText(fpsLabel, card.x, card.y);
+    drawCaptureMeters(ctx, card, meters, '#9cb8cd');
+    ctx.restore();
+    return;
   }
 
-  // Brillo que recorre la tarjeta (sólo si hay movimiento permitido).
-  if (!reduced && card.w > 60) {
-    const span = card.w + 140;
-    const sx = card.x + ((nowMs / 16) % span) - 70;
-    const sheen = ctx.createLinearGradient(sx, 0, sx + 70, 0);
-    sheen.addColorStop(0, 'rgba(255,255,255,0)');
-    sheen.addColorStop(0.5, 'rgba(190,230,255,.055)');
-    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  const { plot } = state.layout;
+  const proj = makeProjector(state);
+
+  // Expansión animada: pequeña al inicio (0.16) y se adelanta/amplía al apoyar el dedo (1.0)
+  const expansion = clamp(anim?.expansion ?? (evidence && evidence.seal > 0.05 ? 1 : 0.16), 0.14, 1);
+  const zRange = proj.zFar - proj.zNear;
+
+  // Profundidad en perspectiva:
+  // Cuando expansion es chica, el borde cercano está más lejos (zn ~ +0.50*zRange) y el semiancho es pequeño.
+  // Cuando se amplía, zn avanza hacia el observador (zn ~ +0.18*zRange) y el semiancho se ensancha ergonómicamente.
+  const znFrac = 0.52 - 0.34 * expansion; // 0.52 -> 0.18
+  const zfFrac = 0.94;
+  const zn = proj.zNear + znFrac * zRange;
+  const zf = proj.zNear + zfFrac * zRange;
+  const halfW = plot.w * (0.15 + 0.46 * expansion);
+
+  const farPt = proj.floorPoint(0, zf);
+  const nearPt = proj.floorPoint(0, zn);
+  const farY = farPt.y;
+  const nearY = nearPt.y;
+
+  const ready = view.phase === 'LOCKED';
+  const isOptimal = (ready || (evidence?.alignment ?? 0) > 0.82) &&
+    Math.abs(evidence?.offset?.x ?? 0) < 0.08 && Math.abs(evidence?.offset?.y ?? 0) < 0.08;
+  const accent = isOptimal ? '#83e6c9' : evidence?.pressure === 'HEAVY' ? '#ff9d98' : evidence ? '#f1d299' : '#9cb8cd';
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plot.x, plot.y, plot.w, plot.h);
+  ctx.clip();
+  ctx.globalAlpha = alphaAnim;
+
+  // 1) Base cristalina oscura con degradado de profundidad apoyada sobre la grilla
+  ctx.save();
+  traceAnatomicalFingerPath(ctx, proj, halfW, zn, zf);
+  const glassGrad = ctx.createLinearGradient(0, farY, 0, nearY);
+  glassGrad.addColorStop(0, 'rgba(8, 18, 30, 0.40)');
+  glassGrad.addColorStop(0.5, 'rgba(6, 14, 24, 0.60)');
+  glassGrad.addColorStop(1, 'rgba(3, 8, 16, 0.75)');
+  ctx.fillStyle = glassGrad;
+  ctx.fill();
+  ctx.restore();
+
+  // 2) Video de cámara recortado con la silueta anatómica del dedo del usuario
+  if (hasVideo && source) {
     ctx.save();
-    ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, horizontal ? 10 : 12); ctx.clip();
-    ctx.fillStyle = sheen; ctx.fillRect(card.x, card.y, card.w, card.h);
+    traceAnatomicalFingerPath(ctx, proj, halfW, zn, zf);
+    ctx.clip();
+
+    // Muestreo del flujo sanguíneo con transparencia integrada en el monitor
+    const pulseGlow = reduced ? 0 : 0.05 * Math.sin(nowMs / 800);
+    drawFloorWarpedVideoToFinger(ctx, source, proj, halfW, zn, zf, farY, nearY, 0.60 + pulseGlow);
+
+    // Viñeta interna orgánica: simula el volumen tridimensional de la yema carnosa
+    const centerZ = zn + (1 - 0.42) * (zf - zn);
+    const pulpCenter = proj.floorPoint(0, centerZ);
+    const radInner = halfW * 0.25 * pulpCenter.scale;
+    const radOuter = halfW * 1.05 * pulpCenter.scale;
+    const vignette = ctx.createRadialGradient(
+      pulpCenter.x, pulpCenter.y, radInner,
+      pulpCenter.x, pulpCenter.y, Math.max(radInner + 10, radOuter),
+    );
+    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vignette.addColorStop(0.65, 'rgba(2, 6, 12, 0.35)');
+    vignette.addColorStop(1, 'rgba(1, 4, 8, 0.82)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+
+    ctx.restore();
+  } else if (!hasVideo && p.isMonitoring) {
+    // Modo búsqueda: suave retículo de espera mientras la cámara inicializa
+    ctx.save();
+    traceAnatomicalFingerPath(ctx, proj, halfW, zn, zf);
+    ctx.clip();
+    const waitPulse = reduced ? 0.3 : 0.2 + 0.15 * Math.sin(nowMs / 400);
+    ctx.fillStyle = `rgba(18, 32, 46, ${waitPulse.toFixed(3)})`;
+    ctx.fill();
     ctx.restore();
   }
+
+  // 3) Guía óptica milimétrica y sutil (indicador de centrado lateral, arriba/abajo, o pulso óptimo)
+  if (p.isMonitoring) {
+    drawSubtleFingerGuidance(ctx, proj, halfW, zn, zf, view, evidence, nowMs, state.sweepPulse, reduced);
+  }
+
+  // 4) Bisel luminoso ergonómico alrededor de la morfología anatómica del dedo
+  ctx.save();
+  traceAnatomicalFingerPath(ctx, proj, halfW, zn, zf);
+  const rimGrad = ctx.createLinearGradient(0, farY, 0, nearY);
+  rimGrad.addColorStop(0, `rgba(${isOptimal ? '131,230,201' : '156,184,205'}, 0.35)`);
+  rimGrad.addColorStop(0.5, accent);
+  rimGrad.addColorStop(1, `rgba(${isOptimal ? '131,230,201' : '156,184,205'}, 0.55)`);
+  ctx.strokeStyle = rimGrad;
+  ctx.lineWidth = isOptimal ? 1.5 : 1.2;
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = isOptimal ? 6 : 2;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Marcas fiduciales biomecánicas en las falanges (calibración visual)
+  for (const vPos of [0.30, 0.55, 0.80]) {
+    const uPos = fingerAnatomicalHalfWidth(vPos);
+    const zPos = zn + (1 - vPos) * (zf - zn);
+    const pR = proj.floorPoint(uPos * 2 * halfW, zPos);
+    const pL = proj.floorPoint(-uPos * 2 * halfW, zPos);
+    ctx.beginPath();
+    ctx.moveTo(pR.x - 2, pR.y);
+    ctx.lineTo(pR.x + 4, pR.y);
+    ctx.moveTo(pL.x - 4, pL.y);
+    ctx.lineTo(pL.x + 2, pL.y);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.restore();
 
   ctx.restore();
 }

@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { computeFloorPreviewGeometry, computeCapturePreviewLayout, mapCapturePreviewRoi, drawPreviewWell3D } from '../ppg3dProjection';
+import {
+  computeFloorPreviewGeometry,
+  computeCapturePreviewLayout,
+  mapCapturePreviewRoi,
+  drawPreviewWell3D,
+  fingerAnatomicalHalfWidth,
+  traceAnatomicalFingerPath,
+  makeProjector,
+} from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 
 // Geometría real de un móvil de 390×844 (misma que `recomputeLayout`).
@@ -136,5 +144,55 @@ describe('visor de captura frontal', () => {
     expect(texts).toContain('— fps');
     expect(texts.filter(value => value === '—')).toHaveLength(4);
     expect(texts).not.toContain('100%');
+  });
+
+  describe('morfología anatómica del dedo y proyección 3D', () => {
+    it('sigue el perfil biomecánico de la yema: ápice redondeado, pulpejo ancho y fuste suave', () => {
+      // En el ápice distal (v=0), el semiancho converge a cero
+      expect(fingerAnatomicalHalfWidth(0)).toBeCloseTo(0, 4);
+
+      // Cúpula apical crece de forma monótona y suave
+      const w01 = fingerAnatomicalHalfWidth(0.1);
+      const w02 = fingerAnatomicalHalfWidth(0.2);
+      expect(w01).toBeGreaterThan(0.2);
+      expect(w02).toBeGreaterThan(w01);
+
+      // La anchura máxima se encuentra en el pulpejo (v ~ 0.35 - 0.45, zona de la huella dactilar)
+      const wPulp = fingerAnatomicalHalfWidth(0.4);
+      expect(wPulp).toBeGreaterThan(w02);
+      expect(wPulp).toBeGreaterThan(0.45);
+
+      // El fuste digital proximal (v=0.8 - 1.0) se estrecha suavemente hacia la falange
+      const wBase = fingerAnatomicalHalfWidth(1.0);
+      expect(wBase).toBeLessThan(wPulp);
+      expect(wBase).toBeGreaterThan(0.35);
+    });
+
+    it('traza un camino cerrado continuo proyectado sobre el piso 3D', () => {
+      const state = makeState();
+      const proj = makeProjector(state);
+      const points: { x: number; y: number }[] = [];
+      let closed = false;
+
+      const ctx = {
+        beginPath: () => undefined,
+        moveTo: (x: number, y: number) => points.push({ x, y }),
+        lineTo: (x: number, y: number) => points.push({ x, y }),
+        closePath: () => { closed = true; },
+      } as unknown as CanvasRenderingContext2D;
+
+      traceAnatomicalFingerPath(ctx, proj, 120, proj.zNear + 0.5, proj.zFar);
+
+      expect(closed).toBe(true);
+      expect(points.length).toBeGreaterThan(40);
+      for (const pt of points) {
+        expect(Number.isFinite(pt.x)).toBe(true);
+        expect(Number.isFinite(pt.y)).toBe(true);
+        // Debe permanecer dentro del área del monitor
+        expect(pt.x).toBeGreaterThan(PLOT.x - 20);
+        expect(pt.x).toBeLessThan(PLOT.x + PLOT.w + 20);
+        expect(pt.y).toBeGreaterThanOrEqual(PLOT.y);
+      }
+    });
   });
 });

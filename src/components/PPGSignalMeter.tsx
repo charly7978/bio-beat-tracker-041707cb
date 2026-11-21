@@ -119,8 +119,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ecgInspectionRef = useRef<{ buffer: CircularBuffer; estimate?: EcgEstimate }>();
   /** <video> de la cámara cacheado para el pozo 3D (se re-resuelve si se desmonta). */
   const videoWellRef = useRef<HTMLVideoElement | null>(null);
-  /** Estado suavizado de la guía de captura (dock/opacidad); sólo presentación. */
-  const previewAnimRef = useRef({ dock: 0, alpha: 0, init: false });
+  /** Estado suavizado de la guía de captura (dock/opacidad/expansión 3D); sólo presentación. */
+  const previewAnimRef = useRef({ dock: 0, alpha: 0, expansion: 0.16, init: false });
   const previewAnimAtRef = useRef(0);
 
   const propsRef = useRef({
@@ -500,21 +500,64 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const fullLayout = renderState.layout;
       const channels = splitMorphologyPlot(fullLayout.plot, hybridRef.current);
       renderState.layout = { ...fullLayout, plot: channels.main };
+
+      // 1) Fondo y grilla del monitor cardíaco (2D / 3D)
       if (renderState.threeD?.enabled) {
         drawGrid3DBackdrop(ctx, renderState);
         drawGrid3DLines(ctx, renderState);
       } else {
         drawECGGrid(ctx, renderState);
       }
+
+      // 2) Ventana previsualizadora 3D con silueta anatómica del dedo apoyada sobre la grilla en el fondo
+      if (!videoWellRef.current || !videoWellRef.current.isConnected) {
+        videoWellRef.current = document.querySelector('video');
+      }
+
+      // Expansión ergonómica hacia el usuario y morfología del dedo:
+      // Cuando no hay contacto / buscando: ventana bien chiquita en el fondo (expansion ~0.16).
+      // Cuando hay contacto / pulso: se adelanta y amplía a tamaño anatómico completo (expansion -> 1.0).
+      const ev = p.diagnostics?.placementEvidence;
+      const hasContact = p.isMonitoring && p.contactState !== 'NO_CONTACT' && ((ev?.seal ?? 0) > 0.05 || !!p.isFingerDetected);
+      const targetExpansion = p.isMonitoring ? (hasContact ? 1.0 : 0.16) : 0;
+      const targetDock = ev
+        ? Math.max(0, Math.min(1, (ev.seal ?? 0) * 0.6 + (ev.alignment ?? 0) * 0.4))
+        : 0;
+      const anim = previewAnimRef.current;
+      const dt = previewAnimAtRef.current > 0
+        ? Math.min(64, Math.max(1, now - previewAnimAtRef.current))
+        : 16;
+      previewAnimAtRef.current = now;
+      if (reducedMotionRef.current) {
+        anim.dock = targetDock;
+        anim.alpha = p.isMonitoring ? 1 : 0;
+        anim.expansion = targetExpansion;
+      } else {
+        if (!anim.init) {
+          anim.dock = targetDock;
+          anim.alpha = p.isMonitoring ? 1 : 0;
+          anim.expansion = targetExpansion;
+          anim.init = true;
+        }
+        anim.dock += (targetDock - anim.dock) * (1 - Math.exp(-dt / 140));
+        anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 200));
+        anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 150));
+      }
+
+      drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, {
+        dock: anim.dock,
+        alpha: anim.alpha,
+        expansion: anim.expansion,
+      });
+
+      // 3) Las ondas cardíacas se pintan DESPUÉS de la previsualización:
+      //    fluyen por encima con total nitidez, sin ser tapadas en ningún momento.
       drawSignal(ctx, renderState);
       // Guía de presión SIEMPRE visible (2D y 3D): bucle visual cerrado con el
       // háptico. Va DESPUÉS de la onda — antes quedaba debajo y no se veía.
       drawPressureGauge(ctx, renderState);
       if (!fullLayout.feedback) drawAcquisitionOverlay(ctx, renderState);
-      if (!videoWellRef.current || !videoWellRef.current.isConnected) {
-        videoWellRef.current = document.querySelector('video');
-      }
-      const mainLayout = renderState.layout;
+
       if (channels.morphology.h > 0) {
         renderState.layout = { ...fullLayout, plot: channels.morphology };
         if (analysisModeRef.current === 'ecg') {
@@ -527,28 +570,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           drawPulseMorphology(ctx, renderState);
         }
       }
-      // Guía de captura: carril reservado en vertical, columna lateral en
-      // horizontal. Se desliza hacia la derecha y se vuelve translúcida a medida
-      // que la colocación mejora; la animación es puramente visual.
-      const ev = p.diagnostics?.placementEvidence;
-      const targetDock = ev
-        ? Math.max(0, Math.min(1, (ev.seal ?? 0) * 0.6 + (ev.alignment ?? 0) * 0.4))
-        : 0;
-      const anim = previewAnimRef.current;
-      const dt = previewAnimAtRef.current > 0
-        ? Math.min(64, Math.max(1, now - previewAnimAtRef.current))
-        : 16;
-      previewAnimAtRef.current = now;
-      if (reducedMotionRef.current) {
-        anim.dock = targetDock;
-        anim.alpha = 1;
-      } else {
-        if (!anim.init) { anim.dock = targetDock; anim.alpha = 0; anim.init = true; }
-        anim.dock += (targetDock - anim.dock) * (1 - Math.exp(-dt / 140));
-        anim.alpha += (1 - anim.alpha) * (1 - Math.exp(-dt / 200));
-      }
-      renderState.layout = mainLayout;
-      drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, { dock: anim.dock, alpha: anim.alpha });
+
       renderState.layout = fullLayout;
       if (layoutRef.current.trend.h > 0) drawTrendStrip(ctx, renderState);
       if (layoutRef.current.footer.h > 0) drawFooter(ctx, renderState);
