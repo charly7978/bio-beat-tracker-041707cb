@@ -759,16 +759,8 @@ export interface PreviewWellAnim {
    * real; es PRESENTACIÓN (no mide ni decide). En 0 el render es idéntico al previo.
    */
   heartMorph?: number;
-  /**
-   * Escala del latido del corazón (1 = sin latido). Alimentada por la envolvente
-   * de picos REALES para el destello (glow).
-   */
-  beatScale?: number;
-  /**
-   * Onda de pulso REAL normalizada [0..1] (0 diástole, 1 sístole). Deforma el
-   * corazón siguiendo la morfología real del pulso del usuario.
-   */
-  pulseWave?: number;
+  /** Envolvente del mismo pico real para la escala y el brillo [0..1]. */
+  beatPulse?: number;
 }
 
 /**
@@ -894,11 +886,17 @@ export interface HeartPoint { x: number; y: number; }
 /** Fracción de la caja del dedo que ocupa el corazón (tamaño yema) al ajustarlo. */
 const HEART_FIT_FRAC = 0.92;
 /** Escala sutil del latido (fracción del tamaño) amplificada por el pulso real [0..1]. */
-export const HEART_BEAT_SCALE = 0.055;
-/** Amplitud MÁXIMA de deformación del corazón en sístole (∝ onda de pulso real). */
-export const HEART_BEAT_AMP = 0.10;
-/** Opacidad máxima del destello interior del corazón en el pico del latido real. */
+export const HEART_BEAT_SCALE = 0.045;
 export const HEART_BEAT_GLOW_MAX = 0.5;
+
+/** Ataque en el primer frame disponible y retorno suave en tiempo monotónico. */
+export function previewBeatEnvelope(frameMs: number, detectedAtMs: number): number {
+  const elapsed = frameMs - detectedAtMs;
+  if (!Number.isFinite(elapsed) || elapsed >= 230) return 0;
+  const remaining = 1 - Math.max(0, elapsed) / 230;
+  return remaining * remaining;
+}
+
 /** Muestras del contorno mórfico (subset del muestreo del dedo para coste acotado). */
 const HEART_MORPH_SAMPLES = 56;
 
@@ -1612,28 +1610,13 @@ export function buildPreviewWellScene(
     tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '200, 184, 160',
     accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
   };
-  // Corazón = PULSO REAL. Escala (deformación) guiada por la ONDA de pulso real
-  // (`pulseWave` [0..1]: 0 diástole, 1 sístole), con amplitud proporcional a la
-  // FUERZA de señal real (`signalStrength`): así el corazón se expande en cada
-  // sístole y relaja en diástole siguiendo TU onda, no una escala fija. El GLOW
-  // (iluminación) destella en cada latido REAL detectado (envolvente de `beatScale`
-  // / `sweepPulse`). Sin latido real no hay ni deformación ni destello.
-  const heartMorph = clamp(anim?.heartMorph ?? 0, 0, 1);
+  const heartMorph = hasVideo ? clamp(anim?.heartMorph ?? 0, 0, 1) : 0;
   const strength = clamp(state.signalStrength ?? 0, 0, 1);
-  const pulseWave = clamp(anim?.pulseWave ?? 0, 0, 1);
   const intensity = 0.35 + 0.65 * strength;
-  let beatPulse = 0;
-  if (state.reducedMotion !== true) {
-    if (anim?.beatScale != null) {
-      beatPulse = clamp((anim.beatScale - 1) / HEART_BEAT_SCALE, 0, 1) * intensity;
-    } else {
-      beatPulse = clamp(state.sweepPulse ?? 0, 0, 1) * intensity;
-    }
-  }
-  // Deformación: sigue la onda de pulso (sístole↑ diástole↓). En reposo (sin señal)
-  // el corazón queda a escala neutra. La amplitud crece con la fuerza real.
-  const pulseScale = state.reducedMotion === true ? 1 : 1 + HEART_BEAT_AMP * pulseWave * intensity;
-  const beatScale = pulseScale;
+  const beatPulse = heartMorph > 0.001 && state.reducedMotion !== true
+    ? clamp(anim?.beatPulse ?? 0, 0, 1) * intensity
+    : 0;
+  const beatScale = 1 + HEART_BEAT_SCALE * beatPulse;
   const heartPolygon = computeHeartWindowPolygon(
     geo.proj, geo.quad.halfW, geo.quad.zn, geo.quad.zf,
     profile, heartMorph, beatScale,
@@ -1696,6 +1679,7 @@ export function drawPreviewWell3D(
   const resolved = scene ?? buildPreviewWellScene(state, source, anim);
   const { hasVideo, alpha, view, expansion, geo, palette, isOptimal, profile } = resolved;
   const heartMorph = resolved.heartMorph;
+  const beatPulse = resolved.beatPulse;
   const beatScale = resolved.beatScale;
   // Mismo contrato que la cavidad: el estado chiquito no muestra un marco
   // luminoso (ni siquiera anatomizado), sólo un filo casi invisible.
@@ -1848,7 +1832,7 @@ export function drawPreviewWell3D(
     const vPulp = profile.vTop + 0.42 * (profile.vBottom - profile.vTop);
     const centerZ = quad.zn + (1 - vPulp) * (quad.zf - quad.zn);
     const pulpCenter = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, centerZ);
-    const pulseMod = reduced ? 0 : Math.max(state.sweepPulse, 0);
+    const pulseMod = beatPulse;
     const rCore = 8 * pulpCenter.scale;
     const rScattered = quad.halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
     const sssGrad = ctx.createRadialGradient(
@@ -1897,7 +1881,7 @@ export function drawPreviewWell3D(
   // 5) Bisel ergonómico y marcas fiduciales milimétricas en las falanges.
   //    El pulso del latido modula el halo del borde: el contorno "respira" con
   //    la sangre sin mover un solo píxel de la geometría.
-  const pulseMod = reduced ? 0 : Math.max(state.sweepPulse, 0);
+  const pulseMod = beatPulse;
   ctx.save();
   traceFinger();
   const rimGrad = ctx.createLinearGradient(0, farY, 0, nearY);
@@ -1932,7 +1916,7 @@ export function drawPreviewWell3D(
   // 5b) Destello que RECORRE el contorno: una fracción del perímetro se ilumina
   //     y viaja despacio. Comunica "interfaz viva" sin grimpar la clínica.
   //     Con movimiento reducido no se anima (la diana y el pulso bastan).
-  if (!reduced && expansion > 0.25) {
+  if (!reduced && heartMorph < 0.02 && expansion > 0.25) {
     const perim = Math.max(
       60,
       (quad.nearRight.x - quad.nearLeft.x) * 2 + Math.max(40, nearY - farY) * 2,
@@ -1949,7 +1933,7 @@ export function drawPreviewWell3D(
     ctx.lineDashOffset = 0;
   }
 
-  // 6) Destello tenue de cristal de zafiro sobre la cámara.
+   // 6) Destello tenue de cristal de zafiro sobre la cámara.
   drawSapphireLensGlint(ctx, farY, nearY, plot.w, proj.vpX, frameAlpha);
 
   ctx.restore();

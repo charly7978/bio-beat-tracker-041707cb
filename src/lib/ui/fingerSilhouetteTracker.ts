@@ -66,6 +66,8 @@ export interface FingerSilhouette {
   readonly confidence: number;
   /** `true` si el contorno procede de la cámara (no del perfil anatómico). */
   readonly exact: boolean;
+  /** Último contorno visible de este contacto, conservado mientras la lente queda cubierta. */
+  readonly retained?: boolean;
   /** Límites horizontales del tejido [0..1]. */
   readonly uLeft: number;
   readonly uRight: number;
@@ -357,6 +359,7 @@ interface MutableSilhouette {
   coverage: number;
   confidence: number;
   exact: boolean;
+  retained: boolean;
   uLeft: number;
   uRight: number;
   revision: number;
@@ -413,6 +416,7 @@ export class FingerSilhouetteTracker {
       coverage: 0,
       confidence: 0,
       exact: false,
+      retained: false,
       uLeft: 0.5,
       uRight: 0.5,
       revision: 0,
@@ -424,6 +428,7 @@ export class FingerSilhouetteTracker {
     this.initialized = false;
     this.lastUpdate = Number.NEGATIVE_INFINITY;
     this.lastExactAt = Number.NEGATIVE_INFINITY;
+    this.silhouette.size = 0;
   }
 
   private ensureCanvas(width: number, height: number): boolean {
@@ -496,6 +501,7 @@ export class FingerSilhouetteTracker {
     const dt = Number.isFinite(elapsed) ? clamp(elapsed, 1, 1000) : 16;
     const a = 1 - Math.exp(-dt / this.smoothTauMs);
 
+    const retained = this.initialized && analysis.coverage > MAX_COVERAGE;
     if (analysis.exact) {
       if (!this.initialized || nowMs - this.lastExactAt > SILHOUETTE_HOLD_MS) {
         this.smoothLeft.set(analysis.left);
@@ -512,6 +518,8 @@ export class FingerSilhouetteTracker {
       // pierde el dedo, el perfil no colapsa de golpe (la morfología decae suave).
       this.lastVTop = analysis.vTop;
       this.lastVBottom = analysis.vBottom;
+    } else if (retained) {
+      this.lastExactAt = nowMs;
     } else if (this.initialized && nowMs - this.lastExactAt > SILHOUETTE_HOLD_MS) {
       // Sin contorno fiable durante un tiempo: el siguiente válido arranca limpio.
       this.initialized = false;
@@ -527,8 +535,11 @@ export class FingerSilhouetteTracker {
     sil.coverage = analysis.coverage;
     sil.confidence = analysis.confidence;
     sil.exact = analysis.exact && this.initialized;
-    sil.uLeft = analysis.uLeft;
-    sil.uRight = analysis.uRight;
+    sil.retained = retained;
+    if (!retained) {
+      sil.uLeft = analysis.uLeft;
+      sil.uRight = analysis.uRight;
+    }
     sil.revision = this.revision;
     return sil;
   }
