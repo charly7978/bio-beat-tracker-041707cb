@@ -993,6 +993,30 @@ Sin coincidencias textuales
 
 Lectura del lote: 1907 líneas; errores: 1. 
 
+
+### Revisión general de producción (lote 15–28)
+
+| Archivo | Líneas | Contacto | Continuidad | Óptica | Reinicios | Medición |
+|---|---:|---:|---:|---:|---:|---:|
+| `src/components/WebrtcCallWidget.tsx` | 137 | 0 | 1 | 1 | 0 | 0 |
+| `src/components/error-boundaries/CameraErrorBoundary.tsx` | 225 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/error-boundaries/NetworkErrorBoundary.tsx` | 205 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/error-boundaries/SignalProcessingErrorBoundary.tsx` | 208 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/error-boundaries/VitalSignsErrorBoundary.tsx` | 105 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/error-boundaries/index.ts` | 11 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/ui/toast.tsx` | 128 | 0 | 0 | 0 | 0 | 0 |
+| `src/config/signalProcessing.ts` | 235 | 0 | 10 | 6 | 0 | 20 |
+| `src/hooks/use-toast.ts` | 206 | 0 | 0 | 0 | 0 | 0 |
+| `src/hooks/useHealthAnalysis.ts` | 90 | 1 | 0 | 0 | 0 | 6 |
+| `src/hooks/useMonitorViewport.ts` | 102 | 0 | 0 | 0 | 0 | 0 |
+| `src/hooks/usePerfTelemetry.ts` | 133 | 0 | 0 | 1 | 0 | 0 |
+| `src/hooks/useSaveMeasurement.ts` | 327 | 2 | 0 | 1 | 0 | 24 |
+| `src/hooks/useVitalSignsProcessor.ts` | 155 | 4 | 0 | 5 | 7 | 17 |
+**src/hooks/useVitalSignsProcessor.ts — sitios a revisar:** L113 `const resetMorphologyWindow = useCallback(() => {`; L114 `processorRef.current?.resetMorphologyWindow();`; L117 `const resetRespirationWindow = useCallback(() => {`; L118 `processorRef.current?.resetRespirationWindow();`; L123 `const savedResults = processorRef.current.reset();`; L142 `resetMorphologyWindow,`; L143 `resetRespirationWindow,`.
+
+
+Lectura del lote: 2267 líneas; errores: 0. 
+
 ## Próximos controles antes de retirar código
 
 1. Trazar los importadores/consumidores reales de cada módulo y el propietario de cada estado.
