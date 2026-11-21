@@ -159,7 +159,29 @@ Métricas comparativas en teléfono: mediana/p95 del tiempo a primer RR válido,
 
 **No se afirma originalidad científica mundial, precisión clínica ni efectividad probada.** La propuesta de CEO es una hipótesis de ingeniería formulada específicamente a partir del conflicto de épocas y memorias encontrado en este código.
 
-## 6. Orden obligatorio de ejecución
+## 6. Opciones consideradas y rechazadas (contraste de ingeniería)
+
+| Alternativa | Qué parece resolver | Problema principal | Decisión |
+|---|---|---|---|
+| A. Suavizar todas las señales con EMA/Kalman y bajar SQI | Onda visual más continua | Borra variación fisiológica, acumula latencia y puede ocultar muestras inválidas | **RECHAZADA** |
+| B. Agregar otro 'Stability Engine' separado de CML y AdaptivePixelRoi | Manejo de estado aparentemente nuevo | Más estados de READY y más reinicios; no hay autoridad única | **RECHAZADA** |
+| C. Mejorar sólo ISP/torch/AE/AWB | Reduce saturación y deriva | No corrige pérdida de época causada por un solo frame, ni garantiza continuidad de picos | **COMPLEMENTARIA** |
+| D. Gobernar continuidad por evidencia, aprovechando CML/ROI existentes y desacoplando 'muestra válida' de 'historia conservada' | Mantiene contexto sin inventar observaciones y permite recuperación de microcortes | Requiere controlar falso contacto y probar que no concatena sesiones distintas | **PREFERIDA PARA ENSAYO A/B**, no implantación definitiva aún |
+
+**Criterio clave:** no se promete resolver físicamente saturación irreversible ni compresión vascular por el dedo. Se busca evitar que un evento recuperable se convierta en reinicio integral, con un costo computacional acotado, sin disminuir sensibilidad. Los parámetros temporales no se determinan por intuición: se obtienen de FPS observados y registros de recuperación del dispositivo.
+
+### Objetivos de prueba cuantitativos (hipótesis, no resultados)
+
+- **Resets por microcorte:** reducción frente al baseline sin elevar falsos pulsos, registrados por causa.
+- **Porcentaje de segundos con datos genuinos:** aumento estadísticamente verificable; no contar estado retenido como medición.
+- **Recuperación:** disminuir tiempo entre último frame válido y primer RR confirmado posterior, comparando mismo teléfono/colocación.
+- **Calidad:** no deteriorar error BPM, concordancia de picos, SpO₂ de referencia ni estabilidad morfológica en segmentos válidos.
+- **Falso positivo:** no admitir nuevos picos con imagen roja constante, con flash abierto o con saltos de exposición de una escena inerte.
+- **Rendimiento:** no empeorar p95 del tiempo de procesado por frame, tasa de frames perdidos ni duración de la cola del Worker.
+
+Los resultados decidirán si D supera a C en condiciones representativas. Si no supera, se revierte sin conservar código redundante.
+
+## 7. Orden obligatorio de ejecución
 
 1. **Auditoría** del repositorio, de importadores y consumidores, y prueba dinámica de las cascadas (en curso).
 2. **Pruebas de regresión** que documenten el comportamiento de un solo frame inválido, dos frames inválidos, pulso real bajo y retirada física.
