@@ -32,13 +32,13 @@ function positiveValid(value: number | null | undefined, status: string): number
 }
 
 export function extractPhysiologicalEvidence(v: VitalSignsResult): PhysiologicalEvidence {
-  const heartRate = positiveValid(v.heartRate.value, v.heartRate.status);
-  const spo2 = positiveValid(v.spo2.value, v.spo2.status);
-  const respiration = positiveValid(v.respiration.value, v.respiration.status);
+  const heartRate = positiveValid(v.heartRate?.value, v.heartRate?.status ?? '');
+  const spo2 = positiveValid(v.spo2?.value, v.spo2?.status ?? '');
+  const respiration = positiveValid(v.respiration?.value, v.respiration?.status ?? '');
 
-  const rawPressure = v.bloodPressure.value;
+  const rawPressure = v.bloodPressure?.value ?? null;
   const bloodPressure =
-    v.bloodPressure.status === 'VALID' &&
+    v.bloodPressure?.status === 'VALID' &&
     rawPressure !== null &&
     Number.isFinite(rawPressure.systolic) &&
     Number.isFinite(rawPressure.diastolic) &&
@@ -47,12 +47,12 @@ export function extractPhysiologicalEvidence(v: VitalSignsResult): Physiological
       ? { systolic: rawPressure.systolic, diastolic: rawPressure.diastolic }
       : null;
 
-  const rhythm = v.arrhythmia.value;
+  const rhythm = v.arrhythmia?.value;
   const rawIrregularity = rhythm?.score;
   const isRhythmLearning = rhythm?.status?.startsWith('CALIBRANDO') ||
     rhythm?.status?.startsWith('APRENDIENDO');
   const pulseIrregularity =
-    v.arrhythmia.status === 'VALID' &&
+    v.arrhythmia?.status === 'VALID' &&
     !isRhythmLearning &&
     typeof rawIrregularity === 'number' &&
     Number.isFinite(rawIrregularity) &&
