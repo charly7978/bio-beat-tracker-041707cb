@@ -183,6 +183,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private analysisAnchor: { red: number; green: number; blue: number } | null = null;
   private analysisEpoch = 0;
   private lastSpatialEpoch: number | null = null;
+  // Evitar un segundo reset al recibir la época incrementada por pixelRoi.reset().
+  private nextSpatialEpochAlreadyRebased = false;
   private lastCameraRevision: number | null = null;
   private analysisValid = false;
   private analysisReason = 'INITIALIZING';
@@ -372,7 +374,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       .some(channel => Math.abs(channel.fractionalChange) > OPTICAL_ANALYSIS_DEFAULTS.maxLogStep);
     const observationValid = observation.valid && !captureState?.settling && !photometricStep;
     const cameraChanged = !!captureState && this.lastCameraRevision !== null && captureState.revision !== this.lastCameraRevision;
-    const spatialChanged = this.lastSpatialEpoch !== observation.epoch;
+    const spatialChanged =
+      this.lastSpatialEpoch !== observation.epoch && !this.nextSpatialEpochAlreadyRebased;
+    this.nextSpatialEpochAlreadyRebased = false;
 
     // La falta de una muestra NO equivale por sí sola a un dedo retirado.
     // Conservamos la memoria del filtro solo mientras existe tejido compatible,
@@ -412,7 +416,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.beginAnalysisEpoch();
       if (!observationValid) this.invalidOpticalEpochClosed = true;
     }
-    if (cameraChanged) this.pixelRoi.reset();
+    if (cameraChanged) {
+      this.pixelRoi.reset();
+      // Esta llamada aumenta la época de ROI. El siguiente frame ya pertenece
+      // al segmento nuevo que acaba de abrirse: no reiniciar dos veces.
+      this.nextSpatialEpochAlreadyRebased = true;
+    }
     this.lastSpatialEpoch = observation.epoch;
     if (captureState) this.lastCameraRevision = captureState.revision;
     this.analysisValid = observationValid;
@@ -1541,6 +1550,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastRawMorphValue = 0;
     this.invalidOpticalSinceMs = 0;
     this.invalidOpticalEpochClosed = false;
+    this.nextSpatialEpochAlreadyRebased = false;
     this.rawBuffer.reset();
     this.filteredBuffer.reset();
     this.filteredTimestampBuffer.reset();
