@@ -23,6 +23,7 @@ En `PPGSignalProcessor.ts`, la condición `analysisValid && !observationValid` e
 2. Eliminado `invalidObservationStreak`, contador que sólo sostenía aquel relleno de onda.
 3. Eliminado el bookkeeping `pulseFieldBlend` / `pulseFieldBlendTs` y su método que retornaba sin cambios la observación R/G. **No** se eliminó `CardiacModeLockIn`: sigue confirmando la coherencia fisiológica del dedo.
 4. `useSignalRouter` ya no añade al monitor un punto con valor cero cuando el frame no contiene una muestra PPG válida. Durante el hueco la hora de adquisición continúa; los puntos reales futuros conservan sus timestamps.
+5. Una revisión de cámara reinicia `AdaptivePixelRoi` una sola vez. La época espacial que incrementa ese reset deliberado queda reconocida para no volver a reiniciar el segmento en el frame siguiente.
 
 ## Qué se conserva intacto
 
