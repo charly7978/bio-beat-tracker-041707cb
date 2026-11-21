@@ -886,9 +886,8 @@ export function blendFingerProfiles(
 /** Punto 2D en el plano de la ventana (coordenadas de pantalla CSS). */
 export interface HeartPoint { x: number; y: number; }
 
-/** Fracción del ancho/alto del contorno del dedo que ocupa el corazón (tamaño yema). */
-const HEART_WIDTH_FRAC = 0.82;
-const HEART_HEIGHT_FRAC = 0.90;
+/** Fracción de la caja del dedo que ocupa el corazón (tamaño yema) al ajustarlo. */
+const HEART_FIT_FRAC = 0.92;
 /** Escala sutil del latido (fracción del tamaño) amplificada por el pulso real [0..1]. */
 export const HEART_BEAT_SCALE = 0.055;
 /** Opacidad máxima del destello interior del corazón en el pico del latido real. */
@@ -1133,35 +1132,39 @@ export function computeHeartWindowPolygon(
   // Guarda ante geometría degenerada (colapso de layout): sin corazón si no hay
   // plano válido — evita polígonos puntuales o NaN.
   if (!(halfW > 0) || !(zf > zn) || !Number.isFinite(halfW + zn + zf)) return null;
+  // Atajo de reposo (t≈1): el corazón está plenamente formado, así que no hace
+  // falta el mórfico O(n²) (remuestreo + alineación): se muestrea la caja del dedo
+  // (barato) y se ajusta el corazón a ella. Sólo en la transición (0<t<1) interpola.
+  if (t < 0.999) {
+    const fingerPoly = sampleFingerProfilePolygon(proj, halfW, zn, zf, profile, HEART_MORPH_SAMPLES);
+    const fb = polygonBounds(fingerPoly);
+    if (!(fb.maxX - fb.minX > 0.5) || !(fb.maxY - fb.minY > 0.5)) return null;
+    const heartPoly = fitHeartToBox(fb);
+    const morphed = morphFingerToHeart(fingerPoly, heartPoly, t, HEART_MORPH_SAMPLES);
+    const effScale = 1 + (beatScale - 1) * t;
+    return Math.abs(effScale - 1) > 1e-4 ? scalePolygonAboutCentroid(morphed, effScale) : morphed;
+  }
   const fingerPoly = sampleFingerProfilePolygon(proj, halfW, zn, zf, profile, HEART_MORPH_SAMPLES);
   const b = polygonBounds(fingerPoly);
-  const boxW = b.maxX - b.minX;
-  const boxH = b.maxY - b.minY;
-  if (!(boxW > 0.5) || !(boxH > 0.5)) return null;
-  const cx = (b.minX + b.maxX) * 0.5;
-  const cy = (b.minY + b.maxY) * 0.5;
-  // Corazón AJUSTADO a la caja del dedo (tamaño real de la yema): se genera un
-  // corazón unitario, se mide su caja natural y se reescala/centra EXACTO a la
-  // caja del dedo (con un pequeño margen). Así el corazón ocupa la yema, no un
-  // ratio arbitrario, y queda centrado (el reparto Y de la curva es asimétrico).
+  if (!(b.maxX - b.minX > 0.5) || !(b.maxY - b.minY > 0.5)) return null;
+  const heartPoly = fitHeartToBox(b);
+  return Math.abs(beatScale - 1) > 1e-4 ? scalePolygonAboutCentroid(heartPoly, beatScale) : heartPoly;
+}
+
+/** Ajusta un corazón unitario a la caja `{minX,minY,maxX,maxY}` preservando su forma. */
+function fitHeartToBox(box: { minX: number; minY: number; maxX: number; maxY: number }): HeartPoint[] {
+  const boxW = box.maxX - box.minX;
+  const boxH = box.maxY - box.minY;
+  const cx = (box.minX + box.maxX) * 0.5;
+  const cy = (box.minY + box.maxY) * 0.5;
   const unit = heartScreenPolygon(0, 0, 1, 1, HEART_MORPH_SAMPLES);
   const ub = polygonBounds(unit);
   const uw = Math.max(1e-6, ub.maxX - ub.minX);
   const uh = Math.max(1e-6, ub.maxY - ub.minY);
-  const targetW = boxW * HEART_WIDTH_FRAC;
-  const targetH = boxH * HEART_HEIGHT_FRAC;
-  const sx = targetW / uw;
-  const sy = targetH / uh;
-  const heartPoly: HeartPoint[] = unit.map((p) => ({
-    x: cx + (p.x - (ub.minX + ub.maxX) * 0.5) * sx,
-    y: cy + (p.y - (ub.minY + ub.maxY) * 0.5) * sy,
-  }));
-  const morphed = morphFingerToHeart(fingerPoly, heartPoly, t, HEART_MORPH_SAMPLES);
-  // El latido sólo se aplica al componente CORAZÓN (∝ t): el dedo no "late" antes
-  // de ser corazón. La escala efectiva tiende a 1 cuando t→0.
-  const effScale = 1 + (beatScale - 1) * t;
-  if (Math.abs(effScale - 1) > 1e-4) return scalePolygonAboutCentroid(morphed, effScale);
-  return morphed;
+  const ucx = (ub.minX + ub.maxX) * 0.5;
+  const ucy = (ub.minY + ub.maxY) * 0.5;
+  const scale = Math.min((boxW * HEART_FIT_FRAC) / uw, (boxH * HEART_FIT_FRAC) / uh);
+  return unit.map((p) => ({ x: cx + (p.x - ucx) * scale, y: cy + (p.y - ucy) * scale }));
 }
 
 /** Sumidero de trazado compartido por CanvasRenderingContext2D y Path2D (MDN Path2D: "retain and replay"). */
@@ -1333,6 +1336,7 @@ function buildProfilePath(
 const HEART_PATH_CACHE = new Map<string, Path2D>();
 const HEART_PATH_CACHE_LIMIT = 6;
 function heartPathSignature(
+  proj: Projector,
   heartMorph: number,
   beatScale: number,
   morph: number,
@@ -1342,7 +1346,13 @@ function heartPathSignature(
   zf: number,
 ): string {
   const q = (n: number) => Math.round(n * 1000);
-  return [q(heartMorph), q(beatScale), q(morph), silhouetteRevision, q(halfW), q(zn), q(zf)].join('|');
+  // Incluye la proyección (vpX/horizonY/floorSpanY): cambian la POSICIÓN en
+  // pantalla del corazón aunque halfW/zn/zf no varíen (p. ej. layout que conserva
+  // el ancho pero cambia alto). Sin esto la caché devolvería un path rancio.
+  return [
+    q(heartMorph), q(beatScale), q(morph), silhouetteRevision,
+    q(halfW), q(zn), q(zf), q(proj.vpX), q(proj.horizonY), q(proj.floorSpanY),
+  ].join('|');
 }
 
 /** Centro horizontal del tejido a media altura del perfil (para glow/viñeta). */
@@ -1722,7 +1732,7 @@ export function drawPreviewWell3D(
     // Caché del Path2D del corazón: entre latidos (beatScale≈1) y con geometría y
     // silueta estables, la firma no cambia y se reutiliza la MISMA instancia — así
     // no se asigna un Path2D por frame en reposo (presión de GC en móvil).
-    const sig = heartPathSignature(heartMorph, beatScale, resolved.morph, silhouetteRevision, quad.halfW, quad.zn, quad.zf);
+    const sig = heartPathSignature(proj, heartMorph, beatScale, resolved.morph, silhouetteRevision, quad.halfW, quad.zn, quad.zf);
     const cached = HEART_PATH_CACHE.get(sig);
     if (cached) {
       // LRU: recolocar al final.

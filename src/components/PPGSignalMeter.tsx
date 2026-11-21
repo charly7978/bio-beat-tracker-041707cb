@@ -579,13 +579,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const targetExpansion = p.isMonitoring ? (hasContact ? contactExpansion : 0.16) : 0;
       // Morfología: 0 = perfil anatómico de reserva, 1 = contorno medido exacto.
       const targetMorph = p.isMonitoring && silhouette?.exact ? 1 : 0;
-      // Corazón: sólo con captura ÓPTIMA (colocación LOCKED/READY) y dedo presente.
-      // No se ata a silhouette.exact: si el tracker no da contorno, el corazón se
-      // dimensiona igualmente con el pozo (fallback anatómico) — la señal óptima es
-      // el disparo, no el acierto del silueteador. Es PRESENTACIÓN.
+      // Corazón: aparece cuando la captura es ÓPTIMA = hay dedo Y la señal está
+      // confirmada por el estabilizador de adquisición (READY) O por la evidencia
+      // de colocación (READY). Basta UNA: no se ata a silhouette.exact (cuando la
+      // yema llena la lente el tracker no da contorno, y sin embargo la señal es
+      // óptima). Es PRESENTACIÓN; la señal manda, no la forma del contorno.
       const acqReady = p.diagnostics?.acquisitionStage === 'READY';
       const placeReady = ev?.readiness === 'READY';
-      const targetHeart = p.isMonitoring && acqReady && placeReady ? 1 : 0;
+      const signalGood = (p.quality ?? 0) > 0.55;
+      const targetHeart =
+        p.isMonitoring && (p.isFingerDetected ?? false) && (acqReady || placeReady || signalGood) ? 1 : 0;
 
       const anim = previewAnimRef.current;
       const dt = previewAnimAtRef.current > 0
@@ -602,10 +605,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         heartBeatRef.current = 0;
         prevPeakRef.current = p.isPeak === true;
       } else {
+        // Decaimiento PRIMERO y disparo DESPUÉS: así el frame del latido muestra el
+        // pulso a plena amplitud (1) y los siguientes decaen — el pico no se pierde
+        // ni depende de los fps (antes se multiplicaba en el mismo frame del flanco).
+        heartBeatRef.current *= Math.exp(-dt / 150);
         const peak = p.isPeak === true;
         if (peak && !prevPeakRef.current) heartBeatRef.current = 1;
         prevPeakRef.current = peak;
-        heartBeatRef.current *= Math.exp(-dt / 150);
         if (heartBeatRef.current < 0.001) heartBeatRef.current = 0;
       }
       const beatScale = 1 + HEART_BEAT_SCALE * heartBeatRef.current;

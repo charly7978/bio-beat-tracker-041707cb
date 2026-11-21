@@ -828,9 +828,16 @@ describe('visor de captura frontal', () => {
       // Centrado en la caja del dedo (centros coinciden dentro de tolerancia).
       expect(hb.cx).toBeCloseTo(fb.cx, 0);
       expect(hb.cy).toBeCloseTo(fb.cy, 0);
-      // El corazón ocupa ~0.82 del ancho y ~0.90 del alto del dedo (fracciones de ajuste).
-      expect(hb.w / fb.w).toBeCloseTo(0.82, 1);
-      expect(hb.h / fb.h).toBeCloseTo(0.90, 1);
+      // Escalado UNIFORME: el corazón conserva su proporción natural (ancho ≈ alto
+      // de la curva), NO se estira a la caja alta del dedo. Su ancho ≈ 0.92 del
+      // ancho del dedo (tamaño de la yema) y NO desborda la caja del dedo.
+      const heartAspect = hb.w / hb.h; // ~1.1 (corazón normal, ligeramente más ancho)
+      expect(heartAspect).toBeGreaterThan(0.9);
+      expect(heartAspect).toBeLessThan(1.4);
+      expect(hb.w / fb.w).toBeCloseTo(0.92, 1);
+      // Cabe dentro de la caja del dedo (no la desborda).
+      expect(hb.w).toBeLessThanOrEqual(fb.w + 0.001);
+      expect(hb.h).toBeLessThanOrEqual(fb.h + 0.001);
     });
 
     it('el mórfico intermedio es finito y no degenera (sin NaN, área positiva)', () => {
