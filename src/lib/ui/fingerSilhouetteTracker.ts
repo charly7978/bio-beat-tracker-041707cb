@@ -26,7 +26,7 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 
 const P = VITAL_THRESHOLDS.PIXEL_ROI;
 
-/** Lado mayor del búfer de trabajo (px). 128×72 ≈ 9 k píxeles en 16:9. */
+/** Lado mayor del búfer de trabajo (px). 128×96 ≈ 12 k píxeles en 16:9. */
 export const SILHOUETTE_MAX_SIDE = 128;
 /** Intervalo mínimo entre lecturas del cuadro (ms). */
 export const SILHOUETTE_MIN_INTERVAL_MS = 90;
