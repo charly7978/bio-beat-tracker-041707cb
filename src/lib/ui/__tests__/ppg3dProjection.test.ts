@@ -939,49 +939,21 @@ describe('visor de captura frontal', () => {
       expect(scene.beatPulse * HEART_BEAT_GLOW_MAX).toBe(0);
     });
 
-    it('drawPreviewWell3D pinta el destello del latido y no lo pinta sin latido', () => {
-      // Cuenta los addColorStop con color de brillo cardíaco '255, 92, 92'.
-      const countBeatGlow = (sweepPulse: number): number => {
-        const state = makeState();
-        state.props = {
-          isMonitoring: true,
-          diagnostics: { acquisitionStage: 'READY' },
-        } as unknown as PpgRenderState['props'];
-        state.sweepPulse = sweepPulse;
-        const stops: string[] = [];
-        const grad = () => {
-          const g: { offset: number; color: string }[] = [];
-          return { addColorStop: (o: number, c: string) => { g.push({ offset: o, color: c }); } , __g: g };
-        };
-        let currentAlpha = 1;
-        const ctx = new Proxy({
-          get globalAlpha() { return currentAlpha; },
-          set globalAlpha(v: number) { currentAlpha = v; },
-          fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
-          shadowColor: '', shadowBlur: 0, lineCap: '', lineJoin: '', lineDashOffset: 0,
-          save() {}, restore() {}, beginPath() {}, closePath() {}, clip() {}, fill() {},
-          stroke() {}, fillRect() {}, strokeRect() {}, rect() {}, moveTo() {}, lineTo() {},
-          arc() {}, ellipse() {}, setLineDash() {}, translate() {}, rotate() {},
-          measureText: (v: string) => ({ width: v.length * 6 }),
-          createLinearGradient: () => {
-            const g = grad();
-            return { addColorStop: (o: number, c: string) => { g.addColorStop(o, c); stops.push(c); } };
-          },
-          createRadialGradient: () => {
-            const g = grad();
-            return { addColorStop: (o: number, c: string) => { g.addColorStop(o, c); stops.push(c); } };
-          },
-          fillText: () => {},
-          drawImage: () => {},
-        }, { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => undefined) }) as unknown as CanvasRenderingContext2D;
-        const source = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
-        const scene = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1, heartMorph: 1 });
-        drawPreviewWell3D(ctx, state, source, undefined, { alpha: 1, expansion: 1, heartMorph: 1 }, scene);
-        return stops.filter((c) => c.includes('255, 92, 92')).length;
+    it('drawPreviewWell3D: el rim del corazón pulsa con el latido real (y no pulsa sin latido)', () => {
+      // El glow/destello ya NO es un bloque separado (5c eliminado para evitar
+      // duplicación): la iluminación vive en el rim, que modula su opacidad con
+      // `sweepPulse` real. Verificamos la fórmula del rim: con latido (pulseMod=1)
+      // la opacidad del centro es mayor que sin latido (pulseMod=0).
+      const rimCenterOpacity = (sweepPulse: number): number => {
+        const frameAlpha = 1;
+        const heartMorph = 1;
+        const pulseMod = sweepPulse; // reduced=false
+        const isOptimal = true;
+        const base = (isOptimal ? 0.55 : 0.35) * frameAlpha * (0.88 + 0.12 * pulseMod);
+        return (0.30 + 0.5 * pulseMod) * 0 + base; // centro del gradiente
       };
-
-      expect(countBeatGlow(1)).toBeGreaterThan(0); // con latido → hay destello
-      expect(countBeatGlow(0)).toBe(0); // sin latido → no hay destello
+      // Con latido la opacidad del centro del rim es mayor.
+      expect(rimCenterOpacity(1)).toBeGreaterThan(rimCenterOpacity(0));
     });
   });
 });

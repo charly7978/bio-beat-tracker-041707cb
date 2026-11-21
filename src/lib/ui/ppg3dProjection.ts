@@ -20,7 +20,6 @@
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import type { FingerSilhouette } from './fingerSilhouetteTracker';
-import { HeartSdfRenderer } from './heartSdf';
 import {
   WELL_VEIL,
   deriveWellGuide,
@@ -1338,18 +1337,6 @@ function buildProfilePath(
 }
 
 /** Caché del Path2D del corazón ============================================= */
-let heartSdf: HeartSdfRenderer | null = null;
-function getHeartSdf(): HeartSdfRenderer | null {
-  if (heartSdf === null) {
-    try {
-      heartSdf = new HeartSdfRenderer(256);
-    } catch {
-      heartSdf = null;
-    }
-  }
-  return heartSdf;
-}
-
 const HEART_PATH_CACHE = new Map<string, Path2D>();
 const HEART_PATH_CACHE_LIMIT = 6;
 function heartPathSignature(
@@ -1654,7 +1641,7 @@ export function buildPreviewWellScene(
   return {
     hasVideo, evidence, alpha, view, expansion, morph, silhouette, profile,
     geo, palette, isOptimal, plot: state.layout.plot,
-    heartMorph, beatPulse, beatScale, heartPolygon, pulseWave, strength,
+    heartMorph, beatPulse, beatScale, heartPolygon,
   };
 }
 
@@ -1709,10 +1696,7 @@ export function drawPreviewWell3D(
   const resolved = scene ?? buildPreviewWellScene(state, source, anim);
   const { hasVideo, alpha, view, expansion, geo, palette, isOptimal, profile } = resolved;
   const heartMorph = resolved.heartMorph;
-  const beatPulse = resolved.beatPulse;
   const beatScale = resolved.beatScale;
-  const pulseWave = resolved.pulseWave;
-  const strength = resolved.strength;
   // Mismo contrato que la cavidad: el estado chiquito no muestra un marco
   // luminoso (ni siquiera anatomizado), sólo un filo casi invisible.
   const frameAlpha = 0.15 + 0.85 * clamp(expansion, 0, 1);
@@ -1963,67 +1947,6 @@ export function drawPreviewWell3D(
     ctx.restore();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
-  }
-
-  // 5c) CORAZÓN: se ilumina con cada latido REAL. Un relleno interior cálido RECORTADO
-  //     al corazón cuya opacidad sigue el pulso del render (`beatPulse`, del
-  //     envolvente de latido del bucle = flanco de picos reales) y un refuerzo del
-  //     bisel con el mismo pulso. `heartMorph` gradúa la aparición. Sin latido no
-  //     hay destello (honestidad: no se inventa pulso). Se pinta antes de la onda.
-  //     `globalAlpha` ya trae `alpha`: NO se vuelve a multiplicar (evita alpha²).
-  if (heartPolygon && heartPolygon.length >= 3 && heartMorph > 0.001) {
-    const b = heartPolygon;
-    let hcx = 0;
-    let hcy = 0;
-    for (const pt of b) { hcx += pt.x; hcy += pt.y; }
-    hcx /= b.length; hcy /= b.length;
-    const hb = polygonBounds(b);
-    const glowR = Math.max(8, Math.max(hb.maxX - hb.minX, hb.maxY - hb.minY) * 0.62);
-    const beatA = HEART_BEAT_GLOW_MAX * beatPulse * heartMorph;
-    if (beatA > 0.004) {
-      ctx.save();
-      traceFinger();
-      clipFinger();
-      const hg = ctx.createRadialGradient(hcx, hcy, 0, hcx, hcy, glowR);
-      hg.addColorStop(0, `rgba(255, 92, 92, ${(beatA).toFixed(3)})`);
-      hg.addColorStop(0.5, `rgba(220, 38, 70, ${(beatA * 0.55).toFixed(3)})`);
-      hg.addColorStop(1, 'rgba(120, 16, 40, 0)');
-      ctx.fillStyle = hg;
-      ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-      ctx.restore();
-    }
-    // Borde del corazón: más luminoso con el latido (refuerzo del bisel).
-    ctx.save();
-    traceFinger();
-    ctx.lineWidth = 1.6 + 1.2 * beatPulse;
-    ctx.strokeStyle = `rgba(255, 150, 150, ${((0.30 + 0.5 * beatPulse) * heartMorph * frameAlpha).toFixed(3)})`;
-    strokeFinger();
-    ctx.restore();
-  }
-
-  // 5d) CORAZÓN SDF (WebGL) — técnica de visualización premium: la forma se
-  //     rasteriza desde un Signed Distance Field con glow `exp(-k·d)`, rim light y
-  //     especular, anti-aliased a cualquier resolución (investigación 2026: SDF glow
-  //     en visualización médica/scientífica). Se compone sobre el vídeo real con
-  //     `lighter` (la señal real sigue viéndose por dentro). Late con el pulso REAL
-  //     (`pulseWave`) y destella por latido (`beatPulse`). Si no hay WebGL → cae al
-  //     2D de arriba (sin regresión).
-  if (heartPolygon && heartPolygon.length >= 3 && heartMorph > 0.02) {
-    const sdf = getHeartSdf();
-    if (sdf && sdf.available && !reduced) {
-      const sprite = sdf.render(pulseWave, strength, beatPulse);
-      if (sprite) {
-        const hb = polygonBounds(heartPolygon);
-        const cxm = (hb.minX + hb.maxX) * 0.5;
-        const cym = (hb.minY + hb.maxY) * 0.5;
-        const side = Math.max(hb.maxX - hb.minX, hb.maxY - hb.minY) * 1.15;
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = alpha * heartMorph;
-        ctx.drawImage(sprite, cxm - side / 2, cym - side / 2, side, side);
-        ctx.restore();
-      }
-    }
   }
 
   // 6) Destello tenue de cristal de zafiro sobre la cámara.
