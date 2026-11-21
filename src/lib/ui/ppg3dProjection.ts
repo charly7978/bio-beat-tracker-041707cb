@@ -146,8 +146,14 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  ctx.fillStyle = '#09121a';
+  const floor = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
+  floor.addColorStop(0, '#091423');
+  floor.addColorStop(.63, '#122b40');
+  floor.addColorStop(1, '#081522');
+  ctx.fillStyle = floor;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  ctx.strokeStyle = '#42647a';
+  ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
   ctx.restore();
 }
 

@@ -232,3 +232,77 @@
 .instrument-primary-action { min-height: 44px; padding: 12px 16px; border-radius: 9px; background: var(--instrument-accent); background-image: none; color: #0b2824; font-size: 12px; font-weight: 600; letter-spacing: .03em; transition: background .16s; }
 .instrument-primary-action:hover { background: #a7ead9; }
 .instrument-primary-action:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+
+.monitor-feedback {
+  right: auto;
+  padding: 0 10px;
+  border: 1px solid #37556b;
+  border-radius: 8px;
+  background: linear-gradient(112deg, #1b3548, #0b1b2b 75%);
+  box-shadow: inset 0 1px #d1eeff15;
+  --feedback-accent: #c0deee;
+}
+.monitor-feedback[data-tone="active"] { --feedback-accent: #9af0d7; border-color: #47877d; }
+.monitor-feedback[data-tone="attention"] { --feedback-accent: #ffdc9c; border-color: #8a6b43; }
+.monitor-feedback-copy { display: grid; gap: 1px; min-width: 0; line-height: 1; }
+.monitor-feedback-copy strong { color: var(--feedback-accent); font-size: .875rem; }
+.monitor-feedback-copy > span { color: #d0e1ed; font-size: .75rem; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-feedback-progress { display: flex; flex: none; align-items: center; gap: 6px; color: #c6e4ee; font: .75rem var(--font-mono); }
+.monitor-feedback-progress progress { width: clamp(42px, 10vw, 120px); height: 6px; accent-color: #82dfcb; }
+.monitor-feedback-beat { flex: none; min-width: 56px; }
+.monitor-feedback-beat .monitor-beat-event { position: static; transform: none; align-items: center; font-size: .7rem; }
+.monitor-control-group, .monitor-dimension-toggle, .monitor-hybrid-toggle, .app-top-action {
+  background: linear-gradient(155deg, #234057e8, #0d1e30f0);
+  border-color: #3c5970;
+  box-shadow: inset 0 1px #b7ddf81a, 0 4px 9px #0003;
+}
+.monitor-actions { background: #102436ed; backdrop-filter: blur(12px); border-color: #39546a; }
+.monitor-actions button { font-size: .8125rem; }
+.monitor-actions button:first-of-type { box-shadow: inset 0 1px #bcf7e428; }
+@media (min-width: 1024px) {
+  .monitor-feedback { padding-inline: 14px; }
+  .monitor-feedback-copy > span { font-size: .875rem; }
+}
+
+.welcome-screen {
+  background: radial-gradient(ellipse at 75% 12%, #245063 0, transparent 60%), linear-gradient(145deg, #0c1d2f, #060d17 75%);
+  padding: clamp(16px, 4vw, 48px);
+}
+.welcome-content {
+  width: min(100%, 560px);
+  padding: clamp(18px, 4vw, 38px);
+  border-radius: 24px;
+  border: 1px solid #729aac66;
+  background: linear-gradient(152deg, #243f52ee, #0d1d2ded 60%);
+  box-shadow: inset 0 1px #b7eeff2e, 0 24px 90px #0007;
+}
+.welcome-instrument {
+  border-radius: 16px;
+  perspective: 380px;
+  background: radial-gradient(ellipse at center, #318e8f4f, #081521a8 66%);
+  border: 1px solid #91ced130;
+  box-shadow: inset 0 1px #c7ffff24;
+  overflow: hidden;
+}
+.welcome-instrument div {
+  border-top-color: #d2fff7b3;
+  box-shadow: 0 6px 18px #63e7d332, inset 0 0 14px #64dcc228;
+  transform: rotateX(54deg) rotateZ(-25deg) translateZ(-12px);
+}
+.welcome-instrument div:nth-child(2) { transform: rotateX(54deg) rotateZ(25deg) translateZ(3px); }
+.welcome-instrument div:nth-child(3) { transform: rotateX(54deg) translateZ(19px); }
+.welcome-instrument span { transform: translateY(-4px); font-size: .8125rem; }
+.welcome-kicker, .welcome-note { font-size: .75rem; }
+.welcome-description { font-size: 1rem; color: #c7dae6; max-width: none; }
+.welcome-steps p { font-size: .875rem; color: #c7dae6; }
+.welcome-steps b { font-size: .75rem; }
+.welcome-start { font-size: 1rem; background: linear-gradient(115deg, #b3f2e3, #78d9d3); }
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-content { animation: welcome-enter 260ms ease-out both; }
+  .monitor-feedback-beat .monitor-beat-event { animation: beat-confirmation 240ms ease-out both; }
+}
+@keyframes welcome-enter { from { opacity: .55; transform: translateY(6px); } }
+@keyframes beat-confirmation { from { opacity: .65; transform: scale(.93); } }
+@media (prefers-reduced-motion: reduce) {
+  .monitor-shell *, .welcome-screen * { animation: none !important; transition: none !important; }
+}

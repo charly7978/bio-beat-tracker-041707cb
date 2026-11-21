@@ -23,8 +23,9 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const captureLane = captureLaneH
     ? { x: margin, y: header.h + metrics.h + 8, w: width - margin * 2, h: captureLaneH }
     : undefined;
+  const feedbackHeight = wide && !focus && height >= 700 ? 52 : 0;
   const plotY = wide
-    ? 114
+    ? 114 + feedbackHeight
     : captureLane
       ? captureLane.y + captureLane.h + 10
       : header.h + metrics.h + 48;
@@ -35,6 +36,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const plot = { x: margin, y: plotY, w: plotW, h: plotH, centerY: plotY + plotH / 2 };
   return {
     width, height, header, metrics, plot,
+    feedback: feedbackHeight ? { x: margin, y: 114, w: plotW, h: feedbackHeight - 4 } : undefined,
     capturePreview: captureW ? { x: margin + plotW, y: plotY, w: captureW, h: plotH } : undefined,
     captureLane,
     trend: { x: margin, y: plotBottom + 60, w: plotW, h: trendH },
@@ -44,7 +46,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
 
 /** Ambos canales comparten el mismo tiempo y ancho; se reserva espacio entre ellos. */
 export function splitMorphologyPlot(plot: PpgLayout['plot'], enabled: boolean) {
-  const band = enabled && plot.h >= 175 ? Math.min(136, Math.max(84, plot.h * .26)) : 0;
+  const band = enabled && plot.h >= 175 ? Math.min(136, Math.max(84, Math.round(plot.h * .26))) : 0;
   const mainH = plot.h - (band > 0 ? band + 22 : 0);
   return {
     main: { ...plot, h: mainH, centerY: plot.y + mainH / 2 },

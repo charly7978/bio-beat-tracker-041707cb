@@ -10,6 +10,7 @@ class ReadoutContext {
   restore() {}
   beginPath() {}
   roundRect() {}
+  createLinearGradient() { return { addColorStop() {} }; }
   fill() {}
   stroke() {}
   fillRect() {}

@@ -272,6 +272,7 @@ export interface PpgLayout {
    * se pinta aquí, así nunca se superpone a los canales cardíacos.
    */
   captureLane?: { x: number; y: number; w: number; h: number };
+  feedback?: { x: number; y: number; w: number; h: number };
   width: number;
   height: number;
   header: { x: number; y: number; w: number; h: number };
@@ -403,14 +404,14 @@ function fitLabel(ctx: CanvasRenderingContext2D, text: string, width: number, si
 
 export function drawBackground(ctx: CanvasRenderingContext2D, W: number, H: number): void {
   const background = ctx.createLinearGradient(0, 0, W, H);
-  background.addColorStop(0, '#0d1c29');
-  background.addColorStop(0.45, '#070f1b');
+  background.addColorStop(0, '#132c43');
+  background.addColorStop(0.45, '#0a1627');
   background.addColorStop(1, '#040a12');
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, W, H);
   // Iluminación estática de la superficie: no introduce actividad fisiológica.
   const light = ctx.createRadialGradient(W * .28, H * .35, 0, W * .28, H * .35, Math.max(W, H) * .7);
-  light.addColorStop(0, 'rgba(40, 119, 131, 0.085)');
+  light.addColorStop(0, 'rgba(45, 145, 168, 0.16)');
   light.addColorStop(1, 'rgba(40, 119, 131, 0)');
   ctx.fillStyle = light;
   ctx.fillRect(0, 0, W, H);
@@ -492,9 +493,13 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const x = metrics.x + xInset + (stacked ? 0 : i * (cardW + gap));
     const y = metrics.y + (stacked ? i * (cardH + gap) : 4);
     const pad = stacked ? 16 : 7;
-    ctx.fillStyle = 'rgba(19,35,50,0.75)';
+    const glass = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
+    glass.addColorStop(0, i === 0 ? 'rgba(26, 66, 76, .92)' : 'rgba(32, 57, 80, .88)');
+    glass.addColorStop(.52, 'rgba(16, 35, 53, .94)');
+    glass.addColorStop(1, 'rgba(9, 20, 34, .97)');
+    ctx.fillStyle = glass;
     ctx.beginPath(); ctx.roundRect(x, y, cardW, cardH, stacked ? 12 : 8); ctx.fill();
-    ctx.strokeStyle = 'rgba(135,177,199,0.15)';
+    ctx.strokeStyle = i === 0 ? 'rgba(122,230,209,.4)' : 'rgba(151,193,216,.24)';
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = r.color;
@@ -524,11 +529,13 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
   const { plot } = state.layout;
 
   const grad = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-  grad.addColorStop(0, 'rgba(6, 12, 22, 0.25)');
-  grad.addColorStop(0.5, 'rgba(10, 18, 30, 0.18)');
-  grad.addColorStop(1, 'rgba(6, 12, 22, 0.25)');
+  grad.addColorStop(0, '#12293b');
+  grad.addColorStop(.48, '#0a1929');
+  grad.addColorStop(1, '#07121f');
   ctx.fillStyle = grad;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  ctx.strokeStyle = '#42647a';
+  ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
 
   const pxPerMm = Math.max(5, Math.min(10, plot.h / 25));
   const minor = pxPerMm;
