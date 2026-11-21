@@ -19,6 +19,7 @@
  */
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
+import type { FingerSilhouette } from './fingerSilhouetteTracker';
 import {
   WELL_VEIL,
   deriveWellGuide,
@@ -748,6 +749,10 @@ export interface PreviewWellAnim {
   alpha?: number;
   /** Expansión 3D hacia el observador y despliegue anatómico del dedo [0..1]. */
   expansion?: number;
+  /** Mezcla del perfil: 0 = anatómico, 1 = silueta MEDIDA de la cámara. */
+  morph?: number;
+  /** Silueta real del cuadro (undefined si aún no hay vídeo o no es fiable). */
+  silhouette?: FingerSilhouette | null;
 }
 
 /**
@@ -772,6 +777,90 @@ export function fingerAnatomicalHalfWidth(v: number): number {
   return 0.44 - 0.035 * (1 - Math.cos(t * Math.PI * 0.5));
 }
 
+/**
+ * Perfil de la silueta del dedo en coordenadas del ENCUADRE del vídeo.
+ *
+ * `leftAt(v)` / `rightAt(v)` devuelven la coordenada horizontal `u` [0..1] del
+ * borde del tejido a la profundidad `v` [0..1] (0 = borde superior del cuadro,
+ * 1 = inferior). `vTop`/`vBottom` acotan la extensión vertical real del dedo.
+ *
+ * El perfil anatómico es la reserva sin cámara; el perfil medido sustituye a la
+ * forma genérica por el contorno real del dedo observado.
+ */
+export interface FingerProfile {
+  readonly vTop: number;
+  readonly vBottom: number;
+  readonly leftAt: (v: number) => number;
+  readonly rightAt: (v: number) => number;
+  /** Clave estable para la caché Path2D; sólo el perfil anatómico la tiene. */
+  readonly cacheKey?: string;
+}
+
+/** Perfil anatómico canónico (una sola instancia; no depende del reloj). */
+const ANATOMICAL_PROFILE: FingerProfile = {
+  vTop: 0,
+  vBottom: 1,
+  leftAt: (v) => 0.5 - fingerAnatomicalHalfWidth(v),
+  rightAt: (v) => 0.5 + fingerAnatomicalHalfWidth(v),
+  cacheKey: 'anatomical',
+};
+
+export function anatomicalFingerProfile(): FingerProfile {
+  return ANATOMICAL_PROFILE;
+}
+
+/** Perfil derivado de la silueta MEDIDA del cuadro de la cámara. */
+export function silhouetteFingerProfile(sil: FingerSilhouette): FingerProfile {
+  const n = Math.max(2, sil.size);
+  const denom = n - 1;
+  const sample = (arr: Float32Array, v: number): number => {
+    const t = clamp(v, 0, 1) * denom;
+    const i = Math.floor(t);
+    const f = t - i;
+    const j = i + 1 < n ? i + 1 : i;
+    return arr[i] * (1 - f) + arr[j] * f;
+  };
+  const vTop = clamp(sil.vTop, 0, 1);
+  const vBottom = clamp(sil.vBottom, vTop, 1);
+  return {
+    vTop,
+    vBottom,
+    leftAt: (v) => sample(sil.left, v),
+    rightAt: (v) => sample(sil.right, v),
+  };
+}
+
+/**
+ * Mezcla dos perfiles (0 = anatómico, 1 = medido). La transición es continua en
+ * `vTop`/`vBottom` y en los bordes, así el dedo MÓRFIA sin saltos al aparecer.
+ */
+export function blendFingerProfiles(
+  a: FingerProfile,
+  b: FingerProfile,
+  t: number,
+): FingerProfile {
+  const m = clamp(t, 0, 1);
+  if (m <= 0.001) return a;
+  if (m >= 0.999) return b;
+  const vTop = a.vTop + (b.vTop - a.vTop) * m;
+  const vBottom = a.vBottom + (b.vBottom - a.vBottom) * m;
+  const clampB = (v: number) => (b.vBottom > b.vTop ? clamp(v, b.vTop, b.vBottom) : v);
+  return {
+    vTop,
+    vBottom,
+    leftAt: (v) => {
+      const av = a.leftAt(v);
+      const bv = b.leftAt(clampB(v));
+      return av + (bv - av) * m;
+    },
+    rightAt: (v) => {
+      const av = a.rightAt(v);
+      const bv = b.rightAt(clampB(v));
+      return av + (bv - av) * m;
+    },
+  };
+}
+
 /** Sumidero de trazado compartido por CanvasRenderingContext2D y Path2D (MDN Path2D: "retain and replay"). */
 type FingerOutlineSink = Pick<Path2D, 'moveTo' | 'lineTo' | 'closePath'>;
 
@@ -781,43 +870,73 @@ function traceFingerOutline(
   halfW: number,
   zn: number,
   zf: number,
+  profile: FingerProfile,
   samples: number,
 ): void {
   const zRange = zf - zn;
+  const vTop = clamp(profile.vTop, 0, 1);
+  const vBottom = clamp(profile.vBottom, vTop, 1);
+  const vpX = proj.vpX;
+  const horizonY = proj.horizonY;
+  const floorSpanY = proj.floorSpanY;
+  const zNear = proj.zNear;
+  // Inline de `floorPoint` (misma ley única) para no asignar objetos en el bucle.
+  const xAt = (u: number, z: number): number => vpX + (u - 0.5) * 2 * halfW * (zNear / z);
+  const yAt = (z: number): number => horizonY + floorSpanY * (zNear / z);
   let first = true;
 
-  // Lado derecho: desde el ápice (v=0) hasta la base articular (v=1)
-  for (let i = 0; i <= samples; i++) {
-    const v = i / samples;
-    const u = fingerAnatomicalHalfWidth(v);
-    const z = zn + (1 - v) * zRange;
-    const pt = proj.floorPoint(u * 2 * halfW, z);
-    if (first) {
-      sink.moveTo(pt.x, pt.y);
-      first = false;
-    } else {
-      sink.lineTo(pt.x, pt.y);
+  // Con el perfil MEDIDO, las filas fuera de la extensión del dedo tienen ancho
+  // cero (ambos bordes en 0.5). Empezar ahí dibujaría una línea central visible:
+  // se arranca en la primera fila con anchura real.
+  let vStart = vTop;
+  if (profile.cacheKey !== 'anatomical' && vBottom > vTop) {
+    for (let i = 0; i <= samples; i++) {
+      const v = vTop + (vBottom - vTop) * (i / samples);
+      if (profile.rightAt(v) - profile.leftAt(v) > 0.002) {
+        vStart = v;
+        break;
+      }
+      vStart = v;
     }
   }
 
-  // Base articular proximal: arco suave conectando los márgenes
-  for (let i = 1; i <= 6; i++) {
-    const t = i / 6;
-    const u = 0.405 * (1 - 2 * t);
-    const arch = 0.035 * (1 - Math.pow(u / 0.405, 2));
-    const v = 1.0 + arch;
+  // Lado derecho: ápice (vStart) → base (vBottom).
+  for (let i = 0; i <= samples; i++) {
+    const v = vStart + (vBottom - vStart) * (i / samples);
     const z = zn + (1 - v) * zRange;
-    const pt = proj.floorPoint(u * 2 * halfW, z);
-    sink.lineTo(pt.x, pt.y);
+    const x = xAt(profile.rightAt(v), z);
+    const y = yAt(z);
+    if (first) {
+      sink.moveTo(x, y);
+      first = false;
+    } else {
+      sink.lineTo(x, y);
+    }
   }
 
-  // Lado izquierdo: desde la base (v=1) subiendo de regreso al ápice (v=0)
+  // Base: arco suave que une el borde derecho con el izquierdo (bulge hacia el
+  // observador). Con el perfil medido la base ya es estrecha; el arco sólo
+  // redondea el cierre y evita un corte plano.
+  const rB = profile.rightAt(vBottom);
+  const lB = profile.leftAt(vBottom);
+  const wB = Math.max(0, rB - lB);
+  if (wB > 0.0015) {
+    const cu = (rB + lB) * 0.5;
+    const capDepth = Math.max(0.004, (vBottom - vTop) * 0.05);
+    for (let i = 1; i <= 6; i++) {
+      const a = (i / 6) * Math.PI;
+      const u = cu + Math.cos(a) * wB * 0.5;
+      const v = vBottom + Math.sin(a) * capDepth;
+      const z = zn + (1 - v) * zRange;
+      sink.lineTo(xAt(u, z), yAt(z));
+    }
+  }
+
+  // Lado izquierdo: base (vBottom) → ápice (vStart).
   for (let i = samples; i >= 0; i--) {
-    const v = i / samples;
-    const u = -fingerAnatomicalHalfWidth(v);
+    const v = vStart + (vBottom - vStart) * (i / samples);
     const z = zn + (1 - v) * zRange;
-    const pt = proj.floorPoint(u * 2 * halfW, z);
-    sink.lineTo(pt.x, pt.y);
+    sink.lineTo(xAt(profile.leftAt(v), z), yAt(z));
   }
 
   sink.closePath();
@@ -856,7 +975,7 @@ export function anatomicalFingerPath(
     return hit;
   }
   const path = new Path2D();
-  traceFingerOutline(path, proj, halfW, zn, zf, samples);
+  traceFingerOutline(path, proj, halfW, zn, zf, ANATOMICAL_PROFILE, samples);
   FINGER_PATH_CACHE.set(key, path);
   const oldest = FINGER_PATH_CACHE.keys().next().value;
   if (FINGER_PATH_CACHE.size > FINGER_PATH_CACHE_LIMIT && oldest !== undefined) {
@@ -879,7 +998,35 @@ export function traceAnatomicalFingerPath(
   samples = 42,
 ): void {
   ctx.beginPath();
-  traceFingerOutline(ctx, proj, halfW, zn, zf, samples);
+  traceFingerOutline(ctx, proj, halfW, zn, zf, ANATOMICAL_PROFILE, samples);
+}
+
+/**
+ * Path2D del perfil indicado. El perfil anatómico reutiliza la caché LRU; el
+ * perfil medido se construye una vez por frame (cambia con la cámara) y se
+ * reutiliza para fill/clip/stroke dentro del mismo frame.
+ */
+function buildProfilePath(
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  profile: FingerProfile,
+  samples = 44,
+): Path2D | null {
+  if (profile.cacheKey === 'anatomical') {
+    return anatomicalFingerPath(proj, halfW, zn, zf, samples);
+  }
+  if (typeof Path2D === 'undefined') return null;
+  const path = new Path2D();
+  traceFingerOutline(path, proj, halfW, zn, zf, profile, samples);
+  return path;
+}
+
+/** Centro horizontal del tejido a media altura del perfil (para glow/viñeta). */
+function profileCenterU(profile: FingerProfile): number {
+  const vMid = (profile.vTop + profile.vBottom) * 0.5;
+  return (profile.leftAt(vMid) + profile.rightAt(vMid)) * 0.5;
 }
 
 /**
@@ -1115,13 +1262,24 @@ export function buildPreviewWellScene(
     reducedMotion: state.reducedMotion === true,
   });
   const expansion = clamp(anim?.expansion ?? 0.16, 0.14, 1);
+  const morph = clamp(anim?.morph ?? 0, 0, 1);
+  const silhouette = anim?.silhouette ?? null;
+  // El contorno real sustituye al perfil genérico de forma continua: `morph`
+  // mezcla ambos, así el dedo se transforma sin saltos al aparecer.
+  const profile =
+    silhouette && morph > 0.001
+      ? blendFingerProfiles(ANATOMICAL_PROFILE, silhouetteFingerProfile(silhouette), morph)
+      : ANATOMICAL_PROFILE;
   const geo = computeFloorPreviewGeometry(state, expansion);
   const isOptimal = view.phase === 'LOCKED';
   const palette = {
     tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '200, 184, 160',
     accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
   };
-  return { hasVideo, evidence, alpha, view, expansion, geo, palette, isOptimal, plot: state.layout.plot };
+  return {
+    hasVideo, evidence, alpha, view, expansion, morph, silhouette, profile,
+    geo, palette, isOptimal, plot: state.layout.plot,
+  };
 }
 
 /** Tipo de la escena compartida por el pozo y por su texto. */
@@ -1172,7 +1330,7 @@ export function drawPreviewWell3D(
   const p = state.props;
   const nowMs = Number.isFinite(state.now) ? state.now : 0;
   const reduced = state.reducedMotion === true;
-  const { hasVideo, alpha, view, expansion, geo, palette, isOptimal } =
+  const { hasVideo, alpha, view, expansion, geo, palette, isOptimal, profile } =
     scene ?? buildPreviewWellScene(state, source, anim);
   // Mismo contrato que la cavidad: el estado chiquito no muestra un marco
   // luminoso (ni siquiera anatomizado), sólo un filo casi invisible.
@@ -1206,10 +1364,14 @@ export function drawPreviewWell3D(
   const { tint, accent } = palette;
   const { plot } = state.layout;
   // Una sola silueta por frame, reutilizada por fill/clip/stroke (MDN Path2D).
+  // El perfil puede ser el anatómico (caché LRU) o el contorno MEDIDO (Path2D nuevo).
   // El fallback mantiene el contrato con contextos grabados sin Path2D.
-  const fingerPath = anatomicalFingerPath(proj, quad.halfW, quad.zn, quad.zf);
+  const fingerPath = buildProfilePath(proj, quad.halfW, quad.zn, quad.zf, profile);
   const traceFinger = () => {
-    if (!fingerPath) traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
+    if (!fingerPath) {
+      ctx.beginPath();
+      traceFingerOutline(ctx, proj, quad.halfW, quad.zn, quad.zf, profile, 44);
+    }
   };
   const fillFinger = () => (fingerPath ? ctx.fill(fingerPath) : ctx.fill());
   const clipFinger = () => (fingerPath ? ctx.clip(fingerPath) : ctx.clip());
@@ -1228,7 +1390,7 @@ export function drawPreviewWell3D(
   if (expansion > 0.01) {
     const { lead, centerFrac } = backlightDepth(expansion);
     const centerZ = quad.zn + centerFrac * (quad.zf - quad.zn);
-    const core = proj.floorPoint(0, centerZ);
+    const core = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, centerZ);
     const glowR = Math.max(1, quad.halfW * (1.55 + 0.45 * expansion) * core.scale);
     const glowA = WELL_VEIL.BACKLIGHT_MAX * alpha * lead;
     const glow = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, glowR);
@@ -1237,6 +1399,21 @@ export function drawPreviewWell3D(
     glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = glow;
     ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  }
+
+  // 0b) Sombra de contacto: el dedo se APoya en la grilla, no flota. Se pinta
+  //     antes de la cavidad y del cristal; tres pasadas con desplazamiento
+  //     creciente imitan un blur suave sin `shadowBlur` (coste acotado).
+  if (expansion > 0.02) {
+    const nearScale = Math.max(0.35, quad.nearLeft.scale);
+    const lift = (3 + 6 * expansion) * nearScale;
+    for (let k = 3; k >= 1; k--) {
+      ctx.save();
+      ctx.translate(lift * 0.35 * k, lift * 0.55 * k);
+      ctx.fillStyle = `rgba(0, 0, 0, ${(0.045 + (3 - k) * 0.02).toFixed(3)})`;
+      fillFinger();
+      ctx.restore();
+    }
   }
 
   // 1) Cavidad óptica hundida en el piso de la grilla (dorso del teléfono).
@@ -1261,8 +1438,11 @@ export function drawPreviewWell3D(
     clipFinger();
 
     // Transiluminación tenue del flash: no sustituye ni inventa píxeles del vídeo.
-    const centerZ = quad.zn + 0.4 * (quad.zf - quad.zn);
-    const pulpCenter = proj.floorPoint(0, centerZ);
+    // El foco se ancla al PULPEJO real del perfil (no al centro geométrico del
+    // trapecio): el dedo se ilumina donde de verdad está el tejido.
+    const vPulp = profile.vTop + 0.42 * (profile.vBottom - profile.vTop);
+    const centerZ = quad.zn + (1 - vPulp) * (quad.zf - quad.zn);
+    const pulpCenter = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, centerZ);
     const pulseMod = reduced ? 0 : Math.max(state.sweepPulse, 0);
     const rCore = 8 * pulpCenter.scale;
     const rScattered = quad.halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
@@ -1310,21 +1490,24 @@ export function drawPreviewWell3D(
   drawWellFingerprintGuide(ctx, geo, view, palette, FONT);
 
   // 5) Bisel ergonómico y marcas fiduciales milimétricas en las falanges.
+  //    El pulso del latido modula el halo del borde: el contorno "respira" con
+  //    la sangre sin mover un solo píxel de la geometría.
+  const pulseMod = reduced ? 0 : Math.max(state.sweepPulse, 0);
   ctx.save();
   traceFinger();
   const rimGrad = ctx.createLinearGradient(0, farY, 0, nearY);
   rimGrad.addColorStop(0, `rgba(${tint}, ${(0.30 * frameAlpha).toFixed(3)})`);
-  rimGrad.addColorStop(0.5, `rgba(${accent}, ${((isOptimal ? 0.55 : 0.35) * frameAlpha).toFixed(3)})`);
+  rimGrad.addColorStop(0.5, `rgba(${accent}, ${((isOptimal ? 0.55 : 0.35) * frameAlpha * (0.88 + 0.12 * pulseMod)).toFixed(3)})`);
   rimGrad.addColorStop(1, `rgba(${tint}, ${(0.45 * frameAlpha).toFixed(3)})`);
   ctx.strokeStyle = rimGrad;
   ctx.lineWidth = isOptimal ? 1.4 : 1.1;
   strokeFinger();
 
-  for (const vPos of [0.30, 0.55, 0.80]) {
-    const uPos = fingerAnatomicalHalfWidth(vPos);
+  for (const f of [0.30, 0.55, 0.80]) {
+    const vPos = profile.vTop + (profile.vBottom - profile.vTop) * f;
     const zPos = quad.zn + (1 - vPos) * (quad.zf - quad.zn);
-    const pR = proj.floorPoint(uPos * 2 * quad.halfW, zPos);
-    const pL = proj.floorPoint(-uPos * 2 * quad.halfW, zPos);
+    const pR = proj.floorPoint((profile.rightAt(vPos) - 0.5) * 2 * quad.halfW, zPos);
+    const pL = proj.floorPoint((profile.leftAt(vPos) - 0.5) * 2 * quad.halfW, zPos);
     ctx.beginPath();
     ctx.moveTo(pR.x - 2, pR.y);
     ctx.lineTo(pR.x + 4, pR.y);
@@ -1335,6 +1518,26 @@ export function drawPreviewWell3D(
     ctx.stroke();
   }
   ctx.restore();
+
+  // 5b) Destello que RECORRE el contorno: una fracción del perímetro se ilumina
+  //     y viaja despacio. Comunica "interfaz viva" sin grimpar la clínica.
+  //     Con movimiento reducido no se anima (la diana y el pulso bastan).
+  if (!reduced && expansion > 0.25) {
+    const perim = Math.max(
+      60,
+      (quad.nearRight.x - quad.nearLeft.x) * 2 + Math.max(40, nearY - farY) * 2,
+    );
+    ctx.save();
+    traceFinger();
+    ctx.setLineDash([perim * 0.13, perim]);
+    ctx.lineDashOffset = -perim * ((nowMs / 3800) % 1);
+    ctx.lineWidth = 1.7;
+    ctx.strokeStyle = `rgba(${accent}, ${((0.16 + 0.16 * pulseMod) * frameAlpha).toFixed(3)})`;
+    ctx.stroke();
+    ctx.restore();
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+  }
 
   // 6) Destello tenue de cristal de zafiro sobre la cámara.
   drawSapphireLensGlint(ctx, farY, nearY, plot.w, proj.vpX, frameAlpha);

@@ -28,6 +28,7 @@ import {
   drawPreviewWellText,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
+import { FingerSilhouetteTracker, type FingerSilhouette } from '@/lib/ui/fingerSilhouetteTracker';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
 import { ActionButtons } from './ActionButtons';
@@ -90,6 +91,16 @@ function getSafeAreaBottom(): number {
   return offset;
 }
 
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0;
+}
+
+/** Suavizado C¹ para el despliegue de la ventana (sin aristas perceptibles). */
+function smoothstep01(t: number): number {
+  const x = clamp01(t);
+  return x * x * (3 - 2 * x);
+}
+
 const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProps>(({
   value,
   quality,
@@ -125,8 +136,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ecgInspectionRef = useRef<{ buffer: CircularBuffer; estimate?: EcgEstimate }>();
   /** <video> de la cámara cacheado para el pozo 3D (se re-resuelve si se desmonta). */
   const videoWellRef = useRef<HTMLVideoElement | null>(null);
-  /** Estado suavizado de la ventana (opacidad/expansión 3D); sólo presentación. */
-  const previewAnimRef = useRef({ alpha: 0, expansion: 0.16, init: false });
+  /** Rastreador de la silueta REAL del dedo (presentación; no mide constantes). */
+  const silhouetteTrackerRef = useRef<FingerSilhouetteTracker | null>(null);
+  /** Estado suavizado de la ventana (opacidad/expansión 3D/morfología); sólo presentación. */
+  const previewAnimRef = useRef({ alpha: 0, expansion: 0.16, morph: 0, init: false });
   const previewAnimAtRef = useRef(0);
 
   const propsRef = useRef({
@@ -211,6 +224,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ecgBufferRef.current?.clear();
       ecgEstimateRef.current = undefined;
       clockOffsetRef.current = null;
+      silhouetteTrackerRef.current?.reset();
       hasSamplesRef.current = false; setHasSamples(false);
     }
   }));
@@ -538,10 +552,23 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
       // Expansión ergonómica hacia el usuario y morfología del dedo:
       // Cuando no hay contacto / buscando: ventana bien chiquita en el fondo (expansion ~0.16).
-      // Cuando hay contacto / pulso: se adelanta y amplía a tamaño anatómico completo (expansion -> 1.0).
+      // Cuando hay contacto: se adelanta y amplía CON la cobertura real del dedo.
+      // El contorno es la silueta MEDIDA del cuadro; sólo presentación.
+      if (!silhouetteTrackerRef.current) silhouetteTrackerRef.current = new FingerSilhouetteTracker();
+      const silhouette: FingerSilhouette | null =
+        p.isMonitoring && videoWellRef.current
+          ? silhouetteTrackerRef.current.update(videoWellRef.current, now)
+          : null;
       const ev = p.diagnostics?.placementEvidence;
       const hasContact = p.isMonitoring && p.contactState !== 'NO_CONTACT' && ((ev?.seal ?? 0) > 0.05 || !!p.isFingerDetected);
-      const targetExpansion = p.isMonitoring ? (hasContact ? 1.0 : 0.16) : 0;
+      // Arranca diminuta (0.16) y se despliega con la cobertura REAL del dedo:
+      // 0.42 al primer contacto, 1.0 cuando la yema cubre la lente.
+      const coverage = silhouette?.coverage ?? 0;
+      const contactExpansion = 0.42 + 0.58 * smoothstep01(clamp01((coverage - 0.04) / 0.42));
+      const targetExpansion = p.isMonitoring ? (hasContact ? contactExpansion : 0.16) : 0;
+      // Morfología: 0 = perfil anatómico de reserva, 1 = contorno medido exacto.
+      const targetMorph = p.isMonitoring && silhouette?.exact ? 1 : 0;
+
       const anim = previewAnimRef.current;
       const dt = previewAnimAtRef.current > 0
         ? Math.min(64, Math.max(1, now - previewAnimAtRef.current))
@@ -550,21 +577,59 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (reducedMotionRef.current) {
         anim.alpha = p.isMonitoring ? 1 : 0;
         anim.expansion = targetExpansion;
+        anim.morph = targetMorph;
       } else {
         if (!anim.init) {
           anim.alpha = p.isMonitoring ? 1 : 0;
           anim.expansion = targetExpansion;
+          anim.morph = targetMorph;
           anim.init = true;
         }
         anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 200));
         anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 150));
+        anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 220));
       }
 
       // Escena ÚNICA: la misma evidencia → vista → geometría alimentan el pozo y
       // su texto. Se construye ANTES de la onda para que `sweepPulse` no cambie
       // a mitad del frame (antes el zócalo recalculaba la escena ya decayído).
-      const wellAnim = { alpha: anim.alpha, expansion: anim.expansion };
+      const wellAnim = {
+        alpha: anim.alpha,
+        expansion: anim.expansion,
+        morph: anim.morph,
+        silhouette,
+      };
       const wellScene = buildPreviewWellScene(renderState, videoWellRef.current, wellAnim);
+      if (import.meta.env.DEV) {
+        (window as unknown as { __wellDebug?: unknown }).__wellDebug = {
+          hasVideo: wellScene.hasVideo,
+          alpha: wellScene.alpha,
+          expansion: wellScene.expansion,
+          morph: wellScene.morph,
+          phase: wellScene.view.phase,
+          profileVTop: wellScene.profile.vTop,
+          profileVBottom: wellScene.profile.vBottom,
+          profileLeftMid: wellScene.profile.leftAt(0.5),
+          profileRightMid: wellScene.profile.rightAt(0.5),
+          silhouette: wellScene.silhouette
+            ? {
+                exact: wellScene.silhouette.exact,
+                coverage: wellScene.silhouette.coverage,
+                vTop: wellScene.silhouette.vTop,
+                vBottom: wellScene.silhouette.vBottom,
+                uLeft: wellScene.silhouette.uLeft,
+                uRight: wellScene.silhouette.uRight,
+              }
+            : null,
+          video: videoWellRef.current
+            ? {
+                readyState: videoWellRef.current.readyState,
+                w: videoWellRef.current.videoWidth,
+                h: videoWellRef.current.videoHeight,
+              }
+            : null,
+        };
+      }
       // Presencia real del pozo → contraste adaptativo de la onda. Sin vídeo no
       // hay imagen cálida que compita: el subtrazo no se activa.
       renderState.wellPresence = wellScene.hasVideo
@@ -639,6 +704,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     ecgEstimateRef.current = undefined;
     ecgInspectionRef.current = undefined;
     clockOffsetRef.current = null;
+    silhouetteTrackerRef.current?.reset();
     hasSamplesRef.current = false; setHasSamples(false);
     amplitudeStatsRef.current = { min: -50, max: 50, range: 100 };
     beatHistoryRef.current = [];

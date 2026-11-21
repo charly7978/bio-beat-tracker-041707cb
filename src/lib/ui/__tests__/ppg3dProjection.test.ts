@@ -9,11 +9,15 @@ import {
   fingerAnatomicalHalfWidth,
   traceAnatomicalFingerPath,
   anatomicalFingerPath,
+  anatomicalFingerProfile,
+  silhouetteFingerProfile,
+  blendFingerProfiles,
   drawWaveRibbon3D,
   backlightDepth,
   makeProjector,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
+import type { FingerSilhouette } from '../fingerSilhouetteTracker';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -547,5 +551,104 @@ describe('visor de captura frontal', () => {
       }
     });
 
+  });
+
+  describe('perfil medido — la ventana adopta el contorno real del dedo', () => {
+    function silhouette(
+      left: number[],
+      right: number[],
+      vTop: number,
+      vBottom: number,
+    ): FingerSilhouette {
+      return {
+        left: new Float32Array(left),
+        right: new Float32Array(right),
+        size: left.length,
+        vTop,
+        vBottom,
+        coverage: 0.4,
+        confidence: 0.9,
+        exact: true,
+        uLeft: Math.min(...left),
+        uRight: Math.max(...right),
+        revision: 1,
+      };
+    }
+
+    it('muestrea los bordes y la extensión de la silueta medida', () => {
+      // 5 filas que representan el encuadre v=0, .25, .5, .75, 1: fuera del
+      // tejido (v=0 y v=1) el borde colapsa al centro, como manda el tracker.
+      const p = silhouetteFingerProfile(
+        silhouette(
+          [0.5, 0.2, 0.3, 0.4, 0.5],
+          [0.5, 0.8, 0.7, 0.6, 0.5],
+          0.25,
+          0.75,
+        ),
+      );
+      expect(p.vTop).toBeCloseTo(0.25, 6);
+      expect(p.vBottom).toBeCloseTo(0.75, 6);
+      expect(p.leftAt(0.25)).toBeCloseTo(0.2, 5);
+      expect(p.leftAt(0.5)).toBeCloseTo(0.3, 5);
+      expect(p.leftAt(0.75)).toBeCloseTo(0.4, 5);
+      expect(p.rightAt(0.25)).toBeCloseTo(0.8, 5);
+      expect(p.rightAt(0.5)).toBeCloseTo(0.7, 5);
+      expect(p.rightAt(0.75)).toBeCloseTo(0.6, 5);
+      // Fuera de la extensión el perfil colapsa al centro (no inventa anchura).
+      expect(p.leftAt(0.0)).toBeCloseTo(p.rightAt(0.0), 6);
+    });
+
+    it('mezcla sin saltos el perfil anatómico con el medido', () => {
+      const a = anatomicalFingerProfile();
+      const b = silhouetteFingerProfile(
+        silhouette(
+          [0.5, 0.2, 0.3, 0.4, 0.5],
+          [0.5, 0.8, 0.7, 0.6, 0.5],
+          0.25,
+          0.75,
+        ),
+      );
+      expect(blendFingerProfiles(a, b, 0)).toBe(a);
+      expect(blendFingerProfiles(a, b, 1)).toBe(b);
+
+      const m = blendFingerProfiles(a, b, 0.5);
+      expect(m.vTop).toBeCloseTo(0.125, 6);
+      expect(m.vBottom).toBeCloseTo(0.875, 6);
+      const v = 0.5;
+      expect(m.leftAt(v)).toBeCloseTo((a.leftAt(v) + b.leftAt(v)) / 2, 6);
+      expect(m.rightAt(v)).toBeCloseTo((a.rightAt(v) + b.rightAt(v)) / 2, 6);
+    });
+
+    it('la escena adopta el contorno medido cuando morph=1', () => {
+      const state = makeState();
+      state.props = {
+        isMonitoring: true,
+        diagnostics: { acquisitionStage: 'READY' },
+      } as unknown as PpgRenderState['props'];
+      const s = silhouette(
+        [0.5, 0.2, 0.3, 0.4, 0.5],
+        [0.5, 0.8, 0.7, 0.6, 0.5],
+        0.25,
+        0.75,
+      );
+      const scene = buildPreviewWellScene(state, null, {
+        alpha: 1,
+        expansion: 1,
+        morph: 1,
+        silhouette: s,
+      });
+      expect(scene.morph).toBe(1);
+      expect(scene.profile.vTop).toBeCloseTo(0.25, 6);
+      expect(scene.profile.vBottom).toBeCloseTo(0.75, 6);
+      // Sin silueta (o morph=0) la escena conserva el perfil anatómico de reserva.
+      const fallback = buildPreviewWellScene(state, null, {
+        alpha: 1,
+        expansion: 1,
+        morph: 0,
+        silhouette: s,
+      });
+      expect(fallback.profile.vTop).toBeCloseTo(0, 6);
+      expect(fallback.profile.vBottom).toBeCloseTo(1, 6);
+    });
   });
 });
