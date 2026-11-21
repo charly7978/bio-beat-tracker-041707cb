@@ -588,8 +588,8 @@ export function backlightDepth(expansion: number): { lead: number; centerFrac: n
 // imagen" / fallback; el visor operativo es el pozo 3D de `drawPreviewWell3D`.
 
 const PREVIEW_D_FAR = 0.95;          // borde lejano (anclado, junto al horizonte)
-const PREVIEW_D_NEAR_OPEN = 0.19;    // borde cercano con colocación óptima
-const PREVIEW_D_NEAR_CLOSED = 0.56;  // borde cercano sin contacto (plegada)
+const PREVIEW_D_NEAR_OPEN = 0.32;    // borde cercano con colocación óptima (más al fondo)
+const PREVIEW_D_NEAR_CLOSED = 0.62;  // borde cercano sin contacto (plegada, más al fondo)
 const PREVIEW_HALF_W_OPEN = 0.72;    // semiancho vs plot.w con colocación óptima
 const PREVIEW_HALF_W_CLOSED = 0.12;  // semiancho vs plot.w sin contacto
 /** Cuatro esquinas de la ventana proyectadas sobre el piso en perspectiva. */

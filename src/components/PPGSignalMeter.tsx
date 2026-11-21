@@ -618,16 +618,23 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
       const beatScale = 1 + HEART_BEAT_SCALE * heartBeatRef.current;
 
-      // ONDA DE PULSO REAL → deformación del corazón. Se normaliza el valor PPG
-      // actual con el rango de amplitud (EMA del render) a [0..1]: 0 = diástole
-      // (valle), 1 = sístole (pico). Suavizado para quitar jitter. El corazón se
-      // expande en sístole y relaja en diástole siguiendo TU onda, no una escala fija.
+      // ONDA DE PULSO REAL → deformación del corazón. Se lee el valor PPG REAL más
+      // reciente del buffer (EL MISMO dato que dibuja la onda), normalizado con el
+      // rango de amplitud a [0..1]: 0 = diástole (valle), 1 = sístole (pico). El
+      // corazón se expande/relaja siguiendo EXACTAMENTE tu onda real, no una animación.
       const st = amplitudeStatsRef.current;
       let pulseTarget = heartPulseRef.current;
-      if (st && st.range > 1 && Number.isFinite(p.value)) {
-        pulseTarget = Math.max(0, Math.min(1, (p.value - st.min) / st.range));
+      const buf = dataBufferRef.current;
+      if (buf && buf.getPointsCount() > 1) {
+        const recent = buf.getRecentPointsSince(now - 160);
+        const lastPt = recent.length ? recent[recent.length - 1] : undefined;
+        if (lastPt && Number.isFinite(lastPt.value)) {
+          const range = st && st.range > 1 ? st.range : 1;
+          const min = st ? st.min : 0;
+          pulseTarget = Math.max(0, Math.min(1, (lastPt.value - min) / range));
+        }
       }
-      heartPulseRef.current += (pulseTarget - heartPulseRef.current) * 0.4;
+      heartPulseRef.current += (pulseTarget - heartPulseRef.current) * 0.5;
       const pulseWave = heartPulseRef.current;
 
       if (reducedMotionRef.current) {
