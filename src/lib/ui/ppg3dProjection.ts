@@ -92,12 +92,12 @@ const WAVE_D_BACK = 0.17;
 
 // Paleta local (evita import de valores desde el renderer â†’ sin ciclo en runtime).
 const C = {
-  signal: '104, 221, 192', // verde ECG
-  signalBright: '151, 237, 217',
-  arr: '239, 68, 68',
-  cyan: '131, 204, 228',
-  horizon: '103, 232, 249',
-  gridMinor: '137, 165, 180', // lÃ­neas de grilla BLANCAS
+  signal: '126, 224, 180', // verde ECG (identidad de la señal)
+  signalBright: '178, 240, 202',
+  arr: '239, 92, 72',
+  cyan: '226, 176, 122', // ámbar suave en vez de cian
+  horizon: '240, 184, 112',
+  gridMinor: '198, 176, 146', // papel milimetrado cálido
 };
 
 export function makeProjector(state: PpgRenderState): Projector {
@@ -142,9 +142,10 @@ export function makeProjector(state: PpgRenderState): Projector {
 }
 
 /**
- * Fondo negro del escenario 3D. Va ANTES de la grilla y del pozo: la ventana se
- * apoya SOBRE este fondo y sobre las líneas del piso (no debajo de ellas), como
- * una imagen que llega de abajo/atrás y queda recostada en la grilla del monitor.
+ * Fondo opaco del escenario 3D. Va ANTES del pozo: es la superficie sobre la que
+ * se recorta la imagen que llega desde el dorso del teléfono. Las líneas de la
+ * grilla se pintan DESPUÉS del pozo, de modo que la yema quede SIEMPRE detrás del
+ * papel milimetrado del monitor (ilusión de transmitancia, no de apilamiento).
  */
 export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { plot } = state.layout;
@@ -153,23 +154,23 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
   const floor = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-  floor.addColorStop(0, '#10152b');
-  floor.addColorStop(.46, '#21254b');
-  floor.addColorStop(.69, '#162b46');
-  floor.addColorStop(1, '#091527');
+  floor.addColorStop(0, '#17120f');
+  floor.addColorStop(.46, '#241c16');
+  floor.addColorStop(.69, '#1a1d18');
+  floor.addColorStop(1, '#0b0908');
   ctx.fillStyle = floor;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-  ctx.strokeStyle = '#42647a';
+  ctx.strokeStyle = '#5a4a3a';
   ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
   ctx.restore();
 }
 
 /**
- * Dibuja la GRILLA-PISO en perspectiva (reemplaza `drawECGGrid` cuando 3D estÃ¡ activo).
- * Mantiene la semÃ¡ntica ECG (lÃ­neas mayores/menores) pero con profundidad real.
- * Se pinta ANTES de `drawPreviewWell3D`: la ventana queda APOYADA SOBRE la grilla
- * (no debajo de ella) y la cavidad óptica aporta la señal de profundidad. Pozo y
- * onda comparten este piso; la onda se pinta después, por encima de ambos.
+ * Dibuja la GRILLA-PISO en perspectiva (reemplaza `drawECGGrid` cuando 3D está activo).
+ * Mantiene la semántica ECG (líneas mayores/menores) pero con profundidad real.
+ * Se pinta DESPUÉS de `drawPreviewWell3D`: sus trazos semitransparentes cruzan la
+ * yema y la hacen leer como proyectada desde el dorso del teléfono, DETRÁS del
+ * monitor. La onda se pinta después, por encima de grilla y pozo.
  */
 export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const proj = makeProjector(state);
@@ -541,6 +542,12 @@ export function drawWaveRibbon3D(
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Suavizado C¹ para la retroiluminación: arranca sin salto y se asienta sin tirones. */
+function smoothstep01(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
 }
 
 // Geometría compartida del plano: la guía proyectiva sigue utilizando este
@@ -1180,6 +1187,22 @@ export function drawPreviewWell3D(
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
   ctx.globalAlpha = alpha;
+
+  // 0) Retroiluminación del dorso. Nace DETRÁS del pozo y de la grilla: al
+  //    abrirse, un halo cálido se filtra entre las líneas del papel milimetrado.
+  //    `smoothstep` evita el salto lineal al pasar de chiquita a anatómica.
+  if (expansion > 0.01) {
+    const centerZ = quad.zn + 0.4 * (quad.zf - quad.zn);
+    const core = proj.floorPoint(0, centerZ);
+    const glowR = Math.max(1, quad.halfW * (1.55 + 0.45 * expansion) * core.scale);
+    const glowA = WELL_VEIL.BACKLIGHT_MAX * alpha * smoothstep01(expansion);
+    const glow = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, glowR);
+    glow.addColorStop(0, `rgba(255, 104, 66, ${glowA.toFixed(3)})`);
+    glow.addColorStop(0.45, `rgba(186, 44, 62, ${(glowA * 0.5).toFixed(3)})`);
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  }
 
   // 1) Cavidad óptica hundida en el piso de la grilla (dorso del teléfono).
   drawOpticalChamberRecess(ctx, proj, quad.halfW, quad.zn, quad.zf, isOptimal, expansion);

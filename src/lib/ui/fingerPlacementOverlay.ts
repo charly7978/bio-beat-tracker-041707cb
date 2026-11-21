@@ -423,12 +423,24 @@ export const WELL_VEIL = {
   // La guía es un DECAL sutil sobre la yema, no el elemento dominante: escala
   // todas sus crestas/haces/anillos para que el vídeo de sangre gane siempre.
   GUIDE_SCALE: 0.55,
+  // Retroiluminación que nace del DORSO del teléfono. Se pinta antes del pozo y
+  // antes de la grilla; al abrirse se revela un halo cálido que el papel
+  // milimetrado atraviesa, reforzando la procedencia de la imagen.
+  BACKLIGHT_MAX: 0.13,
 } as const;
+
+/** Interpolación C¹ (smoothstep): sin el pliegue de pendiente del tramo lineal. */
+function ease01(t: number): number {
+  const x = clamp01(t);
+  return x * x * (3 - 2 * x);
+}
 
 function depthVeilAt(v: number): number {
   const t = clamp01(v);
-  if (t <= 0.6) return WELL_VEIL.DEPTH_FAR + (WELL_VEIL.DEPTH_MID - WELL_VEIL.DEPTH_FAR) * (t / 0.6);
-  return WELL_VEIL.DEPTH_MID + (WELL_VEIL.DEPTH_NEAR - WELL_VEIL.DEPTH_MID) * ((t - 0.6) / 0.4);
+  if (t <= 0.6) {
+    return WELL_VEIL.DEPTH_FAR + (WELL_VEIL.DEPTH_MID - WELL_VEIL.DEPTH_FAR) * ease01(t / 0.6);
+  }
+  return WELL_VEIL.DEPTH_MID + (WELL_VEIL.DEPTH_NEAR - WELL_VEIL.DEPTH_MID) * ease01((t - 0.6) / 0.4);
 }
 
 /** Alpha del tinte del veredicto (único lugar donde se calcula). */

@@ -502,17 +502,15 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
       drawBackground(ctx, layoutRef.current.width, layoutRef.current.height);
       drawHeader(ctx, renderState);
-      drawMetricsBar(ctx, renderState);
       const fullLayout = renderState.layout;
       const channels = splitMorphologyPlot(fullLayout.plot, hybridRef.current);
       renderState.layout = { ...fullLayout, plot: channels.main };
 
-      // 1) Fondo y grilla del monitor cardíaco (2D / 3D)
+      // 1) Sólo el fondo opaco del escenario 3D. La GRILLA se pinta DESPUÉS del
+      //    pozo: la imagen del dedo llega desde el dorso del teléfono y queda
+      //    detrás del papel milimetrado del monitor (ilusión de transmitancia).
       if (renderState.threeD?.enabled) {
         drawGrid3DBackdrop(ctx, renderState);
-        drawGrid3DLines(ctx, renderState);
-      } else {
-        drawECGGrid(ctx, renderState);
       }
 
       // 2) Ventana previsualizadora 3D con silueta anatómica del dedo apoyada sobre la grilla en el fondo
@@ -551,15 +549,25 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const wellScene = buildPreviewWellScene(renderState, videoWellRef.current, wellAnim);
       drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, wellAnim, wellScene);
 
-      // 3) Las ondas cardíacas fluyen por encima de la previsualización con total
+      // 3) La GRILLA se pinta ENCIMA del pozo: el dedo queda detrás del papel
+      //    milimetrado, como una imagen que atraviesa el dorso del teléfono.
+      if (renderState.threeD?.enabled) {
+        drawGrid3DLines(ctx, renderState);
+      } else {
+        drawECGGrid(ctx, renderState);
+      }
+
+      // 4) Las ondas cardíacas fluyen por encima de grilla y pozo con total
       //    nitidez: vídeo, cavidad y relleno del zócalo nunca las tapan.
       drawSignal(ctx, renderState);
-      // 3b) Sólo las dos líneas de texto se repintan DESPUÉS de la onda: la
+      // 4b) Sólo las dos líneas de texto se repintan DESPUÉS de la onda: la
       //     instrucción no queda cubierta por la cresta y ningún degradado vuelve
       //     a oscurecer la señal. Es la única ruta de texto del monitor.
       drawPreviewWellText(ctx, wellScene);
-      // Guía de presión SIEMPRE visible (2D y 3D): bucle visual cerrado con el
-      // háptico. Va DESPUÉS de la onda — antes quedaba debajo y no se veía.
+      // 5) HUD absorbido por el monitor: lecturas y guía de presión van DESPUÉS
+      //    de la grilla para que el papel no atraviese las tarjetas. Bucle visual
+      //    cerrado con el háptico.
+      drawMetricsBar(ctx, renderState);
       drawPressureGauge(ctx, renderState);
       if (!fullLayout.feedback) drawAcquisitionOverlay(ctx, renderState);
 

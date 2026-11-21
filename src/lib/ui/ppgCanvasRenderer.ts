@@ -7,32 +7,34 @@ import { drawWaveRibbon3D } from './ppg3dProjection';
 export const FONT_MONO = '"SF Mono", Consolas, "Roboto Mono", monospace';
 
 export const COLORS = {
-  BG_TOP: '#06090f',
-  BG_BOTTOM: '#020409',
-  PANEL_BG: 'rgba(10, 18, 30, 0.92)',
-  PANEL_BORDER: 'rgba(104, 221, 192, 0.32)',
-  PANEL_BORDER_DIM: 'rgba(148, 163, 184, 0.18)',
-  GRID_MINOR: 'rgba(144, 145, 229, 0.12)',
-  GRID_MAJOR: 'rgba(156, 163, 240, 0.24)',
-  GRID_SEC: 'rgba(102, 211, 240, 0.30)',
-  SCANLINE: 'rgba(255, 255, 255, 0.012)',
-  BASELINE: 'rgba(255, 255, 255, 0.25)',
-  SIGNAL: '#68ddc0',
-  SIGNAL_GLOW: 'rgba(104, 221, 192, 0.22)',
+  // Paleta REDISEÑADA: grafito cálido + papel milimetrado ámbar. El verde sigue
+  // siendo el canal de la señal (identidad clínica); el azul deja de dominar.
+  BG_TOP: '#0b0908',
+  BG_BOTTOM: '#050403',
+  PANEL_BG: 'rgba(24, 18, 14, 0.88)',
+  PANEL_BORDER: 'rgba(214, 178, 124, 0.28)',
+  PANEL_BORDER_DIM: 'rgba(190, 172, 150, 0.16)',
+  GRID_MINOR: 'rgba(196, 172, 140, 0.12)',
+  GRID_MAJOR: 'rgba(222, 196, 154, 0.24)',
+  GRID_SEC: 'rgba(230, 170, 110, 0.28)',
+  SCANLINE: 'rgba(255, 246, 230, 0.012)',
+  BASELINE: 'rgba(255, 244, 228, 0.25)',
+  SIGNAL: '#7ee0b4',
+  SIGNAL_GLOW: 'rgba(126, 224, 180, 0.22)',
   SIGNAL_ARR: '#ef4444',
   SIGNAL_ARR_GLOW: 'rgba(239, 68, 68, 0.45)',
   PEAK_NORMAL: '#83cce4',
   PEAK_ARR: '#ef4444',
   VALLEY: '#64748b',
-  TEXT_PRIMARY: '#80e3ca',
-  TEXT_SECONDARY: '#94a3b8',
-  TEXT_DIM: 'rgba(255, 255, 255, 0.6)',
-  TEXT_WARN: '#f59e0b',
-  TEXT_DANGER: '#ef4444',
-  TEXT_INFO: '#67e8f9',
-  TEXT_VIOLET: '#a78bfa',
-  SPO2: '#06b6d4',
-  BP: '#818cf8',
+  TEXT_PRIMARY: '#9de6bd',
+  TEXT_SECONDARY: '#b9ac9c',
+  TEXT_DIM: 'rgba(255, 246, 232, 0.6)',
+  TEXT_WARN: '#f0b15c',
+  TEXT_DANGER: '#ef5c48',
+  TEXT_INFO: '#e8c98a',
+  TEXT_VIOLET: '#c3a6e8',
+  SPO2: '#f0a37e',
+  BP: '#d9b36b',
 };
 
 /**
@@ -404,15 +406,16 @@ function fitLabel(ctx: CanvasRenderingContext2D, text: string, width: number, si
 
 export function drawBackground(ctx: CanvasRenderingContext2D, W: number, H: number): void {
   const background = ctx.createLinearGradient(0, 0, W, H);
-  background.addColorStop(0, '#132c43');
-  background.addColorStop(0.45, '#0a1627');
-  background.addColorStop(1, '#040a12');
+  background.addColorStop(0, '#1a1510');
+  background.addColorStop(0.45, '#100d0b');
+  background.addColorStop(1, '#070505');
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, W, H);
   // Iluminación estática de la superficie: no introduce actividad fisiológica.
+  // Ámbar apagado en vez de cian: calienta el instrumento sin teñir la señal.
   const light = ctx.createRadialGradient(W * .28, H * .35, 0, W * .28, H * .35, Math.max(W, H) * .7);
-  light.addColorStop(0, 'rgba(45, 145, 168, 0.16)');
-  light.addColorStop(1, 'rgba(40, 119, 131, 0)');
+  light.addColorStop(0, 'rgba(198, 132, 76, 0.13)');
+  light.addColorStop(1, 'rgba(150, 96, 52, 0)');
   ctx.fillStyle = light;
   ctx.fillRect(0, 0, W, H);
 }
@@ -462,8 +465,8 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const rr = state.props.respirationRate ?? 0;
   const readings = [
     { label: 'PULSO', short: 'PULSO', value: state.displayBpm > 0 ? String(state.displayBpm) : '—', unit: 'BPM', color: COLORS.TEXT_PRIMARY, note: 'Frecuencia del pulso' },
-    { label: 'SpO₂ · EXPERIMENTAL', short: 'SpO₂ EXP.', value: state.displaySpo2 > 0 ? String(state.displaySpo2) : '—', unit: '%', color: '#88d8ed', note: 'Sin validación clínica' },
-    { label: 'PRESIÓN · EXPERIMENTAL', short: 'PA EXP.', value: state.displaySys > 0 && state.displayDia > 0 ? `${state.displaySys}/${state.displayDia}` : '—/—', unit: 'mmHg', color: '#bdbaf6', note: state.props.bpStatus === 'REQUIRES_CALIBRATION' || state.props.bpStatus === 'CALIBRATION_EXPIRED' ? 'Requiere calibración' : 'Sin validación clínica' },
+    { label: 'SpO₂ · EXPERIMENTAL', short: 'SpO₂ EXP.', value: state.displaySpo2 > 0 ? String(state.displaySpo2) : '—', unit: '%', color: COLORS.SPO2, note: 'Sin validación clínica' },
+    { label: 'PRESIÓN · EXPERIMENTAL', short: 'PA EXP.', value: state.displaySys > 0 && state.displayDia > 0 ? `${state.displaySys}/${state.displayDia}` : '—/—', unit: 'mmHg', color: COLORS.BP, note: state.props.bpStatus === 'REQUIRES_CALIBRATION' || state.props.bpStatus === 'CALIBRATION_EXPIRED' ? 'Requiere calibración' : 'Sin validación clínica' },
     { label: 'RESPIRACIÓN', short: 'RESP.', value: rr > 0 ? String(Math.round(rr)) : '—', unit: 'rpm', color: '#d0e0ed', note: rr > 0 ? 'Estimación desde PPG' : state.props.isMonitoring ? 'Adquiriendo señal' : 'En espera' },
   ];
   ctx.save();
@@ -494,13 +497,13 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const y = metrics.y + (stacked ? i * (cardH + gap) : 4);
     const pad = stacked ? 14 : 5;
     const glass = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
-    glass.addColorStop(0, i === 0 ? '#183a46' : '#1c2944');
-    glass.addColorStop(1, '#101a2d');
+    glass.addColorStop(0, i === 0 ? '#2b2417' : '#241f1a');
+    glass.addColorStop(1, '#14100d');
     ctx.fillStyle = glass;
     ctx.beginPath();
     ctx.roundRect(x, y, cardW, cardH, 10);
     ctx.fill();
-    ctx.strokeStyle = i === 0 ? '#50a69a' : '#435779';
+    ctx.strokeStyle = i === 0 ? '#9a8151' : '#4a4034';
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -508,17 +511,17 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const label = stacked ? r.label : r.short;
     const maxWidth = cardW - pad * 2;
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#cfdfed';
+    ctx.fillStyle = '#f0e6d6';
     fitLabel(ctx, label, maxWidth, stacked ? 12 : 11, '600');
     ctx.fillText(label, center, y + (stacked ? 17 : 13));
 
     const valueSize = stacked ? Math.min(i === 2 ? 29 : 36, cardH * .44) : Math.min(i === 2 ? 23 : 29, cardH * .42);
     fitLabel(ctx, r.value, maxWidth, valueSize, '600');
-    ctx.fillStyle = r.value.startsWith('—') ? '#899cb6' : r.color;
+    ctx.fillStyle = r.value.startsWith('—') ? '#9c8f7d' : r.color;
     ctx.fillText(r.value, center, y + cardH * .72);
 
     ctx.font = `10px ${FONT_MONO}`;
-    ctx.fillStyle = '#b6c9dd';
+    ctx.fillStyle = '#c8b9a5';
     ctx.fillText(r.unit, center, y + cardH - 6);
   });
   ctx.restore();

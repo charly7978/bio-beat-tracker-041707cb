@@ -4,45 +4,86 @@ export function hasInlineMonitorControls(width: number, height: number): boolean
   return width > height && height < 650;
 }
 
-/** Disposición del instrumento en píxeles CSS; la densidad del canvas es independiente. */
+/**
+ * Disposición del instrumento en píxeles CSS; la densidad del canvas es independiente.
+ *
+ * REDISEÑO (petición del usuario): en vertical el MONITOR es el elemento principal
+ * y ocupa ≥85 % de la pantalla. Los displays (lecturas, carril de captura y pie
+ * de estadísticas) NO roban altura: quedan absorbidos como HUD dentro del plot,
+ * de modo que la grilla, la onda y la ventana previsualizadora compartan casi
+ * toda la superficie. En escritorio/horizontal se conserva la columna lateral
+ * porque allí sí hay espacio para un panel periférico.
+ */
 export function computeMonitorLayout(width: number, height: number, safeBottom = 0, focus = false): PpgLayout {
   const wide = width >= 1024 && height >= 600;
   const short = height < 650;
   const landscape = hasInlineMonitorControls(width, height);
   const margin = wide ? 24 : 12;
   const sidebarWidth = 244;
-  const header = { x: 0, y: 0, w: width, h: wide ? 64 : 52 };
-  const buttonsH = 64 + safeBottom;
+  const header = { x: 0, y: 0, w: width, h: wide ? 64 : 48 };
+  const buttonsH = 60 + safeBottom;
   const footerH = short ? 0 : 38;
-  const footerY = height - buttonsH - footerH;
-  const trendH = wide && !focus && height >= 800 ? 64 : 0;
-  const sideX = width - margin - sidebarWidth;
-  const metrics = wide
-    ? { x: sideX, y: 80, w: sidebarWidth, h: Math.min(396, Math.max(232, footerY - 260)) }
-    : { x: 0, y: header.h, w: width, h: landscape && width >= 640 ? 0 : focus ? 58 : short ? 64 : 78 };
 
-  const toolbarEnd = wide ? 114 : header.h + metrics.h + 48;
-  const captureLaneH = wide || landscape ? 0 : Math.max(52, Math.min(64, Math.round(height * .065)));
-  const captureLane = captureLaneH
-    ? { x: margin, y: toolbarEnd, w: width - margin * 2, h: captureLaneH }
-    : undefined;
-  const feedbackHeight = wide && !focus ? 36 : 0;
-  const plotY = captureLane ? captureLane.y + captureLane.h + 10 : toolbarEnd + feedbackHeight + 10;
-  const captureW = landscape && width >= 640 ? 206 : 0;
-  const plotW = wide ? sideX - margin - 18 : width - margin * 2 - captureW;
-  const controlsGap = landscape ? 12 : 68;
-  const plotBottom = footerY - trendH - controlsGap;
+  // --- Escritorio: columna lateral de instrumentos (sin cambios funcionales) ---
+  if (wide) {
+    const footerY = height - (64 + safeBottom) - footerH;
+    const trendH = !focus && height >= 800 ? 64 : 0;
+    const sideX = width - margin - sidebarWidth;
+    const metrics = { x: sideX, y: 80, w: sidebarWidth, h: Math.min(396, Math.max(232, footerY - 260)) };
+    const toolbarEnd = 114;
+    const feedbackHeight = !focus ? 36 : 0;
+    const plotY = toolbarEnd + feedbackHeight + 10;
+    const plotW = sideX - margin - 18;
+    const plotBottom = footerY - trendH - 48;
+    const plot = { x: margin, y: plotY, w: plotW, h: Math.max(60, plotBottom - plotY), centerY: (plotY + plotBottom) / 2 };
+    return {
+      width, height, header, metrics, plot,
+      capturePreview: { x: sideX, y: metrics.y + metrics.h + 12, w: sidebarWidth, h: 164 },
+      captureLane: undefined,
+      feedback: feedbackHeight ? { x: margin, y: toolbarEnd, w: plotW, h: feedbackHeight } : undefined,
+      trend: { x: margin, y: footerY - trendH, w: plotW, h: trendH },
+      footer: { x: 0, y: footerY, w: width, h: footerH },
+    };
+  }
+
+  // --- Horizontal corto: el visor vive a la derecha de la onda (sin cambios) ---
+  if (landscape) {
+    const toolbarEnd = header.h + (width >= 640 ? 0 : 58) + 48;
+    const captureW = width >= 640 ? 206 : 0;
+    const footerY = height - buttonsH - footerH;
+    const plotY = toolbarEnd + 10;
+    const plotW = width - margin * 2 - captureW;
+    const plot = { x: margin, y: plotY, w: plotW, h: Math.max(60, footerY - 12 - plotY), centerY: (plotY + footerY - 12) / 2 };
+    return {
+      width, height, header,
+      metrics: { x: 0, y: header.h, w: width, h: width >= 640 ? 0 : 58 },
+      plot,
+      capturePreview: captureW ? { x: margin + plotW, y: plotY, w: captureW, h: plot.h } : undefined,
+      captureLane: undefined,
+      feedback: undefined,
+      trend: { x: margin, y: footerY, w: plotW, h: 0 },
+      footer: { x: 0, y: footerY, w: width, h: footerH },
+    };
+  }
+
+  // --- Vertical: el monitor ABSORBE los displays como HUD superpuesto ----------
+  const plotY = header.h + (focus ? 2 : 4);
+  const plotBottom = height - buttonsH - (focus ? 2 : 4);
   const plotH = Math.max(60, plotBottom - plotY);
-  const plot = { x: margin, y: plotY, w: plotW, h: plotH, centerY: plotY + plotH / 2 };
-  const capturePreview = wide
-    ? { x: sideX, y: metrics.y + metrics.h + 12, w: sidebarWidth, h: 164 }
-    : captureW ? { x: margin + plotW, y: plotY, w: captureW, h: plotH } : undefined;
-
+  const plot = { x: margin, y: plotY, w: width - margin * 2, h: plotH, centerY: plotY + plotH / 2 };
+  const metricsH = short ? 50 : 60;
+  const metrics = { x: margin, y: plotY + 6, w: plot.w, h: metricsH };
+  const captureLaneH = Math.max(44, Math.min(52, Math.round(height * .055)));
+  const captureLane = { x: margin, y: metrics.y + metricsH + 6, w: plot.w, h: captureLaneH };
+  // El pie se dibuja DENTRO del plot; `footer` conserva su rect para el render.
+  const footer = { x: 0, y: plotBottom - footerH, w: width, h: footerH };
   return {
-    width, height, header, metrics, plot, capturePreview, captureLane,
-    feedback: feedbackHeight ? { x: margin, y: toolbarEnd, w: plotW, h: feedbackHeight } : undefined,
-    trend: { x: margin, y: footerY - trendH, w: plotW, h: trendH },
-    footer: { x: 0, y: footerY, w: width, h: footerH },
+    width, height, header, metrics, plot,
+    capturePreview: undefined,
+    captureLane,
+    feedback: undefined,
+    trend: { x: margin, y: plotBottom, w: plot.w, h: 0 },
+    footer,
   };
 }
 

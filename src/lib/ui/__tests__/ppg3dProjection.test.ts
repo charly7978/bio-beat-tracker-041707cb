@@ -8,6 +8,7 @@ import {
   drawPreviewWellText,
   fingerAnatomicalHalfWidth,
   traceAnatomicalFingerPath,
+  anatomicalFingerPath,
   makeProjector,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
@@ -181,7 +182,10 @@ describe('visor de captura frontal', () => {
       return state;
     }
 
-    interface DrawCall { sx: number; sy: number; sw: number; sh: number; dw: number; alpha: number }
+    interface DrawCall {
+      sx: number; sy: number; sw: number; sh: number;
+      dx: number; dy: number; dw: number; dh: number; alpha: number;
+    }
     interface TextCall { text: string; x: number; y: number }
     interface ColorStop { offset: number; color: string }
 
@@ -224,8 +228,8 @@ describe('visor de captura frontal', () => {
         fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
         drawImage: (
           _s: unknown, sx: number, sy: number, sw: number, sh: number,
-          _dx: number, _dy: number, dw: number,
-        ) => { areaFills++; draws.push({ sx, sy, sw, sh, dw, alpha: currentAlpha }); },
+          dx: number, dy: number, dw: number, dh: number,
+        ) => { areaFills++; draws.push({ sx, sy, sw, sh, dx, dy, dw, dh, alpha: currentAlpha }); },
       };
       return {
         ctx: ctx as unknown as CanvasRenderingContext2D,
@@ -342,17 +346,25 @@ describe('visor de captura frontal', () => {
       expect(Math.max(...big)).toBeGreaterThan(Math.max(...small) * 3);
     });
 
-    it('el monitor pinta pozo → onda → texto en ese orden, sin pasada de zócalo antigua', () => {
+    it('el monitor pinta pozo → GRILLA → onda → texto: el dedo queda detrás del papel', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/PPGSignalMeter.tsx'),
         'utf8',
       );
+      const backdrop = source.indexOf('drawGrid3DBackdrop(ctx, renderState)');
       const well = source.indexOf('drawPreviewWell3D(ctx');
+      const grid = source.indexOf('drawGrid3DLines(ctx, renderState)');
       const wave = source.indexOf('drawSignal(ctx, renderState)');
       const text = source.indexOf('drawPreviewWellText(ctx, wellScene)');
-      expect(well).toBeGreaterThan(-1);
-      expect(wave).toBeGreaterThan(well);
+      const hud = source.indexOf('drawMetricsBar(ctx, renderState)');
+      expect(backdrop).toBeGreaterThan(-1);
+      expect(well).toBeGreaterThan(backdrop);
+      // La grilla se pinta DESPUÉS del pozo: ilusión de imagen desde el dorso.
+      expect(grid).toBeGreaterThan(well);
+      expect(wave).toBeGreaterThan(grid);
       expect(text).toBeGreaterThan(wave);
+      // Los displays quedan absorbidos como HUD, después de la grilla.
+      expect(hud).toBeGreaterThan(grid);
       expect(source).not.toContain('drawPreviewWellScrim');
     });
 
@@ -365,6 +377,19 @@ describe('visor de captura frontal', () => {
       const maxWidth = (calls: DrawCall[]) => Math.max(...calls.map((d) => d.dw));
       expect(small.draws.length).toBeGreaterThan(0);
       expect(maxWidth(small.draws)).toBeLessThan(maxWidth(big.draws) * 0.5);
+    });
+
+    it('usa coordenadas de destino enteras en drawImage con solape de 1 px (MDN)', () => {
+      const { ctx, draws } = recordingContext();
+      drawPreviewWell3D(ctx, monitoringState(), source(), undefined, { alpha: 1, expansion: 1 });
+      expect(draws.length).toBeGreaterThan(0);
+      for (const d of draws) {
+        expect(Number.isInteger(d.dx)).toBe(true);
+        expect(Number.isInteger(d.dy)).toBe(true);
+        expect(Number.isInteger(d.dw)).toBe(true);
+        expect(Number.isInteger(d.dh)).toBe(true);
+        expect(d.dh).toBeGreaterThanOrEqual(1);
+      }
     });
   });
 
@@ -416,5 +441,39 @@ describe('visor de captura frontal', () => {
         expect(pt.y).toBeGreaterThanOrEqual(PLOT.y);
       }
     });
+
+    it('reutiliza la silueta cacheada por geometría con LRU acotado (MDN Path2D)', () => {
+      class FakePath2D {
+        readonly commands: string[] = [];
+        moveTo(x: number, y: number) { this.commands.push(`M${x},${y}`); }
+        lineTo(x: number, y: number) { this.commands.push(`L${x},${y}`); }
+        closePath() { this.commands.push('Z'); }
+      }
+      const g = globalThis as unknown as { Path2D?: unknown };
+      const original = g.Path2D;
+      g.Path2D = FakePath2D;
+      try {
+        const proj = makeProjector(makeState());
+        const zn = proj.zNear + 0.5;
+        const first = anatomicalFingerPath(proj, 200, zn, proj.zFar);
+        expect(first).toBeInstanceOf(FakePath2D);
+        expect((first as unknown as FakePath2D).commands.length).toBeGreaterThan(80);
+        // Misma geometría → MISMA instancia (retain and replay).
+        expect(anatomicalFingerPath(proj, 200, zn, proj.zFar)).toBe(first);
+
+        // Cuatro geometrías distintas caben; la quinta expulsa la más antigua.
+        const path210 = anatomicalFingerPath(proj, 210, zn, proj.zFar);
+        anatomicalFingerPath(proj, 220, zn, proj.zFar);
+        anatomicalFingerPath(proj, 230, zn, proj.zFar);
+        // Re-pedir 200 la vuelve la más reciente (LRU).
+        expect(anatomicalFingerPath(proj, 200, zn, proj.zFar)).toBe(first);
+        anatomicalFingerPath(proj, 240, zn, proj.zFar); // expulsa a 210
+        expect(anatomicalFingerPath(proj, 210, zn, proj.zFar)).not.toBe(path210);
+      } finally {
+        if (original === undefined) delete g.Path2D;
+        else g.Path2D = original;
+      }
+    });
+
   });
 });
