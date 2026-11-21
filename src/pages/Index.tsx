@@ -30,6 +30,7 @@ const log = createLogger('Index');
 const Index = () => {
   // Canvas sincrónico (render-phase, fuera de effects)
   const cameraRef = useRef<CameraViewHandle>(null);
+  const getPreviewVideo = useCallback(() => cameraRef.current?.getVideoElement() ?? null, []);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const ppgMeterRef = useRef<import('@/components/PPGSignalMeter').PPGSignalMeterHandle>(null);
@@ -441,6 +442,7 @@ const Index = () => {
           <div className="flex-1 h-full">
             <PPGSignalMeter 
               ref={ppgMeterRef}
+              getPreviewVideo={getPreviewVideo}
               value={router.heartbeatSignal}
               quality={lastSignal?.quality || 0}
               isFingerDetected={
