@@ -198,7 +198,9 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
     expect(after.spatialObservation.red.fractionalChange).toBe(0);
     expect(after.spatialObservation.red.pulse).toBe(0);
     expect(after.spatialObservation.valid).toBe(false);
-    expect(after.spatialObservation.epoch).toBeGreaterThan(before.spatialObservation.epoch);
+    // Un solo soporte inválido no equivale a una nueva época espacial; la
+    // decisión de perder el dedo pertenece al PPGSignalProcessor canónico.
+    expect(after.spatialObservation.epoch).toBe(before.spatialObservation.epoch);
     const returned = roi.processFrame(both);
     expect(returned.spatialObservation.red.fractionalChange).toBe(0);
     expect(returned.spatialObservation.red.pulse).toBe(0);
