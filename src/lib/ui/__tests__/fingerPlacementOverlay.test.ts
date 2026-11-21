@@ -204,7 +204,7 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
     expect(v.ghostVisible).toBe(false);
   });
 
-  it('la cobertura se expone como porcentaje real en el detalle', () => {
+  it('expone un índice óptico relativo sin llamarlo superficie real de lente', () => {
     const v = view({
       evidence: evidence({
         placement: 'EDGE',
@@ -212,9 +212,11 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
         alignment: 0.2,
         centroid: { x: 0.8, y: 0.5 },
         seal: 0.28,
+        guidance: { ...evidence().guidance, action: 'CENTER' },
       }),
     });
-    expect(v.detail).toMatch(/\d+%/);
+    expect(v.detail).toMatch(/ÍNDICE DE CONTACTO \d+%/);
+    expect(v.detail).not.toContain('LENTE CUBIERTA');
     expect(v.coverage).toBeGreaterThan(0.4);
     expect(v.coverage).toBeLessThan(0.7);
   });
@@ -228,6 +230,7 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
         centroid: { x: 0.78, y: 0.5 },
         offset: { x: -0.28, y: 0 },
         seal: 0.4,
+        guidance: { ...evidence().guidance, action: 'CENTER' },
       }),
     });
 
@@ -259,6 +262,7 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
           alignment: 0.2,
           centroid: { x: cx, y: cy },
           seal: 0.35,
+          guidance: { ...evidence().guidance, action: 'CENTER' },
         }),
       });
       if (signU !== 0) {
@@ -284,6 +288,51 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
     });
     expect(v.offset).toBeLessThanOrEqual(dead);
     expect(v.severity).toBeLessThan(0.2);
+  });
+
+  it('apoyo inclinado o de punta con pulso confirmado no exige centrado ni cobertura total', () => {
+    const v = view({
+      evidence: evidence({
+        placement: 'EDGE',
+        readiness: 'READY',
+        seal: 0.18,
+        alignment: 0.28,
+        centroid: { x: 0.73, y: 0.42 },
+        guidance: { ...evidence().guidance, action: 'HOLD' },
+      }),
+    });
+    expect(v.readiness).toBe('READY');
+    expect(v.phase).toBe('LOCKED');
+    expect(v.ghostVisible).toBe(false);
+    expect(v.instruction).toBe('SEÑAL ESTABLE');
+  });
+
+  it('área pequeña con pulso presente y sin orden de recentrar no impone más cobertura', () => {
+    const v = view({
+      acquisitionStage: 'STABILIZING',
+      evidence: evidence({
+        placement: 'EDGE', readiness: 'ALIGNING',
+        seal: 0.16, pulsatility: 0.83,
+        guidance: { ...evidence().guidance, action: 'HOLD' },
+      }),
+    });
+    expect(v.phase).toBe('SETTLING');
+    expect(v.instruction).not.toMatch(/CUBRE|CENTRA|DESPLAZÁ/);
+    expect(v.ghostVisible).toBe(false);
+  });
+
+  it('sólo al pedirlo el diagnóstico se muestra el vector de corrección', () => {
+    const v = view({
+      acquisitionStage: 'STABILIZING',
+      evidence: evidence({
+        placement: 'EDGE', readiness: 'ALIGNING', seal: 0.16,
+        centroid: { x: 0.8, y: 0.5 },
+        guidance: { ...evidence().guidance, action: 'CENTER' },
+      }),
+    });
+    expect(v.phase).toBe('ALIGN');
+    expect(v.ghostVisible).toBe(true);
+    expect(v.instruction).toMatch(/APOYO/);
   });
 
   it('presión no óptima se declara PRESSURE, no READY', () => {

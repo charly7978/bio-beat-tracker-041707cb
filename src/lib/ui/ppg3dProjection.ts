@@ -877,7 +877,7 @@ export function previewBeatEnvelope(frameMs: number, detectedAtMs: number): numb
   return remaining * remaining;
 }
 
-/** Expansión de la ventana desde el horizonte, limitada por el registro visible. */
+/** Expansión de la ventana desde el horizonte; la forma conserva el borde observado. */
 export function previewAdaptiveExpansion(
   hasContact: boolean,
   silhouette: FingerSilhouette | null,
@@ -890,7 +890,10 @@ export function previewAdaptiveExpansion(
     (silhouette.exact && silhouette.confidence >= 0.3) || silhouette.retained === true
   );
   const coverage = silhouette ? clamp(silhouette.coverage, 0, 1) : 0.18;
-  const spatial = smoothstep01(coverage / 0.68);
+  // La máscara de imagen registra sólo tejido VISIBLE. Un apoyo de punta
+  // puede ocupar una fracción pequeña y aun así dar buena señal real.
+  // Esta referencia es visual, no un mínimo de cobertura clínica.
+  const spatial = smoothstep01(coverage / 0.16);
   const optical = Math.max(clamp(strength, 0, 1), clamp(quality / 100, 0, 1));
   const target = 0.26 + 0.36 * spatial + 0.22 * optical + (ready ? 0.16 : 0);
   // Sin silueta comprobada, el perfil anatómico no debe ocupar el tamaño pleno.

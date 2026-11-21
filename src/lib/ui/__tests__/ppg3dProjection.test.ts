@@ -690,6 +690,34 @@ describe('visor de captura frontal', () => {
       expect(uncertain).toBeLessThanOrEqual(0.62);
     });
 
+    it('una huella inclinada y pequeña abre el visor con señal fiable y mantiene su orientación', () => {
+      const tip = {
+        left: new Float32Array([0.5, 0.12, 0.28, 0.40, 0.5]),
+        right: new Float32Array([0.5, 0.42, 0.58, 0.70, 0.5]),
+        size: 5, vTop: 0.25, vBottom: 0.75,
+        coverage: 0.10, confidence: 0.9, exact: true, retained: false,
+        uLeft: 0.12, uRight: 0.70, revision: 17,
+      } as FingerSilhouette;
+      const visual = silhouetteFingerProfile(tip);
+      const centerTop = (visual.leftAt(0.25) + visual.rightAt(0.25)) / 2;
+      const centerBottom = (visual.leftAt(0.75) + visual.rightAt(0.75)) / 2;
+      expect(centerBottom).toBeGreaterThan(centerTop + 0.2);
+
+      const open = previewAdaptiveExpansion(true, tip, 0.9, 94, true);
+      const noSignal = previewAdaptiveExpansion(true, tip, 0.1, 15, false);
+      expect(open).toBeGreaterThan(0.7);
+      expect(open).toBeGreaterThan(noSignal);
+      expect(open).toBeLessThanOrEqual(0.97);
+      // La expansión no altera las coordenadas del borde obtenido por la cámara.
+      const state = makeState();
+      state.props = { isMonitoring: true } as PpgRenderState['props'];
+      const scene = buildPreviewWellScene(state, null, {
+        alpha: 1, expansion: open, morph: 1, silhouette: tip,
+      });
+      expect(scene.profile.leftAt(0.25)).toBeCloseTo(0.12, 5);
+      expect(scene.profile.rightAt(0.75)).toBeCloseTo(0.70, 5);
+    });
+
     it('cada impulso usa un latido recibido, calidad y fuerza periférica reales', () => {
       expect(previewBeatEnvelope(1000, -Infinity)).toBe(0);
       expect(previewBeatEnvelope(999, 1000)).toBe(0);
