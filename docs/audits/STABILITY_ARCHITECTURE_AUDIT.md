@@ -1150,6 +1150,11 @@ Líneas revisadas: 3152; fallas ninguna.
 
 Líneas revisadas: 2480; fallas ninguna.
 
+
+### Recuperación de lectura: `src/components/SettingsModal.tsx`
+
+892 líneas examinadas. Etiquetas [contacto, continuidad, óptica, reinicio, señales]: 6, 8, 2, 2, 62. Error temporal de conexión del primer intento resuelto; archivo incluido en el inventario.
+
 ## Próximos controles antes de retirar código
 
 1. Trazar los importadores/consumidores reales de cada módulo y el propietario de cada estado.
