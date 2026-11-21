@@ -286,12 +286,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
    */
   private readonly cardiacMode = new CardiacModeLockIn();
   private cardiacModeReading: CardiacModeReading | null = null;
-  /** Peso [0..1] del pulso del campo en la señal de pulso (mezcla gradual). */
-  private pulseFieldBlend = 0;
-  private pulseFieldBlendTs = 0;
-
-  // Continuidad e inercia fisiológica anti-ringing y micro-bridging
-  private invalidObservationStreak = 0;
+  // Memoria del último gradiente óptico real (sin generar muestras en huecos).
   private lastRawPulseValue = 0;
   private hasLastRawPulse = false;
   private lastRawMorphValue = 0;
@@ -562,7 +557,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
 
     if (!observationValid) {
-      this.invalidObservationStreak++;
       // No generar un punto de onda por decaimiento del último valor:
       // el número cero es SOLO un marcador de ausencia y continuity.valid=false.
       // La memoria de contacto puede sobrevivir; el frame no es una medición.
@@ -590,7 +584,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       });
       return;
     }
-    this.invalidObservationStreak = 0;
 
     this.analysisAnchor ??= { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue };
     const measuredRed = this.analysisAnchor.red * Math.exp(-observation.red.pulse);
@@ -630,7 +623,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // Con pulso coherente DEMOSTRADO, el filtro espacial adaptado del campo
     // sustituye (mezcla gradual, sin escalón de fuente) a la mediana por región:
     // los saltos/rampas de AE por debajo de maxLogStep no se cuelan en el pulso.
-    const pulse = this.blendFieldPulse(observedPulse, timestamp);
+    const pulse = observedPulse;
     const pulseSource = { value: pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain,
       label: 'SPATIAL_RG', strength: Math.abs(pulse) * 1000 };
     const morphSource = observation.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain;
@@ -880,22 +873,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         } as SignalQualityMetrics,
       },
     });
-  }
-
-  /**
-   * Mezcla `observed` con el pulso del campo. El peso sube solo con `proven` y
-   * baja en cuanto deja de estarlo; ambos pulsos están en la misma unidad (log de
-   * intensidad, >0 = más oscuro) y en fase, así que la mezcla no genera escalones.
-   */
-  private blendFieldPulse(observed: number, timestamp: number): number {
-    const field = this.cardiacModeReading;
-    const P = VITAL_THRESHOLDS.CARDIAC_MODE;
-    const dt = this.pulseFieldBlendTs > 0 ? Math.max(0, timestamp - this.pulseFieldBlendTs) : 0;
-    this.pulseFieldBlendTs = timestamp;
-    const up = field?.proven === true;
-    const step = dt / (up ? P.BLEND_IN_MS : P.BLEND_OUT_MS);
-    this.pulseFieldBlend = clamp(this.pulseFieldBlend + (up ? step : -step), 0, 1);
-    return observed;
   }
 
   private getFingerConfirmFrames(): number {
@@ -1562,7 +1539,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastRawPulseValue = 0;
     this.hasLastRawMorph = false;
     this.lastRawMorphValue = 0;
-    this.invalidObservationStreak = 0;
     this.invalidOpticalSinceMs = 0;
     this.invalidOpticalEpochClosed = false;
     this.rawBuffer.reset();
@@ -1618,8 +1594,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.pixelRoi.reset();
     this.cardiacMode.reset();
     this.cardiacModeReading = null;
-    this.pulseFieldBlend = 0;
-    this.pulseFieldBlendTs = 0;
     resetPlacementEvidence();
     this.lastPlacementEvidence = null;
     this.resetSignalTrackingBuffers();
