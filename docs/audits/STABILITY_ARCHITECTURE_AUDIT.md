@@ -1041,6 +1041,34 @@ Lectura del lote: 2267 líneas; errores: 0.
 
 Lectura del lote: 1659 líneas; errores: 0. 
 
+
+### Revisión de producción: lote 43-56
+
+| Ruta | LOC | Contacto | Continuidad | Óptica | Reset | Fisiología |
+|---|---:|---:|---:|---:|---:|---:|
+| `src/lib/ml/physiologicalEvidence.ts` | 94 | 15 | 0 | 0 | 0 | 17 |
+| `src/lib/ml/riskAnalyzer.ts` | 186 | 3 | 0 | 0 | 0 | 8 |
+| `src/lib/models/ppgToEcg.ts` | 221 | 2 | 9 | 0 | 4 | 3 |
+**src/lib/models/ppgToEcg.ts sitios críticos:** L130 `this.filter.reset();`; L150 `this.reset();`; L155 `this.reset();`; L164 `this.reset();`.
+
+| `src/lib/perf/backpressureConfig.ts` | 93 | 16 | 8 | 1 | 1 | 0 |
+**src/lib/perf/backpressureConfig.ts sitios críticos:** L86 `export function resetBackpressureConfig(): BackpressureConfi`.
+
+| `src/lib/perf/indexedDbBuffer.ts` | 70 | 0 | 0 | 0 | 0 | 0 |
+| `src/lib/pressure/signalEtiology.ts` | 528 | 52 | 5 | 6 | 0 | 13 |
+| `src/lib/pressure/transmuralPressureModel.ts` | 580 | 46 | 3 | 21 | 1 | 3 |
+**src/lib/pressure/transmuralPressureModel.ts sitios críticos:** L204 `export function resetTransmuralState(state: TransmuralModelS`.
+
+| `src/lib/sanity/sanityAuditLog.ts` | 106 | 0 | 7 | 0 | 0 | 4 |
+| `src/lib/sanity/sanityProfiles.ts` | 73 | 0 | 0 | 0 | 0 | 3 |
+| `src/lib/sanity/vitalsSanity.ts` | 117 | 0 | 4 | 0 | 0 | 2 |
+| `src/lib/signal/timedSamples.ts` | 145 | 0 | 0 | 0 | 0 | 0 |
+| `src/lib/ui/estimatedEcgRenderer.ts` | 159 | 4 | 2 | 0 | 0 | 1 |
+| `src/lib/ui/fingerPlacementOverlay.ts` | 975 | 43 | 6 | 3 | 0 | 2 |
+| `src/lib/ui/fingerSilhouetteTracker.ts` | 546 | 8 | 6 | 29 | 0 | 1 |
+
+Líneas revisadas: 3893; fallas ninguna.
+
 ## Próximos controles antes de retirar código
 
 1. Trazar los importadores/consumidores reales de cada módulo y el propietario de cada estado.
