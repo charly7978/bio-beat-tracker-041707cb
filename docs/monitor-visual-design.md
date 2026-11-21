@@ -1,12 +1,14 @@
 # Monitor inmersivo y visualización híbrida
 
-Actualizado el 14 de noviembre de 2026.
+Actualizado el 21 de noviembre de 2026.
 
 ## Experiencia implementada
 
-El instrumento ocupa la pantalla completa. En escritorio las cuatro métricas se agrupan en una columna derecha; el área de señal recibe el espacio central. En móvil las métricas forman una banda compacta y se eliminan los paneles inferiores que reducían el gráfico. La ampliación aumenta también el área disponible en el teléfono. En horizontal la guía de captura dispone de una columna propia para conservar su legibilidad junto a los canales.
+El **monitor es el elemento principal**: en vertical el área de señal ocupa **≥85 % de la altura** de la pantalla incluso con *safe-area* real (778/844 px con *home-indicator* de 34 px; 502/568 px en 320×568 con inset de 24 px). Los botones y las lecturas se superponen como HUD translúcido, no sustraen altura. Las lecturas, el carril de captura y el pie de estadísticas ya no roban altura: quedan **absorbidos como HUD dentro del propio monitor**, sobre el papel milimetrado. En escritorio se conserva la columna lateral de instrumentos y en horizontal el visor junto a la onda, porque allí sí hay espacio periférico.
 
-La presentación combina superficies azul profundo, iluminación fija discreta, acentos jade/cian, controles translúcidos y cinta óptica en perspectiva. La nueva instalación abre en 3D; se conserva la elección guardada de usuarios existentes. Los eventos de latido proceden de los detectores existentes. No se añadieron latidos decorativos ni ondas prediseñadas.
+La paleta se rediseñó para abandonar la monotonía azulada: superficies de **grafito cálido**, grilla de **papel milimetrado ámbar**, retroiluminación de dorso y el **verde como canal propio de la señal** (ámbar y rojo quedan para alertas). El color nunca es el único soporte del significado: cada estado lleva texto/forma además de tono.
+
+La nueva instalación abre en 3D; se conserva la elección guardada de usuarios existentes. Los eventos de latido proceden de los detectores existentes. No se añadieron latidos decorativos ni ondas prediseñadas.
 
 El canvas adapta su densidad hasta 3 píxeles físicos por píxel CSS, con presupuesto aproximado de ocho millones de píxeles. La captura conserva su resolución de procesamiento y su reloj: aumentar la resolución del gráfico no se presenta como una mejora de la exactitud del sensor. La cadencia de presentación y el procesamiento en Worker permanecen separados.
 
@@ -23,13 +25,29 @@ La inferencia reside en el Worker canónico y utiliza una ruta cuyo filtro y red
 
 La amplitud de la salida aprendida se representa tal como la produce la regresión. No se ajusta su posición temporal para aparentar una coincidencia mayor. Las últimas predicciones corresponden a un segmento histórico; el retardo mínimo de su muestra más reciente es aproximadamente 0,77 s y el del inicio de cada lote aproximadamente 1,23 s. Se necesitan aproximadamente siete segundos de contacto estable para disponer del primer segmento.
 
-## Previsualización operativa
+## Previsualización operativa: detrás de la grilla
 
-La ventana permanece dentro del monitor en 2D y 3D. Su vídeo se dibuja completo, sin recorte, con una sola operación por frame. La superposición ROI corresponde a la región publicada por el procesador y a las dimensiones reales del frame de análisis; no es una diana fija.
+La ventana permanece **dentro del monitor y DETRÁS del papel milimetrado**. El orden de pintado es fondo → pozo → grilla → HUD → onda → glifos → gauge. La grilla es semitransparente y se dibuja **después** del pozo: sus líneas cruzan la yema y la hacen leer como una imagen que llega **desde el dorso del teléfono**, no como una lámina apoyada encima. La retroiluminación cálida (`WELL_VEIL.BACKLIGHT_MAX`) nace aún antes y se revela con `smoothstep` al abrirse, reforzando la procedencia. Ningún degradado del pozo se repinta después de la onda; la única capa posterior es el overlay de adquisición (`drawAcquisitionOverlay`), que aporta el estado de la captura sin teñir la cresta. Ninguna tarjeta del HUD puede tapar la cresta: el HUD se pinta antes de la señal. La barra de acciones DOM (`fixed bottom-0`, 64 px + *safe-area*) se respeta con `contentBottom`: footer, gauge y banda morfológica se dibujan por encima de ella.
 
-La guía prioriza el mensaje del modelo canónico de colocación. Expone cobertura, quietud, pulsación y fracción de imagen sin recorte/subexposición, además de FPS efectivos. Los indicadores no equivalen a fuerza de contacto ni a diagnósticos. La falta de imagen o evidencia se representa con ausencia de datos. Al detener captura se retiran el vídeo y los indicadores anteriores.
+El vídeo se dibuja completo, sin recorte, anclado al piso con un muestreo acotado a 12 franjas por frame (`drawFloorWarpedVideoToFinger`) y **coordenadas de destino enteras** con solape de 1 px (MDN *Optimizing canvas*). La transparencia es un **producto**, gobernado por `WELL_VEIL` como fuente única (vídeo, cuerpo anatómico, transiluminación, viñeta, zócalo y retroiluminación); el velo de profundidad usa interpolación C¹ para no tener pliegues de pendiente. La diana es el CENTRO ÓPTICO FIJO de la lente; el fantasma sí usa el centroide medido por el procesador y las dimensiones reales del frame de análisis. No se inventa una diana a partir del ROI.
 
-Las instrucciones mantienen al menos 11 px en la ventana compacta. La onda y la grilla no se dibujan por encima del texto. Se retiraron el barrido decorativo, la apertura por calidad y la deformación del vídeo en decenas de franjas: consumían recursos y dificultaban interpretar la captura.
+La ventana arranca muy chiquita al iniciar la medición (`expansion` 0.16) y se adelanta/amplía hasta la morfología anatómica completa del dedo (`expansion` 1) al confirmar contacto. La luz del dorso **adelanta** a la silueta (`backlightDepth().lead` satura en `expansion≈0.62`) y su foco recorre la profundidad de 0,74 a 0,40 del trapecio: no es un escalado sincrónico, es una llegada desde detrás del dispositivo con parallax 1/z, sin tocar la homografía anclada de la grilla. La silueta —cúpula apical, pulpejo ancho y fuste hacia la falange— se cachea como `Path2D` por geometría (LRU de 4, MDN *Path2D*) en vez de retrazarse ~92 segmentos × 4 por frame. La opacidad de paredes, anillo, destello, bisel y marcas sigue `frameAlpha`, así que el estado compacto no dibuja marco rectangular ni contorno luminoso.
+
+La guía prioriza el mensaje del modelo canónico de colocación. Expone cobertura, quietud, pulsación y fracción de imagen sin recorte/subexposición, además de FPS efectivos. La pista secundaria y la ambigüedad declarada («También encaja X (Y %)») —antes limitadas al anuncio `sr-only` del `PressureCoach`— se pintan ahora **dentro del cristal**, derivadas de la misma evidencia canónica y con letra nunca menor de 11 px; el componente accesible anuncia ese mismo contenido. Los indicadores no equivalen a fuerza de contacto ni a diagnósticos. La falta de imagen o evidencia se representa con ausencia de datos. Al detener captura se retiran el vídeo y los indicadores anteriores.
+
+**Presencia de la onda sobre el pozo.** La cresta se protege con un subtrazo oscuro y un halo por capas pintados sobre la **misma trayectoria medida**: ni suaviza, retrasa ni inventa muestras. La intensidad depende de `wellPresence`, que es 0 cuando no hay vídeo —no se oscurece una señal contra un fondo que no existe— y crece con la apertura real del pozo. En 2D y 3D el núcleo conserva su color y grosor; el contraste se logra con trazos, no con `shadowBlur` en el bucle (MDN *Optimizing canvas*). El carril de captura se sitúa tras el toolbar DOM para que la tarjeta «Sin imagen» no quede debajo de los controles.
+
+En el estado compacto no se pinta texto: la guía es puramente gráfica. Al abrirse aparece a 12 px nominales (11 px en el detalle) y nunca baja de 11 px; si aun así no cabe se omite antes que convertirse en cartel flotante (el recorte al trapecio lo impide). La escena se calcula **una sola vez** por frame (`buildPreviewWellScene`): pozo y grilla se pintan antes de la onda, y las líneas de texto de la guía —hasta cuatro: rival, pista secundaria, instrucción y detalle— se repintan **después** (`drawPreviewWellText`). Así la onda nunca es teñida y la instrucción nunca queda cubierta por la cresta.
+
+## Fundamento fisiológico y óptico
+
+**Por qué se ve sangre roja y por qué cambia con la presión.** La PPG es una medida óptica del volumen sanguíneo arterial: una línea base **DC** (absorción de masa tisular) y una porción pulsátil **AC** (variación de volumen con cada latido), con contribución venosa (Charlton 2022). El dedo contiene un lecho microcirculatorio real —arteriolas de 10–50 μm, capilares de 5–8 μm, vénulas de 10–200 μm— cuya luz se deforma con la presión mecánica (microcirculación; Starling). La presión de contacto altera la morfología y el *timing* de la onda, y el índice de perfusión es AC/DC: ése es exactamente el modelo canónico de presión del repositorio (`HEAVY`: DC sube, AC colapsa, varianza plana). Por eso la guía no inventa capilares: modula textura, tinte y anillo con `pulsatility`, `perfusedFraction`, `seal` y `pressureScore` **medidos**.
+
+**Por qué "no reading" antes que un número inventado.** El artefacto de movimiento ocupa 0,1–10 Hz y se solapa con la PPG de 0,5–4 Hz; filtrar no basta. Hay que evaluar calidad y no publicar cuando no la hay (Charlton 2022). El diseño del sensor —sitio, fijación, longitud de onda— determina la morfología y no existe consenso sobre los orígenes fisiológicos exactos de cada componente (Charlton 2023): dibujar una "verdad capilar" sería falso. La transiluminación roja del visor es coherente con el modo transmisivo, pero **no es imagen diagnóstica**.
+
+**Por qué la proyección es una homografía y no un escalado.** Un plano visto en perspectiva se mapea con una matriz 3×3 en coordenadas homogéneas; la razón cruzada es invariante (Homografía). La grilla-piso y el vídeo acostado comparten ese mismo mapa: `floorPoint` y `sourceVAt` son la ley única que mantiene anclada la imagen al papel milimetrado. El horizonte anclado y el borde cercano que se abre son los que producen la ilusión de profundidad 1/z.
+
+**Por qué el color y el contraste son así.** WCAG 2.2 SC 1.4.3 exige 4,5:1 para texto normal y 3:1 para texto grande; el tono no cuenta, sólo la luminancia, y el rojo sobre negro es problemático por protanopía. El ámbar y el verde se usan como canales secundarios, nunca como único soporte del significado. El rendimiento puede diferir según el tipo de piel (Charlton 2023): el algoritmo canónico decide, la UI sólo lo muestra.
 
 ## Interacciones y accesibilidad
 
@@ -39,15 +57,32 @@ Los botones tienen nombres accesibles y foco visible; existe alternativa de tecl
 
 ## Fuentes consultadas
 
-- [AHA — Electrocardiogram](https://www.heart.org/en/health-topics/heart-attack/diagnosing-a-heart-attack/electrocardiogram): diferencia entre actividad eléctrica y señal óptica.
-- [AHA — Echocardiogram](https://www.heart.org/en/health-topics/heart-attack/diagnosing-a-heart-attack/echocardiogram): una imagen cardíaca diagnóstica requiere una modalidad que mida anatomía y función; la perspectiva de este monitor es una visualización de datos.
-- [Suboh et al., 2022](https://www.frontiersin.org/journals/public-health/articles/10.3389/fpubh.2022.920946/full): derivadas VPG/APG de PPG filtrada.
-- [Slapničar et al., 2024](https://www.mdpi.com/1424-8220/24/7/2100) y [Tang et al., 2023](https://www.mdpi.com/2306-5354/10/6/630): reconstrucción aprendida PPG→ECG y dificultades de tiempo/generalización.
-- [PhysioNet — BIDMC 1.0.0](https://physionet.org/content/bidmc/1.0.0/): datos pareados utilizados en el entrenamiento realizado para este cambio.
-- [MDN — Optimizing canvas](https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Tutorial/Optimizing_canvas): densidad y coste de renderizado.
+**Medicina / fisiología**
+
+- Charlton et al., 2022, *Wearable Photoplethysmography for Cardiovascular Monitoring*, Proc. IEEE 110(3):355-381 — https://pmc.ncbi.nlm.nih.gov/articles/PMC7612541/ (DOI 10.1109/JPROC.2022.3149785). DC/AC, presión de contacto, artefacto de movimiento, índice de perfusión, SpO₂ por ratio de ratios, PA no validada.
+- Charlton et al., 2023, *The 2023 wearable PPG roadmap*, Physiol. Meas. 44(11):111001 — https://pmc.ncbi.nlm.nih.gov/articles/PMC10686289/ (DOI 10.1088/1361-6579/acead2). "Convenience alone is insufficient", diseño del sensor, equidad de tipo de piel.
+- Wikipedia — *Photoplethysmogram* (rev. 1383033981) — https://en.wikipedia.org/wiki/Photoplethysmogram. Componentes DC/AC, pico venoso, dependencia de la colocación.
+- Wikipedia — *Microcirculation* (rev. 1383923901) — https://en.wikipedia.org/wiki/Microcirculation. Calibres capilares, pericitos, mecanotransducción, leyes de Starling.
+
+**Render / 3D / CSS / accesibilidad**
+
+- MDN — *Optimizing canvas* — https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Tutorial/Optimizing_canvas. Coords enteras, pre-render, capas, minimizar estado y texto.
+- MDN — *Path2D* — https://developer.mozilla.org/en-US/docs/Web/API/Path2D. "Retain and replay" del trazado.
+- MDN — *devicePixelRatio* — https://developer.mozilla.org/en-US/docs/Web/API/Window/devicePixelRatio. DPR y `matchMedia('(resolution: Xdppx)')`: `PPGSignalMeter` se re-suscribe a la query al cambiar de monitor, además de `ResizeObserver` y `orientationchange`.
+- MDN — *clip-path* — https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/clip-path. **Evaluado y descartado**: la ventana se compone dentro de un único canvas y CSS no puede recortar una región interna suya. El equivalente aplicado es `ctx.clip()` sobre el trapecio proyectado y una silueta anatómica `Path2D` cacheada (ver abajo).
+- MDN — *will-change* — https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/will-change. **Evaluado y descartado**: el pozo no sufre transformaciones CSS (se repinta en canvas), así que declarar `will-change` sería una promesa vacía que sólo consumiría memoria. La optimización real medida es la caché LRU de la silueta y el dibujo con coordenadas enteras.
+- Wikipedia — *Homography* (rev. 1351211114) — https://en.wikipedia.org/wiki/Homography. Proyección central y razón cruzada invariante.
+- W3C — WCAG 2.2 SC 1.4.3 — https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html. 4,5:1 / 3:1, luminancia, protanopía.
+- AHA — Electrocardiogram / Echocardiogram; Suboh 2022; Slapničar 2024; Tang 2023; PhysioNet BIDMC — véanse las secciones de canales.
 
 ## Verificación y límites pendientes
 
-Se ejecuta `npm run check:all`: lint, tipos, higiene de imports, arquitectura, guardas contra datos inventados, pruebas, compilación y comprobación del bundle. Las pruebas incluyen derivadas con tiempos irregulares, ausencia de señal, continuidad, layouts, ROI, lectura de métricas, inferencia con pesos reales y paridad numérica Python/TypeScript.
+`npm run check:all` en verde: lint, tipos, higiene de imports, arquitectura, guardas contra datos inventados, **803 pruebas**, compilación y comprobación del bundle.
 
-La automatización visual del navegador no pudo iniciarse: el entorno devuelve `the gaas-browser node_repl sandbox cannot be disabled`. No se presentan capturas ni una prueba física como realizadas. Falta evaluar legibilidad y fluidez en dispositivos reales, Safari/iOS y una captura pareada cámara/ECG. Los tests de software no acreditan exactitud clínica.
+Verificación visual real mediante automatización de navegador (Chromium headless, 390×844): pantalla de bienvenida, entrada al monitor y estado "Buscando señal" sin errores de consola ni peticiones fallidas. Se confirma el monitor ampliado, la paleta cálida, la tarjeta "Sin imagen" **debajo** del toolbar (antes solapada) y los controles de vista **dentro del viewport** como HUD (antes quedaban a 852 px, fuera de una pantalla de 844 px).
+
+Además se renderizó el módulo de producción en un canvas de QA con coordenadas deterministas —no señal fisiológica— para comprobar que la cresta verde con subtrazo y halo por capas se distingue sobre la grilla ámbar y el halo cálido del pozo. Es una comprobación de presentación, **no** de exactitud clínica.
+
+**No se presenta como verificada** la transición a contacto con vídeo real: el navegador de pruebas no tiene cámara (`permission_denied`). Falta validar en dispositivo físico, Safari/iOS y con captura pareada cámara/ECG.
+
+**`docs/medical-validation.md` no existe en este repositorio**: cualquier protocolo que lo cite es aspiracional, no una fuente real. SpO₂ y presión son estimaciones **sin validación clínica**; ningún estado `VALID` debe leerse como exactitud diagnóstica.

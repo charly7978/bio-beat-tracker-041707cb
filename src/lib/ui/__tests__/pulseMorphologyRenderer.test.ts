@@ -41,7 +41,7 @@ function stateWithContact(contact: boolean, sourceValid = true, width = 296): Pp
 }
 
 describe('canales diferenciales del monitor', () => {
-  const signalColors = new Set(['#79dce9', '#b4a6f4']);
+  const signalColors = new Set(['#9de6bd', '#e8c98a']);
 
   it('retira trazos y escalas de señal cuando se pierde contacto aunque queden muestras', () => {
     const recorder = contextRecorder();

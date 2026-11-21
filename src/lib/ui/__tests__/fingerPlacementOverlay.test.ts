@@ -376,6 +376,25 @@ describe('wellVeilAt — contrato de transparencia', () => {
     expect(WELL_VEIL.GLASS_FAR).toBeLessThanOrEqual(0.1);
   });
 
+  it('la transmitancia COMPUESTA deja ver la grilla y la sangre en centro y zócalo', () => {
+    // No basta con medir el velo del vídeo: el render apila cuerpo anatómico,
+    // transiluminación, vídeo, viñeta y zócalo. Todas las alphas salen de aquí.
+    // Los multiplicadores reproducen los stops reales del render: el cuerpo
+    // llega a BODY_MAX*1.15 en el borde cercano y la transiluminación a
+    // SSS_MAX*1.1 en su stop externo (la banda del zócalo está dentro del clip).
+    const bodyNear = WELL_VEIL.BODY_MAX * 1.15;
+    const sssEdge = WELL_VEIL.SSS_MAX * 1.1;
+    const centro = (1 - bodyNear) * (1 - WELL_VEIL.SSS_MAX) * (1 - WELL_VEIL.VIDEO_ALPHA);
+    const zocalo = (1 - bodyNear) * (1 - sssEdge)
+      * (1 - WELL_VEIL.SCRIM_MAX) * (1 - WELL_VEIL.VIGNETTE_MAX);
+    expect(centro).toBeGreaterThan(0.25);
+    expect(zocalo).toBeGreaterThan(0.25);
+    expect(WELL_VEIL.BODY_MAX).toBeLessThanOrEqual(0.3);
+    expect(WELL_VEIL.SSS_MAX).toBeLessThanOrEqual(0.3);
+    expect(WELL_VEIL.VIGNETTE_MAX).toBeLessThanOrEqual(0.3);
+    expect(WELL_VEIL.SCRIM_MAX).toBeLessThanOrEqual(0.5);
+  });
+
   it('el velo disminuye del borde lejano al cercano (el dedo se ve mejor cerca)', () => {
     const far = wellVeilAt(0.05, 1);
     const mid = wellVeilAt(0.5, 1);

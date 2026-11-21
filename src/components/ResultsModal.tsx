@@ -51,7 +51,7 @@ export function ResultsModal({
 
   const riskAssessment = useMemo(() => {
     try {
-      if (!vitalSigns.heartRate.value && !vitalSigns.spo2.value) return null;
+      if (vitalSigns.heartRate.value == null && vitalSigns.spo2.value == null && vitalSigns.bloodPressure.value == null) return null;
       return healthRiskAnalyzer.analyze(vitalSigns as unknown as VitalSignsResult);
     } catch {
       return null;
@@ -96,7 +96,7 @@ export function ResultsModal({
               <div className="text-zinc-500 text-[9px] mt-1 font-medium">BPM PROMEDIO</div>
             </div>
             <div className="bg-zinc-950/80 rounded-xl p-3 text-center border border-zinc-900/50">
-              <Activity className="w-4 h-4 text-cyan-400 mx-auto mb-1" />
+              <Activity className="w-4 h-4 text-amber-300 mx-auto mb-1" />
               <div className="text-white text-2xl font-bold leading-none">
                 {vitalSigns.spo2.value != null && vitalSigns.spo2.value > 0 ? Math.round(vitalSigns.spo2.value) : '--'}
                 <span className="text-sm text-zinc-400">%</span>
@@ -199,6 +199,46 @@ export function ResultsModal({
             <div className="bg-zinc-950/60 rounded-xl p-2.5 border border-zinc-900/40 text-[10px] text-zinc-400 space-y-1">
               <span className="text-[9px] font-bold uppercase text-zinc-500 block">Observación preventiva:</span>
               <p className="leading-snug">{riskAssessment.recommendations[0]}</p>
+            </div>
+          )}
+
+          {/* Contexto fisiológico integral: observaciones reales, sin completar datos ausentes */}
+          {riskAssessment && (
+            <div className="bg-zinc-950/80 rounded-xl p-3 border border-amber-900/30 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-amber-200 text-[10px] font-semibold tracking-wide">
+                  LECTURA FISIOLÓGICA INTEGRAL
+                </span>
+                <span className="text-zinc-400 text-[9px] tabular-nums">
+                  {riskAssessment.evidence.observedCount}/5 señales
+                </span>
+              </div>
+              {riskAssessment.evidence.context.length > 0 ? (
+                <div className="space-y-1">
+                  {riskAssessment.evidence.context.map((context) => (
+                    <div key={context} className="text-zinc-300 text-[10px] leading-snug">
+                      {context === 'PULSO_ELEVADO_CON_SATURACION_CONSERVADA'
+                        ? 'Pulso elevado con saturación óptica conservada.'
+                        : context === 'DESCENSO_OPTICO_Y_RESPIRACION_ELEVADA'
+                          ? 'Descenso óptico y respiración elevada observados juntos.'
+                          : context === 'ACTIVACION_CARDIORRESPIRATORIA'
+                            ? 'Pulso y frecuencia respiratoria elevados simultáneamente.'
+                            : context === 'PULSO_Y_PRESION_ELEVADOS'
+                              ? 'Pulso y presión estimada elevados simultáneamente.'
+                              : context}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-zinc-400 text-[10px]">
+                  {riskAssessment.evidence.observedCount < 3
+                    ? 'Información parcial: el sistema no presupone valores normales.'
+                    : 'Sin coincidencias adicionales entre las señales disponibles.'}
+                </div>
+              )}
+              <div className="text-zinc-500 text-[9px] leading-snug">
+                La relación entre parámetros aporta contexto y no reemplaza las mediciones ópticas.
+              </div>
             </div>
           )}
 

@@ -2,23 +2,26 @@ import { Focus, Minus, Plus, ScanLine, ArrowLeft, ArrowRight, Radio, Minimize2, 
 import type { useMonitorViewport } from '@/hooks/useMonitorViewport';
 import type { PpgLayout } from '@/lib/ui/ppgCanvasRenderer';
 import { Ppg3DToggle } from './Ppg3DToggle';
-import { hasInlineMonitorControls, splitMorphologyPlot } from '@/lib/ui/monitorLayout';
+import { computeMonitorViewControls, hasInlineMonitorControls, splitMorphologyPlot } from '@/lib/ui/monitorLayout';
 
 type Props = { viewport: ReturnType<typeof useMonitorViewport>; layout: PpgLayout; quality: number; isMonitoring: boolean; hasSamples: boolean; hybrid: boolean; onToggleHybrid: () => void; analysisMode: 'ecg' | 'derivatives'; onToggleAnalysisMode: () => void };
 
 export function MonitorControls({ viewport: v, layout, quality, isMonitoring, hasSamples, hybrid, onToggleHybrid, analysisMode, onToggleAnalysisMode }: Props) {
   const wide = layout.width >= 1024 && layout.height >= 600;
   const inline = hasInlineMonitorControls(layout.width, layout.height);
-  const hybridAvailable = splitMorphologyPlot(layout.plot, true).morphology.h > 0;
+  const hybridAvailable = splitMorphologyPlot(layout.plot, true, layout.contentBottom).morphology.h > 0;
   const showHybrid = hybrid && hybridAvailable;
   const controlWidth = inline ? layout.width - layout.plot.x * 2 : layout.plot.w;
   const toolbarTop = wide ? layout.header.h : layout.metrics.y + layout.metrics.h;
   const toolbarStyle = { top: toolbarTop, left: layout.plot.x, right: 'auto', width: controlWidth * (inline ? .55 : 1) };
+  // En vertical los controles se absorben como HUD dentro del plot (ver
+  // `computeMonitorViewControls`): debajo del plot quedaban fuera del viewport.
+  const { top: viewTop, left: viewLeft, width: viewWidth } = computeMonitorViewControls(layout);
   return <>
     <div className="monitor-toolbar" style={toolbarStyle}>
       <div className="monitor-channel"><span className={isMonitoring ? 'signal-dot active' : 'signal-dot'} />
         <span>SEÑAL <strong>PPG</strong></span>
-        <span className="monitor-quality">SQI {Math.round(quality)}%</span>
+        <span className="monitor-quality">SQI {isMonitoring ? `${Math.round(quality)}%` : '—'}</span>
       </div>
       <div className="monitor-modes">
         <button type="button" className="monitor-hybrid-toggle" disabled={!hybridAvailable} aria-pressed={showHybrid} onClick={onToggleHybrid} title={hybridAvailable ? 'Combinar PPG con el modelo entrenado o las derivadas ópticas' : 'La vista híbrida necesita más altura; gira el dispositivo'}>
@@ -27,7 +30,7 @@ export function MonitorControls({ viewport: v, layout, quality, isMonitoring, ha
         <Ppg3DToggle disabled={v.inspecting} />
       </div>
     </div>
-    <div className="monitor-view-controls" style={{ top: inline ? toolbarTop + 2 : layout.plot.y + layout.plot.h + 8, left: layout.plot.x + (inline ? controlWidth * .56 : 0), right: 'auto', width: controlWidth * (inline ? .44 : 1) }}>
+    <div className="monitor-view-controls" style={{ top: viewTop, left: viewLeft, right: 'auto', width: viewWidth }}>
       <div className="monitor-control-group" aria-label="Escala temporal">
         <button className="monitor-icon-button" aria-label="Alejar señal" disabled={v.windowMs >= 8000} onClick={() => v.changeWindow(v.windowMs * 1.5)}><Minus size={16} /></button>
         <output aria-label="Ventana temporal" className="monitor-scale">{(v.windowMs / 1000).toFixed(1)}<small> s</small></output>

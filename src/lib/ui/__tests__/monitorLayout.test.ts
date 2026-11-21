@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMonitorLayout, hasInlineMonitorControls, splitMorphologyPlot } from '../monitorLayout';
+import { computeMonitorLayout, computeMonitorViewControls, hasInlineMonitorControls, monitorActionsTop, splitMorphologyPlot } from '../monitorLayout';
 import { computeCapturePreviewLayout } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 
@@ -10,14 +10,30 @@ describe('monitor layout', () => {
       const { main, morphology } = splitMorphologyPlot(layout.plot, true);
       expect(main.h).toBeGreaterThan(60);
       expect(main.x + main.w).toBeLessThanOrEqual(w);
-      expect(layout.plot.y + layout.plot.h + (hasInlineMonitorControls(w, h) ? 0 : 50)).toBeLessThanOrEqual(layout.footer.y);
+      expect(layout.plot.y + layout.plot.h).toBeLessThanOrEqual(h);
+      expect(layout.footer.y + layout.footer.h).toBeLessThanOrEqual(h);
       expect(morphology.y + morphology.h).toBeLessThanOrEqual(layout.plot.y + layout.plot.h);
       if (w >= 1024) expect(main.x + main.w).toBeLessThan(layout.metrics.x);
-      else expect(layout.metrics.y + layout.metrics.h).toBeLessThan(main.y);
+      else if (hasInlineMonitorControls(w, h)) {
+        expect(layout.metrics.y + layout.metrics.h).toBeLessThanOrEqual(main.y);
+      } else {
+        // En vertical los displays quedan ABSORBIDOS dentro del monitor.
+        expect(layout.metrics.y).toBeGreaterThanOrEqual(layout.plot.y);
+        expect(layout.metrics.y + layout.metrics.h).toBeLessThan(layout.plot.y + layout.plot.h);
+      }
     });
   }
-  it('gives a phone more than half its height to the observed channels', () => {
-    expect(computeMonitorLayout(390, 844).plot.h).toBeGreaterThan(844 * .55);
+  it('da al monitor móvil al menos el 85 % de la altura CON safe-area real', () => {
+    for (const [w, h, sb] of [[320, 568, 0], [320, 568, 24], [375, 667, 20], [360, 640, 0], [390, 844, 0], [390, 844, 34]]) {
+      const plot = computeMonitorLayout(w, h, sb).plot;
+      expect(plot.h, `${w}×${h} safeBottom=${sb}`).toBeGreaterThanOrEqual(h * .85);
+    }
+  });
+  it('reserva espacio para cámara y displays en escritorio', () => {
+    const { plot, metrics, capturePreview, footer } = computeMonitorLayout(1366, 768);
+    expect(capturePreview!.x).toBeGreaterThan(plot.x + plot.w);
+    expect(capturePreview!.y).toBeGreaterThanOrEqual(metrics.y + metrics.h);
+    expect(capturePreview!.y + capturePreview!.h).toBeLessThanOrEqual(footer.y);
   });
   it('preserves the complete plot when the hybrid view is disabled', () => {
     const plot = computeMonitorLayout(1440, 900).plot;
@@ -37,6 +53,32 @@ describe('monitor layout', () => {
     expect(card.x + card.w).toBeLessThanOrEqual(layout.width);
   });
 
+  it('mantiene los controles de vista dentro del viewport en vertical (HUD, no bajo el plot)', () => {
+    for (const [w, h, sb] of [[320, 568, 0], [320, 568, 24], [375, 667, 20], [390, 844, 34], [768, 1024, 0]]) {
+      const layout = computeMonitorLayout(w, h, sb);
+      const c = computeMonitorViewControls(layout);
+      expect(c.top, `${w}×${h}`).toBeGreaterThanOrEqual(layout.plot.y);
+      // 46 px de altura real del grupo de controles.
+      expect(c.top + 46, `${w}×${h}`).toBeLessThanOrEqual(h);
+      expect(c.left, `${w}×${h}`).toBeGreaterThanOrEqual(layout.plot.x);
+      expect(c.left + c.width, `${w}×${h}`).toBeLessThanOrEqual(layout.plot.x + layout.plot.w);
+      // La barra de acciones es fixed bottom-0: los controles no deben caer bajo ella.
+      expect(c.top + 46, `${w}×${h}`).toBeLessThanOrEqual(monitorActionsTop(h, sb));
+    }
+  });
+
+  it('no oculta bajo la barra de acciones el footer, el gauge ni la banda morfológica', () => {
+    for (const [w, h, sb] of [[320, 568, 0], [320, 568, 24], [375, 667, 20], [390, 844, 0], [390, 844, 34]]) {
+      const layout = computeMonitorLayout(w, h, sb);
+      const actionsTop = monitorActionsTop(h, sb);
+      expect(layout.contentBottom!, `${w}×${h}`).toBeLessThanOrEqual(actionsTop);
+      expect(layout.footer.y + layout.footer.h, `${w}×${h}`).toBeLessThanOrEqual(actionsTop);
+      const { main, morphology } = splitMorphologyPlot(layout.plot, true, layout.contentBottom);
+      expect(main.y + main.h, `${w}×${h}`).toBeLessThanOrEqual(actionsTop);
+      if (morphology.h > 0) expect(morphology.y + morphology.h, `${w}×${h}`).toBeLessThanOrEqual(actionsTop);
+    }
+  });
+
   it('reserva un carril de captura por encima de la onda en vertical', () => {
     for (const [w, h] of [[320, 568], [390, 844], [768, 1024]]) {
       const layout = computeMonitorLayout(w, h);
@@ -44,10 +86,11 @@ describe('monitor layout', () => {
       expect(layout.capturePreview).toBeUndefined();
       const lane = layout.captureLane!;
       expect(lane.w).toBeGreaterThan(200);
-      expect(lane.h).toBeGreaterThanOrEqual(48);
-      expect(lane.y).toBeGreaterThanOrEqual(layout.metrics.y + layout.metrics.h);
-      // El carril nunca invade el área de la onda.
-      expect(lane.y + lane.h).toBeLessThanOrEqual(layout.plot.y);
+      expect(lane.h).toBeGreaterThanOrEqual(44);
+      // El carril nace DESPUÉS del toolbar DOM (48 px) para no quedar solapado.
+      expect(lane.y).toBeGreaterThanOrEqual(layout.metrics.y + layout.metrics.h + 48);
+      // El carril queda absorbido dentro del monitor, no roba altura a la onda.
+      expect(lane.y + lane.h).toBeLessThanOrEqual(layout.plot.y + layout.plot.h);
       expect(lane.x).toBeGreaterThanOrEqual(0);
       expect(lane.x + lane.w).toBeLessThanOrEqual(w);
     }

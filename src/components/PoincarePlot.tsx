@@ -213,7 +213,7 @@ export const PoincarePlot: React.FC<PoincarePlotProps> = ({
       } else {
         // Degradado de color según el índice temporal para ver la evolución
         const progress = idx / pairs.length;
-        ctx.fillStyle = `rgb(${Math.floor(34 + progress * 70)}, ${Math.floor(197 - progress * 40)}, ${Math.floor(94 + progress * 140)})`; // emerald a cyan
+        ctx.fillStyle = `rgb(${Math.floor(34 + progress * 198)}, ${Math.floor(197 - progress * 45)}, ${Math.floor(94 - progress * 10)})`; // verde señal a ámbar
       }
       ctx.fill();
     });

@@ -1,30 +1,37 @@
 /**
- * PPG 3D PROJECTION â€” Capa de profundidad real para el monitor cardÃ­aco.
+ * PPG 3D PROJECTION — Capa de profundidad real para el monitor cardíaco.
  *
- * Render en CANVAS 2D PURO con proyecciÃ³n en perspectiva (modelo pinhole / ley 1/z).
- * Implementa dos elementos validados de visualizaciÃ³n 3D:
- *   1) GRILLA-PISO en perspectiva (tÃ©cnica "outrun/synthwave floor"): las filas de
+ * Render en CANVAS 2D PURO con proyección en perspectiva (modelo pinhole / ley 1/z).
+ * Implementa dos elementos validados de visualización 3D:
+ *   1) GRILLA-PISO en perspectiva (técnica "outrun/synthwave floor"): las filas de
  *      profundidad se comprimen hacia un horizonte y las columnas de tiempo convergen
- *      a un punto de fuga â†’ profundidad real.
+ *      a un punto de fuga → profundidad real.
  *   2) ONDA como CINTA 3D EXTRUIDA (ribbon): cresta frontal honesta + cara lateral
  *      hacia el piso + cara superior con grosor en profundidad + sombra proyectada.
  *
  * CLAVE: la onda NO se recalcula. Reusa EXACTAMENTE las mismas coordenadas honestas
  * (`coords`) que produce el render 2D (mismo gate de strength, mismo mapeo de amplitud,
- * misma marcaciÃ³n de arritmia, mismo barrido temporal). El 3D es sÃ³lo presentaciÃ³n:
- * la actividad cardÃ­aca del dedo se representa idÃ©ntica al modo 2D.
+ * misma marcación de arritmia, mismo barrido temporal). El 3D es sólo presentación:
+ * la actividad cardíaca del dedo se representa idéntica al modo 2D.
  *
- * Sin dependencias de Three.js / React-Three-Fiber (no compilan en mÃ³vil, son pesadas).
- * SÃ³lo importa el TIPO del renderer (erased en runtime) â†’ sin ciclos de import.
+ * Sin dependencias de Three.js / React-Three-Fiber (no compilan en móvil, son pesadas).
+ * Sólo importa el TIPO del renderer (erased en runtime) → sin ciclos de import.
  */
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
-import { deriveWellGuide } from './fingerPlacementOverlay';
+import type { FingerSilhouette } from './fingerSilhouetteTracker';
+import {
+  WELL_VEIL,
+  deriveWellGuide,
+  drawWellFingerprintGuide,
+  drawWellGuideText,
+  wellVeilAt,
+} from './fingerPlacementOverlay';
 
 /** Fuente monoespaciada (misma familia que el renderer 2D). */
 const FONT = '"SF Mono", Consolas, "Roboto Mono", monospace';
 
-/** Coordenada honesta de la onda, idÃ©ntica a la que arma `drawSignal` en 2D. */
+/** Coordenada honesta de la onda, idéntica a la que arma `drawSignal` en 2D. */
 export interface WaveCoord {
   x: number;
   y: number;
@@ -32,7 +39,7 @@ export interface WaveCoord {
   val: number;
 }
 
-/** GeometrÃ­a 2D de la zona de onda, para recuperar amplitud normalizada y tiempo. */
+/** Geometría 2D de la zona de onda, para recuperar amplitud normalizada y tiempo. */
 export interface WaveGeom {
   waveBaseY: number;
   waveH: number;
@@ -60,7 +67,7 @@ export interface Projector {
    * Proyecta un punto del escenario:
    *  - u  [0..1] eje lateral/tiempo (0 = izquierda/antiguo, 1 = derecha/reciente)
    *  - d  [0..1] profundidad (0 = cerca/frente, 1 = lejos/horizonte)
-   *  - h  [0..1] altura sobre el piso (0 = piso, 1 = altura mÃ¡xima)
+   *  - h  [0..1] altura sobre el piso (0 = piso, 1 = altura máxima)
    */
   project: (u: number, d: number, h: number) => ProjPoint;
   scaleAt: (d: number) => number;
@@ -68,30 +75,30 @@ export interface Projector {
    * Proyecta un punto del PISO en coordenadas-mundo:
    *  - xWorld: desplazamiento lateral en px-a-distancia-cercana (0 = centro)
    *  - zWorld: profundidad real [zNear..zFar]
-   * Las unidades de xWorld y de la profundidad comparten escala â†’ celdas cuadradas.
+   * Las unidades de xWorld y de la profundidad comparten escala → celdas cuadradas.
    */
   floorPoint: (xWorld: number, zWorld: number) => ProjPoint;
 }
 
-// === CalibraciÃ³n de la cÃ¡mara virtual ===========================================
+// === Calibración de la cámara virtual ===========================================
 const Z_NEAR = 1;
-const Z_FAR = 5.2; // compresiÃ³n de profundidad (mayor = horizonte mÃ¡s comprimido)
-// Grilla mÃ¡s GRANDE: horizonte subido (mÃ¡s piso visible) y margen inferior menor.
-const HORIZON_FRAC = 0.08; // horizonte mÃ¡s alto â†’ piso (grilla) mÃ¡s grande
+const Z_FAR = 5.2; // compresión de profundidad (mayor = horizonte más comprimido)
+// Grilla más GRANDE: horizonte subido (más piso visible) y margen inferior menor.
+const HORIZON_FRAC = 0.08; // horizonte más alto → piso (grilla) más grande
 const NEAR_MARGIN_PX = 30; // sitio para el tacograma + etiquetas de tiempo del eje
-const MAX_LIFT_FRAC = 0.62; // altura mÃ¡x. de la onda como fracciÃ³n del piso visible
+const MAX_LIFT_FRAC = 0.62; // altura máx. de la onda como fracción del piso visible
 // Banda de profundidad que ocupa la cinta de onda (grosor 3D real del trazo).
 const WAVE_D_FRONT = 0.05;
 const WAVE_D_BACK = 0.17;
 
-// Paleta local (evita import de valores desde el renderer â†’ sin ciclo en runtime).
+// Paleta local (evita import de valores desde el renderer → sin ciclo en runtime).
 const C = {
-  signal: '104, 221, 192', // verde ECG
-  signalBright: '151, 237, 217',
-  arr: '239, 68, 68',
-  cyan: '131, 204, 228',
-  horizon: '103, 232, 249',
-  gridMinor: '137, 165, 180', // lÃ­neas de grilla BLANCAS
+  signal: '126, 224, 180', // verde ECG (identidad de la señal)
+  signalBright: '178, 240, 202',
+  arr: '239, 92, 72',
+  cyan: '226, 176, 122', // ámbar suave en vez de cian
+  horizon: '240, 184, 112',
+  gridMinor: '198, 176, 146', // papel milimetrado cálido
 };
 
 export function makeProjector(state: PpgRenderState): Projector {
@@ -105,12 +112,12 @@ export function makeProjector(state: PpgRenderState): Projector {
   const maxLift = floorSpanY * MAX_LIFT_FRAC * intensity;
 
   const zAt = (d: number) => Z_NEAR + clamp(d, 0, 1) * (Z_FAR - Z_NEAR);
-  const scaleAt = (d: number) => Z_NEAR / zAt(d); // 1 cerca â†’ pequeÃ±o lejos
+  const scaleAt = (d: number) => Z_NEAR / zAt(d); // 1 cerca → pequeño lejos
 
   const project = (u: number, d: number, h: number): ProjPoint => {
     const s = scaleAt(d);
     const x = vpX + (u - 0.5) * plot.w * s;
-    const groundY = horizonY + floorSpanY * s; // s=1 â†’ nearY ; sâ†’0 â†’ horizonY
+    const groundY = horizonY + floorSpanY * s; // s=1 → nearY ; s→0 → horizonY
     const y = groundY - h * maxLift * s;
     return { x, y, scale: s };
   };
@@ -136,9 +143,10 @@ export function makeProjector(state: PpgRenderState): Projector {
 }
 
 /**
- * Fondo negro del escenario 3D. Va ANTES del pozo de previsualización: la
- * ventana se apoya sobre este fondo y las líneas de la grilla se pintan después,
- * de modo que el pozo queda visualmente DEBAJO del piso.
+ * Fondo opaco del escenario 3D. Va ANTES del pozo: es la superficie sobre la que
+ * se recorta la imagen que llega desde el dorso del teléfono. Las líneas de la
+ * grilla se pintan DESPUÉS del pozo, de modo que la yema quede SIEMPRE detrás del
+ * papel milimetrado del monitor (ilusión de transmitancia, no de apilamiento).
  */
 export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { plot } = state.layout;
@@ -146,16 +154,24 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  ctx.fillStyle = '#09121a';
+  const floor = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
+  floor.addColorStop(0, '#17120f');
+  floor.addColorStop(.46, '#241c16');
+  floor.addColorStop(.69, '#1a1d18');
+  floor.addColorStop(1, '#0b0908');
+  ctx.fillStyle = floor;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  ctx.strokeStyle = '#5a4a3a';
+  ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
   ctx.restore();
 }
 
 /**
- * Dibuja la GRILLA-PISO en perspectiva (reemplaza `drawECGGrid` cuando 3D estÃ¡ activo).
- * Mantiene la semÃ¡ntica ECG (lÃ­neas mayores/menores) pero con profundidad real.
- * Se pinta DESPUÉS de `drawPreviewWell3D` para que el pozo quede debajo de la
- * grilla y las líneas del piso lo crucen por encima.
+ * Dibuja la GRILLA-PISO en perspectiva (reemplaza `drawECGGrid` cuando 3D está activo).
+ * Mantiene la semántica ECG (líneas mayores/menores) pero con profundidad real.
+ * Se pinta DESPUÉS de `drawPreviewWell3D`: sus trazos semitransparentes cruzan la
+ * yema y la hacen leer como proyectada desde el dorso del teléfono, DETRÁS del
+ * monitor. La onda se pinta después, por encima de grilla y pozo.
  */
 export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const proj = makeProjector(state);
@@ -166,7 +182,7 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
 
-  // LÃ­nea de horizonte (tenue, marca el punto de fuga).
+  // Línea de horizonte (tenue, marca el punto de fuga).
   ctx.strokeStyle = `rgba(${C.gridMinor}, 0.35)`;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -174,18 +190,18 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.lineTo(plot.x + plot.w, proj.horizonY);
   ctx.stroke();
 
-  // === GRILLA CUADRADA en perspectiva (baldosas) â€” celdas GRANDES =============
+  // === GRILLA CUADRADA en perspectiva (baldosas) — celdas GRANDES =============
   // Celda en unidades-mundo (= px en el borde cercano), MISMA medida en ancho (X)
-  // y en profundidad (Z) â†’ celdas cuadradas que se escorzan hacia el horizonte.
-  // Menos columnas = celdas mÃ¡s grandes. LÃ­neas mayores cada 5 (estilo papel ECG).
+  // y en profundidad (Z) → celdas cuadradas que se escorzan hacia el horizonte.
+  // Menos columnas = celdas más grandes. Líneas mayores cada 5 (estilo papel ECG).
   const TARGET_COLS = 11;
   const cellPx = proj.plotW / TARGET_COLS;
   const halfCols = Math.ceil(TARGET_COLS / 2);
   const halfX = halfCols * cellPx;
-  const dZ = cellPx / proj.floorSpanY; // paso de profundidad = ancho de celda â†’ cuadrada
+  const dZ = cellPx / proj.floorSpanY; // paso de profundidad = ancho de celda → cuadrada
 
-  // Filas (Z constante): cuadradas cerca, agrupÃ¡ndose al horizonte. Se cortan cuando
-  // dos filas quedan a < 2 px (evita el moirÃ© en la lejanÃ­a).
+  // Filas (Z constante): cuadradas cerca, agrupándose al horizonte. Se cortan cuando
+  // dos filas quedan a < 2 px (evita el moiré en la lejanía).
   let rowIdx = 0;
   let prevRowY = Number.POSITIVE_INFINITY;
   for (let z = proj.zNear; z <= proj.zFar + 1e-6; z += dZ, rowIdx++) {
@@ -194,7 +210,7 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
     const b = proj.floorPoint(halfX, z);
     const isMajor = rowIdx % 5 === 0;
     const fade = 0.3 + 0.7 * a.scale;
-    const alpha = (isMajor ? 0.32 : 0.12) * fade;
+    const alpha = (isMajor ? 0.56 : 0.27) * fade;
     ctx.strokeStyle = `rgba(${C.gridMinor}, ${alpha.toFixed(3)})`;
     ctx.lineWidth = isMajor ? 1.2 : 0.7;
     ctx.beginPath();
@@ -204,14 +220,14 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
     prevRowY = a.y;
   }
 
-  // Columnas (X constante): separadas cellPx en mundo â†’ convergen al punto de fuga.
+  // Columnas (X constante): separadas cellPx en mundo → convergen al punto de fuga.
   for (let k = -halfCols; k <= halfCols; k++) {
     const xw = k * cellPx;
     const near = proj.floorPoint(xw, proj.zNear);
     const far = proj.floorPoint(xw, proj.zFar);
     const isMajor = k % 5 === 0;
     const g = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
-    g.addColorStop(0, `rgba(${C.gridMinor}, ${isMajor ? 0.32 : 0.12})`);
+    g.addColorStop(0, `rgba(${C.gridMinor}, ${isMajor ? 0.48 : 0.25})`);
     g.addColorStop(1, `rgba(${C.gridMinor}, 0.05)`);
     ctx.strokeStyle = g;
     ctx.lineWidth = isMajor ? 1.1 : 0.65;
@@ -231,13 +247,13 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.lineTo(fr.x, fr.y);
   ctx.stroke();
 
-  // Referencias numÃ©ricas de los ejes (amplitud + tiempo).
+  // Referencias numéricas de los ejes (amplitud + tiempo).
   drawGridReferences3D(ctx, proj, plot, state.amplitudeStats, state.windowMs ?? WINDOW_MS);
 
   ctx.restore();
 }
 
-/** Etiquetas numÃ©ricas de los ejes: amplitud (a.u.) a la izquierda y tiempo (-Ns) al frente. */
+/** Etiquetas numéricas de los ejes: amplitud (a.u.) a la izquierda y tiempo (-Ns) al frente. */
 function drawGridReferences3D(
   ctx: CanvasRenderingContext2D,
   proj: Projector,
@@ -264,7 +280,7 @@ function drawGridReferences3D(
     ctx.fillText(val.toFixed(0), plot.x + 10, p.y + 3);
   }
 
-  // Marcas de tiempo en el borde cercano (-0s â€¦ -Ns); lo reciente a la derecha.
+  // Marcas de tiempo en el borde cercano (-0s … -Ns); lo reciente a la derecha.
   const seconds = Math.floor(windowMs / 1000);
   ctx.font = `bold 10px ${FONT}`;
   ctx.fillStyle = '#ffffff';
@@ -280,8 +296,8 @@ function drawGridReferences3D(
 
 /**
  * Dibuja la ONDA como cinta 3D extruida sobre el piso en perspectiva.
- * Consume las MISMAS `coords` honestas del render 2D â€” la forma, la amplitud y el
- * tiempo son idÃ©nticos; sÃ³lo cambia la proyecciÃ³n.
+ * Consume las MISMAS `coords` honestas del render 2D — la forma, la amplitud y el
+ * tiempo son idénticos; sólo cambia la proyección.
  */
 export function drawWaveRibbon3D(
   ctx: CanvasRenderingContext2D,
@@ -294,7 +310,7 @@ export function drawWaveRibbon3D(
   const { plot } = state.layout;
   const revealed = state.traceRevealed;
 
-  // Amplitud normalizada honesta [0..1] desde la coord 2D (idÃ©ntica a la del 2D).
+  // Amplitud normalizada honesta [0..1] desde la coord 2D (idéntica a la del 2D).
   const hOf = (c: WaveCoord) => clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1);
   const uOf = (c: WaveCoord) => clamp((c.x - plot.x) / plot.w, 0, 1);
 
@@ -358,7 +374,7 @@ export function drawWaveRibbon3D(
     }
   }
 
-  // 2) Cara superior de la cinta (entre cresta frontal y trasera) â†’ grosor 3D.
+  // 2) Cara superior de la cinta (entre cresta frontal y trasera) → grosor 3D.
   if (revealed) {
     ctx.beginPath();
     ctx.moveTo(Pf[0].x, Pf[0].y);
@@ -383,7 +399,7 @@ export function drawWaveRibbon3D(
   ctx.fillStyle = wallGrad;
   ctx.fill();
 
-  // 3b) Sobre-pintado rojo translÃºcido en segmentos de arritmia.
+  // 3b) Sobre-pintado rojo translúcido en segmentos de arritmia.
   let s = 0;
   while (s < n) {
     if (!coords[s].isArr) { s++; continue; }
@@ -410,22 +426,42 @@ export function drawWaveRibbon3D(
     ctx.stroke();
   }
 
-  // 5) Cresta frontal: la onda honesta. Segmentada por arritmia, con glow.
+  // 5) Cresta frontal: la onda honesta. Segmentada por arritmia, con contraste
+  //    CONSCIENTE DEL POZO. Tres trazos sobre la MISMA trayectoria medida: un
+  //    subtrazo oscuro que la separa del vídeo cálido y de la grilla (más fuerte
+  //    cuanto más ocupa el pozo), un halo de capa ancha y el núcleo nítido.
+  //    MDN desaconseja `shadowBlur` en el bucle: aquí se logra con trazos.
+  const occlusion = clamp(state.wellPresence ?? 0, 0, 1);
   const drawCrestSeg = (from: number, to: number, arr: boolean) => {
     ctx.beginPath();
     ctx.moveTo(Pf[from].x, Pf[from].y);
     traceMeasuredPath(ctx, Pf, from, to);
     if (revealed) {
-      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.9)` : `rgb(${C.signalBright})`;
-      ctx.shadowColor = arr ? `rgba(${C.arr}, 0.55)` : `rgba(${C.signal}, 0.55)`;
+      // Subtrazo SUTIL: sólo separa del vídeo, no engorda la onda. Un contorno
+      // oscuro grueso era lo que hacía la cresta rígida y "robótica".
+      ctx.strokeStyle = `rgba(3, 5, 4, ${(0.10 + 0.26 * occlusion).toFixed(3)})`;
+      ctx.lineWidth = 1.6 + 1.4 * occlusion;
+      ctx.stroke();
+      // Halo en dos capas muy suaves, sin aristas.
+      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.10)` : `rgba(${C.signal}, 0.10)`;
+      ctx.lineWidth = 7.2;
+      ctx.stroke();
+      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.16)` : `rgba(${C.signal}, 0.18)`;
+      ctx.lineWidth = 4.4;
+      ctx.stroke();
+      // Núcleo con glow suave: RESTAURA LA SOLTURA. Es un único stroke por
+      // segmento (no por muestra), así que el coste sigue siendo acotado.
+      ctx.shadowColor = arr ? `rgba(${C.arr}, 0.45)` : `rgba(${C.signal}, 0.5)`;
       ctx.shadowBlur = 4;
+      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.95)` : `rgb(${C.signalBright})`;
       ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
     } else {
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
-      ctx.shadowBlur = 0;
       ctx.lineWidth = 1.6;
+      ctx.stroke();
     }
-    ctx.stroke();
   };
   s = 0;
   while (s < n - 1) {
@@ -437,8 +473,8 @@ export function drawWaveRibbon3D(
   }
   ctx.shadowBlur = 0;
 
-  // 6) Marcadores fiduciales con VALORES en tiempo real: picos mÃ¡ximos (SYS),
-  //    valles mÃ­nimos (DIA), muesca dÃ­crota (DIC) y etiquetas de arritmia (ARR).
+  // 6) Marcadores fiduciales con VALORES en tiempo real: picos máximos (SYS),
+  //    valles mínimos (DIA), muesca dícrota (DIC) y etiquetas de arritmia (ARR).
   if (revealed && state.showAnnotations !== false) {
     const quality = state.props.quality ?? 0;
     ctx.textAlign = 'center';
@@ -451,7 +487,7 @@ export function drawWaveRibbon3D(
       const next2 = coords[i + 2].val;
       const p = Pf[i];
 
-      // Pico sistÃ³lico (mÃ¡ximo local) â†’ punto + valor + etiqueta SYS/ARR.
+      // Pico sistólico (máximo local) → punto + valor + etiqueta SYS/ARR.
       if (v > prev && v > next && v > prev2 && v > next2 && v > geom.midValue) {
         const r = 2.6 + p.scale * 1.6;
         ctx.beginPath();
@@ -476,7 +512,7 @@ export function drawWaveRibbon3D(
         }
       }
 
-      // Valle diastÃ³lico (mÃ­nimo local) â†’ anillo + valor + etiqueta DIA.
+      // Valle diastólico (mínimo local) → anillo + valor + etiqueta DIA.
       if (v < prev && v < next && v < prev2 && v < next2 && v < geom.midValue) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.4, 0, Math.PI * 2);
@@ -490,24 +526,24 @@ export function drawWaveRibbon3D(
         ctx.fillText('DIA', p.x, p.y + 24);
       }
 
-      // Muesca dÃ­crota (DIC) â†’ punto + etiqueta si la calidad es alta.
+      // Muesca dícrota (DIC) → punto + etiqueta si la calidad es alta.
       const d1Curr = v - prev;
       const d1Next = next - v;
       if (d1Curr < 0 && d1Next > d1Curr && d1Next < 0 && v > geom.midValue) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(103, 232, 249, 0.6)';
+        ctx.fillStyle = 'rgba(232, 186, 112, 0.6)';
         ctx.fill();
         if (quality > 70) {
           ctx.font = `7px ${FONT}`;
-          ctx.fillStyle = 'rgba(103, 232, 249, 0.85)';
+          ctx.fillStyle = 'rgba(232, 186, 112, 0.85)';
           ctx.fillText('DIC', p.x, p.y - 7);
         }
       }
     }
   }
 
-  // 7) Halo pulsÃ¡til en la punta conductora (cresta mÃ¡s reciente).
+  // 7) Halo pulsátil en la punta conductora (cresta más reciente).
   const head = Pf[n - 1];
   const headArr = coords[n - 1].isArr;
   const pulse = state.reducedMotion ? 0.04 : Math.max(state.sweepPulse, 0.04);
@@ -529,9 +565,27 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+/** Suavizado C¹ para la retroiluminación: arranca sin salto y se asienta sin tirones. */
+function smoothstep01(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+/**
+ * Fase de la retroiluminación del DORSO. `lead` llega a 1 antes de que la
+ * silueta se despliegue: la luz atraviesa el teléfono primero y el tejido
+ * emerge después. `centerFrac` desplaza el foco en profundidad —del borde lejano
+ * (dorso) al centro de la yema (pantalla)— dando un parallax 1/z suave sin
+ * modificar la homografía anclada de la grilla.
+ */
+export function backlightDepth(expansion: number): { lead: number; centerFrac: number } {
+  const lead = smoothstep01(Math.min(1, expansion / 0.62));
+  return { lead, centerFrac: 0.74 - 0.34 * lead };
+}
+
 // Geometría compartida del plano: la guía proyectiva sigue utilizando este
-// contrato. El visor operativo se presenta frontal para leer captura y ROI
-// sin la compresión vertical de la perspectiva del piso.
+// contrato. `computeCapturePreviewLayout` es sólo la tarjeta del estado "sin
+// imagen" / fallback; el visor operativo es el pozo 3D de `drawPreviewWell3D`.
 
 const PREVIEW_D_FAR = 0.95;          // borde lejano (anclado, junto al horizonte)
 const PREVIEW_D_NEAR_OPEN = 0.19;    // borde cercano con colocación óptima
@@ -655,11 +709,12 @@ export function computeCapturePreviewLayout(
     };
   }
 
-  const compact = width < 760 || host.h < 260;
-  const w = Math.min(compact ? 190 : 260, Math.max(0, host.w - 16));
-  const h = Math.min(compact ? 136 : 170, Math.max(0, host.h - 16));
-  const x = host.x + host.w - w - 8;
-  const y = compact ? host.y + host.h - h - 8 : host.y + 12;
+  const dedicated = capturePreview === host && width >= 1024 && state.layout.height >= 600;
+  const compact = !dedicated && (width < 760 || host.h < 260);
+  const w = Math.min(compact ? 190 : 260, Math.max(0, host.w - (dedicated ? 0 : 16)));
+  const h = Math.min(compact ? 136 : 170, Math.max(0, host.h - (dedicated ? 0 : 16)));
+  const x = dedicated ? host.x : host.x + host.w - w - 8;
+  const y = dedicated ? host.y : compact ? host.y + host.h - h - 8 : host.y + 12;
   const videoW = compact ? 66 : 100;
   const videoH = compact ? 50 : 75;
   return {
@@ -688,73 +743,475 @@ export function mapCapturePreviewRoi(
     w: (right - left) * video.w, h: (bottom - top) * video.h };
 }
 
-function captureText(
-  ctx: CanvasRenderingContext2D, value: string, x: number, y: number,
-  width: number, lineHeight: number, maxLines: number,
-): number {
-  const words = value.split(/\s+/);
-  const lines: string[] = [];
-  let line = '';
-  for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && ctx.measureText(candidate).width > width) { lines.push(line); line = word; }
-    else line = candidate;
-  }
-  if (line) lines.push(line);
-  for (let i = 0; i < Math.min(maxLines, lines.length); i++) {
-    let rendered = lines[i];
-    if (i === maxLines - 1 && lines.length > maxLines) {
-      while (rendered.length && ctx.measureText(`${rendered}…`).width > width) rendered = rendered.slice(0, -1);
-      rendered += '…';
-    }
-    ctx.fillText(rendered, x, y + i * lineHeight, width);
-  }
-  return Math.min(maxLines, lines.length) * lineHeight;
-}
-
-/** Animación opcional del visor (posición y opacidad suavizadas por el componente). */
+/** Animación opcional del visor (opacidad y apertura suavizadas por el componente). */
 export interface PreviewWellAnim {
-  /** 0 = izquierda (buscando), 1 = derecha (colocación lograda). */
-  dock?: number;
   /** Opacidad de entrada [0..1]. */
   alpha?: number;
+  /** Expansión 3D hacia el observador y despliegue anatómico del dedo [0..1]. */
+  expansion?: number;
+  /** Mezcla del perfil: 0 = anatómico, 1 = silueta MEDIDA de la cámara. */
+  morph?: number;
+  /** Silueta real del cuadro (undefined si aún no hay vídeo o no es fiable). */
+  silhouette?: FingerSilhouette | null;
 }
 
-function drawCaptureVideo(
+/**
+ * Anchura transversal relativa normalizada de una yema de dedo humano u ∈ [-halfW..+halfW].
+ * v ∈ [0..1]: 0 = ápice distal/yema apical, 1 = pliegue interfalángico proximal.
+ * Perfil ergonómico biomecánico:
+ *  - Cúpula apical semiparabólica convexa en v ∈ [0..0.28].
+ *  - Pulpejo táctil (máxima anchura de la yema / huella) en v ∈ [0.28..0.62].
+ *  - Fuste digital con cintura suave hacia la articulación en v ∈ [0.62..1.0].
+ */
+export function fingerAnatomicalHalfWidth(v: number): number {
+  const cv = clamp(v, 0, 1);
+  if (cv < 0.28) {
+    const t = cv / 0.28;
+    return Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t))) * 0.46;
+  }
+  if (cv < 0.62) {
+    const t = (cv - 0.28) / 0.34;
+    return 0.46 + 0.04 * Math.sin(t * Math.PI) - 0.02 * t;
+  }
+  const t = (cv - 0.62) / 0.38;
+  return 0.44 - 0.035 * (1 - Math.cos(t * Math.PI * 0.5));
+}
+
+/**
+ * Perfil de la silueta del dedo en coordenadas del ENCUADRE del vídeo.
+ *
+ * `leftAt(v)` / `rightAt(v)` devuelven la coordenada horizontal `u` [0..1] del
+ * borde del tejido a la profundidad `v` [0..1] (0 = borde superior del cuadro,
+ * 1 = inferior). `vTop`/`vBottom` acotan la extensión vertical real del dedo.
+ *
+ * El perfil anatómico es la reserva sin cámara; el perfil medido sustituye a la
+ * forma genérica por el contorno real del dedo observado.
+ */
+export interface FingerProfile {
+  readonly vTop: number;
+  readonly vBottom: number;
+  readonly leftAt: (v: number) => number;
+  readonly rightAt: (v: number) => number;
+  /** Clave estable para la caché Path2D; sólo el perfil anatómico la tiene. */
+  readonly cacheKey?: string;
+}
+
+/** Perfil anatómico canónico (una sola instancia; no depende del reloj). */
+const ANATOMICAL_PROFILE: FingerProfile = {
+  vTop: 0,
+  vBottom: 1,
+  leftAt: (v) => 0.5 - fingerAnatomicalHalfWidth(v),
+  rightAt: (v) => 0.5 + fingerAnatomicalHalfWidth(v),
+  cacheKey: 'anatomical',
+};
+
+export function anatomicalFingerProfile(): FingerProfile {
+  return ANATOMICAL_PROFILE;
+}
+
+/** Perfil derivado de la silueta MEDIDA del cuadro de la cámara. */
+export function silhouetteFingerProfile(sil: FingerSilhouette): FingerProfile {
+  const n = Math.max(2, sil.size);
+  const denom = n - 1;
+  const sample = (arr: Float32Array, v: number): number => {
+    const t = clamp(v, 0, 1) * denom;
+    const i = Math.floor(t);
+    const f = t - i;
+    const j = i + 1 < n ? i + 1 : i;
+    return arr[i] * (1 - f) + arr[j] * f;
+  };
+  const vTop = clamp(sil.vTop, 0, 1);
+  const vBottom = clamp(sil.vBottom, vTop, 1);
+  return {
+    vTop,
+    vBottom,
+    leftAt: (v) => sample(sil.left, v),
+    rightAt: (v) => sample(sil.right, v),
+  };
+}
+
+/**
+ * Mezcla dos perfiles (0 = anatómico, 1 = medido). La transición es continua en
+ * `vTop`/`vBottom` y en los bordes, así el dedo MÓRFIA sin saltos al aparecer.
+ */
+export function blendFingerProfiles(
+  a: FingerProfile,
+  b: FingerProfile,
+  t: number,
+): FingerProfile {
+  const m = clamp(t, 0, 1);
+  if (m <= 0.001) return a;
+  if (m >= 0.999) return b;
+  const vTop = a.vTop + (b.vTop - a.vTop) * m;
+  const vBottom = a.vBottom + (b.vBottom - a.vBottom) * m;
+  const clampB = (v: number) => (b.vBottom > b.vTop ? clamp(v, b.vTop, b.vBottom) : v);
+  return {
+    vTop,
+    vBottom,
+    leftAt: (v) => {
+      const av = a.leftAt(v);
+      const bv = b.leftAt(clampB(v));
+      return av + (bv - av) * m;
+    },
+    rightAt: (v) => {
+      const av = a.rightAt(v);
+      const bv = b.rightAt(clampB(v));
+      return av + (bv - av) * m;
+    },
+  };
+}
+
+/** Sumidero de trazado compartido por CanvasRenderingContext2D y Path2D (MDN Path2D: "retain and replay"). */
+type FingerOutlineSink = Pick<Path2D, 'moveTo' | 'lineTo' | 'closePath'>;
+
+function traceFingerOutline(
+  sink: FingerOutlineSink,
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  profile: FingerProfile,
+  samples: number,
+): void {
+  const zRange = zf - zn;
+  const vTop = clamp(profile.vTop, 0, 1);
+  const vBottom = clamp(profile.vBottom, vTop, 1);
+  const vpX = proj.vpX;
+  const horizonY = proj.horizonY;
+  const floorSpanY = proj.floorSpanY;
+  const zNear = proj.zNear;
+  // Inline de `floorPoint` (misma ley única) para no asignar objetos en el bucle.
+  const xAt = (u: number, z: number): number => vpX + (u - 0.5) * 2 * halfW * (zNear / z);
+  const yAt = (z: number): number => horizonY + floorSpanY * (zNear / z);
+  let first = true;
+
+  // Con el perfil MEDIDO, las filas fuera de la extensión del dedo tienen ancho
+  // cero (ambos bordes en 0.5). Empezar ahí dibujaría una línea central visible:
+  // se arranca en la primera fila con anchura real.
+  let vStart = vTop;
+  if (profile.cacheKey !== 'anatomical' && vBottom > vTop) {
+    for (let i = 0; i <= samples; i++) {
+      const v = vTop + (vBottom - vTop) * (i / samples);
+      if (profile.rightAt(v) - profile.leftAt(v) > 0.002) {
+        vStart = v;
+        break;
+      }
+      vStart = v;
+    }
+  }
+
+  // Lado derecho: ápice (vStart) → base (vBottom).
+  for (let i = 0; i <= samples; i++) {
+    const v = vStart + (vBottom - vStart) * (i / samples);
+    const z = zn + (1 - v) * zRange;
+    const x = xAt(profile.rightAt(v), z);
+    const y = yAt(z);
+    if (first) {
+      sink.moveTo(x, y);
+      first = false;
+    } else {
+      sink.lineTo(x, y);
+    }
+  }
+
+  // Base: arco suave que une el borde derecho con el izquierdo (bulge hacia el
+  // observador). Con el perfil medido la base ya es estrecha; el arco sólo
+  // redondea el cierre y evita un corte plano.
+  const rB = profile.rightAt(vBottom);
+  const lB = profile.leftAt(vBottom);
+  const wB = Math.max(0, rB - lB);
+  if (wB > 0.0015) {
+    const cu = (rB + lB) * 0.5;
+    const capDepth = Math.max(0.004, (vBottom - vTop) * 0.05);
+    for (let i = 1; i <= 6; i++) {
+      const a = (i / 6) * Math.PI;
+      const u = cu + Math.cos(a) * wB * 0.5;
+      const v = vBottom + Math.sin(a) * capDepth;
+      const z = zn + (1 - v) * zRange;
+      sink.lineTo(xAt(u, z), yAt(z));
+    }
+  }
+
+  // Lado izquierdo: base (vBottom) → ápice (vStart).
+  for (let i = samples; i >= 0; i--) {
+    const v = vStart + (vBottom - vStart) * (i / samples);
+    const z = zn + (1 - v) * zRange;
+    sink.lineTo(xAt(profile.leftAt(v), z), yAt(z));
+  }
+
+  sink.closePath();
+}
+
+/**
+ * Caché LRU de la silueta anatómica. `floorPoint` depende exclusivamente de
+ * (vpX, horizonY, floorSpanY), así que esos tres valores más la geometría del
+ * pozo identifican de forma completa el trazado. Se cuantiza a 0,01 px para no
+ * crear una entrada por micro-variación de layout y se acota a 4 formas (los
+ * estados SEARCH / ALIGN / LOCKED / transición). MDN Path2D permite "retain and
+ * replay": evita retrazar ~92 segmentos × 4 veces por frame.
+ */
+const FINGER_PATH_CACHE = new Map<string, Path2D>();
+const FINGER_PATH_CACHE_LIMIT = 4;
+
+function fingerPathKey(proj: Projector, halfW: number, zn: number, zf: number, samples: number): string {
+  const q = (n: number) => Math.round(n * 100);
+  return [proj.vpX, proj.horizonY, proj.floorSpanY, halfW, zn, zf, samples].map(q).join('|');
+}
+
+/** Devuelve la silueta cacheada, o `null` si Path2D no existe (jsdom / Safari antiguo). */
+export function anatomicalFingerPath(
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  samples = 42,
+): Path2D | null {
+  if (typeof Path2D === 'undefined') return null;
+  const key = fingerPathKey(proj, halfW, zn, zf, samples);
+  const hit = FINGER_PATH_CACHE.get(key);
+  if (hit) {
+    FINGER_PATH_CACHE.delete(key);
+    FINGER_PATH_CACHE.set(key, hit); // LRU: el más reciente al final
+    return hit;
+  }
+  const path = new Path2D();
+  traceFingerOutline(path, proj, halfW, zn, zf, ANATOMICAL_PROFILE, samples);
+  FINGER_PATH_CACHE.set(key, path);
+  const oldest = FINGER_PATH_CACHE.keys().next().value;
+  if (FINGER_PATH_CACHE.size > FINGER_PATH_CACHE_LIMIT && oldest !== undefined) {
+    FINGER_PATH_CACHE.delete(oldest);
+  }
+  return path;
+}
+
+/**
+ * Traza la silueta directamente en el contexto (ruta de compatibilidad para
+ * contextos grabados en tests y navegadores sin Path2D). En producción se usa
+ * `anatomicalFingerPath` + `ctx.fill/clip/stroke(path)`.
+ */
+export function traceAnatomicalFingerPath(
   ctx: CanvasRenderingContext2D,
-  source: HTMLVideoElement | null,
-  video: CapturePreviewRect,
-  accent: string,
-  hasVideo: boolean,
-  p: PpgRenderState['props'],
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  samples = 42,
+): void {
+  ctx.beginPath();
+  traceFingerOutline(ctx, proj, halfW, zn, zf, ANATOMICAL_PROFILE, samples);
+}
+
+/**
+ * Path2D del perfil indicado. El perfil anatómico reutiliza la caché LRU; el
+ * perfil medido se construye una vez por frame (cambia con la cámara) y se
+ * reutiliza para fill/clip/stroke dentro del mismo frame.
+ */
+function buildProfilePath(
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  profile: FingerProfile,
+  samples = 44,
+): Path2D | null {
+  if (profile.cacheKey === 'anatomical') {
+    return anatomicalFingerPath(proj, halfW, zn, zf, samples);
+  }
+  if (typeof Path2D === 'undefined') return null;
+  const path = new Path2D();
+  traceFingerOutline(path, proj, halfW, zn, zf, profile, samples);
+  return path;
+}
+
+/** Centro horizontal del tejido a media altura del perfil (para glow/viñeta). */
+function profileCenterU(profile: FingerProfile): number {
+  const vMid = (profile.vTop + profile.vBottom) * 0.5;
+  return (profile.leftAt(vMid) + profile.rightAt(vMid)) * 0.5;
+}
+
+/**
+ * Muestrea el VÍDEO COMPLETO con la mínima proyección por franjas necesaria para
+ * anclarlo al piso 3D (≤12 operaciones, frente a las decenas retiradas). El
+ * muestreo usa SIEMPRE `geo.sourceVAt`, la misma ley que `projectWellUV`: si la
+ * proyección cambia, el vídeo y la huella guía siguen compartiendo plano.
+ * La transparencia sale de `WELL_VEIL` y de `wellVeilAt` (fuentes únicas).
+ */
+function drawFloorWarpedVideoToFinger(
+  ctx: CanvasRenderingContext2D,
+  source: HTMLVideoElement,
+  geo: FloorPreviewGeometry,
+  alpha: number,
+  size: number,
+): void {
+  const { proj, quad, farY, nearY } = geo;
+  if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
+  const screenH = Math.max(1, nearY - farY);
+  const step = Math.max(2, screenH / 12);
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  for (let y = farY; y < nearY; y += step) {
+    const y1 = Math.min(nearY, y + step);
+    const v0 = geo.sourceVAt(y);
+    const v1 = geo.sourceVAt(y1);
+    const scale = Math.max(0, (y1 - proj.horizonY) / proj.floorSpanY);
+    const left = proj.vpX - quad.halfW * scale;
+    const width = quad.halfW * 2 * scale;
+    const stripAlpha = alpha * (1 - wellVeilAt((v0 + v1) / 2, size)) * WELL_VEIL.VIDEO_ALPHA;
+    if (stripAlpha <= 0.005) continue;
+    ctx.globalAlpha = stripAlpha;
+    // MDN Optimizing canvas: coords de destino ENTERAS evitan el anti-aliasing
+    // de subpíxel. El solape de 1 px (en vez de 0.6) tapa costuras entre franjas
+    // sin reintroducir fracciones.
+    const dx = Math.round(left);
+    const dy = Math.round(y);
+    const dw = Math.max(1, Math.round(left + width) - dx);
+    const dh = Math.max(1, Math.round(y1) - dy + 1);
+    ctx.drawImage(
+      source,
+      0,
+      v0 * source.videoHeight,
+      source.videoWidth,
+      Math.max(0.01, (v1 - v0) * source.videoHeight),
+      dx,
+      dy,
+      dw,
+      dh,
+    );
+  }
+  ctx.restore();
+}
+
+/**
+ * Dibuja el pozo óptico hundido en el piso de la grilla 3D:
+ * Simula la cámara trasera en el dorso del teléfono como una cavidad física
+ * con paredes en perspectiva, oclusión ambiental y anillo de lente de zafiro.
+ */
+function drawOpticalChamberRecess(
+  ctx: CanvasRenderingContext2D,
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  isOptimal: boolean,
+  size: number,
+): void {
+  // El marco rectangular se desvanece cuando la ventana está plegada: en el
+  // estado inicial manda la silueta anatómica, no un cuadrado de cámara.
+  const frameAlpha = 0.15 + 0.85 * clamp(size, 0, 1);
+  const zRange = zf - zn;
+  const znWell = zn - 0.04 * zRange;
+  const zfWell = zf + 0.03 * zRange;
+  const wWell = halfW * 1.14;
+
+  // Cuatro esquinas en la superficie de la grilla
+  const fl = proj.floorPoint(-wWell, znWell);
+  const fr = proj.floorPoint(wWell, znWell);
+  const bl = proj.floorPoint(-wWell, zfWell);
+  const br = proj.floorPoint(wWell, zfWell);
+
+  // Cuatro esquinas hundidas en el dorso (profundidad del chasis del teléfono)
+  const dropNear = 14 * fl.scale;
+  const dropFar = 14 * bl.scale;
+  const dfl = { x: fl.x, y: fl.y + dropNear };
+  const dfr = { x: fr.x, y: fr.y + dropNear };
+  const dbl = { x: bl.x, y: bl.y + dropFar };
+  const dbr = { x: br.x, y: br.y + dropFar };
+
+  ctx.save();
+  // La cavidad es el dorso del teléfono: sus paredes envuelven la silueta
+  // anatómica (ésta se dibuja DESPUÉS, por encima). NO se recorta a la yema:
+  // hacerlo eliminaba las paredes por completo, porque están a 1.14×halfW y el
+  // perfil anatómico apenas llega a 0.98×halfW. El estado compacto no muestra un
+  // rectángulo oscuro porque TODAS las paredes y el bisel obedecen a `frameAlpha`.
+
+  // 1) Pared izquierda hundida (ocluida hacia la profundidad). Su opacidad
+  // obedece a `frameAlpha`: con la ventana chiquita no manda un marco oscuro.
+  const wallL = ctx.createLinearGradient(fl.x, fl.y, bl.x, bl.y);
+  wallL.addColorStop(0, `rgba(18, 13, 9, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallL.addColorStop(1, `rgba(8, 5, 3, ${(0.90 * frameAlpha).toFixed(3)})`);
+  ctx.beginPath();
+  ctx.moveTo(fl.x, fl.y);
+  ctx.lineTo(bl.x, bl.y);
+  ctx.lineTo(dbl.x, dbl.y);
+  ctx.lineTo(dfl.x, dfl.y);
+  ctx.closePath();
+  ctx.fillStyle = wallL;
+  ctx.fill();
+
+  // 2) Pared derecha hundida
+  const wallR = ctx.createLinearGradient(fr.x, fr.y, br.x, br.y);
+  wallR.addColorStop(0, `rgba(14, 10, 7, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallR.addColorStop(1, `rgba(6, 4, 2, ${(0.90 * frameAlpha).toFixed(3)})`);
+  ctx.beginPath();
+  ctx.moveTo(fr.x, fr.y);
+  ctx.lineTo(br.x, br.y);
+  ctx.lineTo(dbr.x, dbr.y);
+  ctx.lineTo(dfr.x, dfr.y);
+  ctx.closePath();
+  ctx.fillStyle = wallR;
+  ctx.fill();
+
+  // 3) Pared trasera (hacia el horizonte del chasis)
+  const wallFar = ctx.createLinearGradient(0, bl.y, 0, dbl.y);
+  wallFar.addColorStop(0, `rgba(22, 16, 11, ${(0.85 * frameAlpha).toFixed(3)})`);
+  wallFar.addColorStop(1, `rgba(6, 4, 2, ${(0.95 * frameAlpha).toFixed(3)})`);
+  ctx.beginPath();
+  ctx.moveTo(bl.x, bl.y);
+  ctx.lineTo(br.x, br.y);
+  ctx.lineTo(dbr.x, dbr.y);
+  ctx.lineTo(dbl.x, dbl.y);
+  ctx.closePath();
+  ctx.fillStyle = wallFar;
+  ctx.fill();
+
+  // 4) Marco perimetral biselado de la apertura óptica en la grilla
+  ctx.beginPath();
+  ctx.moveTo(fl.x, fl.y);
+  ctx.lineTo(fr.x, fr.y);
+  ctx.lineTo(br.x, br.y);
+  ctx.lineTo(bl.x, bl.y);
+  ctx.closePath();
+  ctx.strokeStyle = isOptimal
+    ? `rgba(131, 230, 201, ${(0.38 * frameAlpha).toFixed(3)})`
+    : `rgba(74, 105, 128, ${(0.35 * frameAlpha).toFixed(3)})`;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // 5) Anillo de la lente trasera en el fondo del pozo (simula el bisel de la cámara posterior)
+  const zLens = zn + (1 - 0.40) * zRange;
+  const lensCenter = proj.floorPoint(0, zLens);
+  const lensR = 36 * lensCenter.scale;
+  ctx.beginPath();
+  ctx.ellipse(lensCenter.x, lensCenter.y + 4 * lensCenter.scale, lensR, lensR * 0.45, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(198, 172, 140, ${(0.22 * frameAlpha).toFixed(3)})`;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/**
+ * Destello de lente de zafiro y dispersión cromática: recrea el cristal
+ * de la cámara del teléfono protegiendo el sensor en el dorso.
+ */
+function drawSapphireLensGlint(
+  ctx: CanvasRenderingContext2D,
+  farY: number,
+  nearY: number,
+  plotW: number,
+  vpX: number,
+  frameAlpha: number,
 ): void {
   ctx.save();
-  ctx.beginPath(); ctx.roundRect(video.x, video.y, video.w, video.h, 6); ctx.clip();
-  ctx.fillStyle = '#040c14'; ctx.fillRect(video.x, video.y, video.w, video.h);
-  if (hasVideo && source) {
-    const scale = Math.min(video.w / source.videoWidth, video.h / source.videoHeight);
-    const w = source.videoWidth * scale; const h = source.videoHeight * scale;
-    const imageRect = { x: video.x + (video.w - w) / 2, y: video.y + (video.h - h) / 2, w, h };
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(source, imageRect.x, imageRect.y, w, h);
-    const roi = mapCapturePreviewRoi(p.diagnostics?.roi, p.diagnostics?.frameSize, imageRect);
-    if (roi) {
-      ctx.strokeStyle = accent; ctx.lineWidth = 1.5;
-      ctx.strokeRect(roi.x, roi.y, roi.w, roi.h);
-      ctx.fillStyle = '#05121de6'; ctx.fillRect(video.x + 2, video.y + video.h - 16, 29, 15);
-      ctx.fillStyle = '#d6f5ee'; ctx.font = `11px ${FONT}`;
-      ctx.fillText('ROI', video.x + 5, video.y + video.h - 5);
-    }
-  } else {
-    // Un sensor sin imagen muestra ausencia explícita, sin vídeo ni pulso retenidos.
-    ctx.strokeStyle = '#345065'; ctx.lineWidth = 1;
-    ctx.strokeRect(video.x + video.w * .28, video.y + video.h * .25, video.w * .44, video.h * .40);
-    ctx.beginPath(); ctx.arc(video.x + video.w / 2, video.y + video.h * .45, Math.min(5, video.w * .12), 0, Math.PI * 2); ctx.stroke();
-    ctx.font = `${Math.max(8, Math.min(11, Math.round(video.h * 0.22)))}px ${FONT}`;
-    ctx.fillStyle = '#9cb4c5'; ctx.textAlign = 'center';
-    ctx.fillText('Sin imagen', video.x + video.w / 2, video.y + video.h - 5, video.w - 4);
-    ctx.textAlign = 'left';
-  }
+  const glint = ctx.createLinearGradient(vpX - plotW * 0.35, farY, vpX + plotW * 0.35, nearY);
+  glint.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  glint.addColorStop(0.42, `rgba(232, 186, 112, ${(0.04 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.50, `rgba(255, 255, 255, ${(0.09 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.58, `rgba(232, 186, 112, ${(0.03 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = glint;
+  ctx.fillRect(vpX - plotW, farY, plotW * 2, nearY - farY);
   ctx.restore();
 }
 
@@ -772,23 +1229,95 @@ function drawCaptureMeters(
     const x = card.x + 10 + i * cellW;
     const measured = typeof meter.value === 'number' && Number.isFinite(meter.value);
     const level = measured ? clamp(meter.value!, 0, 1) : 0;
-    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#99b3c6'; ctx.fillText(meter.label, x, meterY, cellW - 3);
-    ctx.font = `11px ${FONT}`; ctx.fillStyle = measured ? '#e1edf3' : '#7892a5';
+    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#b8ab99'; ctx.fillText(meter.label, x, meterY, cellW - 3);
+    ctx.font = `11px ${FONT}`; ctx.fillStyle = measured ? '#f2ece3' : '#9c8d7c';
     ctx.fillText(measured ? `${Math.round(level * 100)}%` : '—', x, meterY + 15, cellW - 3);
-    ctx.fillStyle = '#2a4050'; ctx.fillRect(x, meterY + 23, cellW - 7, 2);
+    ctx.fillStyle = '#3b332a'; ctx.fillRect(x, meterY + 23, cellW - 7, 2);
     if (measured) { ctx.fillStyle = accent; ctx.fillRect(x, meterY + 23, (cellW - 7) * level, 2); }
   });
 }
 
 /**
- * Previsualizador operativo dentro del monitor, común a 2D y 3D.
- * Se pinta después de la onda: ninguna grilla cruza las instrucciones.
+ * Escena ÚNICA de la ventana. Un solo cálculo evidencia → vista canónica →
+ * geometría alimenta el pozo y su texto: el vídeo, la huella guía y la
+ * instrucción no pueden separarse, y no se reconstruye la escena dos veces en
+ * el mismo frame (antes el texto reutilizaba un `sweepPulse` ya decayído).
+ */
+export function buildPreviewWellScene(
+  state: PpgRenderState,
+  source: HTMLVideoElement | null,
+  anim?: PreviewWellAnim,
+) {
+  const p = state.props;
+  const hasVideo = p.isMonitoring && !!source && source.readyState >= 2
+    && source.videoWidth > 0 && source.videoHeight > 0;
+  const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
+  const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
+  const view = deriveWellGuide({
+    evidence,
+    acquisitionStage: p.diagnostics?.acquisitionStage,
+    hasVideo,
+    nowMs: Number.isFinite(state.now) ? state.now : 0,
+    beatPulse: state.sweepPulse,
+    reducedMotion: state.reducedMotion === true,
+  });
+  const expansion = clamp(anim?.expansion ?? 0.16, 0.14, 1);
+  const morph = clamp(anim?.morph ?? 0, 0, 1);
+  const silhouette = anim?.silhouette ?? null;
+  // El contorno real sustituye al perfil genérico de forma continua: `morph`
+  // mezcla ambos, así el dedo se transforma sin saltos al aparecer.
+  const profile =
+    silhouette && morph > 0.001
+      ? blendFingerProfiles(ANATOMICAL_PROFILE, silhouetteFingerProfile(silhouette), morph)
+      : ANATOMICAL_PROFILE;
+  const geo = computeFloorPreviewGeometry(state, expansion);
+  const isOptimal = view.phase === 'LOCKED';
+  const palette = {
+    tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '200, 184, 160',
+    accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
+  };
+  return {
+    hasVideo, evidence, alpha, view, expansion, morph, silhouette, profile,
+    geo, palette, isOptimal, plot: state.layout.plot,
+  };
+}
+
+/** Tipo de la escena compartida por el pozo y por su texto. */
+export type PreviewWellScene = ReturnType<typeof buildPreviewWellScene>;
+
+/**
+ * Las líneas de instrucción (hasta cuatro), DESPUÉS de la onda cardíaca.
  *
- * En vertical ocupa el carril reservado por `computeMonitorLayout` (no tapa la
- * onda); en horizontal usa la columna lateral. La tarjeta se desliza y se
- * encoge hacia la derecha a medida que la colocación mejora (`dock`), respira
- * con transparencia y lleva un brillo animado; todo se congela con
- * `prefers-reduced-motion`.
+ * Sólo repinta glifos: el degradado de contraste ya quedó debajo de la onda en
+ * `drawPreviewWell3D`, así que ninguna franja oscura vuelve a teñir la señal.
+ * Es la única ruta de texto DE LA GUÍA de la ventana (no del HUD), recibe la
+ * escena ya calculada y el
+ * recorte al trapecio lo hace `drawWellGuideText` (nunca hay cartel flotante).
+ */
+export function drawPreviewWellText(
+  ctx: CanvasRenderingContext2D,
+  scene: PreviewWellScene,
+): void {
+  const { plot, geo, view, palette, alpha } = scene;
+  if (alpha <= 0.005 || view.phase === 'INACTIVE') return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plot.x, plot.y, plot.w, plot.h);
+  ctx.clip();
+  ctx.globalAlpha = alpha;
+  drawWellGuideText(ctx, geo, view, palette, FONT);
+  ctx.restore();
+}
+
+/**
+ * Previsualizador 3D ergonómico y anatómico dentro del monitor cardíaco.
+ * Apoyado SOBRE la grilla en el fondo (nunca debajo), con perspectiva 3D,
+ * transparencia, morfología de dedo humano y guía milimétrica sutil.
+ *
+ * Todo —cavidad, vídeo, relleno del zócalo, diana/fantasma/haz y bisel— se pinta
+ * ANTES de la onda cardíaca para que las señales fluyan por encima sin ser
+ * tapadas. Las líneas de texto (hasta cuatro) se repintan DESPUÉS, con
+ * `drawPreviewWellText`, usando esta MISMA escena.
  */
 export function drawPreviewWell3D(
   ctx: CanvasRenderingContext2D,
@@ -796,125 +1325,222 @@ export function drawPreviewWell3D(
   source: HTMLVideoElement | null,
   _contactState?: string,
   anim?: PreviewWellAnim,
+  scene?: PreviewWellScene,
 ): void {
   const p = state.props;
   const nowMs = Number.isFinite(state.now) ? state.now : 0;
-  const hasVideo = p.isMonitoring && !!source && source.readyState >= 2
-    && source.videoWidth > 0 && source.videoHeight > 0;
-  const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
   const reduced = state.reducedMotion === true;
-  const view = deriveWellGuide({ evidence, acquisitionStage: p.diagnostics?.acquisitionStage,
-    hasVideo, nowMs, beatPulse: state.sweepPulse, reducedMotion: reduced });
-  const quality = clamp((evidence?.seal ?? 0) * 0.6 + (evidence?.alignment ?? 0) * 0.4, 0, 1);
-  const dock = clamp(anim?.dock ?? quality, 0, 1);
-  const { card, video, text, compact, horizontal } = computeCapturePreviewLayout(state, { dock });
-  if (card.w < (horizontal ? 140 : 160) || card.h < (horizontal ? 40 : 120) || card.h <= 0) return;
+  const { hasVideo, alpha, view, expansion, geo, palette, isOptimal, profile } =
+    scene ?? buildPreviewWellScene(state, source, anim);
+  // Mismo contrato que la cavidad: el estado chiquito no muestra un marco
+  // luminoso (ni siquiera anatomizado), sólo un filo casi invisible.
+  const frameAlpha = 0.15 + 0.85 * clamp(expansion, 0, 1);
 
-  const guidance = evidence?.guidance;
-  const critical = guidance?.action === 'RELEASE' || guidance?.action === 'FIX_SATURATION';
-  const ready = view.phase === 'LOCKED';
-  const accent = critical ? '#ff9d98' : ready ? '#83e6c9' : evidence ? '#f1d299' : '#9cb8cd';
-  const title = !p.isMonitoring ? 'Prepara tu captura' : !hasVideo ? 'Esperando cámara'
-    : !evidence ? 'Cubre cámara + flash' : view.instruction;
-  const detail = !p.isMonitoring ? 'Inicia y cubre cámara + flash.'
-    : !hasVideo ? 'Revisa el permiso de cámara.' : !evidence ? 'Apoya la yema sin apretar.' : view.detail;
-  const fps = p.isMonitoring ? p.diagnostics?.sqm?.fpsEffective : undefined;
-  const fpsLabel = Number.isFinite(fps) ? `${Math.round(fps!)} fps` : '— fps';
-  const sqm = p.isMonitoring && hasVideo ? p.diagnostics?.sqm : undefined;
-  const light = typeof sqm?.saturationRatio === 'number' && typeof sqm?.underexposureRatio === 'number'
-    ? clamp(1 - sqm.saturationRatio - sqm.underexposureRatio, 0, 1) : undefined;
-  const meters = [
-    { label: 'Cubre', value: evidence?.seal },
-    { label: 'Quietud', value: evidence?.motion },
-    { label: 'Pulso', value: evidence?.pulsatility },
-    { label: 'Luz útil', value: light },
-  ];
+  // Salida rápida si la opacidad animada es nula o no se está monitoreando.
+  if (!p.isMonitoring || alpha <= 0.005) {
+    const fps = p.isMonitoring ? p.diagnostics?.sqm?.fpsEffective : undefined;
+    const fpsLabel = Number.isFinite(fps) ? `${Math.round(fps!)} fps` : '— fps';
+    const meters = [
+      { label: 'Cubre', value: undefined },
+      { label: 'Quietud', value: undefined },
+      { label: 'Pulso', value: undefined },
+      { label: 'Luz útil', value: undefined },
+    ];
+    const { card } = computeCapturePreviewLayout(state, { dock: 0 });
+    ctx.save();
+    // Estado propio: no heredar font/fillStyle/textAlign del grid de ejes.
+    ctx.font = `600 11px ${FONT}`;
+    ctx.fillStyle = '#e8ddcd';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('Sin imagen', card.x, card.y + 14);
+    ctx.fillText(fpsLabel, card.x, card.y + 28);
+    drawCaptureMeters(ctx, card, meters, '#c8b9a5');
+    ctx.restore();
+    return;
+  }
 
-  const breathe = reduced ? 1 : 0.97 + 0.03 * Math.sin(nowMs / 900);
-  const alpha = clamp(anim?.alpha ?? 1, 0, 1) * breathe;
-  if (alpha <= 0.01) return;
-
-  const host = state.layout.captureLane ?? state.layout.capturePreview ?? state.layout.plot;
+  const { proj, quad, farY, nearY } = geo;
+  const { tint, accent } = palette;
+  const { plot } = state.layout;
+  // Una sola silueta por frame, reutilizada por fill/clip/stroke (MDN Path2D).
+  // El perfil puede ser el anatómico (caché LRU) o el contorno MEDIDO (Path2D nuevo).
+  // El fallback mantiene el contrato con contextos grabados sin Path2D.
+  const fingerPath = buildProfilePath(proj, quad.halfW, quad.zn, quad.zf, profile);
+  const traceFinger = () => {
+    if (!fingerPath) {
+      ctx.beginPath();
+      traceFingerOutline(ctx, proj, quad.halfW, quad.zn, quad.zf, profile, 44);
+    }
+  };
+  const fillFinger = () => (fingerPath ? ctx.fill(fingerPath) : ctx.fill());
+  const clipFinger = () => (fingerPath ? ctx.clip(fingerPath) : ctx.clip());
+  const strokeFinger = () => (fingerPath ? ctx.stroke(fingerPath) : ctx.stroke());
   ctx.save();
-  ctx.beginPath(); ctx.rect(host.x, host.y, host.w, host.h); ctx.clip();
+  ctx.beginPath();
+  ctx.rect(plot.x, plot.y, plot.w, plot.h);
+  ctx.clip();
   ctx.globalAlpha = alpha;
 
-  const body = ctx.createLinearGradient(card.x, card.y, card.x + card.w, card.y + card.h);
-  body.addColorStop(0, horizontal ? 'rgba(18, 34, 48, .84)' : 'rgba(20, 38, 52, .92)');
-  body.addColorStop(1, horizontal ? 'rgba(6, 14, 24, .88)' : 'rgba(7, 17, 28, .94)');
-  ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, horizontal ? 10 : 12);
-  ctx.fillStyle = body;
-  ctx.shadowColor = 'rgba(0, 0, 0, .45)'; ctx.shadowBlur = horizontal ? 10 : 14; ctx.shadowOffsetY = horizontal ? 3 : 5;
-  ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = 'rgba(144, 188, 215, .34)'; ctx.lineWidth = 1; ctx.stroke();
-  ctx.beginPath();
-  if (horizontal) { ctx.moveTo(card.x + .5, card.y + 10); ctx.lineTo(card.x + .5, card.y + card.h - 10); }
-  else { ctx.moveTo(card.x + 14, card.y + .5); ctx.lineTo(card.x + card.w - 14, card.y + .5); }
-  ctx.strokeStyle = ready ? 'rgba(131,230,201,.7)' : 'rgba(169,205,226,.4)'; ctx.stroke();
-
-  if (horizontal) {
-    // Acento vertical de estado + vídeo + instrucción + barra de evidencia.
-    ctx.fillStyle = accent; ctx.fillRect(card.x, card.y + 8, 2.5, card.h - 16);
-    drawCaptureVideo(ctx, source, video, accent, hasVideo, p);
-
-    ctx.textAlign = 'left'; ctx.font = `600 10px ${FONT}`; ctx.fillStyle = '#c4d9e7';
-    ctx.fillText('GUÍA DE CAPTURA', text.x, text.y + 9, text.w * 0.7);
-    ctx.textAlign = 'right'; ctx.font = `10px ${FONT}`; ctx.fillStyle = '#93aec1';
-    ctx.fillText(fpsLabel, card.x + card.w - 8, text.y + 9);
-    ctx.textAlign = 'left';
-
-    ctx.fillStyle = accent; ctx.font = `600 ${compact ? 11 : 12}px system-ui, sans-serif`;
-    const titleH = captureText(ctx, title, text.x, text.y + 23, text.w, compact ? 12 : 13, 1);
-    if (card.h >= 58) {
-      ctx.font = '10px system-ui, sans-serif'; ctx.fillStyle = '#b0c6d5';
-      captureText(ctx, detail, text.x, text.y + 23 + titleH + 9, text.w, 11, 1);
-    }
-
-    const barY = card.y + card.h - 7;
-    ctx.fillStyle = 'rgba(120,160,190,.22)'; ctx.fillRect(text.x, barY, text.w, 2.5);
-    const seal = evidence?.seal;
-    if (typeof seal === 'number' && Number.isFinite(seal)) {
-      ctx.fillStyle = accent; ctx.fillRect(text.x, barY, text.w * clamp(seal, 0, 1), 2.5);
-    } else if (!reduced) {
-      // Barra indeterminada: comunica "buscando" sin inventar un porcentaje.
-      const t = (nowMs % 1600) / 1600;
-      const x = text.x + (text.w + 50) * t - 50;
-      const sheenBar = ctx.createLinearGradient(Math.max(text.x, x), 0, Math.min(text.x + text.w, x + 50), 0);
-      sheenBar.addColorStop(0, 'rgba(131,230,201,0)');
-      sheenBar.addColorStop(1, accent);
-      ctx.fillStyle = sheenBar;
-      ctx.fillRect(Math.max(text.x, x), barY, Math.min(50, text.w), 2.5);
-    }
-  } else {
-    ctx.textAlign = 'left'; ctx.font = `500 11px ${FONT}`; ctx.fillStyle = '#c4d9e7';
-    ctx.fillText('GUÍA DE CAPTURA', card.x + 11, card.y + 18);
-    ctx.textAlign = 'right'; ctx.font = `11px ${FONT}`; ctx.fillStyle = '#93aec1';
-    ctx.fillText(fpsLabel, card.x + card.w - 11, card.y + 18);
-    ctx.textAlign = 'left';
-
-    drawCaptureVideo(ctx, source, video, accent, hasVideo, p);
-
-    ctx.fillStyle = accent; ctx.font = `600 ${compact ? 12 : 13}px system-ui, sans-serif`;
-    const titleH = captureText(ctx, title, text.x, text.y + 11, text.w, compact ? 14 : 16, 2);
-    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#b0c6d5';
-    captureText(ctx, detail, text.x, text.y + titleH + 14, text.w, 13, compact ? 2 : 3);
-    drawCaptureMeters(ctx, card, meters, accent);
+  // 0) Retroiluminación del dorso. Nace DETRÁS del pozo y de la grilla: al
+  //    abrirse, un halo cálido se filtra entre las líneas del papel milimetrado.
+  //    `backlightDepth` hace que la luz ADELANTE a la silueta y que su foco
+  //    viaje en z desde el dorso (lejos) hasta la yema (cerca): la sensación es
+  //    de procedencia, no de un simple escalado del trapecio.
+  if (expansion > 0.01) {
+    const { lead, centerFrac } = backlightDepth(expansion);
+    const centerZ = quad.zn + centerFrac * (quad.zf - quad.zn);
+    const core = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, centerZ);
+    const glowR = Math.max(1, quad.halfW * (1.55 + 0.45 * expansion) * core.scale);
+    const glowA = WELL_VEIL.BACKLIGHT_MAX * alpha * lead;
+    const glow = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, glowR);
+    glow.addColorStop(0, `rgba(255, 104, 66, ${glowA.toFixed(3)})`);
+    glow.addColorStop(0.45, `rgba(186, 44, 62, ${(glowA * 0.5).toFixed(3)})`);
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
   }
 
-  // Brillo que recorre la tarjeta (sólo si hay movimiento permitido).
-  if (!reduced && card.w > 60) {
-    const span = card.w + 140;
-    const sx = card.x + ((nowMs / 16) % span) - 70;
-    const sheen = ctx.createLinearGradient(sx, 0, sx + 70, 0);
-    sheen.addColorStop(0, 'rgba(255,255,255,0)');
-    sheen.addColorStop(0.5, 'rgba(190,230,255,.055)');
-    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  // 0b) Sombra de contacto: el dedo se APoya en la grilla, no flota. Se pinta
+  //     antes de la cavidad y del cristal; tres pasadas con desplazamiento
+  //     creciente imitan un blur suave sin `shadowBlur` (coste acotado).
+  if (expansion > 0.02) {
+    const nearScale = Math.max(0.35, quad.nearLeft.scale);
+    const lift = (3 + 6 * expansion) * nearScale;
+    for (let k = 3; k >= 1; k--) {
+      ctx.save();
+      ctx.translate(lift * 0.35 * k, lift * 0.55 * k);
+      ctx.fillStyle = `rgba(0, 0, 0, ${(0.045 + (3 - k) * 0.02).toFixed(3)})`;
+      fillFinger();
+      ctx.restore();
+    }
+  }
+
+  // 1) Cavidad óptica hundida en el piso de la grilla (dorso del teléfono).
+  drawOpticalChamberRecess(ctx, proj, quad.halfW, quad.zn, quad.zf, isOptimal, expansion);
+
+  // 2) Silueta anatómica de la yema: ni cuadrado ni círculo — cúpula apical,
+  //    pulpejo ancho y fuste hacia la falange.
+  ctx.save();
+  traceFinger();
+  const glassGrad = ctx.createLinearGradient(0, farY, 0, nearY);
+  glassGrad.addColorStop(0, `rgba(35, 6, 14, ${(WELL_VEIL.BODY_MAX * 0.75).toFixed(3)})`);
+  glassGrad.addColorStop(0.45, `rgba(20, 4, 10, ${WELL_VEIL.BODY_MAX.toFixed(3)})`);
+  glassGrad.addColorStop(1, `rgba(8, 2, 6, ${(WELL_VEIL.BODY_MAX * 1.15).toFixed(3)})`);
+  ctx.fillStyle = glassGrad;
+  fillFinger();
+  ctx.restore();
+
+  // 3) Vídeo real: cuadro completo, transparente y apoyado bajo el plano de la onda.
+  if (hasVideo && source) {
     ctx.save();
-    ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, horizontal ? 10 : 12); ctx.clip();
-    ctx.fillStyle = sheen; ctx.fillRect(card.x, card.y, card.w, card.h);
+    traceFinger();
+    clipFinger();
+
+    // Transiluminación tenue del flash: no sustituye ni inventa píxeles del vídeo.
+    // El foco se ancla al PULPEJO real del perfil (no al centro geométrico del
+    // trapecio): el dedo se ilumina donde de verdad está el tejido.
+    const vPulp = profile.vTop + 0.42 * (profile.vBottom - profile.vTop);
+    const centerZ = quad.zn + (1 - vPulp) * (quad.zf - quad.zn);
+    const pulpCenter = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, centerZ);
+    const pulseMod = reduced ? 0 : Math.max(state.sweepPulse, 0);
+    const rCore = 8 * pulpCenter.scale;
+    const rScattered = quad.halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
+    const sssGrad = ctx.createRadialGradient(
+      pulpCenter.x, pulpCenter.y, rCore,
+      pulpCenter.x, pulpCenter.y, Math.max(rCore + 15, rScattered),
+    );
+    sssGrad.addColorStop(0, `rgba(255, 215, 140, ${(WELL_VEIL.SSS_MAX + 0.03 * pulseMod).toFixed(3)})`);
+    sssGrad.addColorStop(0.25, `rgba(255, 115, 45, ${(WELL_VEIL.SSS_MAX * 0.75).toFixed(3)})`);
+    sssGrad.addColorStop(0.55, `rgba(215, 22, 48, ${(WELL_VEIL.SSS_MAX * 0.62).toFixed(3)})`);
+    sssGrad.addColorStop(1, `rgba(40, 4, 14, ${(WELL_VEIL.SSS_MAX * 1.1).toFixed(3)})`);
+    ctx.fillStyle = sssGrad;
+    ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+
+    drawFloorWarpedVideoToFinger(ctx, source, geo, alpha, expansion);
+
+    // Viñeta volumétrica muy suave: la yema se curva sin volverse opaca.
+    const radInner = quad.halfW * 0.28 * pulpCenter.scale;
+    const radOuter = quad.halfW * 1.12 * pulpCenter.scale;
+    const vignette = ctx.createRadialGradient(
+      pulpCenter.x, pulpCenter.y, radInner,
+      pulpCenter.x, pulpCenter.y, Math.max(radInner + 10, radOuter),
+    );
+    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vignette.addColorStop(0.65, `rgba(2, 6, 12, ${(WELL_VEIL.VIGNETTE_MAX * 0.6).toFixed(3)})`);
+    vignette.addColorStop(1, `rgba(2, 3, 6, ${WELL_VEIL.VIGNETTE_MAX.toFixed(3)})`);
+    ctx.fillStyle = vignette;
+    ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+    ctx.restore();
+  } else {
+    // Sin imagen: retícula de espera tenue, sin cartel flotante.
+    ctx.save();
+    traceFinger();
+    clipFinger();
+    ctx.fillStyle = reduced
+      ? 'rgba(22, 36, 52, 0.25)'
+      : `rgba(22, 36, 52, ${(0.18 + 0.08 * Math.sin(nowMs / 400)).toFixed(3)})`;
+    fillFinger();
     ctx.restore();
   }
+
+  // 4) Guía sutil y registrada: diana, fantasma en la posición MEDIDA, haz de
+  //    corrección y relleno de contraste. El texto se repinta después de la onda
+  //    con `drawPreviewWellText` (misma escena, sin recalcular proyección).
+  drawWellFingerprintGuide(ctx, geo, view, palette, FONT);
+
+  // 5) Bisel ergonómico y marcas fiduciales milimétricas en las falanges.
+  //    El pulso del latido modula el halo del borde: el contorno "respira" con
+  //    la sangre sin mover un solo píxel de la geometría.
+  const pulseMod = reduced ? 0 : Math.max(state.sweepPulse, 0);
+  ctx.save();
+  traceFinger();
+  const rimGrad = ctx.createLinearGradient(0, farY, 0, nearY);
+  rimGrad.addColorStop(0, `rgba(${tint}, ${(0.30 * frameAlpha).toFixed(3)})`);
+  rimGrad.addColorStop(0.5, `rgba(${accent}, ${((isOptimal ? 0.55 : 0.35) * frameAlpha * (0.88 + 0.12 * pulseMod)).toFixed(3)})`);
+  rimGrad.addColorStop(1, `rgba(${tint}, ${(0.45 * frameAlpha).toFixed(3)})`);
+  ctx.strokeStyle = rimGrad;
+  ctx.lineWidth = isOptimal ? 1.4 : 1.1;
+  strokeFinger();
+
+  for (const f of [0.30, 0.55, 0.80]) {
+    const vPos = profile.vTop + (profile.vBottom - profile.vTop) * f;
+    const zPos = quad.zn + (1 - vPos) * (quad.zf - quad.zn);
+    const pR = proj.floorPoint((profile.rightAt(vPos) - 0.5) * 2 * quad.halfW, zPos);
+    const pL = proj.floorPoint((profile.leftAt(vPos) - 0.5) * 2 * quad.halfW, zPos);
+    ctx.beginPath();
+    ctx.moveTo(pR.x - 2, pR.y);
+    ctx.lineTo(pR.x + 4, pR.y);
+    ctx.moveTo(pL.x - 4, pL.y);
+    ctx.lineTo(pL.x + 2, pL.y);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.28 * frameAlpha).toFixed(3)})`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 5b) Destello que RECORRE el contorno: una fracción del perímetro se ilumina
+  //     y viaja despacio. Comunica "interfaz viva" sin grimpar la clínica.
+  //     Con movimiento reducido no se anima (la diana y el pulso bastan).
+  if (!reduced && expansion > 0.25) {
+    const perim = Math.max(
+      60,
+      (quad.nearRight.x - quad.nearLeft.x) * 2 + Math.max(40, nearY - farY) * 2,
+    );
+    ctx.save();
+    traceFinger();
+    ctx.setLineDash([perim * 0.13, perim]);
+    ctx.lineDashOffset = -perim * ((nowMs / 3800) % 1);
+    ctx.lineWidth = 1.7;
+    ctx.strokeStyle = `rgba(${accent}, ${((0.16 + 0.16 * pulseMod) * frameAlpha).toFixed(3)})`;
+    ctx.stroke();
+    ctx.restore();
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+  }
+
+  // 6) Destello tenue de cristal de zafiro sobre la cámara.
+  drawSapphireLensGlint(ctx, farY, nearY, plot.w, proj.vpX, frameAlpha);
 
   ctx.restore();
 }

@@ -311,6 +311,81 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
     expect(light.displacementPenalty).toBe(0);
   });
 
+
+  describe('registro óptico de micromovimiento (único pipeline ROI)', () => {
+    const texturedFinger = (shiftX: number, shiftY = 0, pulse = 0) =>
+      makeFrame(150, 150, (x, y) => {
+        // Una textura óptica espacial estable, no un ritmo cardíaco simulado.
+        const ix = Math.floor((x - shiftX) / 3);
+        const iy = Math.floor((y - shiftY) / 3);
+        const hash = (Math.imul(ix + 127, 73856093) ^ Math.imul(iy + 251, 19349663)) >>> 0;
+        const texture = (hash % 29) - 14;
+        return [185 + texture + pulse, 98 + texture + pulse, 68];
+      });
+
+    it('traslada la historia de tejido al mover el dedo una celda, sin crear pulso', () => {
+      const roi = new AdaptivePixelRoi();
+      for (let t = 0; t < 12; t++) {
+        roi.processFrame(texturedFinger(0), 3, t * 1000 / 30);
+      }
+      const moved = roi.processFrame(texturedFinger(3), 3, 12 * 1000 / 30);
+      expect(moved.spatialObservation.registration.applied).toBe(true);
+      expect(moved.spatialObservation.registration.dxPx).toBe(3);
+      expect(moved.spatialObservation.registration.dyPx).toBe(0);
+      expect(moved.spatialObservation.registration.correlation).toBeGreaterThan(0.88);
+      expect(moved.spatialObservation.valid).toBe(true);
+      expect(Math.abs(moved.spatialObservation.green.fractionalChange)).toBeLessThan(0.001);
+      expect(Math.abs(moved.spatialObservation.green.pulse)).toBeLessThan(0.001);
+    });
+
+    it('también recupera la traslación inversa sin reiniciar la memoria', () => {
+      const roi = new AdaptivePixelRoi();
+      for (let t = 0; t < 12; t++) {
+        roi.processFrame(texturedFinger(0), 3, t * 1000 / 30);
+      }
+      roi.processFrame(texturedFinger(3), 3, 12 * 1000 / 30);
+      const back = roi.processFrame(texturedFinger(0), 3, 13 * 1000 / 30);
+      expect(back.spatialObservation.registration.applied).toBe(true);
+      expect(back.spatialObservation.registration.dxPx).toBe(-3);
+      expect(back.spatialObservation.valid).toBe(true);
+      expect(Math.abs(back.spatialObservation.green.fractionalChange)).toBeLessThan(0.001);
+    });
+
+    it('no inventa desplazamiento en tejido uniforme sin textura', () => {
+      const roi = new AdaptivePixelRoi();
+      const uniform = makeFrame(150, 150, () => [185, 98, 68]);
+      for (let t = 0; t < 30; t++) {
+        const result = roi.processFrame(uniform, 3, t * 1000 / 30);
+        expect(result.spatialObservation.registration.applied).toBe(false);
+        if (t > 0) {
+          expect(result.spatialObservation.green.fractionalChange).toBe(0);
+          expect(result.spatialObservation.green.pulse).toBe(0);
+        }
+      }
+    });
+
+    it('no confunde una oscilación fotométrica común con un movimiento', () => {
+      const roi = new AdaptivePixelRoi();
+      for (let t = 0; t < 80; t++) {
+        const pulse = Math.round(2 * Math.sin(2 * Math.PI * 1.2 * t / 30));
+        const result = roi.processFrame(texturedFinger(0, 0, pulse), 3, t * 1000 / 30);
+        expect(result.spatialObservation.registration.applied).toBe(false);
+        if (t > 4) expect(result.spatialObservation.valid).toBe(true);
+      }
+    });
+
+    it('no reutiliza la historia del cuadro anterior tras un hueco temporal', () => {
+      const roi = new AdaptivePixelRoi();
+      for (let t = 0; t < 10; t++) {
+        roi.processFrame(texturedFinger(0), 3, t * 1000 / 30);
+      }
+      const afterGap = roi.processFrame(texturedFinger(3), 3, 900);
+      expect(afterGap.spatialObservation.registration.applied).toBe(false);
+      expect(afterGap.spatialObservation.valid).toBe(false);
+      expect(afterGap.spatialObservation.matchedPixels).toBe(0);
+    });
+  });
+
   describe('sellado óptico por tejido (robustez numérica)', () => {
     it('tissueRatio y perfusionRatio son finitos y están en [0,1] en todo frame', () => {
       // El sellado se calcula con contadores LOCALES que se reinician en cada

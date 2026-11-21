@@ -10,6 +10,7 @@ import { computeFloorPreviewGeometry } from '../ppg3dProjection';
 import {
   deriveWellGuide,
   drawWellFingerprintGuide,
+  drawWellGuideText,
   fingerprintRidges,
   projectWellUV,
   type WellGuideInput,
@@ -121,13 +122,12 @@ function paint(overrides: Partial<WellGuideInput>): { ctx: RecordingContext; geo
     ...overrides,
   };
   const ctx = new RecordingContext();
-  drawWellFingerprintGuide(
-    ctx as unknown as CanvasRenderingContext2D,
-    geo,
-    deriveWellGuide(input),
-    { tint: '34,197,94', accent: '125,211,252' },
-    'monospace',
-  );
+  const view = deriveWellGuide(input);
+  const palette = { tint: '34,197,94', accent: '125,211,252' };
+  drawWellFingerprintGuide(ctx as unknown as CanvasRenderingContext2D, geo, view, palette, 'monospace');
+  // El monitor reparte el pintado en dos pasadas: relleno/víctima antes de la
+  // onda y glifos después. Aquí se encadenan para comprobar el contrato completo.
+  drawWellGuideText(ctx as unknown as CanvasRenderingContext2D, geo, view, palette, 'monospace');
   return { ctx, geo };
 }
 
@@ -236,6 +236,33 @@ describe('contrato de pintado de la guía', () => {
     expect(ctx.calls.some((c) => c.op === 'S' && c.dash?.length === 2)).toBe(false);
     const texts = textCalls(ctx);
     expect(texts[0].text).toMatch(/ESTABLE/);
+  });
+
+  it('la pista secundaria y la ambigüedad dejan de ser sr-only y se pintan en el canvas', () => {
+    const input: WellGuideInput = {
+      evidence: evidence({
+        failing: ['Sostén el dedo quieto'],
+        guidance: { action: 'PRESS_MORE', headline: 'PRESIONA MÁS', detail: 'Apoya más superficie', progress: 0.4, confidence: 0.45 },
+        etiology: {
+          cause: 'OFF_CENTER', confidence: 0.45,
+          alternatives: [{ cause: 'MOTION', probability: 0.32 }],
+          explanation: 'Apoya más superficie', headline: '', action: 'PRESS_MORE', evidence: [],
+        },
+      }),
+      acquisitionStage: 'STABILIZING',
+      hasVideo: true, nowMs: 1600, beatPulse: 0.4, reducedMotion: false,
+    };
+    const view = deriveWellGuide(input);
+    expect(view.secondary).toMatch(/quieto/);
+    expect(view.rivalNote).toMatch(/movimiento \(32%\)/);
+
+    const geo = computeFloorPreviewGeometry(makeState(), 1);
+    const ctx = new RecordingContext();
+    drawWellGuideText(ctx as unknown as CanvasRenderingContext2D, geo, view,
+      { tint: '34,197,94', accent: '125,211,252' }, 'monospace');
+    const texts = textCalls(ctx).map((t) => t.text ?? '');
+    expect(texts.some((t) => t.includes('También encaja'))).toBe(true);
+    expect(texts.some((t) => t.includes('quieto'))).toBe(true);
   });
 
   it('el texto vive dentro de la banda del zócalo, no por encima de la ventana', () => {

@@ -20,8 +20,15 @@ import {
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
-import { drawGrid3DBackdrop, drawGrid3DLines, drawPreviewWell3D } from '@/lib/ui/ppg3dProjection';
+import {
+  buildPreviewWellScene,
+  drawGrid3DBackdrop,
+  drawGrid3DLines,
+  drawPreviewWell3D,
+  drawPreviewWellText,
+} from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
+import { FingerSilhouetteTracker, type FingerSilhouette } from '@/lib/ui/fingerSilhouetteTracker';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
 import { ActionButtons } from './ActionButtons';
@@ -84,6 +91,16 @@ function getSafeAreaBottom(): number {
   return offset;
 }
 
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0;
+}
+
+/** Suavizado C¹ para el despliegue de la ventana (sin aristas perceptibles). */
+function smoothstep01(t: number): number {
+  const x = clamp01(t);
+  return x * x * (3 - 2 * x);
+}
+
 const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProps>(({
   value,
   quality,
@@ -119,8 +136,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ecgInspectionRef = useRef<{ buffer: CircularBuffer; estimate?: EcgEstimate }>();
   /** <video> de la cámara cacheado para el pozo 3D (se re-resuelve si se desmonta). */
   const videoWellRef = useRef<HTMLVideoElement | null>(null);
-  /** Estado suavizado de la guía de captura (dock/opacidad); sólo presentación. */
-  const previewAnimRef = useRef({ dock: 0, alpha: 0, init: false });
+  /** Rastreador de la silueta REAL del dedo (presentación; no mide constantes). */
+  const silhouetteTrackerRef = useRef<FingerSilhouetteTracker | null>(null);
+  /** Estado suavizado de la ventana (opacidad/expansión 3D/morfología); sólo presentación. */
+  const previewAnimRef = useRef({ alpha: 0, expansion: 0.16, morph: 0, init: false });
   const previewAnimAtRef = useRef(0);
 
   const propsRef = useRef({
@@ -205,6 +224,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ecgBufferRef.current?.clear();
       ecgEstimateRef.current = undefined;
       clockOffsetRef.current = null;
+      silhouetteTrackerRef.current?.reset();
       hasSamplesRef.current = false; setHasSamples(false);
     }
   }));
@@ -382,9 +402,27 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     const ro = new ResizeObserver(() => recomputeLayout());
     if (containerRef.current) ro.observe(containerRef.current);
     window.addEventListener('orientationchange', recomputeLayout);
+
+    // MDN: `devicePixelRatio` cambia al arrastrar la ventana a otro monitor,
+    // sin resize ni orientationchange. matchMedia por dppx lo detecta y se
+    // re-suscribe con el nuevo valor (la query deja de coincidir al cambiar).
+    let dprQuery: MediaQueryList | null = null;
+    function onDprChange() {
+      recomputeLayout();
+      watchDpr();
+    }
+    function watchDpr() {
+      dprQuery?.removeEventListener('change', onDprChange);
+      const dpr = window.devicePixelRatio || 1;
+      dprQuery = window.matchMedia(`(resolution: ${dpr}dppx)`);
+      dprQuery.addEventListener('change', onDprChange);
+    }
+    watchDpr();
+
     return () => {
       ro.disconnect();
       window.removeEventListener('orientationchange', recomputeLayout);
+      dprQuery?.removeEventListener('change', onDprChange);
     };
   }, [recomputeLayout, viewport.focus]);
 
@@ -496,25 +534,105 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
       drawBackground(ctx, layoutRef.current.width, layoutRef.current.height);
       drawHeader(ctx, renderState);
-      drawMetricsBar(ctx, renderState);
       const fullLayout = renderState.layout;
-      const channels = splitMorphologyPlot(fullLayout.plot, hybridRef.current);
+      const channels = splitMorphologyPlot(fullLayout.plot, hybridRef.current, fullLayout.contentBottom);
       renderState.layout = { ...fullLayout, plot: channels.main };
+
+      // 1) Sólo el fondo opaco del escenario 3D. La GRILLA se pinta DESPUÉS del
+      //    pozo: la imagen del dedo llega desde el dorso del teléfono y queda
+      //    detrás del papel milimetrado del monitor (ilusión de transmitancia).
       if (renderState.threeD?.enabled) {
         drawGrid3DBackdrop(ctx, renderState);
+      }
+
+      // 2) Ventana previsualizadora 3D con silueta anatómica del dedo apoyada sobre la grilla en el fondo
+      if (!videoWellRef.current || !videoWellRef.current.isConnected) {
+        videoWellRef.current = document.querySelector('video');
+      }
+
+      // Expansión ergonómica hacia el usuario y morfología del dedo:
+      // Cuando no hay contacto / buscando: ventana bien chiquita en el fondo (expansion ~0.16).
+      // Cuando hay contacto: se adelanta y amplía CON la cobertura real del dedo.
+      // El contorno es la silueta MEDIDA del cuadro; sólo presentación.
+      if (!silhouetteTrackerRef.current) silhouetteTrackerRef.current = new FingerSilhouetteTracker();
+      const silhouette: FingerSilhouette | null =
+        p.isMonitoring && videoWellRef.current
+          ? silhouetteTrackerRef.current.update(videoWellRef.current, now)
+          : null;
+      const ev = p.diagnostics?.placementEvidence;
+      const hasContact = p.isMonitoring && p.contactState !== 'NO_CONTACT' && ((ev?.seal ?? 0) > 0.05 || !!p.isFingerDetected);
+      // Arranca diminuta (0.16) y se despliega con la cobertura REAL del dedo:
+      // 0.42 al primer contacto, 1.0 cuando la yema cubre la lente. Si el
+      // rastreador no está disponible, se conserva el despliegue total al contacto.
+      const coverage = silhouette?.coverage ?? 0;
+      const contactExpansion = silhouette
+        ? 0.42 + 0.58 * smoothstep01(clamp01((coverage - 0.04) / 0.42))
+        : 1.0;
+      const targetExpansion = p.isMonitoring ? (hasContact ? contactExpansion : 0.16) : 0;
+      // Morfología: 0 = perfil anatómico de reserva, 1 = contorno medido exacto.
+      const targetMorph = p.isMonitoring && silhouette?.exact ? 1 : 0;
+
+      const anim = previewAnimRef.current;
+      const dt = previewAnimAtRef.current > 0
+        ? Math.min(64, Math.max(1, now - previewAnimAtRef.current))
+        : 16;
+      previewAnimAtRef.current = now;
+      if (reducedMotionRef.current) {
+        anim.alpha = p.isMonitoring ? 1 : 0;
+        anim.expansion = targetExpansion;
+        anim.morph = targetMorph;
+      } else {
+        if (!anim.init) {
+          anim.alpha = p.isMonitoring ? 1 : 0;
+          anim.expansion = targetExpansion;
+          anim.morph = targetMorph;
+          anim.init = true;
+        }
+        anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 200));
+        anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 150));
+        anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 220));
+      }
+
+      // Escena ÚNICA: la misma evidencia → vista → geometría alimentan el pozo y
+      // su texto. Se construye ANTES de la onda para que `sweepPulse` no cambie
+      // a mitad del frame (antes el zócalo recalculaba la escena ya decayído).
+      const wellAnim = {
+        alpha: anim.alpha,
+        expansion: anim.expansion,
+        morph: anim.morph,
+        silhouette,
+      };
+      const wellScene = buildPreviewWellScene(renderState, videoWellRef.current, wellAnim);
+      // Presencia real del pozo → contraste adaptativo de la onda. Sin vídeo no
+      // hay imagen cálida que compita: el subtrazo no se activa.
+      renderState.wellPresence = wellScene.hasVideo
+        ? wellScene.alpha * (0.25 + 0.75 * wellAnim.expansion)
+        : 0;
+      drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, wellAnim, wellScene);
+
+      // 3) La GRILLA se pinta ENCIMA del pozo: el dedo queda detrás del papel
+      //    milimetrado, como una imagen que atraviesa el dorso del teléfono.
+      if (renderState.threeD?.enabled) {
         drawGrid3DLines(ctx, renderState);
       } else {
         drawECGGrid(ctx, renderState);
       }
+
+      // 4) HUD absorbido por el monitor: se pinta DESPUÉS de la grilla (el papel
+      //    no atraviesa las tarjetas) pero ANTES de la onda, para que la cresta
+      //    quede SIEMPRE por encima y ninguna tarjeta opaque pueda taparla.
+      drawMetricsBar(ctx, renderState);
+      // 5) Las ondas cardíacas fluyen por encima de grilla, pozo y HUD con total
+      //    nitidez: vídeo, cavidad y relleno del zócalo nunca las tapan.
       drawSignal(ctx, renderState);
-      // Guía de presión SIEMPRE visible (2D y 3D): bucle visual cerrado con el
-      // háptico. Va DESPUÉS de la onda — antes quedaba debajo y no se veía.
+      // 5b) Las líneas de texto de la guía (hasta cuatro) se repintan DESPUÉS de la onda: la
+      //     instrucción no queda cubierta por la cresta y ningún degradado vuelve
+      //     a oscurecer la señal. Es la única ruta de texto del monitor.
+      drawPreviewWellText(ctx, wellScene);
+      // Bucle visual cerrado con el háptico, también por encima de la onda.
       drawPressureGauge(ctx, renderState);
-      drawAcquisitionOverlay(ctx, renderState);
-      if (!videoWellRef.current || !videoWellRef.current.isConnected) {
-        videoWellRef.current = document.querySelector('video');
-      }
-      const mainLayout = renderState.layout;
+      if (!fullLayout.feedback) drawAcquisitionOverlay(ctx, renderState);
+
       if (channels.morphology.h > 0) {
         renderState.layout = { ...fullLayout, plot: channels.morphology };
         if (analysisModeRef.current === 'ecg') {
@@ -527,28 +645,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           drawPulseMorphology(ctx, renderState);
         }
       }
-      // Guía de captura: carril reservado en vertical, columna lateral en
-      // horizontal. Se desliza hacia la derecha y se vuelve translúcida a medida
-      // que la colocación mejora; la animación es puramente visual.
-      const ev = p.diagnostics?.placementEvidence;
-      const targetDock = ev
-        ? Math.max(0, Math.min(1, (ev.seal ?? 0) * 0.6 + (ev.alignment ?? 0) * 0.4))
-        : 0;
-      const anim = previewAnimRef.current;
-      const dt = previewAnimAtRef.current > 0
-        ? Math.min(64, Math.max(1, now - previewAnimAtRef.current))
-        : 16;
-      previewAnimAtRef.current = now;
-      if (reducedMotionRef.current) {
-        anim.dock = targetDock;
-        anim.alpha = 1;
-      } else {
-        if (!anim.init) { anim.dock = targetDock; anim.alpha = 0; anim.init = true; }
-        anim.dock += (targetDock - anim.dock) * (1 - Math.exp(-dt / 140));
-        anim.alpha += (1 - anim.alpha) * (1 - Math.exp(-dt / 200));
-      }
-      renderState.layout = mainLayout;
-      drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, { dock: anim.dock, alpha: anim.alpha });
+
       renderState.layout = fullLayout;
       if (layoutRef.current.trend.h > 0) drawTrendStrip(ctx, renderState);
       if (layoutRef.current.footer.h > 0) drawFooter(ctx, renderState);
@@ -580,6 +677,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     ecgEstimateRef.current = undefined;
     ecgInspectionRef.current = undefined;
     clockOffsetRef.current = null;
+    silhouetteTrackerRef.current?.reset();
     hasSamplesRef.current = false; setHasSamples(false);
     amplitudeStatsRef.current = { min: -50, max: 50, range: 100 };
     beatHistoryRef.current = [];
@@ -599,6 +697,23 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     onReset();
   }, [onReset, returnLive]);
 
+  const guidance = isMonitoring ? diagnostics?.placementEvidence?.guidance : undefined;
+  const stage = isMonitoring ? diagnostics?.acquisitionStage : undefined;
+  const ready = isMonitoring && isFingerDetected && stage === 'READY';
+  const needsAdjustment = guidance && ['RELEASE', 'REPOSITION', 'FIX_SATURATION', 'FIX_LIGHT', 'PRESS_MORE', 'CENTER', 'WARM', 'FIX_FPS'].includes(guidance.action);
+  const sessionLabel = viewport.inspecting ? 'Inspección' : !isMonitoring
+    ? preserveResults ? 'Registro guardado' : 'Listo para medir'
+    : needsAdjustment ? 'Ajusta el contacto' : ready ? 'Captura activa'
+    : stage === 'STABILIZING' ? 'Estabilizando' : 'Buscando señal';
+  const sessionHint = viewport.inspecting ? (isMonitoring ? 'La captura continúa' : 'Registro de la sesión')
+    : !isMonitoring ? (preserveResults ? 'Puedes inspeccionar la onda' : 'Inicia la medición para activar la cámara')
+    : guidance?.headline || (ready ? 'Mantén la mano quieta' : 'Cubre cámara y flash con la yema');
+  const feedback = layoutUi.feedback;
+  const { main: mainPlot, morphology } = splitMorphologyPlot(layoutUi.plot, hybrid, layoutUi.contentBottom);
+  const progress = diagnostics?.acquisitionProgress;
+  const showProgress = isMonitoring && stage === 'STABILIZING' && typeof progress === 'number' && Number.isFinite(progress);
+  const acquisitionPercent = Math.round(Math.max(0, Math.min(1, progress ?? 0)) * 100);
+
   return (
     <div ref={containerRef} className="monitor-shell fixed inset-0 overflow-hidden">
       <canvas
@@ -607,13 +722,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         role="img" tabIndex={0} aria-label="Monitor de señal óptica PPG interactivo" aria-describedby="monitor-gestures"
         {...viewport.canvasHandlers}
       />
+      {showPulse && isMonitoring && isFingerDetected && !viewport.inspecting && <div
+          className="monitor-plot-pulse"
+          style={{ left: mainPlot.x, top: mainPlot.y, width: mainPlot.w, height: mainPlot.h }}
+          aria-hidden="true"
+        />}
       <dl className="sr-only" aria-label="Valores del monitor">
         <dt>Pulso</dt><dd>{isFingerDetected || preserveResults ? bpm || 'Sin lectura' : 'Sin lectura'} BPM</dd>
         <dt>Saturación estimada</dt><dd>{isFingerDetected || preserveResults ? spo2 || 'Sin lectura' : 'Sin lectura'} %</dd>
         <dt>Presión estimada</dt><dd>{(isFingerDetected || preserveResults) && pressure?.systolic && pressure?.diastolic ? `${pressure.systolic}/${pressure.diastolic} mmHg` : 'Sin lectura'} · {bpStatus}</dd>
         <dt>Respiración estimada</dt><dd>{(isFingerDetected || preserveResults) && respirationRate > 0 ? `${Math.round(respirationRate)} rpm` : 'Sin lectura'} · {respirationStatus}</dd>
       </dl>
-      <PulseIndicator showPulse={showPulse} />
+      {!feedback && <PulseIndicator showPulse={showPulse && isMonitoring && !viewport.inspecting} />}
       {/* Guía de colocación: vive DENTRO de la ventana de previsualización
           (canvas). Aquí sólo queda el anuncio accesible: la tarjeta flotante
           tapaba la ventana y era el "cartel" que el usuario pidió retirar. */}
@@ -624,15 +744,27 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             | import('@/lib/finger/fingerPlacementEvidence').FingerPlacementEvidence
             | undefined
         }
-        isMonitoring={isMonitoring}
+        isMonitoring={isMonitoring && !feedback}
       />
       <MonitorControls viewport={viewport} layout={layoutUi} quality={quality} isMonitoring={isMonitoring} hasSamples={hasSamples} hybrid={hybrid} onToggleHybrid={toggleHybrid} analysisMode={analysisMode} onToggleAnalysisMode={toggleAnalysisMode} />
-      {hybrid && analysisMode === 'ecg' && splitMorphologyPlot(layoutUi.plot, true).morphology.h > 0 && <button type="button" className="monitor-model-info" aria-label="Ver evaluación del modelo PPG a ECG" title="Resultados reales de evaluación del modelo" onClick={() => setShowModelInfo(true)} style={{ top: splitMorphologyPlot(layoutUi.plot, true).morphology.y, left: layoutUi.plot.x + layoutUi.plot.w - 36 }}><Info size={16}/></button>}
+      {hybrid && analysisMode === 'ecg' && morphology.h > 0 && <button type="button" className="monitor-model-info" aria-label="Ver evaluación del modelo PPG a ECG" title="Resultados reales de evaluación del modelo" onClick={() => setShowModelInfo(true)} style={{ top: morphology.y, left: layoutUi.plot.x + layoutUi.plot.w - 36 }}><Info size={16}/></button>}
       {showModelInfo && <EcgModelInfo onClose={() => setShowModelInfo(false)}/>}
-      <div className="sr-only" role="status" aria-live="polite">
-        <div><span className="monitor-eyebrow">{viewport.inspecting ? 'VISTA DE ANÁLISIS' : isMonitoring ? 'CONTACTO Y ADQUISICIÓN' : 'LISTO PARA COMENZAR'}</span>
-          <p>{viewport.inspecting ? (isMonitoring ? 'Explora el registro; la medición sigue activa.' : 'Explora el registro de la sesión.') : isMonitoring ? diagnostics?.placementEvidence?.guidance?.headline || 'Apoya la yema suavemente sobre la cámara.' : 'Apoya la mano. Inicia cuando estés cómodo.'}</p></div>
-        <span className="monitor-seal">{Math.round((diagnostics?.placementEvidence?.seal ?? 0) * 100)}<small>% cobertura</small></span>
+      <div
+        className={feedback ? 'monitor-feedback' : 'sr-only'}
+        data-tone={needsAdjustment ? 'attention' : ready ? 'active' : 'neutral'}
+        style={feedback ? { left: feedback.x, top: feedback.y, width: feedback.w, height: feedback.h } : undefined}
+      >
+        <div className="monitor-feedback-copy" role="status" aria-atomic="true">
+          <strong>{sessionLabel}</strong>
+          <span>{sessionHint}</span>
+        </div>
+        {feedback && showProgress && !viewport.inspecting && <div className="monitor-feedback-progress">
+          <progress aria-label="Estabilización de la señal" max={100} value={acquisitionPercent} />
+          <span aria-hidden="true">{acquisitionPercent}%</span>
+        </div>}
+        {feedback && !showProgress && isMonitoring && !viewport.inspecting && <span className="monitor-feedback-beat">
+          <PulseIndicator showPulse={showPulse} />
+        </span>}
       </div>
       <ActionButtons
         isMonitoring={isMonitoring}

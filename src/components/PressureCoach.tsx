@@ -3,8 +3,11 @@
  *
  * Es la parte más importante del bucle cerrado y la que faltaba: el modelo ya
  * calculaba un veredicto, pero la única frase que llegaba al usuario era un
- * texto de 9 px pintado dentro del canvas, debajo de la onda. Aquí la guía se
- * muestra como una tarjeta fija, grande y legible sobre el video.
+ * texto pintado dentro del canvas. La guía visible vive DENTRO de la ventana
+ * (`deriveWellGuide` → `drawWellGuideText`), incluida la pista secundaria y la
+ * ambigüedad declarada; este componente aporta el anuncio accesible del MISMO
+ * contenido y se refuerza con el gauge y el háptico del canvas. No hay tarjeta
+ * flotante sobre el vídeo que tape la captura.
  *
  * No decide nada: consume `placementEvidence.guidance`, la MISMA decisión que
  * alimenta el háptico y el gauge del canvas. Así el texto, el color y la
@@ -12,6 +15,7 @@
  */
 import React from 'react';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
+import { deriveCoachInsight } from '@/lib/ui/fingerPlacementOverlay';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 
 interface PressureCoachProps {
@@ -109,34 +113,12 @@ const ACCENTS: Record<string, Accent> = {
   },
 };
 
-/**
- * Etiquetas cortas de cada causa, para declarar la alternativa cuando la
- * evidencia es ambigua. Se derivan del motor, no se reinventan aquí.
- */
-const CAUSE_LABEL: Record<string, string> = {
-  NO_CONTACT: 'falta de contacto',
-  OFF_CENTER: 'dedo descentrado',
-  EXCESS_PRESSURE: 'presión excesiva',
-  INSUFFICIENT_CONTACT: 'apoyo insuficiente',
-  VASOCONSTRICTION: 'dedo frío',
-  MOTION: 'movimiento',
-  SATURATED: 'sensor saturado',
-  UNDEREXPOSED: 'poca luz',
-  LOW_FPS: 'cámara lenta',
-  OPTIMAL: 'contacto óptimo',
-};
-
 const FALLBACK: Accent = ACCENTS.WAIT;
 
 /**
  * Solo se muestra cuando hay algo útil que decir: el modelo da una guía con
  * confianza suficiente. Con `NONE` de confianza baja no se afirma nada (la
  * filosofía del repo es "no reading" antes que una lectura inventada).
- */
-/**
- * Estados de rechazo del frame en los que la presión NO es evaluable. Mostrar
- * "presión óptima · mantén" con la imagen saturada o subexpuesta sería otra vez
- * "decir cualquier cosa": el modelo no puede ver el lecho capilar.
  */
 export function PressureCoach({ evidence, isMonitoring, srOnly = false }: PressureCoachProps) {
   if (!isMonitoring || !evidence) return null;
@@ -155,21 +137,9 @@ export function PressureCoach({ evidence, isMonitoring, srOnly = false }: Pressu
   const progressPct = Math.round(Math.max(0, Math.min(1, guidance.progress)) * 100);
   const isCritical = guidance.action === 'RELEASE';
 
-  // Aviso secundario: centrado, quietud o cobertura. El coach solo mostraba la
-  // instrucción de PRESIÓN, así que "centra la yema" o "sostén el dedo quieto"
-  // (que ya calcula el modelo en `failing`) no llegaban nunca al usuario en 2D.
-  const secondary = (evidence.failing ?? []).find(
-    (hint) => hint && !hint.toLowerCase().includes(guidance.headline.toLowerCase()),
-  );
-
-  // Ambigüedad declarada: si la causa ganadora no domina, se dice qué otra
-  // explicación encaja y con qué peso. Ocultarlo sería afirmar más de lo que la
-  // señal sostiene.
-  const rival = evidence.etiology?.alternatives?.[0];
-  const rivalNote =
-    rival && rival.probability >= 0.18 && guidance.confidence < 0.6
-      ? `También encaja ${CAUSE_LABEL[rival.cause] ?? rival.cause} (${Math.round(rival.probability * 100)}%).`
-      : undefined;
+  // Misma derivación que el texto pintado en el cristal: no hay dos copias de
+  // los umbrales que puedan separarse con el tiempo.
+  const { secondary, rivalNote } = deriveCoachInsight(evidence);
 
   return (
     <div

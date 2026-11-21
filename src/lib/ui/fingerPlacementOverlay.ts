@@ -18,11 +18,52 @@ const OV = VITAL_THRESHOLDS.PLACEMENT.OVERLAY;
 const { COVER_MIN, COVER_GOOD } = VITAL_THRESHOLDS.PRESSURE;
 
 /**
- * Fracción del lado menor del vídeo que se proyecta sobre la ventana. La usa el
- * pintado del vídeo y su inversa la guía: si se cambian por separado, la huella
- * deja de coincidir con el dedo. Fuente única.
+ * Etiquetas legibles de las causas de la etiología. Fuente única compartida con
+ * `PressureCoach`: el texto visible del canvas y el anuncio accesible nombran
+ * exactamente lo mismo, no dos leyendas distintas.
  */
-export const WELL_CROP_FRAC = 0.90;
+export const CAUSE_LABEL: Record<string, string> = {
+  NO_CONTACT: 'falta de contacto',
+  OFF_CENTER: 'dedo descentrado',
+  EXCESS_PRESSURE: 'presión excesiva',
+  INSUFFICIENT_CONTACT: 'apoyo insuficiente',
+  VASOCONSTRICTION: 'dedo frío',
+  MOTION: 'movimiento',
+  SATURATED: 'sensor saturado',
+  UNDEREXPOSED: 'poca luz',
+  LOW_FPS: 'cámara lenta',
+  OPTIMAL: 'contacto óptimo',
+};
+
+/**
+ * ÚNICA derivación de la información complementaria del coach. La consumen el
+ * texto pintado en el cristal y el anuncio `sr-only`: compartir la función (no
+ * sólo la tabla de etiquetas) garantiza que no puedan divergir umbrales ni texto.
+ */
+export function deriveCoachInsight(evidence: FingerPlacementEvidence): {
+  secondary?: string;
+  rivalNote?: string;
+} {
+  const guidance = evidence.guidance;
+  if (!guidance) return {};
+  const secondary = (evidence.failing ?? []).find(
+    (hint) => hint && !hint.toLowerCase().includes(guidance.headline.toLowerCase()),
+  );
+  const rival = evidence.etiology?.alternatives?.[0];
+  const rivalNote =
+    rival && rival.probability >= 0.18 && guidance.confidence < 0.6
+      ? `También encaja ${CAUSE_LABEL[rival.cause] ?? rival.cause} (${Math.round(rival.probability * 100)}%).`
+      : undefined;
+  return { secondary, rivalNote };
+}
+
+/**
+ * Fracción del vídeo que se proyecta sobre la ventana. Se dibuja el CUADRO
+ * COMPLETO (sin recorte), así que la guía y el vídeo comparten el mismo marco:
+ * si se cambian por separado, la huella deja de coincidir con el dedo.
+ * Fuente única.
+ */
+export const WELL_CROP_FRAC = 1;
 
 // === Preferencias de movimiento ==============================================
 
@@ -94,6 +135,16 @@ export interface WellGuideView {
   instruction: string;
   /** Detalle medido (línea secundaria): el "por qué". */
   detail: string;
+  /**
+   * Pista secundaria del modelo (quietud, centrado, cobertura) que no repetía
+   * `detail`. Antes sólo vivía en el `PressureCoach` sr-only: ahora se ve.
+   */
+  secondary?: string;
+  /**
+   * Ambigüedad declarada con su peso. Decir "también encaja X (Y %)" evita
+   * afirmar más de lo que la señal sostiene. Antes también era sr-only.
+   */
+  rivalNote?: string;
   /** 1 = centrado perfecto. */
   alignment: number;
   /** Sellado normalizado [0..1]: 0 = nada de lente cubierta. */
@@ -257,11 +308,16 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     }
   }
 
+  // Misma derivación que el anuncio accesible (fuente única, ver arriba).
+  const { secondary, rivalNote } = deriveCoachInsight(evidence);
+
   return {
     phase,
     readiness,
     instruction,
     detail,
+    secondary,
+    rivalNote,
     alignment,
     coverage,
     ghost,
@@ -391,13 +447,18 @@ function unitRidges(): RidgePoint[][] {
 // === Presupuesto de transparencia ==============================================
 
 /**
- * Alpha de cada capa que se pinta ENCIMA del vídeo. La suma de todas es lo que
- * el usuario percibe como "opacidad" de la ventana: el dedo (rojo oscuro sobre
- * negro) tiene que verse a través de ellas. Ninguna capa pasa de 0.20.
+ * Alpha de cada capa que se pinta ENCIMA del vídeo, TODAS gobernadas desde aquí.
+ * La transmitancia compuesta —no una capa aislada— es lo que el usuario percibe:
+ * el dedo (rojo oscuro sobre negro) y la grilla tienen que verse a través de
+ * todas a la vez. Las capas decorativas no pasan de ~0.30; el zócalo, que da
+ * contraste a la instrucción, tiene su propio límite explícito (`SCRIM_MAX`).
  *
  * `VIDEO_ALPHA` controla cuánto vídeo se muestra: con un valor bajo, la grilla
- * del piso se transparenta a través y la ventana se percibe recostada debajo.
- * Las líneas de la grilla también se pintan por encima del pozo.
+ * del piso se transparenta a través y la ventana se percibe viniendo de abajo.
+ * Orden real de pintado en el monitor: fondo → pozo → GRILLA → HUD → onda.
+ * La grilla va DESPUÉS del pozo (sus líneas cruzan la yema y la hacen leer como
+ * proyectada desde el dorso del teléfono); la onda va al final, por encima de
+ * todo, sin que el vídeo, el velo ni el HUD la tapen.
  */
 export const WELL_VEIL = {
   TINT_MIN: 0.008,
@@ -408,12 +469,34 @@ export const WELL_VEIL = {
   GLASS_FAR: 0.015,
   // Menor alpha deja ver la grilla a través del vídeo y refuerza el plano apoyado bajo el piso.
   VIDEO_ALPHA: 0.42,
+  // Cuerpo anatómico, transiluminación y viñeta. Fuentes únicas: el render las
+  // consume en vez de usar literales, para que la transparencia sea auditable.
+  BODY_MAX: 0.28,
+  SSS_MAX: 0.18,
+  VIGNETTE_MAX: 0.18,
+  // Límite del degradado del zócalo (contraste de texto sin apagar la señal).
+  SCRIM_MAX: 0.40,
+  // La guía es un DECAL sutil sobre la yema, no el elemento dominante: escala
+  // todas sus crestas/haces/anillos para que el vídeo de sangre gane siempre.
+  GUIDE_SCALE: 0.55,
+  // Retroiluminación que nace del DORSO del teléfono. Se pinta antes del pozo y
+  // antes de la grilla; al abrirse se revela un halo cálido que el papel
+  // milimetrado atraviesa, reforzando la procedencia de la imagen.
+  BACKLIGHT_MAX: 0.13,
 } as const;
+
+/** Interpolación C¹ (smoothstep): sin el pliegue de pendiente del tramo lineal. */
+function ease01(t: number): number {
+  const x = clamp01(t);
+  return x * x * (3 - 2 * x);
+}
 
 function depthVeilAt(v: number): number {
   const t = clamp01(v);
-  if (t <= 0.6) return WELL_VEIL.DEPTH_FAR + (WELL_VEIL.DEPTH_MID - WELL_VEIL.DEPTH_FAR) * (t / 0.6);
-  return WELL_VEIL.DEPTH_MID + (WELL_VEIL.DEPTH_NEAR - WELL_VEIL.DEPTH_MID) * ((t - 0.6) / 0.4);
+  if (t <= 0.6) {
+    return WELL_VEIL.DEPTH_FAR + (WELL_VEIL.DEPTH_MID - WELL_VEIL.DEPTH_FAR) * ease01(t / 0.6);
+  }
+  return WELL_VEIL.DEPTH_MID + (WELL_VEIL.DEPTH_NEAR - WELL_VEIL.DEPTH_MID) * ease01((t - 0.6) / 0.4);
 }
 
 /** Alpha del tinte del veredicto (único lugar donde se calcula). */
@@ -441,8 +524,8 @@ export interface WellGuidePalette {
   accent: string;
 }
 
-const TEXT_MAIN = '#e6edf6';
-const TEXT_SUB = 'rgba(203, 213, 225, 0.78)';
+const TEXT_MAIN = '#f2ece3';
+const TEXT_SUB = 'rgba(216, 200, 174, 0.82)';
 
 function traceQuad(ctx: CanvasRenderingContext2D, geo: FloorPreviewGeometry): void {
   const { nearLeft, nearRight, farRight, farLeft } = geo.quad;
@@ -671,26 +754,26 @@ function drawPlaceHint(
   ctx.restore();
 }
 
-/** Zócalo de texto DENTRO del cristal: degradado + dos líneas legibles. */
-function drawScrim(
+/**
+ * Relleno de contraste del zócalo DENTRO del cristal.
+ *
+ * Se pinta ANTES de la onda cardíaca (dentro de `drawPreviewWell3D`): el degradado
+ * oscuro NO puede teñir la cresta. La onda fluye por encima del relleno y las dos
+ * líneas de texto se repintan DESPUÉS con `drawWellGuideText`, sin volver a
+ * extender ninguna franja oscura sobre la señal.
+ */
+function drawWellScrimFill(
   ctx: CanvasRenderingContext2D,
   geo: FloorPreviewGeometry,
-  view: WellGuideView,
-  palette: WellGuidePalette,
-  font: string,
 ): void {
   const { nearLeft, nearRight } = geo.quad;
-  // Sin ancho suficiente el texto no cabe dentro del cristal y acabaría
-  // dibujándose fuera: en ese estado no hay zócalo (tampoco hay ventana que
-  // leer). Evita el "cartel" flotante que se veía al plegar la ventana.
   if (nearRight.x - nearLeft.x < 96) return;
-
   const topL = projectWellUV(geo, 0, OV.SCRIM_V);
   const topR = projectWellUV(geo, 1, OV.SCRIM_V);
   const grad = ctx.createLinearGradient(0, topL.y, 0, nearLeft.y);
   grad.addColorStop(0, 'rgba(2, 6, 12, 0)');
-  grad.addColorStop(0.45, 'rgba(2, 6, 12, 0.50)');
-  grad.addColorStop(1, 'rgba(2, 6, 12, 0.80)');
+  grad.addColorStop(0.45, `rgba(2, 6, 12, ${(WELL_VEIL.SCRIM_MAX * 0.55).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(2, 6, 12, ${WELL_VEIL.SCRIM_MAX.toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(topL.x, topL.y);
   ctx.lineTo(topR.x, topR.y);
@@ -699,6 +782,31 @@ function drawScrim(
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
+}
+
+/**
+ * Las líneas de texto de la guía (hasta cuatro), DENTRO del cristal y DESPUÉS de la onda.
+ *
+ * Es la única ruta de texto DE LA GUÍA de la ventana; el HUD (cabecera, métricas,
+ * gauge, tendencia y pie) pinta el suyo. El recorte al trapecio es interno,
+ * así que ningún glifo puede convertirse en cartel flotante aunque la ventana
+ * se esté plegando. La instrucción se reduce desde `OV.TEXT_MAIN` hasta
+ * `OV.TEXT_SUB` (11 px, mínimo legible); si aun así no cabe, no se pinta y la
+ * guía sigue siendo comprensible sin texto (diana / fantasma / haz).
+ */
+export function drawWellGuideText(
+  ctx: CanvasRenderingContext2D,
+  geo: FloorPreviewGeometry,
+  view: WellGuideView,
+  palette: WellGuidePalette,
+  font: string,
+): void {
+  const { nearLeft, nearRight } = geo.quad;
+  if (nearRight.x - nearLeft.x < 96 || view.phase === 'INACTIVE') return;
+
+  ctx.save();
+  traceQuad(ctx, geo);
+  ctx.clip();
 
   const anchor = projectWellUV(geo, 0.5, 0.9);
   const maxW = (nearRight.x - nearLeft.x) * 0.86;
@@ -709,30 +817,50 @@ function drawScrim(
     ctx.font = `bold ${size}px ${font}`;
     if (ctx.measureText(view.instruction).width <= maxW) break;
     size -= 0.5;
-  } while (size > 7);
+  } while (size >= OV.TEXT_SUB);
+  // Si ni al mínimo legible cabe, no hay texto: nunca un cartel fuera del cristal.
+  if (ctx.measureText(view.instruction).width > maxW) {
+    ctx.restore();
+    return;
+  }
 
-  // El zócalo ya aporta contraste: nada de `shadowBlur` en el texto (caro por
-  // glifo en móvil y aquí se pinta en cada frame).
+  // Información que antes sólo existía para lectores de pantalla: la pista
+  // secundaria y la ambigüedad declarada. Se sitúan ARRIBA de la instrucción
+  // pero NUNCA por encima del zócalo, y se omiten si no caben. Nunca una fuente
+  // por debajo de 11 px ni un cartel flotante sobre el vídeo.
+  const scrimTop = projectWellUV(geo, 0.5, OV.SCRIM_V).y;
+  let metaY = Math.max(scrimTop + 11, anchor.y - 13);
+  ctx.font = `${OV.TEXT_SUB}px ${font}`;
+  if (view.rivalNote && metaY >= scrimTop + 11 && ctx.measureText(view.rivalNote).width <= maxW) {
+    ctx.fillStyle = TEXT_SUB;
+    ctx.fillText(view.rivalNote, anchor.x, metaY);
+    metaY -= 12;
+  }
+  if (view.secondary && metaY >= scrimTop + 11 && ctx.measureText(`→ ${view.secondary}`).width <= maxW) {
+    ctx.fillStyle = `rgba(${palette.tint}, 0.82)`;
+    ctx.fillText(`→ ${view.secondary}`, anchor.x, metaY);
+  }
+
+  // El relleno del zócalo ya aporta contraste: nada de `shadowBlur` en el texto
+  // (caro por glifo en móvil y aquí se pinta en cada frame).
+  ctx.font = `bold ${size}px ${font}`;
   ctx.fillStyle = view.phase === 'LOCKED' ? palette.tint : TEXT_MAIN;
   ctx.fillText(view.instruction, anchor.x, anchor.y);
 
   // Punto de estado: el color no es el único canal (posición + texto lo dicen).
-  const subSize = OV.TEXT_SUB;
-  ctx.font = `${subSize}px ${font}`;
-  const dotY = anchor.y + 11;
-  ctx.beginPath();
-  ctx.arc(
-    anchor.x - ctx.measureText(view.detail).width / 2 - 8,
-    dotY - 3,
-    2.2,
-    0,
-    Math.PI * 2,
-  );
-  ctx.fillStyle = `rgba(${palette.tint}, ${(0.55 + 0.45 * view.breath).toFixed(3)})`;
-  ctx.fill();
+  ctx.font = `${OV.TEXT_SUB}px ${font}`;
+  const detailW = ctx.measureText(view.detail).width;
+  if (detailW <= maxW) {
+    const dotY = anchor.y + 11;
+    ctx.beginPath();
+    ctx.arc(anchor.x - detailW / 2 - 8, dotY - 3, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${palette.tint}, ${(0.55 + 0.45 * view.breath).toFixed(3)})`;
+    ctx.fill();
 
-  ctx.fillStyle = TEXT_SUB;
-  ctx.fillText(view.detail, anchor.x, dotY);
+    ctx.fillStyle = TEXT_SUB;
+    ctx.fillText(view.detail, anchor.x, dotY);
+  }
+  ctx.restore();
 }
 
 /**
@@ -746,7 +874,7 @@ export function drawWellFingerprintGuide(
   geo: FloorPreviewGeometry,
   view: WellGuideView,
   palette: WellGuidePalette,
-  font: string,
+  _font?: string,
 ): void {
   const locked = view.phase === 'LOCKED';
   const searching = view.phase === 'SEARCH';
@@ -757,6 +885,10 @@ export function drawWellFingerprintGuide(
   ctx.save();
   traceQuad(ctx, geo);
   ctx.clip();
+  // La guía es un decal SUTIL sobre la yema: todas sus crestas, haces y anillos
+  // se escalan a la vez para quedar subordinados al vídeo de sangre. El zócalo
+  // se repone a su alpha antes de pintarse (el texto va en otra pasada).
+  ctx.globalAlpha *= WELL_VEIL.GUIDE_SCALE;
 
   // 1) DIANA: fija en el centro óptico de la lente. Es la referencia.
   //    Sin `shadowBlur`: el halo sobre trazos es de lo más caro del canvas 2D y
@@ -805,8 +937,12 @@ export function drawWellFingerprintGuide(
     ctx.restore();
   }
 
-  // 4) ZÓCALO: la instrucción viaja dentro del cristal, no en un cartel aparte.
-  drawScrim(ctx, geo, view, palette, font);
+  // 4) ZÓCALO: sólo el relleno de contraste, ANTES de la onda. Se restaura el
+  //    alpha (el zócalo no es guía: da contraste al texto). Las líneas las
+  //    pinta el monitor DESPUÉS con `drawWellGuideText`: ni la onda tapa la
+  //    instrucción ni un degradado vuelve a teñir la señal.
+  ctx.globalAlpha /= WELL_VEIL.GUIDE_SCALE;
+  drawWellScrimFill(ctx, geo);
 
   ctx.restore();
 }

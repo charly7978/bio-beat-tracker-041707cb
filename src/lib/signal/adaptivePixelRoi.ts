@@ -12,10 +12,10 @@ import { clamp } from '@/utils/math';
  *   AC/DC  = sqrt(2·Var(OD)) / |media(OD)|  (índice de perfusión espectral)
  *
  * La máscara fisiológica aporta evidencia, sin seleccionar ni ponderar el
- * RGB de escena. El pulso compara cada píxel con su DC medido y con el mismo
- * píxel del cuadro anterior. El consenso entre regiones limita la influencia
- * de cambios locales de soporte. La máscara de tejido guía el seguimiento y
- * el movimiento independientemente de la fase del pulso.
+ * RGB de escena. El pulso compara el tejido con su DC observado: si la textura
+ * permite demostrar desplazamiento, traslada su historia óptica antes del DSP.
+ * Si no lo demuestra, mantiene la comparación fija original. El registro no
+ * identifica latidos ni reemplaza la prueba de coherencia cardíaca.
  *
  * Los arrays por píxel y región se reutilizan. Una interrupción de exposición,
  * tejido o captura invalida la historia de ese sitio; no se integra señal en
@@ -25,6 +25,8 @@ import { clamp } from '@/utils/math';
 
 const P = VITAL_THRESHOLDS.PIXEL_ROI;
 const F = VITAL_THRESHOLDS.FINGER;
+/** Candidatos en orden de costo: reposo primero, desplazamientos menores después. */
+const MOTION_GRID_OFFSETS = [0, -1, 1, -2, 2] as const;
 
 export interface AdaptivePixelRoiFrame {
   spatialObservation: SpatialObservation;
@@ -81,6 +83,7 @@ export interface SpatialObservation {
   matchedPixels: number;
   regionCount: number;
   regionAgreement: number;
+  registration: { dxPx: number; dyPx: number; correlation: number; applied: boolean };
   red: SpatialChannelObservation;
   green: SpatialChannelObservation;
   blue: SpatialChannelObservation;
@@ -180,10 +183,9 @@ export function redSeriesCoefficientOfVariation(
 }
 
 /**
- * The scene mean describes the current image. Pulse observations compare the
- * same sensor coordinates, independently of physiological-mask membership.
- * New or re-entered sites start a fresh DC history; changing spatial support
- * therefore cannot turn differences between pixel DC levels into a heartbeat.
+ * Observations compare optically registered tissue sites where registration
+ * is identifiable, otherwise the original sensor coordinates. Re-entered
+ * sites begin a new DC history rather than generating an artificial beat.
  */
 export class AdaptivePixelRoi {
   private width = 0;
@@ -279,6 +281,23 @@ export class AdaptivePixelRoi {
     const gx1 = Math.min(this.gridW - 1, Math.floor((endX - 1) / s));
     const gy1 = Math.min(this.gridH - 1, Math.floor((endY - 1) / s));
     this.effectiveMask.fill(0);
+    // Preparar la única máscara de tejido antes de transportar las muestras.
+    // El bucle DSP posterior consume exactamente esta máscara (no la recalcula).
+    for (let gy = gy0; gy <= gy1; gy++) {
+      const y = gy * s;
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const x = gx * s;
+        const off = (y * width + x) * 4;
+        const r = data[off], g = data[off + 1], b = data[off + 2];
+        this.effectiveMask[gy * this.gridW + gx] =
+          r - (g + b) * 0.5 >= P.TISSUE_DOMINANCE_MIN &&
+          r >= P.TISSUE_RED_MIN && g >= P.TISSUE_GREEN_MIN ? 1 : 0;
+      }
+    }
+    const registration = this.estimateOpticalTranslation(data, width, gx0, gy0, gx1, gy1, s);
+    if (registration.dx !== 0 || registration.dy !== 0) {
+      this.shiftPreviousHistory(registration.dx, registration.dy);
+    }
     this.regionCounts.fill(0);
     this.regionBlueCounts.fill(0);
     this.regionValues.fill(0);
@@ -300,14 +319,13 @@ export class AdaptivePixelRoi {
         const idx = gy * this.gridW + gx;
         sampled++;
         const dominance = r - (g + b) * 0.5;
-        const isTissue = dominance >= P.TISSUE_DOMINANCE_MIN && r >= P.TISSUE_RED_MIN && g >= P.TISSUE_GREEN_MIN;
+        const isTissue = this.effectiveMask[idx] !== 0;
         if (isTissue) {
           tissuePixels++;
           tissueRedSum += r;
           sumX += x; sumY += y;
           minX = Math.min(minX, x); maxX = Math.max(maxX, x);
           minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-          this.effectiveMask[idx] = 1;
         }
         if (r >= P.SATURATION_RED) { saturated++; continue; }
         if (r <= P.UNDEREXPOSED_RED) { underexposed++; continue; }
@@ -409,6 +427,11 @@ export class AdaptivePixelRoi {
     const spatialObservation: SpatialObservation = {
       valid, epoch: this.epoch, overlapRatio, matchedPixels, regionCount,
       regionAgreement: regionCount > 0 ? coherentRegions / regionCount : 0,
+      registration: {
+        dxPx: registration.dx * s, dyPx: registration.dy * s,
+        correlation: registration.correlation,
+        applied: registration.dx !== 0 || registration.dy !== 0,
+      },
       red, green, blue,
     };
 
@@ -418,7 +441,10 @@ export class AdaptivePixelRoi {
       correlation = maskTemporalCorrelation(this.effectiveMask, this.prevMask);
       if (this.prevPixels > 0 && tissuePixels > 0) shiftPx = Math.hypot(sumX / tissuePixels - this.prevCx, sumY / tissuePixels - this.prevCy);
     }
-    this.penaltyEma += P.PENALTY_SMOOTH_ALPHA * (displacementPenaltyFrom(correlation, shiftPx, scanSide) - this.penaltyEma);
+    // Movimiento óptico compensado: penalizar solo el residuo no registrado;
+    // centroidMotion sigue midiendo el desplazamiento físico real.
+    const residualShift = registration.dx || registration.dy ? 0 : shiftPx;
+    this.penaltyEma += P.PENALTY_SMOOTH_ALPHA * (displacementPenaltyFrom(correlation, residualShift, scanSide) - this.penaltyEma);
     let roiX = startX, roiY = startY, roiW = Math.max(1, endX - startX), roiH = Math.max(1, endY - startY);
     if (tissuePixels > 0) {
       const margin = Math.max(2, Math.floor(scanSide * P.ROI_MARGIN_FRACTION));
@@ -457,6 +483,106 @@ export class AdaptivePixelRoi {
       excludedSaturated: saturated, excludedUnderexposed: underexposed,
       excludedNonPhysiological: nonPhysiological,
     };
+  }
+
+  /**
+   * Único registro geométrico del ROI. Busca un desplazamiento corto sobre la
+   * textura óptica normalizada (Pearson), que tolera una variación común del
+   * brillo. Exige superioridad clara sobre el emparejamiento fijo.
+   * CardiacModeLockIn comprueba latidos; NO duplica este registro de píxeles.
+   */
+  private estimateOpticalTranslation(
+    data: Uint8ClampedArray, width: number,
+    gx0: number, gy0: number, gx1: number, gy1: number, s: number,
+  ): { dx: number; dy: number; correlation: number } {
+    const unchanged = { dx: 0, dy: 0, correlation: 0 };
+    if (!this.hasPrevMask || this.frameNumber < 2) return unchanged;
+    let visible = 0;
+    for (let gy = gy0 + 1; gy < gy1; gy += 2)
+      for (let gx = gx0 + 1; gx < gx1; gx += 2)
+        if (this.effectiveMask[gy * this.gridW + gx]) visible++;
+    if (visible < 24) return unchanged;
+
+    let first = -Infinity, second = -Infinity, zero = -Infinity;
+    let bestDx = 0, bestDy = 0, bestCorrelation = 0;
+    for (const dy of MOTION_GRID_OFFSETS) {
+      for (const dx of MOTION_GRID_OFFSETS) {
+        let n = 0, aSum = 0, bSum = 0, aa = 0, bb = 0, ab = 0;
+        for (let gy = gy0 + 1; gy < gy1; gy += 2) {
+          const oldY = gy - dy;
+          if (oldY < 0 || oldY >= this.gridH) continue;
+          for (let gx = gx0 + 1; gx < gx1; gx += 2) {
+            const oldX = gx - dx;
+            if (oldX < 0 || oldX >= this.gridW) continue;
+            const idx = gy * this.gridW + gx;
+            const old = oldY * this.gridW + oldX;
+            if (!this.effectiveMask[idx] || !this.prevMask[old] ||
+                this.seen[old] !== this.frameNumber - 1) continue;
+            const off = (gy * s * width + gx * s) * 4;
+            const a = 0.5 * (data[off] + data[off + 1]);
+            const b = 0.5 * (this.previousRed[old] + this.previousGreen[old]);
+            n++; aSum += a; bSum += b; aa += a*a; bb += b*b; ab += a*b;
+          }
+        }
+        if (n < 24 || n / visible < 0.60) continue;
+        const varA = aa - aSum*aSum/n, varB = bb - bSum*bSum/n;
+        // Sin variación espacial no es posible inferir el desplazamiento.
+        if (varA / n < 4 || varB / n < 4) continue;
+        const corr = (ab - aSum*bSum/n) / Math.sqrt(Math.max(1e-9, varA*varB));
+        if (!Number.isFinite(corr)) continue;
+        const score = corr*(0.7 + 0.3*n/visible) - 0.015*(Math.abs(dx) + Math.abs(dy));
+        if (dx === 0 && dy === 0) {
+          zero = score;
+          // Camino rápido: 1 evaluación en reposo, no 25. Conserva sensibilidad
+          // al micromovimiento cuando la coincidencia fija deja de ser excelente.
+          if (corr > 0.985 && n / visible > 0.97) return unchanged;
+        }
+        if (score > first) {
+          second = first; first = score;
+          bestDx = dx; bestDy = dy; bestCorrelation = corr;
+        } else if (score > second) second = score;
+      }
+    }
+    if ((!bestDx && !bestDy) || bestCorrelation < 0.88 ||
+        first - zero < 0.065 || first - second < 0.025) return unchanged;
+    return { dx: bestDx, dy: bestDy, correlation: bestCorrelation };
+  }
+
+  /**
+   * Reemplaza el emparejamiento fijo: desplaza la ÚNICA historia de píxeles
+   * ANTES de calcular ΔOD. Recorre en dirección anti-solapamiento para evitar
+   * copias de buffers y almacenamiento duplicado.
+   */
+  private shiftPreviousHistory(dx: number, dy: number): void {
+    const sy = dy > 0 ? this.gridH - 1 : 0;
+    const iy = dy > 0 ? -1 : 1;
+    const sx = dx > 0 ? this.gridW - 1 : 0;
+    const ix = dx > 0 ? -1 : 1;
+    for (let row = 0; row < this.gridH; row++) {
+      const y = sy + row*iy;
+      for (let col = 0; col < this.gridW; col++) {
+        const x = sx + col*ix;
+        const idx = y*this.gridW + x, oldX = x-dx, oldY = y-dy;
+        if (oldX < 0 || oldX >= this.gridW || oldY < 0 || oldY >= this.gridH) {
+          this.seen[idx] = 0; this.samples[idx] = 0;
+          this.meanOd[idx] = 0; this.varOd[idx] = 0;
+          this.previousRed[idx] = 0; this.previousGreen[idx] = 0; this.previousBlue[idx] = 0;
+          this.baselineRed[idx] = 0; this.baselineGreen[idx] = 0; this.baselineBlue[idx] = 0;
+          this.prevMask[idx] = 0;
+        } else {
+          const old = oldY*this.gridW + oldX;
+          this.seen[idx] = this.seen[old]; this.samples[idx] = this.samples[old];
+          this.meanOd[idx] = this.meanOd[old]; this.varOd[idx] = this.varOd[old];
+          this.previousRed[idx] = this.previousRed[old];
+          this.previousGreen[idx] = this.previousGreen[old];
+          this.previousBlue[idx] = this.previousBlue[old];
+          this.baselineRed[idx] = this.baselineRed[old];
+          this.baselineGreen[idx] = this.baselineGreen[old];
+          this.baselineBlue[idx] = this.baselineBlue[old];
+          this.prevMask[idx] = this.prevMask[old];
+        }
+      }
+    }
   }
 
   private regionMedian(column: number): number {

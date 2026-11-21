@@ -1,6 +1,25 @@
 import { describe, it, expect } from 'vitest';
-import { computeFloorPreviewGeometry, computeCapturePreviewLayout, mapCapturePreviewRoi, drawPreviewWell3D } from '../ppg3dProjection';
+import {
+  computeFloorPreviewGeometry,
+  computeCapturePreviewLayout,
+  mapCapturePreviewRoi,
+  buildPreviewWellScene,
+  drawPreviewWell3D,
+  drawPreviewWellText,
+  fingerAnatomicalHalfWidth,
+  traceAnatomicalFingerPath,
+  anatomicalFingerPath,
+  anatomicalFingerProfile,
+  silhouetteFingerProfile,
+  blendFingerProfiles,
+  drawWaveRibbon3D,
+  backlightDepth,
+  makeProjector,
+} from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
+import type { FingerSilhouette } from '../fingerSilhouetteTracker';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 // Geometría real de un móvil de 390×844 (misma que `recomputeLayout`).
 const PLOT = { x: 12, y: 132, w: 366, h: 542, centerY: 403 };
@@ -24,6 +43,23 @@ const quadWidthNear = (q: ReturnType<typeof computeFloorPreviewGeometry>['quad']
   q.nearRight.x - q.nearLeft.x;
 const quadWidthFar = (q: ReturnType<typeof computeFloorPreviewGeometry>['quad']) =>
   q.farRight.x - q.farLeft.x;
+
+describe('retroiluminación del dorso', () => {
+  it('la luz adelanta a la silueta y su foco viaja en z desde el dorso hacia la yema', () => {
+    const closed = backlightDepth(0.16);
+    const mid = backlightDepth(0.5);
+    const open = backlightDepth(1);
+
+    // A mitad de la animación la luz ya casi está encendida: precede al tejido.
+    expect(mid.lead).toBeGreaterThan(0.7);
+    expect(open.lead).toBe(1);
+    expect(closed.lead).toBeLessThan(0.2);
+    // El foco nace lejos (cerca del borde lejano, 1.0) y se adelanta hasta 0.40.
+    expect(closed.centerFrac).toBeGreaterThan(mid.centerFrac);
+    expect(mid.centerFrac).toBeGreaterThan(open.centerFrac);
+    expect(open.centerFrac).toBeCloseTo(0.4, 6);
+  });
+});
 
 describe('computeFloorPreviewGeometry — ventana acostada sobre la grilla', () => {
   it('ancla el borde lejano y abre la ventana hacia el observador', () => {
@@ -122,11 +158,15 @@ describe('visor de captura frontal', () => {
     const state = makeState();
     state.props = { isMonitoring: false, diagnostics: { sqm: { fpsEffective: 30, saturationRatio: 0, underexposureRatio: 0 } } } as PpgRenderState['props'];
     const texts: string[] = [];
+    const positions: Array<{ text: string; y: number }> = [];
     let drawnVideo = 0;
     const ctx = new Proxy({
       measureText: (value: string) => ({ width: value.length * 5 }),
       createLinearGradient: () => ({ addColorStop: () => undefined }),
-      fillText: (value: string) => texts.push(value),
+      fillText: (value: string, _x: number, y: number) => {
+        texts.push(value);
+        positions.push({ text: value, y });
+      },
       drawImage: () => { drawnVideo++; },
     }, { get: (target, key) => key in target ? target[key as keyof typeof target] : () => undefined }) as unknown as CanvasRenderingContext2D;
     const source = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
@@ -136,5 +176,479 @@ describe('visor de captura frontal', () => {
     expect(texts).toContain('— fps');
     expect(texts.filter(value => value === '—')).toHaveLength(4);
     expect(texts).not.toContain('100%');
+    // Las dos etiquetas del estado "sin imagen" no pueden sobreimprimirse.
+    const noImage = positions.find(p => p.text === 'Sin imagen');
+    const fps = positions.find(p => p.text === '— fps');
+    expect(noImage).toBeDefined();
+    expect(fps).toBeDefined();
+    expect(noImage!.y).not.toBe(fps!.y);
+  });
+
+  describe('ventana previsualizadora operativa dentro del monitor', () => {
+    function monitoringState(): PpgRenderState {
+      const state = makeState();
+      state.props = {
+        isMonitoring: true,
+        diagnostics: {
+          acquisitionStage: 'READY',
+          placementEvidence: {
+            pressure: 'IDEAL', pressureScore: 0.5, seal: 0.7, alignment: 0.95,
+            placement: 'CENTERED', readiness: 'READY', pulsatility: 0.8,
+            centroid: { x: 0.5, y: 0.5 }, offset: { x: 0, y: 0 },
+            guidance: { action: 'HOLD' }, etiology: { cause: 'OPTIMAL' },
+          },
+          sqm: { fpsEffective: 30 },
+        },
+      } as unknown as PpgRenderState['props'];
+      state.now = 1600;
+      state.sweepPulse = 0.4;
+      return state;
+    }
+
+    interface DrawCall {
+      sx: number; sy: number; sw: number; sh: number;
+      dx: number; dy: number; dw: number; dh: number; alpha: number;
+    }
+    interface TextCall { text: string; x: number; y: number }
+    interface ColorStop { offset: number; color: string }
+
+    function recordingContext(): {
+      ctx: CanvasRenderingContext2D;
+      draws: DrawCall[];
+      texts: TextCall[];
+      gradients: number;
+      solidFills: number;
+      areaFills: number;
+      stops: ColorStop[][];
+    } {
+      const draws: DrawCall[] = [];
+      const texts: TextCall[] = [];
+      const stops: ColorStop[][] = [];
+      let gradients = 0;
+      let solidFills = 0;
+      let areaFills = 0;
+      let currentAlpha = 1;
+      const recordGradient = () => {
+        gradients++;
+        const group: ColorStop[] = [];
+        stops.push(group);
+        return { addColorStop: (offset: number, color: string) => { group.push({ offset, color }); } };
+      };
+      const ctx = {
+        get globalAlpha() { return currentAlpha; },
+        set globalAlpha(v: number) { currentAlpha = v; },
+        fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
+        shadowColor: '', shadowBlur: 0, lineCap: '', lineJoin: '', lineDashOffset: 0,
+        save() { /* noop */ }, restore() { /* noop */ }, beginPath() { /* noop */ },
+        closePath() { /* noop */ }, clip() { /* noop */ }, fill() { solidFills++; },
+        stroke() { /* noop */ }, fillRect() { areaFills++; }, strokeRect() { /* noop */ },
+        rect() { /* noop */ }, moveTo() { /* noop */ }, lineTo() { /* noop */ },
+        arc() { /* noop */ }, ellipse() { /* noop */ }, setLineDash() { /* noop */ },
+        translate() { /* noop */ }, rotate() { /* noop */ },
+        measureText: (v: string) => ({ width: v.length * 6 }),
+        createLinearGradient: () => recordGradient(),
+        createRadialGradient: () => recordGradient(),
+        fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
+        drawImage: (
+          _s: unknown, sx: number, sy: number, sw: number, sh: number,
+          dx: number, dy: number, dw: number, dh: number,
+        ) => { areaFills++; draws.push({ sx, sy, sw, sh, dx, dy, dw, dh, alpha: currentAlpha }); },
+      };
+      return {
+        ctx: ctx as unknown as CanvasRenderingContext2D,
+        draws,
+        texts,
+        get gradients() { return gradients; },
+        get solidFills() { return solidFills; },
+        get areaFills() { return areaFills; },
+        get stops() { return stops; },
+      };
+    }
+
+    const source = () => ({ readyState: 4, videoWidth: 1920, videoHeight: 1080 }) as HTMLVideoElement;
+
+    it('dibuja el cuadro completo, sin recorte, con transparencia y pocas franjas', () => {
+      const { ctx, draws } = recordingContext();
+      drawPreviewWell3D(ctx, monitoringState(), source(), undefined, { alpha: 1, expansion: 1 });
+      expect(draws.length).toBeGreaterThan(0);
+      expect(draws.length).toBeLessThanOrEqual(14);
+      for (const d of draws) {
+        expect(d.sx).toBe(0);
+        expect(d.sw).toBe(1920);
+        expect(d.sh).toBeGreaterThan(0);
+        expect(d.sh).toBeLessThanOrEqual(1080);
+        expect(d.alpha).toBeGreaterThan(0);
+        expect(d.alpha).toBeLessThanOrEqual(0.5);
+      }
+    });
+
+    it('pinta el texto DESPUÉS de la onda: el pozo no dibuja texto y la guía no tiene carteles', () => {
+      const state = monitoringState();
+      const anim = { alpha: 1, expansion: 1 };
+      // La escena se construye UNA vez y la comparten pozo y texto (mismo frame).
+      const scene = buildPreviewWellScene(state, source(), anim);
+      const well = recordingContext();
+      const scrim = recordingContext();
+      drawPreviewWell3D(well.ctx, state, source(), undefined, anim, scene);
+      expect(well.texts).toHaveLength(0);
+      drawPreviewWellText(scrim.ctx, scene);
+      const texts = scrim.texts;
+      expect(texts.length).toBeGreaterThanOrEqual(2);
+      for (const t of texts) {
+        expect(t.text).not.toMatch(/DESLIZAR|RETROCEDER|AVANZAR|EJE FIJADO|CENTRAR YEMA/);
+      }
+      const geo = computeFloorPreviewGeometry(state, 1);
+      const xs = [geo.quad.nearLeft.x, geo.quad.nearRight.x, geo.quad.farLeft.x, geo.quad.farRight.x];
+      for (const t of texts) {
+        expect(t.x).toBeGreaterThan(Math.min(...xs));
+        expect(t.x).toBeLessThan(Math.max(...xs));
+        expect(t.y).toBeGreaterThan(geo.farY);
+        expect(t.y).toBeLessThan(geo.nearY);
+      }
+    });
+
+    it('la pasada de texto no extiende ningún degradado sobre la onda', () => {
+      const state = monitoringState();
+      const scene = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 1 });
+      const well = recordingContext();
+      drawPreviewWell3D(well.ctx, state, source(), undefined, { alpha: 1, expansion: 1 }, scene);
+      expect(well.gradients).toBeGreaterThan(0); // cristal / transiluminación / viñeta / zócalo
+
+      const text = recordingContext();
+      drawPreviewWellText(text.ctx, scene);
+      expect(text.texts.length).toBeGreaterThanOrEqual(2);
+      // El relleno oscuro quedó en la pasada del pozo (debajo de la onda): repintar
+      // texto no puede volver a teñir la cresta con una franja semiopaca.
+      expect(text.gradients).toBe(0);
+      // Ni degradados ni rellenos de área: sólo glifos y el punto de estado (2.2 px).
+      expect(text.areaFills).toBe(0);
+      expect(text.solidFills).toBeLessThanOrEqual(1);
+    });
+
+    it('pozo y texto consumen la misma escena canónica sin recalcularla', () => {
+      const state = monitoringState();
+      const anim = { alpha: 1, expansion: 1 };
+      const scene = buildPreviewWellScene(state, source(), anim);
+      const well = recordingContext();
+      const text = recordingContext();
+      drawPreviewWell3D(well.ctx, state, source(), undefined, anim, scene);
+      drawPreviewWellText(text.ctx, scene);
+      expect(text.texts[0].text).toBe(scene.view.instruction);
+      expect(text.texts[1].text).toBe(scene.view.detail);
+
+      // Si el texto recalculara la escena con un expansion distinto, anclas
+      // distintas: se comprueba que obedece a la escena que recibió.
+      const partial = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.6 });
+      const partialText = recordingContext();
+      drawPreviewWellText(partialText.ctx, partial);
+      expect(partialText.texts[0].text).toBe(text.texts[0].text);
+      expect(partialText.texts[0].y).not.toBe(text.texts[0].y);
+      expect(partial.geo.quad.nearLeft.y).not.toBe(scene.geo.quad.nearLeft.y);
+    });
+
+    it('frameAlpha atenúa paredes y bisel en el estado compacto y los libera al abrirse', () => {
+      const state = monitoringState();
+      const wallPrefixes = ['18, 13, 9', '8, 5, 3', '14, 10, 7', '6, 4, 2', '22, 16, 11'];
+      const alphaOf = (color: string): number => {
+        const m = color.match(/rgba\([^)]*,\s*([\d.]+)\)/);
+        return m ? Number(m[1]) : 1;
+      };
+      const wallAlphas = (expansion: number): number[] => {
+        const anim = { alpha: 1, expansion };
+        const ctx = recordingContext();
+        drawPreviewWell3D(ctx.ctx, state, source(), undefined, anim, buildPreviewWellScene(state, source(), anim));
+        return ctx.stops.flat()
+          .filter(stop => wallPrefixes.some(prefix => stop.color.startsWith(`rgba(${prefix}`)))
+          .map(stop => alphaOf(stop.color));
+      };
+      const small = wallAlphas(0.16);
+      const big = wallAlphas(1);
+      expect(small.length).toBeGreaterThan(0);
+      expect(Math.max(...small)).toBeLessThanOrEqual(0.30);
+      expect(Math.max(...big)).toBeGreaterThanOrEqual(0.90);
+      expect(Math.max(...big)).toBeGreaterThan(Math.max(...small) * 3);
+    });
+
+    it('el monitor pinta pozo → GRILLA → onda → texto: el dedo queda detrás del papel', () => {
+      const source = readFileSync(
+        resolve(process.cwd(), 'src/components/PPGSignalMeter.tsx'),
+        'utf8',
+      );
+      const backdrop = source.indexOf('drawGrid3DBackdrop(ctx, renderState)');
+      const well = source.indexOf('drawPreviewWell3D(ctx');
+      const grid = source.indexOf('drawGrid3DLines(ctx, renderState)');
+      const wave = source.indexOf('drawSignal(ctx, renderState)');
+      const text = source.indexOf('drawPreviewWellText(ctx, wellScene)');
+      const hud = source.indexOf('drawMetricsBar(ctx, renderState)');
+      expect(backdrop).toBeGreaterThan(-1);
+      expect(well).toBeGreaterThan(backdrop);
+      // La grilla se pinta DESPUÉS del pozo: ilusión de imagen desde el dorso.
+      expect(grid).toBeGreaterThan(well);
+      // El HUD va tras la grilla pero ANTES de la onda: ninguna tarjeta opaca
+      // puede tapar la cresta (requisito explícito del usuario).
+      expect(hud).toBeGreaterThan(grid);
+      expect(wave).toBeGreaterThan(hud);
+      expect(text).toBeGreaterThan(wave);
+      expect(source).not.toContain('drawPreviewWellScrim');
+    });
+
+    it('arranca chiquita y se adelanta sobre la grilla al confirmar contacto', () => {
+      const state = monitoringState();
+      const small = recordingContext();
+      const big = recordingContext();
+      drawPreviewWell3D(small.ctx, state, source(), undefined, { alpha: 1, expansion: 0.16 });
+      drawPreviewWell3D(big.ctx, state, source(), undefined, { alpha: 1, expansion: 1 });
+      const maxWidth = (calls: DrawCall[]) => Math.max(...calls.map((d) => d.dw));
+      expect(small.draws.length).toBeGreaterThan(0);
+      expect(maxWidth(small.draws)).toBeLessThan(maxWidth(big.draws) * 0.5);
+    });
+
+    it('usa coordenadas de destino enteras en drawImage con solape de 1 px (MDN)', () => {
+      const { ctx, draws } = recordingContext();
+      drawPreviewWell3D(ctx, monitoringState(), source(), undefined, { alpha: 1, expansion: 1 });
+      expect(draws.length).toBeGreaterThan(0);
+      for (const d of draws) {
+        expect(Number.isInteger(d.dx)).toBe(true);
+        expect(Number.isInteger(d.dy)).toBe(true);
+        expect(Number.isInteger(d.dw)).toBe(true);
+        expect(Number.isInteger(d.dh)).toBe(true);
+        expect(d.dh).toBeGreaterThanOrEqual(1);
+      }
+    });
+  });
+
+  describe('morfología anatómica del dedo y proyección 3D', () => {
+    it('sigue el perfil biomecánico de la yema: ápice redondeado, pulpejo ancho y fuste suave', () => {
+      // En el ápice distal (v=0), el semiancho converge a cero
+      expect(fingerAnatomicalHalfWidth(0)).toBeCloseTo(0, 4);
+
+      // Cúpula apical crece de forma monótona y suave
+      const w01 = fingerAnatomicalHalfWidth(0.1);
+      const w02 = fingerAnatomicalHalfWidth(0.2);
+      expect(w01).toBeGreaterThan(0.2);
+      expect(w02).toBeGreaterThan(w01);
+
+      // La anchura máxima se encuentra en el pulpejo (v ~ 0.35 - 0.45, zona de la huella dactilar)
+      const wPulp = fingerAnatomicalHalfWidth(0.4);
+      expect(wPulp).toBeGreaterThan(w02);
+      expect(wPulp).toBeGreaterThan(0.45);
+
+      // El fuste digital proximal (v=0.8 - 1.0) se estrecha suavemente hacia la falange
+      const wBase = fingerAnatomicalHalfWidth(1.0);
+      expect(wBase).toBeLessThan(wPulp);
+      expect(wBase).toBeGreaterThan(0.35);
+    });
+
+    it('traza un camino cerrado continuo proyectado sobre el piso 3D', () => {
+      const state = makeState();
+      const proj = makeProjector(state);
+      const points: { x: number; y: number }[] = [];
+      let closed = false;
+
+      const ctx = {
+        beginPath: () => undefined,
+        moveTo: (x: number, y: number) => points.push({ x, y }),
+        lineTo: (x: number, y: number) => points.push({ x, y }),
+        closePath: () => { closed = true; },
+      } as unknown as CanvasRenderingContext2D;
+
+      traceAnatomicalFingerPath(ctx, proj, 120, proj.zNear + 0.5, proj.zFar);
+
+      expect(closed).toBe(true);
+      expect(points.length).toBeGreaterThan(40);
+      for (const pt of points) {
+        expect(Number.isFinite(pt.x)).toBe(true);
+        expect(Number.isFinite(pt.y)).toBe(true);
+        // Debe permanecer dentro del área del monitor
+        expect(pt.x).toBeGreaterThan(PLOT.x - 20);
+        expect(pt.x).toBeLessThan(PLOT.x + PLOT.w + 20);
+        expect(pt.y).toBeGreaterThanOrEqual(PLOT.y);
+      }
+    });
+
+    it('la cresta gana contraste con la presencia del pozo sin alterar su trayectoria', () => {
+      const state = makeState();
+      state.traceRevealed = true;
+      state.showAnnotations = false;
+      const coords = Array.from({ length: 40 }, (_, i) => ({
+        x: PLOT.x + i * (PLOT.w / 39),
+        y: PLOT.y + PLOT.h * 0.45 - 36 * Math.sin(i / 3),
+        isArr: false,
+        val: 0.5 + Math.sin(i / 3),
+      }));
+      const geom = { waveBaseY: PLOT.y + PLOT.h * 0.45, waveH: 80, midValue: 0.5 };
+
+      const capture = (presence: number) => {
+        const strokes: { color: string; width: number }[] = [];
+        const path: { x: number; y: number }[] = [];
+        const target: Record<string, unknown> = {
+          strokeStyle: '', lineWidth: 0, fillStyle: '', font: '', textAlign: '',
+          shadowColor: '', shadowBlur: 0,
+          moveTo(x: number, y: number) { path.push({ x, y }); },
+          lineTo(x: number, y: number) { path.push({ x, y }); },
+          stroke() { strokes.push({ color: String(target.strokeStyle), width: Number(target.lineWidth) }); },
+        };
+        const ctx = new Proxy(target, {
+          get(t, p) {
+            if (p in t) return t[p as string];
+            if (p === 'createLinearGradient' || p === 'createRadialGradient') {
+              return () => ({ addColorStop: () => undefined });
+            }
+            return () => undefined;
+          },
+          set(t, p, v) { t[p as string] = v; return true; },
+        }) as unknown as CanvasRenderingContext2D;
+        drawWaveRibbon3D(ctx, { ...state, wellPresence: presence }, coords, geom);
+        return { strokes, path };
+      };
+
+      const quiet = capture(0);
+      const covered = capture(1);
+      const darkWidth = (s: { color: string; width: number }[]) =>
+        Math.max(...s.filter(x => x.color.includes('rgba(3, 5, 4')).map(x => x.width));
+      expect(darkWidth(quiet.strokes)).toBeGreaterThan(0);
+      expect(darkWidth(covered.strokes)).toBeGreaterThan(darkWidth(quiet.strokes) * 1.8);
+      // El núcleo de la onda conserva su color y grosor: sólo cambia el contraste.
+      const core = (s: { color: string; width: number }[]) =>
+        s.find(x => x.color === 'rgb(178, 240, 202)');
+      expect(core(quiet.strokes)?.width).toBe(2.2);
+      expect(core(covered.strokes)?.width).toBe(2.2);
+      // La trayectoria SÍ se comprueba: idéntica con y sin pozo.
+      expect(quiet.path.length).toBeGreaterThan(40);
+      expect(covered.path).toEqual(quiet.path);
+    });
+
+    it('reutiliza la silueta cacheada por geometría con LRU acotado (MDN Path2D)', () => {
+      class FakePath2D {
+        readonly commands: string[] = [];
+        moveTo(x: number, y: number) { this.commands.push(`M${x},${y}`); }
+        lineTo(x: number, y: number) { this.commands.push(`L${x},${y}`); }
+        closePath() { this.commands.push('Z'); }
+      }
+      const g = globalThis as unknown as { Path2D?: unknown };
+      const original = g.Path2D;
+      g.Path2D = FakePath2D;
+      try {
+        const proj = makeProjector(makeState());
+        const zn = proj.zNear + 0.5;
+        const first = anatomicalFingerPath(proj, 200, zn, proj.zFar);
+        expect(first).toBeInstanceOf(FakePath2D);
+        expect((first as unknown as FakePath2D).commands.length).toBeGreaterThan(80);
+        // Misma geometría → MISMA instancia (retain and replay).
+        expect(anatomicalFingerPath(proj, 200, zn, proj.zFar)).toBe(first);
+
+        // Cuatro geometrías distintas caben; la quinta expulsa la más antigua.
+        const path210 = anatomicalFingerPath(proj, 210, zn, proj.zFar);
+        anatomicalFingerPath(proj, 220, zn, proj.zFar);
+        anatomicalFingerPath(proj, 230, zn, proj.zFar);
+        // Re-pedir 200 la vuelve la más reciente (LRU).
+        expect(anatomicalFingerPath(proj, 200, zn, proj.zFar)).toBe(first);
+        anatomicalFingerPath(proj, 240, zn, proj.zFar); // expulsa a 210
+        expect(anatomicalFingerPath(proj, 210, zn, proj.zFar)).not.toBe(path210);
+      } finally {
+        if (original === undefined) delete g.Path2D;
+        else g.Path2D = original;
+      }
+    });
+
+  });
+
+  describe('perfil medido — la ventana adopta el contorno real del dedo', () => {
+    function silhouette(
+      left: number[],
+      right: number[],
+      vTop: number,
+      vBottom: number,
+    ): FingerSilhouette {
+      return {
+        left: new Float32Array(left),
+        right: new Float32Array(right),
+        size: left.length,
+        vTop,
+        vBottom,
+        coverage: 0.4,
+        confidence: 0.9,
+        exact: true,
+        uLeft: Math.min(...left),
+        uRight: Math.max(...right),
+        revision: 1,
+      };
+    }
+
+    it('muestrea los bordes y la extensión de la silueta medida', () => {
+      // 5 filas que representan el encuadre v=0, .25, .5, .75, 1: fuera del
+      // tejido (v=0 y v=1) el borde colapsa al centro, como manda el tracker.
+      const p = silhouetteFingerProfile(
+        silhouette(
+          [0.5, 0.2, 0.3, 0.4, 0.5],
+          [0.5, 0.8, 0.7, 0.6, 0.5],
+          0.25,
+          0.75,
+        ),
+      );
+      expect(p.vTop).toBeCloseTo(0.25, 6);
+      expect(p.vBottom).toBeCloseTo(0.75, 6);
+      expect(p.leftAt(0.25)).toBeCloseTo(0.2, 5);
+      expect(p.leftAt(0.5)).toBeCloseTo(0.3, 5);
+      expect(p.leftAt(0.75)).toBeCloseTo(0.4, 5);
+      expect(p.rightAt(0.25)).toBeCloseTo(0.8, 5);
+      expect(p.rightAt(0.5)).toBeCloseTo(0.7, 5);
+      expect(p.rightAt(0.75)).toBeCloseTo(0.6, 5);
+      // Fuera de la extensión el perfil colapsa al centro (no inventa anchura).
+      expect(p.leftAt(0.0)).toBeCloseTo(p.rightAt(0.0), 6);
+    });
+
+    it('mezcla sin saltos el perfil anatómico con el medido', () => {
+      const a = anatomicalFingerProfile();
+      const b = silhouetteFingerProfile(
+        silhouette(
+          [0.5, 0.2, 0.3, 0.4, 0.5],
+          [0.5, 0.8, 0.7, 0.6, 0.5],
+          0.25,
+          0.75,
+        ),
+      );
+      expect(blendFingerProfiles(a, b, 0)).toBe(a);
+      expect(blendFingerProfiles(a, b, 1)).toBe(b);
+
+      const m = blendFingerProfiles(a, b, 0.5);
+      expect(m.vTop).toBeCloseTo(0.125, 6);
+      expect(m.vBottom).toBeCloseTo(0.875, 6);
+      const v = 0.5;
+      expect(m.leftAt(v)).toBeCloseTo((a.leftAt(v) + b.leftAt(v)) / 2, 6);
+      expect(m.rightAt(v)).toBeCloseTo((a.rightAt(v) + b.rightAt(v)) / 2, 6);
+    });
+
+    it('la escena adopta el contorno medido cuando morph=1', () => {
+      const state = makeState();
+      state.props = {
+        isMonitoring: true,
+        diagnostics: { acquisitionStage: 'READY' },
+      } as unknown as PpgRenderState['props'];
+      const s = silhouette(
+        [0.5, 0.2, 0.3, 0.4, 0.5],
+        [0.5, 0.8, 0.7, 0.6, 0.5],
+        0.25,
+        0.75,
+      );
+      const scene = buildPreviewWellScene(state, null, {
+        alpha: 1,
+        expansion: 1,
+        morph: 1,
+        silhouette: s,
+      });
+      expect(scene.morph).toBe(1);
+      expect(scene.profile.vTop).toBeCloseTo(0.25, 6);
+      expect(scene.profile.vBottom).toBeCloseTo(0.75, 6);
+      // Sin silueta (o morph=0) la escena conserva el perfil anatómico de reserva.
+      const fallback = buildPreviewWellScene(state, null, {
+        alpha: 1,
+        expansion: 1,
+        morph: 0,
+        silhouette: s,
+      });
+      expect(fallback.profile.vTop).toBeCloseTo(0, 6);
+      expect(fallback.profile.vBottom).toBeCloseTo(1, 6);
+    });
   });
 });
