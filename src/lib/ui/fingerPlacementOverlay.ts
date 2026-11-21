@@ -191,8 +191,8 @@ function clamp(v: number, lo: number, hi: number): number {
 
 const INSTRUCTION: Record<WellPhase, string> = {
   INACTIVE: 'SIN SEÑAL',
-  SEARCH: 'APOYÁ PUNTA O YEMA',
-  ALIGN: 'AJUSTÁ EL PUNTO DE APOYO',
+  SEARCH: 'APOYA LA YEMA EN LA LENTE',
+  ALIGN: 'CUBRE UN POCO MÁS LA LENTE',
   PRESSURE: 'AJUSTA LA PRESIÓN',
   SETTLING: 'MANTÉN UN APOYO CÓMODO',
   LOCKED: 'SEÑAL ESTABLE',
@@ -241,8 +241,6 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   const correction = { u: 0.5 - rawU, v: 0.5 - rawV };
   const offset = Math.hypot(correction.u, correction.v);
   const severity = clamp01(offset / OV.MAX_OFFSET);
-  // Índice relativo del acoplamiento óptico del modelo: NO es porcentaje
-  // de superficie física de lente o dedo que la cámara pueda medir.
   const coverage = clamp01(
     (evidence.seal - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN),
   );
@@ -259,9 +257,8 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
           ? 'PRESSURE'
           : 'ALIGNING';
 
-  // La adquisición decide si la posición sirve. Una colocación de punta o
-  // inclinada puede dar pulsos válidos con un área pequeña: sólo se pide
-  // corregir la geometría si el diagnóstico canónico lo indica.
+  // La adquisición decide si la posición sirve. El dibujo no añade una segunda
+  // diana más estrecha ni pide recolocar mientras se reúne señal utilizable.
   let phase: WellPhase;
   if (evidence.placement === 'NO_FINGER') phase = 'SEARCH';
   else if (readiness === 'READY') phase = 'LOCKED';
@@ -269,7 +266,8 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   else if (evidence.pressure === 'LIGHT' || evidence.pressure === 'HEAVY') phase = 'PRESSURE';
   else if (
     evidence.readiness !== 'READY' &&
-    (evidence.guidance.action === 'CENTER' || evidence.guidance.action === 'REPOSITION')
+    evidence.placement !== 'CENTERED' &&
+    (evidence.guidance.action === 'CENTER' || evidence.guidance.action === 'REPOSITION' || evidence.seal < COVER_GOOD)
   ) phase = 'ALIGN';
   else phase = 'SETTLING';
 
@@ -277,16 +275,16 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     phase === 'PRESSURE'
       ? evidence.pressure === 'HEAVY'
         ? 'SUELTA UN POCO'
-        : 'APOYÁ SUAVE, SIN APRETAR'
+        : 'CUBRE MÁS SIN APRETAR'
       : INSTRUCTION[phase];
 
   let detail =
     phase === 'SEARCH'
-      ? 'CÁMARA TRASERA · PUNTA O YEMA'
+      ? 'CÁMARA TRASERA · APOYO SUAVE'
       : phase === 'ALIGN'
-        ? `ÍNDICE DE CONTACTO ${Math.round(coverage * 100)}%`
+        ? `LENTE CUBIERTA ${Math.round(coverage * 100)}%`
         : phase === 'PRESSURE'
-          ? evidence.pressure === 'HEAVY' ? 'AFLOJÁ SIN RETIRAR EL DEDO' : 'PROBÁ PUNTA O YEMA CON CONTACTO SUAVE'
+          ? evidence.pressure === 'HEAVY' ? 'AFLOJA SIN RETIRAR LA YEMA' : 'APOYA MÁS SUPERFICIE DE LA YEMA'
           : phase === 'SETTLING'
             ? 'REUNIENDO SEÑAL'
           : 'MANTÉN EL DEDO ASÍ';
