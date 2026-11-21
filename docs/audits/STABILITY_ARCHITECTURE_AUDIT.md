@@ -1123,6 +1123,33 @@ Líneas revisadas: 4700; fallas ninguna.
 
 Líneas revisadas: 3152; fallas ninguna.
 
+
+### Revisión de producción: lote 85-99
+
+| Ruta | LOC | Contacto | Continuidad | Óptica | Reset | Fisiología |
+|---|---:|---:|---:|---:|---:|---:|
+| `src/modules/vital-signs/ValidationDataset.ts` | 44 | 0 | 0 | 0 | 0 | 4 |
+| `src/modules/vital-signs/arrhythmia-processor.ts` | 605 | 0 | 10 | 0 | 0 | 2 |
+| `src/pages/Index.tsx` | 547 | 42 | 10 | 14 | 13 | 34 |
+**src/pages/Index.tsx sitios críticos:** L65 `reset: resetHeartBeat,`; L71 `resetMorphologyWindow,`; L72 `resetRespirationWindow,`; L76 `reset: resetVitalSigns,`; L104 `reset: resetHeartBeat,`; L108 `resetMorphologyWindow,`; L109 `resetRespirationWindow,`; L136 `resetVitalSigns,`; L138 `resetHeartBeat,`; L142 `resetFingerContactSession: router.resetFingerContactSession,`; L143 `resetSessionRefs: router.resetSessionRefs,`.
+
+| `src/pages/NotFound.tsx` | 31 | 0 | 0 | 0 | 0 | 0 |
+| `src/store/ppg3dSettings.ts` | 56 | 0 | 0 | 0 | 0 | 0 |
+| `src/types/measurements.ts` | 128 | 1 | 0 | 3 | 0 | 7 |
+| `src/utils/CircularBuffer.ts` | 101 | 0 | 0 | 0 | 0 | 0 |
+| `src/utils/RingBuffer.ts` | 76 | 0 | 0 | 0 | 0 | 0 |
+| `src/utils/haptics.ts` | 202 | 14 | 2 | 4 | 0 | 6 |
+| `src/utils/ica.ts` | 283 | 0 | 0 | 10 | 0 | 1 |
+| `src/utils/logger.ts` | 214 | 0 | 0 | 3 | 3 | 0 |
+**src/utils/logger.ts sitios críticos:** L198 `this.frameDeltas.reset();`; L208 `this.reset();`.
+
+| `src/utils/math.ts` | 10 | 0 | 0 | 0 | 0 | 0 |
+| `src/utils/physio.ts` | 70 | 0 | 4 | 0 | 0 | 0 |
+| `src/utils/soundUtils.ts` | 52 | 0 | 0 | 0 | 0 | 0 |
+| `src/utils/stats.ts` | 61 | 0 | 0 | 2 | 0 | 0 |
+
+Líneas revisadas: 2480; fallas ninguna.
+
 ## Próximos controles antes de retirar código
 
 1. Trazar los importadores/consumidores reales de cada módulo y el propietario de cada estado.
