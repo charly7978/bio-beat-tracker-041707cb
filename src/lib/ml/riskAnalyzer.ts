@@ -1,17 +1,17 @@
 import type { VitalSignsResult } from '../../modules/vital-signs/VitalSignsProcessor';
+import { extractPhysiologicalEvidence, type PhysiologicalEvidence } from './physiologicalEvidence';
+
+type RiskDomain = 'cardiovascular' | 'respiratory' | 'arrhythmia' | 'hypertension' | 'hypoxia';
+type RiskCategories = Record<RiskDomain, number | null>;
 
 export interface HealthRiskScore {
-  overall: number;
-  categories: {
-    cardiovascular: number;
-    respiratory: number;
-    arrhythmia: number;
-    hypertension: number;
-    hypoxia: number;
-  };
+  /** Índice heurístico orientativo, no una probabilidad clínica. */
+  overall: number | null;
+  categories: RiskCategories;
   flags: string[];
   recommendations: string[];
-  timeline: 'IMMEDIATE' | 'SOON' | 'MONITOR' | 'NORMAL';
+  timeline: 'IMMEDIATE' | 'SOON' | 'MONITOR' | 'NORMAL' | 'INSUFFICIENT';
+  evidence: PhysiologicalEvidence;
 }
 
 interface RiskWeights {
@@ -23,166 +23,160 @@ interface RiskWeights {
   familyHistory: number;
 }
 
-export class HealthRiskAnalyzer {
-  private readonly REFERENCE_BP_SYS = 120;
-  private readonly REFERENCE_BP_DIA = 80;
-  private readonly REFERENCE_SPO2 = 98;
-  private readonly REFERENCE_HR = 72;
+const WEIGHTS: Record<RiskDomain, number> = {
+  cardiovascular: 0.30,
+  respiratory: 0.15,
+  arrhythmia: 0.20,
+  hypertension: 0.20,
+  hypoxia: 0.15,
+};
 
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+/** Fusionar solamente categorías disponibles; nunca equiparar desconocido a cero. */
+function weightedAvailable(parts: Array<{ value: number | null; weight: number }>): number | null {
+  let total = 0;
+  let weight = 0;
+  for (const part of parts) {
+    if (part.value === null || !Number.isFinite(part.value)) continue;
+    total += clamp01(part.value) * part.weight;
+    weight += part.weight;
+  }
+  return weight > 0 ? clamp01(total / weight) : null;
+}
+
+export class HealthRiskAnalyzer {
   analyze(
     vitals: VitalSignsResult,
     profile?: Partial<RiskWeights>,
     age?: number,
   ): HealthRiskScore {
-    const hr = vitals.heartRate.value ?? 72;
-    const spo2 = vitals.spo2.value ?? 98;
-    const sys = vitals.bloodPressure.value?.systolic ?? 120;
-    const dia = vitals.bloodPressure.value?.diastolic ?? 80;
-    const arrhythmiaScore = vitals.arrhythmia.value?.score ?? 0;
+    const evidence = extractPhysiologicalEvidence(vitals);
+    const hr = evidence.heartRate;
+    const spo2 = evidence.spo2;
+    const bp = evidence.bloodPressure;
+    const respiration = evidence.respiration;
 
-    const cv = this.scoreCardiovascular(hr, sys, dia, profile, age);
-    const resp = this.scoreRespiratory(spo2);
-    const arr = this.scoreArrhythmia(arrhythmiaScore);
-    const htn = this.scoreHypertension(sys, dia);
-    const hyp = this.scoreHypoxia(spo2, hr);
+    const cardio = weightedAvailable([
+      { value: hr === null ? null : clamp01(Math.abs(hr - 72) / 120), weight: 0.45 },
+      { value: bp === null ? null : clamp01(Math.abs(bp.systolic - 120) / 160), weight: 0.35 },
+      { value: bp === null ? null : clamp01(Math.abs(bp.diastolic - 80) / 80), weight: 0.20 },
+    ]);
 
-    const categories = {
-      cardiovascular: cv,
-      respiratory: resp,
-      arrhythmia: arr,
-      hypertension: htn,
-      hypoxia: hyp,
-    };
+    const profileAge = typeof age === 'number' && Number.isFinite(age) ? age : profile?.age;
+    const profileWeight =
+      (typeof profileAge === 'number' && Number.isFinite(profileAge) && profileAge > 40
+        ? clamp01((profileAge - 40) / 60) * 0.1 : 0) +
+      (profile?.smoking ? 0.1 : 0) +
+      (profile?.diabetes ? 0.1 : 0) +
+      (profile?.familyHistory ? 0.05 : 0);
+    const cardiovascular = cardio === null ? null : clamp01(cardio + profileWeight);
 
-    const weights = { cardiovascular: 0.30, respiratory: 0.15, arrhythmia: 0.20, hypertension: 0.20, hypoxia: 0.15 };
-    const overall = Object.entries(categories).reduce(
-      (sum, [k, v]) => sum + v * weights[k as keyof typeof weights], 0,
+    const respiratory = weightedAvailable([
+      { value: spo2 === null ? null : spo2 >= 97 ? 0 : spo2 >= 95 ? 0.2 : spo2 >= 92 ? 0.5 : spo2 >= 88 ? 0.75 : 1, weight: 0.6 },
+      { value: respiration === null ? null : clamp01((respiration - 20) / 20), weight: 0.4 },
+    ]);
+
+    const hypertension = bp === null ? null : clamp01(
+      clamp01((bp.systolic - 120) / 160) * 0.6 +
+      clamp01((bp.diastolic - 80) / 80) * 0.4
     );
 
-    const flags = this.generateFlags(categories, vitals);
-    const timeline = this.determineTimeline(overall, flags);
+    // La frecuencia cardíaca por sí sola NO modifica la estimación de hipoxemia.
+    const hypoxia = spo2 === null ? null : clamp01((98 - spo2) / 15);
+    const arrhythmia = evidence.pulseIrregularity;
+
+    const categories: RiskCategories = {
+      cardiovascular, respiratory, arrhythmia, hypertension, hypoxia,
+    };
+
+    const overall = weightedAvailable(
+      (Object.keys(WEIGHTS) as RiskDomain[]).map(key => ({
+        value: categories[key], weight: WEIGHTS[key],
+      }))
+    );
+    const flags = this.generateFlags(categories, evidence);
+    const timeline = this.determineTimeline(overall, flags, evidence);
 
     return {
-      overall: Math.round(overall * 100) / 100,
-      categories,
-      flags,
-      recommendations: this.generateRecommendations(categories, flags),
-      timeline,
+      overall: overall === null ? null : Math.round(overall * 100) / 100,
+      categories, flags, timeline, evidence,
+      recommendations: this.generateRecommendations(categories, flags, evidence),
     };
   }
 
-  private scoreCardiovascular(
-    hr: number, sys: number, dia: number,
-    profile?: Partial<RiskWeights>, _age?: number,
-  ): number {
-    let score = 0;
-    score += Math.min(1, Math.abs(hr - 72) / 120) * 0.3;
-    score += Math.min(1, Math.abs(sys - 120) / 160) * 0.3;
-    score += Math.min(1, Math.abs(dia - 80) / 80) * 0.2;
-    if (profile?.age) score += Math.min(1, (profile.age - 40) / 60) * 0.1;
-    if (profile?.smoking) score += 0.1;
-    if (profile?.diabetes) score += 0.1;
-    if (profile?.familyHistory) score += 0.05;
-    return Math.min(1, Math.max(0, score));
-  }
-
-  private scoreRespiratory(spo2: number): number {
-    if (spo2 >= 97) return 0;
-    if (spo2 >= 95) return 0.2;
-    if (spo2 >= 92) return 0.5;
-    if (spo2 >= 88) return 0.75;
-    return 1;
-  }
-
-  private scoreArrhythmia(score: number): number {
-    return Math.min(1, Math.max(0, score));
-  }
-
-  private scoreHypertension(sys: number, dia: number): number {
-    const sysScore = Math.min(1, Math.max(0, (sys - 120) / 160));
-    const diaScore = Math.min(1, Math.max(0, (dia - 80) / 80));
-    return sysScore * 0.6 + diaScore * 0.4;
-  }
-
-  private scoreHypoxia(spo2: number, hr: number): number {
-    const spo2Risk = Math.min(1, Math.max(0, (98 - spo2) / 15));
-    const hrRisk = hr > 100 ? Math.min(1, (hr - 100) / 80) : 0;
-    return spo2Risk * 0.7 + hrRisk * 0.3;
-  }
-
-  private generateFlags(
-    categories: HealthRiskScore['categories'],
-    vitals: VitalSignsResult,
-  ): string[] {
+  private generateFlags(categories: RiskCategories, evidence: PhysiologicalEvidence): string[] {
     const flags: string[] = [];
-    const hr = vitals.heartRate.value ?? 0;
-    const spo2 = vitals.spo2.value ?? 100;
-    const sys = vitals.bloodPressure.value?.systolic ?? 0;
-    const dia = vitals.bloodPressure.value?.diastolic ?? 0;
-
-    if (categories.hypertension > 0.7) flags.push('HIPERTENSION_SEVERA');
-    else if (categories.hypertension > 0.4) flags.push('HIPERTENSION_MODERADA');
-    if (categories.hypoxia > 0.7) flags.push('HIPOXIA_SEVERA');
-    else if (categories.hypoxia > 0.4) flags.push('HIPOXIA_MODERADA');
-    if (categories.arrhythmia > 0.7) flags.push('ARRITMIA_SEVERA');
-    if (categories.arrhythmia > 0.4 && categories.arrhythmia <= 0.7) flags.push('ARRITMIA_MODERADA');
-    if (categories.cardiovascular > 0.6) flags.push('RIESGO_CARDIOVASCULAR_ELEVADO');
-    if (hr > 100) flags.push('TAQUICARDIA');
-    if (hr < 50) flags.push('BRADICARDIA');
-    if (sys >= 180 || dia >= 120) flags.push('CRISIS_HIPERTENSIVA');
-    if (spo2 < 90) flags.push('DESATURACION_CRITICA');
-
+    if (categories.hypertension !== null && categories.hypertension > 0.7) flags.push('HIPERTENSION_SEVERA');
+    else if (categories.hypertension !== null && categories.hypertension > 0.4) flags.push('HIPERTENSION_MODERADA');
+    if (categories.hypoxia !== null && categories.hypoxia > 0.7) flags.push('HIPOXIA_SEVERA');
+    else if (categories.hypoxia !== null && categories.hypoxia > 0.4) flags.push('HIPOXIA_MODERADA');
+    if (categories.arrhythmia !== null && categories.arrhythmia > 0.7) flags.push('ARRITMIA_SEVERA');
+    else if (categories.arrhythmia !== null && categories.arrhythmia > 0.4) flags.push('ARRITMIA_MODERADA');
+    if (categories.cardiovascular !== null && categories.cardiovascular > 0.6) flags.push('RIESGO_CARDIOVASCULAR_ELEVADO');
+    if (evidence.heartRate !== null && evidence.heartRate > 100) flags.push('TAQUICARDIA');
+    if (evidence.heartRate !== null && evidence.heartRate < 50) flags.push('BRADICARDIA');
+    if (evidence.bloodPressure !== null &&
+        (evidence.bloodPressure.systolic >= 180 || evidence.bloodPressure.diastolic >= 120)) {
+      flags.push('CRISIS_HIPERTENSIVA');
+    }
+    if (evidence.spo2 !== null && evidence.spo2 < 90) flags.push('DESATURACION_CRITICA');
     return flags;
   }
 
   private determineTimeline(
-    overall: number,
+    overall: number | null,
     flags: string[],
+    evidence: PhysiologicalEvidence,
   ): HealthRiskScore['timeline'] {
-    if (overall > 0.7 || flags.some(f =>
-      ['CRISIS_HIPERTENSIVA', 'DESATURACION_CRITICA', 'HIPOXIA_SEVERA',
-       'HIPERTENSION_SEVERA', 'ARRITMIA_SEVERA'].includes(f),
-    )) return 'IMMEDIATE';
-    if (overall > 0.5 || flags.some(f =>
-      ['HIPERTENSION_MODERADA', 'HIPOXIA_MODERADA', 'ARRITMIA_MODERADA',
-       'RIESGO_CARDIOVASCULAR_ELEVADO'].includes(f),
-    )) return 'SOON';
-    if (overall > 0.2) return 'MONITOR';
+    if (flags.some(f => ['CRISIS_HIPERTENSIVA', 'DESATURACION_CRITICA',
+      'HIPOXIA_SEVERA', 'HIPERTENSION_SEVERA', 'ARRITMIA_SEVERA'].includes(f))) return 'IMMEDIATE';
+    if (flags.some(f => ['HIPERTENSION_MODERADA', 'HIPOXIA_MODERADA',
+      'ARRITMIA_MODERADA', 'RIESGO_CARDIOVASCULAR_ELEVADO'].includes(f))) return 'SOON';
+    if (overall !== null && overall > 0.2) return 'MONITOR';
+    // No etiquetar NORMAL a un solo pulso o a datos parcialmente ausentes.
+    if (evidence.observedCount < 3 || overall === null) return 'INSUFFICIENT';
     return 'NORMAL';
   }
 
   private generateRecommendations(
-    categories: HealthRiskScore['categories'],
+    categories: RiskCategories,
     flags: string[],
+    evidence: PhysiologicalEvidence,
   ): string[] {
     const recs: string[] = [];
-    if (flags.includes('CRISIS_HIPERTENSIVA')) {
-      recs.push('Busque atención médica de URGENCIA inmediatamente');
+    if (evidence.observedCount < 3) {
+      recs.push('Evaluación parcial: faltan señales verificables. La ausencia de datos no indica normalidad.');
     }
-    if (flags.includes('DESATURACION_CRITICA')) {
-      recs.push('Administre oxígeno si está disponible. Acuda a emergencias');
+    if (flags.includes('DESATURACION_CRITICA') || flags.includes('HIPOXIA_SEVERA')) {
+      recs.push('La estimación óptica sugiere saturación baja: compruebe con un oxímetro de referencia y busque atención urgente si hay síntomas.');
+    }
+    if (flags.includes('CRISIS_HIPERTENSIVA')) {
+      recs.push('La estimación de presión es elevada: confirme con un tensiómetro validado; solicite atención urgente si hay síntomas de alarma.');
     }
     if (flags.includes('HIPERTENSION_SEVERA') || flags.includes('HIPERTENSION_MODERADA')) {
-      recs.push('Monitore su presión arterial diariamente. Consulte a su médico para ajustar medicación');
-    }
-    if (flags.includes('HIPOXIA_MODERADA')) {
-      recs.push('Realice ejercicios de respiración profunda. Consulte a su médico si empeora');
+      recs.push('Compruebe la presión con un tensiómetro validado antes de tomar decisiones.');
     }
     if (flags.includes('ARRITMIA_SEVERA') || flags.includes('ARRITMIA_MODERADA')) {
-      recs.push('Evite cafeína y alcohol. Realice un ECG de confirmación con su médico');
+      recs.push('Se observó irregularidad de pulso; un ECG es necesario para identificar el ritmo eléctrico.');
     }
     if (flags.includes('TAQUICARDIA')) {
-      recs.push('Descanse y evite esfuerzos. Si persiste, consulte a su médico');
+      recs.push('Pulso elevado: interprete junto con actividad, síntomas y respiración, no como sustituto de SpO2.');
     }
     if (flags.includes('BRADICARDIA')) {
-      recs.push('Si presenta mareos o desmayos, acuda a emergencias');
+      recs.push('Pulso bajo: confirme la lectura si persiste o aparecen síntomas.');
     }
-    if (categories.hypoxia > 0.2 && categories.hypoxia <= 0.4) {
-      recs.push('Manténgase hidratado. Ventile bien el área donde se encuentra');
+    if (evidence.context.includes('DESCENSO_OPTICO_Y_RESPIRACION_ELEVADA')) {
+      recs.push('Saturación óptica y respiración cambiaron juntas: esta concordancia merece verificación independiente.');
     }
-    if (flags.length === 0) {
-      recs.push('Sus signos vitales se encuentran dentro de parámetros normales');
-      recs.push('Mantenga una dieta equilibrada y ejercicio regular');
+    if (evidence.context.includes('PULSO_ELEVADO_CON_SATURACION_CONSERVADA')) {
+      recs.push('Pulso elevado con saturación conservada: no inferir oxígeno bajo solamente a partir del pulso.');
+    }
+    if (recs.length === 0 && evidence.observedCount >= 3 && flags.length === 0) {
+      recs.push('No aparecen alertas en los indicadores disponibles; estos índices no equivalen a una evaluación clínica.');
+    }
+    if (recs.length === 0) {
+      recs.push('Resultados orientativos; complete las señales de mejor calidad y verifique lecturas inesperadas.');
     }
     return recs;
   }
