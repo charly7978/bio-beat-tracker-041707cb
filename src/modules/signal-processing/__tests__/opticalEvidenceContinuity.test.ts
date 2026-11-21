@@ -56,7 +56,7 @@ describe('optical evidence continuity uses one physical regime', () => {
     const scene = establishedScene();
     try {
       const original = AdaptivePixelRoi.prototype.processFrame;
-      vi.spyOn(AdaptivePixelRoi.prototype, 'processFrame').mockImplementation(function (...args) {
+      vi.spyOn(AdaptivePixelRoi.prototype, 'processFrame').mockImplementation(function (this: AdaptivePixelRoi, ...args) {
         const roi = original.apply(this, args);
         return {
           ...roi,
@@ -88,7 +88,7 @@ describe('optical evidence continuity uses one physical regime', () => {
     try {
       const previousEpoch = scene.latest.diagnostics!.continuity!.epoch;
       const original = AdaptivePixelRoi.prototype.processFrame;
-      vi.spyOn(AdaptivePixelRoi.prototype, 'processFrame').mockImplementation(function (...args) {
+      vi.spyOn(AdaptivePixelRoi.prototype, 'processFrame').mockImplementation(function (this: AdaptivePixelRoi, ...args) {
         const roi = original.apply(this, args);
         return {
           ...roi,
