@@ -875,6 +875,7 @@ export function drawWellFingerprintGuide(
   view: WellGuideView,
   palette: WellGuidePalette,
   _font?: string,
+  marksAlpha = 1,
 ): void {
   const locked = view.phase === 'LOCKED';
   const searching = view.phase === 'SEARCH';
@@ -882,13 +883,16 @@ export function drawWellFingerprintGuide(
   // (evita cualquier texto flotante cuando el monitor está parado).
   if (view.phase === 'INACTIVE') return;
 
+  const baseAlpha = ctx.globalAlpha;
+  const markFade = clamp01(marksAlpha);
   ctx.save();
   traceQuad(ctx, geo);
   ctx.clip();
   // La guía es un decal SUTIL sobre la yema: todas sus crestas, haces y anillos
-  // se escalan a la vez para quedar subordinados al vídeo de sangre. El zócalo
-  // se repone a su alpha antes de pintarse (el texto va en otra pasada).
-  ctx.globalAlpha *= WELL_VEIL.GUIDE_SCALE;
+  // se escalan a la vez para quedar subordinados al vídeo de sangre. `markFade`
+  // los desvanece al formarse el corazón (∝ 1−heartMorph) sin tocar el zócalo de
+  // contraste del texto, que se repone a `baseAlpha` antes de pintarse.
+  ctx.globalAlpha = baseAlpha * WELL_VEIL.GUIDE_SCALE * markFade;
 
   // 1) DIANA: fija en el centro óptico de la lente. Es la referencia.
   //    Sin `shadowBlur`: el halo sobre trazos es de lo más caro del canvas 2D y
@@ -941,7 +945,7 @@ export function drawWellFingerprintGuide(
   //    alpha (el zócalo no es guía: da contraste al texto). Las líneas las
   //    pinta el monitor DESPUÉS con `drawWellGuideText`: ni la onda tapa la
   //    instrucción ni un degradado vuelve a teñir la señal.
-  ctx.globalAlpha /= WELL_VEIL.GUIDE_SCALE;
+  ctx.globalAlpha = baseAlpha;
   drawWellScrimFill(ctx, geo);
 
   ctx.restore();

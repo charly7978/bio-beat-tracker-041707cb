@@ -15,6 +15,14 @@ import {
   drawWaveRibbon3D,
   backlightDepth,
   makeProjector,
+  heartScreenPolygon,
+  resampleClosedPolygon,
+  alignClosedPolygon,
+  morphFingerToHeart,
+  scalePolygonAboutCentroid,
+  computeHeartWindowPolygon,
+  HEART_BEAT_SCALE,
+  HEART_BEAT_GLOW_MAX,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 import type { FingerSilhouette } from '../fingerSilhouetteTracker';
@@ -649,6 +657,307 @@ describe('visor de captura frontal', () => {
       });
       expect(fallback.profile.vTop).toBeCloseTo(0, 6);
       expect(fallback.profile.vBottom).toBeCloseTo(1, 6);
+    });
+  });
+
+  describe('corazón — mórfico dedo→corazón y latido real', () => {
+    it('genera un corazón cerrado, con un punto mínimo inferior (punta) y anchura máxima arriba', () => {
+      const cx = 100, cy = 100, hw = 40, hh = 40;
+      const heart = heartScreenPolygon(cx, cy, hw, hh, 120);
+      expect(heart.length).toBe(120);
+      // Todos los puntos finitos.
+      for (const pt of heart) {
+        expect(Number.isFinite(pt.x)).toBe(true);
+        expect(Number.isFinite(pt.y)).toBe(true);
+      }
+      const ys = heart.map((p) => p.y);
+      const xs = heart.map((p) => p.x);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      // La punta del corazón (abajo) está por debajo del centro; los lobulos (arriba) por encima.
+      expect(minY).toBeLessThan(cy);
+      expect(maxY).toBeGreaterThan(cy);
+      // El ancho máximo se da en la zona superior (lobulos), no en la punta inferior.
+      const nearTop = heart.filter((p) => p.y < cy - hh * 0.2);
+      const nearBottom = heart.filter((p) => p.y > cy + hh * 0.4);
+      const widthOf = (arr: { x: number }[]) =>
+        arr.length ? Math.max(...arr.map((p) => p.x)) - Math.min(...arr.map((p) => p.x)) : 0;
+      expect(widthOf(nearTop)).toBeGreaterThan(widthOf(nearBottom));
+      // Cabe dentro de su caja envolvente esperada (no se desborda).
+      expect(Math.min(...xs)).toBeGreaterThan(cx - hw - 1);
+      expect(Math.max(...xs)).toBeLessThan(cx + hw + 1);
+    });
+
+    it('remuestrea un polígono cerrado a n puntos equidistribuidos por longitud de arco', () => {
+      // Cuadrado de 100×100: perímetro 400; 8 puntos → paso 50.
+      const square = [
+        { x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 },
+      ];
+      const pts = resampleClosedPolygon(square, 8);
+      expect(pts.length).toBe(8);
+      // Conteo de puntos por lado: 2 esquinas + 1 punto medio por lado = 8.
+      // Comprueba que hay puntos intermedios (no sólo las 4 esquinas).
+      const distinct = new Set(pts.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`));
+      expect(distinct.size).toBeGreaterThan(4);
+      // Todos finitos y dentro del cuadrado.
+      for (const p of pts) {
+        expect(p.x).toBeGreaterThanOrEqual(-0.001);
+        expect(p.x).toBeLessThanOrEqual(100.001);
+        expect(p.y).toBeGreaterThanOrEqual(-0.001);
+        expect(p.y).toBeLessThanOrEqual(100.001);
+      }
+    });
+
+    it('alinea el arranque del corazón al dedo minimizando el coste cíclico', () => {
+      // Anillo (colapsa a círculo) y un desplazamiento cíclico: alinear debe
+      // recuperar el mismo orden (coste mínimo desplazamiento 0).
+      const ring = Array.from({ length: 12 }, (_, i) => {
+        const a = (i / 12) * Math.PI * 2;
+        return { x: Math.cos(a) * 50, y: Math.sin(a) * 50 };
+      });
+      const shifted = ring.map((_, i) => ring[(i + 3) % ring.length]);
+      const aligned = alignClosedPolygon(shifted, ring);
+      // Alinear el desplazado contra el original debe devolver (aprox.) el original.
+      for (let i = 0; i < ring.length; i++) {
+        expect(aligned[i].x).toBeCloseTo(ring[i].x, 4);
+        expect(aligned[i].y).toBeCloseTo(ring[i].y, 4);
+      }
+    });
+
+    it('el mórfico en t=0 es el dedo y en t=1 es el corazón (mismos puntos, alineado)', () => {
+      const finger = Array.from({ length: 20 }, (_, i) => {
+        const v = i / 20;
+        return { x: 100 + Math.sin(v * Math.PI) * 30, y: 50 + v * 120 };
+      });
+      const heart = heartScreenPolygon(100, 110, 40, 40, 20);
+      const at0 = morphFingerToHeart(finger, heart, 0, 20);
+      const at1 = morphFingerToHeart(finger, heart, 1, 20);
+      expect(at0.length).toBe(20);
+      expect(at1.length).toBe(20);
+      // t=0 reproduce la forma del dedo (remuestreada): cada punto ≈ start del dedo.
+      // Comprobamos que difieren de la forma del corazón (no colapsan a un punto).
+      const spread = (arr: { x: number; y: number }[]) => {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const p of arr) {
+          minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+          minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+        }
+        return { w: maxX - minX, h: maxY - minY };
+      };
+      expect(spread(at0).h).toBeGreaterThan(50);
+      expect(spread(at1).w).toBeGreaterThan(10);
+      // El mórfico intermedio es intermedio: no degenera.
+      const mid = morphFingerToHeart(finger, heart, 0.5, 20);
+      expect(spread(mid).w).toBeGreaterThan(0);
+    });
+
+    it('la escala del latido agranda el corazón alrededor de su centroide y 1 no cambia nada', () => {
+      const heart = heartScreenPolygon(100, 100, 40, 40, 60);
+      const bigger = scalePolygonAboutCentroid(heart, 1 + HEART_BEAT_SCALE);
+      // Centroide invariante.
+      const centroid = (arr: { x: number; y: number }[]) => {
+        let cx = 0, cy = 0;
+        for (const p of arr) { cx += p.x; cy += p.y; }
+        return { x: cx / arr.length, y: cy / arr.length };
+      };
+      const c0 = centroid(heart);
+      const c1 = centroid(bigger);
+      expect(c1.x).toBeCloseTo(c0.x, 6);
+      expect(c1.y).toBeCloseTo(c0.y, 6);
+      // La distancia media al centroide crece.
+      const meanDist = (arr: { x: number; y: number }[], c: { x: number; y: number }) =>
+        arr.reduce((s, p) => s + Math.hypot(p.x - c.x, p.y - c.y), 0) / arr.length;
+      expect(meanDist(bigger, c1)).toBeGreaterThan(meanDist(heart, c0));
+      // scale=1 → idéntico.
+      const same = scalePolygonAboutCentroid(heart, 1);
+      for (let i = 0; i < heart.length; i++) {
+        expect(same[i].x).toBeCloseTo(heart[i].x, 6);
+        expect(same[i].y).toBeCloseTo(heart[i].y, 6);
+      }
+    });
+
+    it('computeHeartWindowPolygon: null en heartMorph=0 y corazón puro en heartMorph=1', () => {
+      const state = makeState();
+      const proj = makeProjector(state);
+      const zn = proj.zNear + 0.5;
+      const zf = proj.zFar;
+      const profile = anatomicalFingerProfile();
+
+      // Sin mórfico → null (render idéntico al dedo).
+      expect(computeHeartWindowPolygon(proj, 140, zn, zf, profile, 0, 1)).toBeNull();
+
+      const heart = computeHeartWindowPolygon(proj, 140, zn, zf, profile, 1, 1);
+      expect(heart).not.toBeNull();
+      expect(heart!.length).toBeGreaterThanOrEqual(12);
+      // El corazón cabecero tiene punta abajo y lobulos arriba (Y invertida en pantalla).
+      const ys = heart!.map((p) => p.y);
+      const midY = (Math.min(...ys) + Math.max(...ys)) / 2;
+      expect(Math.min(...ys)).toBeLessThan(midY); // lobulos arriba
+      expect(Math.max(...ys)).toBeGreaterThan(midY); // punta abajo
+
+      // beatScale > 1 (latido) agranda el corazón.
+      const beating = computeHeartWindowPolygon(proj, 140, zn, zf, profile, 1, 1 + HEART_BEAT_SCALE);
+      const spread = (arr: { x: number; y: number }[]) => {
+        let minX = Infinity, maxX = -Infinity;
+        for (const p of arr) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); }
+        return maxX - minX;
+      };
+      expect(spread(beating!)).toBeGreaterThan(spread(heart!));
+    });
+
+    it('el corazón en t=1 queda CENTRADO y dimensionado a la caja del dedo (tamaño yema)', () => {
+      const state = makeState();
+      const proj = makeProjector(state);
+      const zn = proj.zNear + 0.5;
+      const zf = proj.zFar;
+      const profile = anatomicalFingerProfile();
+      const bounds = (arr: { x: number; y: number }[]) => {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const p of arr) {
+          minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+          minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+        }
+        return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+      };
+      // Caja del dedo a partir de su propio polígono muestreado (mismo muestreo).
+      const finger = sampleFingerProfileForTest(proj, 140, zn, zf, profile);
+      const fb = bounds(finger);
+      const heart = computeHeartWindowPolygon(proj, 140, zn, zf, profile, 1, 1)!;
+      const hb = bounds(heart);
+      // Centrado en la caja del dedo (centros coinciden dentro de tolerancia).
+      expect(hb.cx).toBeCloseTo(fb.cx, 0);
+      expect(hb.cy).toBeCloseTo(fb.cy, 0);
+      // El corazón ocupa ~0.82 del ancho y ~0.90 del alto del dedo (fracciones de ajuste).
+      expect(hb.w / fb.w).toBeCloseTo(0.82, 1);
+      expect(hb.h / fb.h).toBeCloseTo(0.90, 1);
+    });
+
+    it('el mórfico intermedio es finito y no degenera (sin NaN, área positiva)', () => {
+      const state = makeState();
+      const proj = makeProjector(state);
+      const zn = proj.zNear + 0.5;
+      const zf = proj.zFar;
+      const profile = anatomicalFingerProfile();
+      for (const t of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+        const poly = computeHeartWindowPolygon(proj, 140, zn, zf, profile, t, 1)!;
+        expect(poly.length).toBeGreaterThanOrEqual(12);
+        let area2 = 0;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          expect(Number.isFinite(a.x) && Number.isFinite(a.y)).toBe(true);
+          area2 += a.x * b.y - b.x * a.y;
+        }
+        // Área no nula y con sentido definido (no colapsa a una línea).
+        expect(Math.abs(area2)).toBeGreaterThan(1);
+      }
+    });
+
+    it('guarda ante geometría degenerada: null si no hay plano válido', () => {
+      const state = makeState();
+      const proj = makeProjector(state);
+      const profile = anatomicalFingerProfile();
+      // halfW<=0 o zf<=zn → sin corazón (evita polígonos puntuales/NaN).
+      expect(computeHeartWindowPolygon(proj, 0, 1, 5, profile, 1, 1)).toBeNull();
+      expect(computeHeartWindowPolygon(proj, 140, 5, 5, profile, 1, 1)).toBeNull();
+    });
+
+    it('la escena expone el corazón sólo con heartMorph y late con el sweepPulse del render', () => {
+      const state = makeState();
+      state.props = {
+        isMonitoring: true,
+        diagnostics: { acquisitionStage: 'READY', placementEvidence: undefined },
+      } as unknown as PpgRenderState['props'];
+      const source = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
+
+      // Sin heartMorph → sin corazón.
+      const noHeart = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1 });
+      expect(noHeart.heartMorph).toBe(0);
+      expect(noHeart.heartPolygon).toBeNull();
+
+      // Con heartMorph=1 y latido pleno (sweepPulse=1, señal plena) → corazón que late.
+      state.sweepPulse = 1;
+      state.signalStrength = 1;
+      const withHeart = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1, heartMorph: 1 });
+      expect(withHeart.heartMorph).toBe(1);
+      expect(withHeart.beatPulse).toBeCloseTo(1, 6);
+      expect(withHeart.beatScale).toBeCloseTo(1 + HEART_BEAT_SCALE, 6);
+      expect(withHeart.heartPolygon).not.toBeNull();
+
+      // Sin latido (sweepPulse=0) → beatScale=1 (no inventa pulso).
+      state.sweepPulse = 0;
+      const rest = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1, heartMorph: 1 });
+      expect(rest.beatScale).toBe(1);
+
+      // Animación "inteligente": con señal DÉBIL el latido es más leve que con señal plena.
+      state.sweepPulse = 1;
+      state.signalStrength = 0;
+      const weak = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1, heartMorph: 1 });
+      expect(weak.beatPulse).toBeLessThan(withHeart.beatPulse);
+      expect(weak.beatScale).toBeLessThan(withHeart.beatScale);
+
+      // beatScale del bucle (envolvente de latido) manda sobre sweepPulse.
+      state.signalStrength = 1;
+      const env = buildPreviewWellScene(state, source, {
+        alpha: 1, expansion: 1, heartMorph: 1, beatScale: 1 + HEART_BEAT_SCALE * 0.5,
+      });
+      expect(env.beatPulse).toBeCloseTo(0.5, 6);
+    });
+
+    it('con movimiento reducido el corazón no late (beatScale=1) aunque haya sweepPulse', () => {
+      const state = makeState();
+      state.props = { isMonitoring: true, diagnostics: { acquisitionStage: 'READY' } } as unknown as PpgRenderState['props'];
+      state.reducedMotion = true;
+      state.sweepPulse = 1;
+      const scene = buildPreviewWellScene(state, null, { alpha: 1, expansion: 1, heartMorph: 1 });
+      expect(scene.beatPulse).toBe(0);
+      expect(scene.beatScale).toBe(1);
+      // beatPulse 0 → el brillo del latido no debe encenderse.
+      expect(scene.beatPulse * HEART_BEAT_GLOW_MAX).toBe(0);
+    });
+
+    it('drawPreviewWell3D pinta el destello del latido y no lo pinta sin latido', () => {
+      // Cuenta los addColorStop con color de brillo cardíaco '255, 92, 92'.
+      const countBeatGlow = (sweepPulse: number): number => {
+        const state = makeState();
+        state.props = {
+          isMonitoring: true,
+          diagnostics: { acquisitionStage: 'READY' },
+        } as unknown as PpgRenderState['props'];
+        state.sweepPulse = sweepPulse;
+        const stops: string[] = [];
+        const grad = () => {
+          const g: { offset: number; color: string }[] = [];
+          return { addColorStop: (o: number, c: string) => { g.push({ offset: o, color: c }); } , __g: g };
+        };
+        let currentAlpha = 1;
+        const ctx = new Proxy({
+          get globalAlpha() { return currentAlpha; },
+          set globalAlpha(v: number) { currentAlpha = v; },
+          fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
+          shadowColor: '', shadowBlur: 0, lineCap: '', lineJoin: '', lineDashOffset: 0,
+          save() {}, restore() {}, beginPath() {}, closePath() {}, clip() {}, fill() {},
+          stroke() {}, fillRect() {}, strokeRect() {}, rect() {}, moveTo() {}, lineTo() {},
+          arc() {}, ellipse() {}, setLineDash() {}, translate() {}, rotate() {},
+          measureText: (v: string) => ({ width: v.length * 6 }),
+          createLinearGradient: () => {
+            const g = grad();
+            return { addColorStop: (o: number, c: string) => { g.addColorStop(o, c); stops.push(c); } };
+          },
+          createRadialGradient: () => {
+            const g = grad();
+            return { addColorStop: (o: number, c: string) => { g.addColorStop(o, c); stops.push(c); } };
+          },
+          fillText: () => {},
+          drawImage: () => {},
+        }, { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => undefined) }) as unknown as CanvasRenderingContext2D;
+        const source = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
+        const scene = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1, heartMorph: 1 });
+        drawPreviewWell3D(ctx, state, source, undefined, { alpha: 1, expansion: 1, heartMorph: 1 }, scene);
+        return stops.filter((c) => c.includes('255, 92, 92')).length;
+      };
+
+      expect(countBeatGlow(1)).toBeGreaterThan(0); // con latido → hay destello
+      expect(countBeatGlow(0)).toBe(0); // sin latido → no hay destello
     });
   });
 });

@@ -26,6 +26,7 @@ import {
   drawGrid3DLines,
   drawPreviewWell3D,
   drawPreviewWellText,
+  HEART_BEAT_SCALE,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker, type FingerSilhouette } from '@/lib/ui/fingerSilhouetteTracker';
@@ -138,9 +139,12 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const videoWellRef = useRef<HTMLVideoElement | null>(null);
   /** Rastreador de la silueta REAL del dedo (presentación; no mide constantes). */
   const silhouetteTrackerRef = useRef<FingerSilhouetteTracker | null>(null);
-  /** Estado suavizado de la ventana (opacidad/expansión 3D/morfología); sólo presentación. */
-  const previewAnimRef = useRef({ alpha: 0, expansion: 0.16, morph: 0, init: false });
+  /** Estado suavizado de la ventana (opacidad/expansión 3D/morfología/corazón); sólo presentación. */
+  const previewAnimRef = useRef({ alpha: 0, expansion: 0.16, morph: 0, heartMorph: 0, init: false });
   const previewAnimAtRef = useRef(0);
+  /** Envolvente del latido del corazón (0..1): flanco de subida en picos REALES. */
+  const heartBeatRef = useRef(0);
+  const prevPeakRef = useRef(false);
 
   const propsRef = useRef({
     value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
@@ -225,6 +229,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ecgEstimateRef.current = undefined;
       clockOffsetRef.current = null;
       silhouetteTrackerRef.current?.reset();
+      // Reinicia el estado del corazón: nueva captura → vuelve al dedo, sin latido.
+      previewAnimRef.current.heartMorph = 0;
+      heartBeatRef.current = 0;
+      prevPeakRef.current = false;
       hasSamplesRef.current = false; setHasSamples(false);
     }
   }));
@@ -571,26 +579,57 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const targetExpansion = p.isMonitoring ? (hasContact ? contactExpansion : 0.16) : 0;
       // Morfología: 0 = perfil anatómico de reserva, 1 = contorno medido exacto.
       const targetMorph = p.isMonitoring && silhouette?.exact ? 1 : 0;
+      // Corazón: sólo con captura ÓPTIMA (colocación LOCKED/READY) y dedo presente.
+      // No se ata a silhouette.exact: si el tracker no da contorno, el corazón se
+      // dimensiona igualmente con el pozo (fallback anatómico) — la señal óptima es
+      // el disparo, no el acierto del silueteador. Es PRESENTACIÓN.
+      const acqReady = p.diagnostics?.acquisitionStage === 'READY';
+      const placeReady = ev?.readiness === 'READY';
+      const targetHeart = p.isMonitoring && acqReady && placeReady ? 1 : 0;
 
       const anim = previewAnimRef.current;
       const dt = previewAnimAtRef.current > 0
         ? Math.min(64, Math.max(1, now - previewAnimAtRef.current))
         : 16;
       previewAnimAtRef.current = now;
+
+      // Envolvente de latido del corazón: dispara en el FLANCO DE SUBIDA del
+      // marcador de pico real (isPeak) y decae exponencialmente cada frame. Así el
+      // latido es un pulso nítido por latido (no una meseta), con decaimiento
+      // garantizado (no puede quedarse congelado) y sin un latido de más. Con
+      // movimiento reducido no late.
+      if (reducedMotionRef.current) {
+        heartBeatRef.current = 0;
+        prevPeakRef.current = p.isPeak === true;
+      } else {
+        const peak = p.isPeak === true;
+        if (peak && !prevPeakRef.current) heartBeatRef.current = 1;
+        prevPeakRef.current = peak;
+        heartBeatRef.current *= Math.exp(-dt / 150);
+        if (heartBeatRef.current < 0.001) heartBeatRef.current = 0;
+      }
+      const beatScale = 1 + HEART_BEAT_SCALE * heartBeatRef.current;
+
       if (reducedMotionRef.current) {
         anim.alpha = p.isMonitoring ? 1 : 0;
         anim.expansion = targetExpansion;
         anim.morph = targetMorph;
+        anim.heartMorph = targetHeart;
       } else {
         if (!anim.init) {
           anim.alpha = p.isMonitoring ? 1 : 0;
           anim.expansion = targetExpansion;
           anim.morph = targetMorph;
+          anim.heartMorph = targetHeart;
           anim.init = true;
         }
         anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 200));
         anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 150));
         anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 220));
+        // Despliegue del corazón: aparición suave y deliberada (~700 ms), retirada
+        // más rápida (~380 ms) para que no persiga un veredicto que ya cambió.
+        const heartTau = targetHeart > anim.heartMorph ? 700 : 380;
+        anim.heartMorph += (targetHeart - anim.heartMorph) * (1 - Math.exp(-dt / heartTau));
       }
 
       // Escena ÚNICA: la misma evidencia → vista → geometría alimentan el pozo y
@@ -601,6 +640,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         expansion: anim.expansion,
         morph: anim.morph,
         silhouette,
+        heartMorph: anim.heartMorph,
+        beatScale,
       };
       const wellScene = buildPreviewWellScene(renderState, videoWellRef.current, wellAnim);
       // Presencia real del pozo → contraste adaptativo de la onda. Sin vídeo no
@@ -678,6 +719,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     ecgInspectionRef.current = undefined;
     clockOffsetRef.current = null;
     silhouetteTrackerRef.current?.reset();
+    // Reinicia el estado del corazón: nueva medición → vuelve al dedo, sin latido.
+    previewAnimRef.current.heartMorph = 0;
+    heartBeatRef.current = 0;
+    prevPeakRef.current = false;
     hasSamplesRef.current = false; setHasSamples(false);
     amplitudeStatsRef.current = { min: -50, max: 50, range: 100 };
     beatHistoryRef.current = [];

@@ -753,6 +753,17 @@ export interface PreviewWellAnim {
   morph?: number;
   /** Silueta real del cuadro (undefined si aún no hay vídeo o no es fiable). */
   silhouette?: FingerSilhouette | null;
+  /**
+   * Mórfico dedo→corazón [0..1]: 0 = contorno del dedo (siempre), 1 = corazón
+   * del tamaño de la yema. Sólo debe tender a 1 con captura ÓPTIMA y silueta
+   * real; es PRESENTACIÓN (no mide ni decide). En 0 el render es idéntico al previo.
+   */
+  heartMorph?: number;
+  /**
+   * Escala del latido del corazón (1 = sin pulso). La alimenta el `sweepPulse`
+   * del render (picos REALES), NUNCA un reloj interno: cero latido inventado.
+   */
+  beatScale?: number;
 }
 
 /**
@@ -859,6 +870,298 @@ export function blendFingerProfiles(
       return av + (bv - av) * m;
     },
   };
+}
+
+// === Corazón: geometría paramétrica y mórfico dedo→corazón =====================
+//
+// Cuando la captura es ÓPTIMA (adquisición READY / colocación LOCKED) y existe una
+// silueta REAL del dedo, la ventana adopta la forma de un corazón del TAMAÑO de la
+// yema medida. Es PRESENTACIÓN pura: no mide, no decide, no inventa latidos — el
+// pulso procede del `sweepPulse` del render, disparado por picos REALES del router.
+//
+// Curva canónica (MathWorld "Heart Curve", forma paramétrica clx):
+//   x(t) = 16 sin³t,  y(t) = 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t,  t∈[0,2π].
+// Se invierte Y para el espacio de pantalla (origen arriba).
+
+/** Punto 2D en el plano de la ventana (coordenadas de pantalla CSS). */
+export interface HeartPoint { x: number; y: number; }
+
+/** Fracción del ancho/alto del contorno del dedo que ocupa el corazón (tamaño yema). */
+const HEART_WIDTH_FRAC = 0.82;
+const HEART_HEIGHT_FRAC = 0.90;
+/** Escala sutil del latido (fracción del tamaño) amplificada por el pulso real [0..1]. */
+export const HEART_BEAT_SCALE = 0.055;
+/** Opacidad máxima del destello interior del corazón en el pico del latido real. */
+export const HEART_BEAT_GLOW_MAX = 0.5;
+/** Muestras del contorno mórfico (subset del muestreo del dedo para coste acotado). */
+const HEART_MORPH_SAMPLES = 56;
+
+/**
+ * Polígono cerrado de un corazón FRONTAL en coordenadas de pantalla, centrado en
+ * (cx,cy) y con semianchos (halfW, halfH). `samples` puntos equidistribuidos en t.
+ * El eje Y se invierte (13cos t... es "arriba" en matemáticas → arriba en pantalla).
+ */
+export function heartScreenPolygon(
+  cx: number,
+  cy: number,
+  halfW: number,
+  halfH: number,
+  samples = HEART_MORPH_SAMPLES,
+): HeartPoint[] {
+  const n = Math.max(12, Math.round(samples));
+  const pts: HeartPoint[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * Math.PI * 2;
+    const s = Math.sin(t);
+    const hx = 16 * s * s * s;
+    const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+    // hx∈[-16,16] → [-1,1]; hy∈[-17,12] → invertimos y normalizamos por 17.
+    pts.push({ x: cx + (hx / 16) * halfW, y: cy - (hy / 17) * halfH });
+  }
+  return pts;
+}
+
+/** Polígono cerrado de prueba (anillo) usado por los tests de mórfico. */
+function signedArea2(poly: HeartPoint[]): number {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    a += p.x * q.y - q.x * p.y;
+  }
+  return a * 0.5;
+}
+
+/** Longitud del contorno cerrado. */
+function polygonPerimeter(poly: HeartPoint[]): number {
+  let len = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    len += Math.hypot(q.x - p.x, q.y - p.y);
+  }
+  return len;
+}
+
+/**
+ * Remuestrea un polígono cerrado a `n` puntos equidistribuidos por LONGITUD DE ARCO
+ * (no por índice). Así el contorno del dedo (muestreado por filas, densidad
+ * irregular) y el del corazón (paramétrico, uniforme) comparten parametrización y
+ * el mórfico no retuerce la forma.
+ */
+export function resampleClosedPolygon(poly: HeartPoint[], n: number): HeartPoint[] {
+  const count = Math.max(3, Math.round(n));
+  if (poly.length === 0) return [];
+  if (poly.length === 1) return new Array(count).fill(poly[0]).map((p) => ({ x: p.x, y: p.y }));
+  const total = polygonPerimeter(poly);
+  if (total <= 1e-9) return new Array(count).fill(poly[0]).map((p) => ({ x: p.x, y: p.y }));
+  const step = total / count;
+  const out: HeartPoint[] = [];
+  let segIdx = 0;
+  let segStart = poly[0];
+  let segEnd = poly[1 % poly.length];
+  let segLen = Math.hypot(segEnd.x - segStart.x, segEnd.y - segStart.y);
+  let acc = 0;
+  for (let k = 0; k < count; k++) {
+    const target = k * step;
+    while (acc + segLen < target && segIdx < poly.length) {
+      acc += segLen;
+      segIdx++;
+      segStart = poly[segIdx % poly.length];
+      segEnd = poly[(segIdx + 1) % poly.length];
+      segLen = Math.hypot(segEnd.x - segStart.x, segEnd.y - segStart.y);
+    }
+    const t = segLen > 1e-9 ? (target - acc) / segLen : 0;
+    out.push({ x: segStart.x + (segEnd.x - segStart.x) * t, y: segStart.y + (segEnd.y - segStart.y) * t });
+  }
+  return out;
+}
+
+/**
+ * ALINEA el polígono `poly` (remuestreado) al `ref` para el mórfico: elige el
+ * desplazamiento cíclico que minimiza la suma de distancias cuadradas a `ref`.
+ * Evita que el mórfico "gire" la forma (corazón invertido) al pasar de dedo a
+ * corazón, que tienen puntos de arranque distintos.
+ */
+export function alignClosedPolygon(poly: HeartPoint[], ref: HeartPoint[]): HeartPoint[] {
+  const n = Math.min(poly.length, ref.length);
+  if (n === 0) return poly.slice();
+  let bestShift = 0;
+  let bestCost = Number.POSITIVE_INFINITY;
+  for (let shift = 0; shift < n; shift++) {
+    let cost = 0;
+    for (let i = 0; i < n; i++) {
+      const a = ref[i];
+      const b = poly[(i + shift) % n];
+      cost += (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
+    }
+    if (cost < bestCost) { bestCost = cost; bestShift = shift; }
+  }
+  const out = new Array<HeartPoint>(n);
+  for (let i = 0; i < n; i++) out[i] = poly[(i + bestShift) % n];
+  return out;
+}
+
+/**
+ * Mórfico cerrado dedo→corazón: remuestrea ambos a `samples` puntos por arco,
+ * respeta el SENTIDO (orientación) para que no se crucen, alinea el arranque y
+ * mezcla con `t` [0..1]. Devuelve el polígono resultante (mismo nº de puntos).
+ */
+export function morphFingerToHeart(
+  fingerPoly: HeartPoint[],
+  heartPoly: HeartPoint[],
+  t: number,
+  samples = HEART_MORPH_SAMPLES,
+): HeartPoint[] {
+  const m = clamp(t, 0, 1);
+  const finger = resampleClosedPolygon(fingerPoly, samples);
+  let heart = resampleClosedPolygon(heartPoly, samples);
+  if (finger.length < 3 || heart.length < 3) return heart;
+  // Sentido: si difieren, invierte el corazón para que el barrido no se autocruce.
+  if (Math.sign(signedArea2(finger)) !== Math.sign(signedArea2(heart))) {
+    heart = heart.slice().reverse();
+  }
+  const aligned = alignClosedPolygon(heart, finger);
+  const out = new Array<HeartPoint>(finger.length);
+  for (let i = 0; i < finger.length; i++) {
+    out[i] = {
+      x: finger[i].x + (aligned[i].x - finger[i].x) * m,
+      y: finger[i].y + (aligned[i].y - finger[i].y) * m,
+    };
+  }
+  return out;
+}
+
+/** Escala un polígono cerrado respecto a su centroide (para el latido sutil). */
+export function scalePolygonAboutCentroid(poly: HeartPoint[], scale: number): HeartPoint[] {
+  if (poly.length === 0) return poly;
+  let cx = 0;
+  let cy = 0;
+  for (const p of poly) { cx += p.x; cy += p.y; }
+  cx /= poly.length; cy /= poly.length;
+  return poly.map((p) => ({ x: cx + (p.x - cx) * scale, y: cy + (p.y - cy) * scale }));
+}
+
+/** Vuelca un polígono cerrado al contexto (o a un Path2D) sin asignar en el bucle. */
+export function tracePolygonSink(sink: FingerOutlineSink, poly: HeartPoint[]): void {
+  if (poly.length === 0) return;
+  sink.moveTo(poly[0].x, poly[0].y);
+  for (let i = 1; i < poly.length; i++) sink.lineTo(poly[i].x, poly[i].y);
+  sink.closePath();
+}
+
+/** Muestrea el contorno del perfil del dedo como polígono de pantalla (para mórfico). */
+export function sampleFingerProfilePolygon(
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  profile: FingerProfile,
+  samples = HEART_MORPH_SAMPLES,
+): HeartPoint[] {
+  const zRange = zf - zn;
+  const vTop = clamp(profile.vTop, 0, 1);
+  const vBottom = clamp(profile.vBottom, vTop, 1);
+  const zNear = proj.zNear;
+  const xAt = (u: number, z: number): number => proj.vpX + (u - 0.5) * 2 * halfW * (zNear / z);
+  const yAt = (z: number): number => proj.horizonY + proj.floorSpanY * (zNear / z);
+  const pts: HeartPoint[] = [];
+  // Lado derecho: ápice → base.
+  for (let i = 0; i <= samples; i++) {
+    const v = vTop + (vBottom - vTop) * (i / samples);
+    const z = zn + (1 - v) * zRange;
+    pts.push({ x: xAt(profile.rightAt(v), z), y: yAt(z) });
+  }
+  // Base: arco suave.
+  const rB = profile.rightAt(vBottom);
+  const lB = profile.leftAt(vBottom);
+  const wB = Math.max(0, rB - lB);
+  if (wB > 0.0015) {
+    const cu = (rB + lB) * 0.5;
+    const capDepth = Math.max(0.004, (vBottom - vTop) * 0.05);
+    for (let i = 1; i <= 6; i++) {
+      const a = (i / 6) * Math.PI;
+      const u = cu + Math.cos(a) * wB * 0.5;
+      const v = vBottom + Math.sin(a) * capDepth;
+      const z = zn + (1 - v) * zRange;
+      pts.push({ x: xAt(u, z), y: yAt(z) });
+    }
+  }
+  // Lado izquierdo: base → ápice.
+  for (let i = samples; i >= 0; i--) {
+    const v = vTop + (vBottom - vTop) * (i / samples);
+    const z = zn + (1 - v) * zRange;
+    pts.push({ x: xAt(profile.leftAt(v), z), y: yAt(z) });
+  }
+  return pts;
+}
+
+/** Caja envolvente {minX,minY,maxX,maxY} de un polígono. */
+function polygonBounds(poly: HeartPoint[]): { minX: number; minY: number; maxX: number; maxY: number } {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const p of poly) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Devuelve el polígono de la ventana para el `heartMorph` dado:
+ *  - t≤0.001 → null (se usa el trazado anatómico/medido de siempre).
+ *  - 0<t<1   → mórfico dedo→corazón (mismo nº de puntos, alineado).
+ *  - t≥0.999 → corazón puro, dimensionado a la caja del dedo (tamaño yema).
+ * Late con `beatScale` (1 = sin latido) escalando el corazón alrededor de su
+ * centroide — el pulso procede del render, no de un reloj interno.
+ */
+export function computeHeartWindowPolygon(
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  profile: FingerProfile,
+  heartMorph: number,
+  beatScale: number,
+): HeartPoint[] | null {
+  const t = clamp(heartMorph, 0, 1);
+  if (t <= 0.001) return null;
+  // Guarda ante geometría degenerada (colapso de layout): sin corazón si no hay
+  // plano válido — evita polígonos puntuales o NaN.
+  if (!(halfW > 0) || !(zf > zn) || !Number.isFinite(halfW + zn + zf)) return null;
+  const fingerPoly = sampleFingerProfilePolygon(proj, halfW, zn, zf, profile, HEART_MORPH_SAMPLES);
+  const b = polygonBounds(fingerPoly);
+  const boxW = b.maxX - b.minX;
+  const boxH = b.maxY - b.minY;
+  if (!(boxW > 0.5) || !(boxH > 0.5)) return null;
+  const cx = (b.minX + b.maxX) * 0.5;
+  const cy = (b.minY + b.maxY) * 0.5;
+  // Corazón AJUSTADO a la caja del dedo (tamaño real de la yema): se genera un
+  // corazón unitario, se mide su caja natural y se reescala/centra EXACTO a la
+  // caja del dedo (con un pequeño margen). Así el corazón ocupa la yema, no un
+  // ratio arbitrario, y queda centrado (el reparto Y de la curva es asimétrico).
+  const unit = heartScreenPolygon(0, 0, 1, 1, HEART_MORPH_SAMPLES);
+  const ub = polygonBounds(unit);
+  const uw = Math.max(1e-6, ub.maxX - ub.minX);
+  const uh = Math.max(1e-6, ub.maxY - ub.minY);
+  const targetW = boxW * HEART_WIDTH_FRAC;
+  const targetH = boxH * HEART_HEIGHT_FRAC;
+  const sx = targetW / uw;
+  const sy = targetH / uh;
+  const heartPoly: HeartPoint[] = unit.map((p) => ({
+    x: cx + (p.x - (ub.minX + ub.maxX) * 0.5) * sx,
+    y: cy + (p.y - (ub.minY + ub.maxY) * 0.5) * sy,
+  }));
+  const morphed = morphFingerToHeart(fingerPoly, heartPoly, t, HEART_MORPH_SAMPLES);
+  // El latido sólo se aplica al componente CORAZÓN (∝ t): el dedo no "late" antes
+  // de ser corazón. La escala efectiva tiende a 1 cuando t→0.
+  const effScale = 1 + (beatScale - 1) * t;
+  if (Math.abs(effScale - 1) > 1e-4) return scalePolygonAboutCentroid(morphed, effScale);
+  return morphed;
 }
 
 /** Sumidero de trazado compartido por CanvasRenderingContext2D y Path2D (MDN Path2D: "retain and replay"). */
@@ -1021,6 +1324,25 @@ function buildProfilePath(
   const path = new Path2D();
   traceFingerOutline(path, proj, halfW, zn, zf, profile, samples);
   return path;
+}
+
+// === Caché del Path2D del corazón =============================================
+// Misma idea que FINGER_PATH_CACHE: entre latidos y con geometría/silueta
+// estables, la firma no cambia y se reutiliza la MISMA instancia (evita un
+// `new Path2D()` por frame en reposo). Acotada a 6 entradas.
+const HEART_PATH_CACHE = new Map<string, Path2D>();
+const HEART_PATH_CACHE_LIMIT = 6;
+function heartPathSignature(
+  heartMorph: number,
+  beatScale: number,
+  morph: number,
+  silhouetteRevision: number,
+  halfW: number,
+  zn: number,
+  zf: number,
+): string {
+  const q = (n: number) => Math.round(n * 1000);
+  return [q(heartMorph), q(beatScale), q(morph), silhouetteRevision, q(halfW), q(zn), q(zf)].join('|');
 }
 
 /** Centro horizontal del tejido a media altura del perfil (para glow/viñeta). */
@@ -1276,9 +1598,32 @@ export function buildPreviewWellScene(
     tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '200, 184, 160',
     accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
   };
+  // Corazón: sólo presentación. El bucle de render entrega `beatScale` desde su
+  // propio envolvente de latido (flanco de subida de picos REALES, decaimiento
+  // garantizado por frame), así el latido es un pulso nítido, no una meseta, y no
+  // puede quedarse congelado. Sin ese dato se cae a `sweepPulse`. La intensidad se
+  // modula por la FUERZA de señal real (`signalStrength`): señal débil → latido
+  // más leve (animación "inteligente", adaptada al pulso del usuario).
+  const heartMorph = clamp(anim?.heartMorph ?? 0, 0, 1);
+  const strength = clamp(state.signalStrength ?? 0, 0, 1);
+  const intensity = 0.45 + 0.55 * strength;
+  let beatPulse = 0;
+  if (state.reducedMotion !== true) {
+    if (anim?.beatScale != null) {
+      beatPulse = clamp((anim.beatScale - 1) / HEART_BEAT_SCALE, 0, 1) * intensity;
+    } else {
+      beatPulse = clamp(state.sweepPulse ?? 0, 0, 1) * intensity;
+    }
+  }
+  const beatScale = 1 + HEART_BEAT_SCALE * beatPulse;
+  const heartPolygon = computeHeartWindowPolygon(
+    geo.proj, geo.quad.halfW, geo.quad.zn, geo.quad.zf,
+    profile, heartMorph, beatScale,
+  );
   return {
     hasVideo, evidence, alpha, view, expansion, morph, silhouette, profile,
     geo, palette, isOptimal, plot: state.layout.plot,
+    heartMorph, beatPulse, beatScale, heartPolygon,
   };
 }
 
@@ -1330,8 +1675,11 @@ export function drawPreviewWell3D(
   const p = state.props;
   const nowMs = Number.isFinite(state.now) ? state.now : 0;
   const reduced = state.reducedMotion === true;
-  const { hasVideo, alpha, view, expansion, geo, palette, isOptimal, profile } =
-    scene ?? buildPreviewWellScene(state, source, anim);
+  const resolved = scene ?? buildPreviewWellScene(state, source, anim);
+  const { hasVideo, alpha, view, expansion, geo, palette, isOptimal, profile } = resolved;
+  const heartMorph = resolved.heartMorph;
+  const beatPulse = resolved.beatPulse;
+  const beatScale = resolved.beatScale;
   // Mismo contrato que la cavidad: el estado chiquito no muestra un marco
   // luminoso (ni siquiera anatomizado), sólo un filo casi invisible.
   const frameAlpha = 0.15 + 0.85 * clamp(expansion, 0, 1);
@@ -1363,14 +1711,46 @@ export function drawPreviewWell3D(
   const { proj, quad, farY, nearY } = geo;
   const { tint, accent } = palette;
   const { plot } = state.layout;
+  // Corazón mórfico (sólo si heartMorph>0 y hay Path2D): sustituye el contorno del
+  // dedo por el corazón del tamaño de la yema, con el latido real ya aplicado. Es
+  // la ÚNICA fuente del path de silueta cuando existe; en heartMorph=0 es null y el
+  // render es idéntico al previo (dedo anatómico/medido).
+  const heartPolygon = resolved.heartPolygon;
+  const silhouetteRevision = resolved.silhouette?.revision ?? -1;
+  let heartPath: Path2D | null = null;
+  if (heartPolygon && heartPolygon.length >= 3 && typeof Path2D !== 'undefined') {
+    // Caché del Path2D del corazón: entre latidos (beatScale≈1) y con geometría y
+    // silueta estables, la firma no cambia y se reutiliza la MISMA instancia — así
+    // no se asigna un Path2D por frame en reposo (presión de GC en móvil).
+    const sig = heartPathSignature(heartMorph, beatScale, resolved.morph, silhouetteRevision, quad.halfW, quad.zn, quad.zf);
+    const cached = HEART_PATH_CACHE.get(sig);
+    if (cached) {
+      // LRU: recolocar al final.
+      HEART_PATH_CACHE.delete(sig);
+      HEART_PATH_CACHE.set(sig, cached);
+      heartPath = cached;
+    } else {
+      heartPath = new Path2D();
+      tracePolygonSink(heartPath, heartPolygon);
+      HEART_PATH_CACHE.set(sig, heartPath);
+      if (HEART_PATH_CACHE.size > HEART_PATH_CACHE_LIMIT) {
+        const oldest = HEART_PATH_CACHE.keys().next().value;
+        if (oldest !== undefined) HEART_PATH_CACHE.delete(oldest);
+      }
+    }
+  }
   // Una sola silueta por frame, reutilizada por fill/clip/stroke (MDN Path2D).
   // El perfil puede ser el anatómico (caché LRU) o el contorno MEDIDO (Path2D nuevo).
   // El fallback mantiene el contrato con contextos grabados sin Path2D.
-  const fingerPath = buildProfilePath(proj, quad.halfW, quad.zn, quad.zf, profile);
+  const fingerPath = heartPath ?? buildProfilePath(proj, quad.halfW, quad.zn, quad.zf, profile);
   const traceFinger = () => {
     if (!fingerPath) {
       ctx.beginPath();
-      traceFingerOutline(ctx, proj, quad.halfW, quad.zn, quad.zf, profile, 44);
+      if (heartPolygon && heartPolygon.length >= 3) {
+        tracePolygonSink(ctx, heartPolygon);
+      } else {
+        traceFingerOutline(ctx, proj, quad.halfW, quad.zn, quad.zf, profile, 44);
+      }
     }
   };
   const fillFinger = () => (fingerPath ? ctx.fill(fingerPath) : ctx.fill());
@@ -1416,8 +1796,16 @@ export function drawPreviewWell3D(
     }
   }
 
-  // 1) Cavidad óptica hundida en el piso de la grilla (dorso del teléfono).
-  drawOpticalChamberRecess(ctx, proj, quad.halfW, quad.zn, quad.zf, isOptimal, expansion);
+  // 1) Cavidad óptica hundida en el piso de la grilla (dorso del teléfono). Se
+  //    DESVANECE al formarse el corazón (∝ 1−heartMorph): así la "ventana" deja de
+  //    ser un marco rectangular y su contorno pasa a ser el propio corazón.
+  const chamberFade = 1 - heartMorph;
+  if (chamberFade > 0.002) {
+    ctx.save();
+    ctx.globalAlpha = alpha * chamberFade;
+    drawOpticalChamberRecess(ctx, proj, quad.halfW, quad.zn, quad.zf, isOptimal, expansion);
+    ctx.restore();
+  }
 
   // 2) Silueta anatómica de la yema: ni cuadrado ni círculo — cúpula apical,
   //    pulpejo ancho y fuste hacia la falange.
@@ -1487,7 +1875,7 @@ export function drawPreviewWell3D(
   // 4) Guía sutil y registrada: diana, fantasma en la posición MEDIDA, haz de
   //    corrección y relleno de contraste. El texto se repinta después de la onda
   //    con `drawPreviewWellText` (misma escena, sin recalcular proyección).
-  drawWellFingerprintGuide(ctx, geo, view, palette, FONT);
+  drawWellFingerprintGuide(ctx, geo, view, palette, FONT, 1 - heartMorph);
 
   // 5) Bisel ergonómico y marcas fiduciales milimétricas en las falanges.
   //    El pulso del latido modula el halo del borde: el contorno "respira" con
@@ -1503,19 +1891,24 @@ export function drawPreviewWell3D(
   ctx.lineWidth = isOptimal ? 1.4 : 1.1;
   strokeFinger();
 
-  for (const f of [0.30, 0.55, 0.80]) {
-    const vPos = profile.vTop + (profile.vBottom - profile.vTop) * f;
-    const zPos = quad.zn + (1 - vPos) * (quad.zf - quad.zn);
-    const pR = proj.floorPoint((profile.rightAt(vPos) - 0.5) * 2 * quad.halfW, zPos);
-    const pL = proj.floorPoint((profile.leftAt(vPos) - 0.5) * 2 * quad.halfW, zPos);
-    ctx.beginPath();
-    ctx.moveTo(pR.x - 2, pR.y);
-    ctx.lineTo(pR.x + 4, pR.y);
-    ctx.moveTo(pL.x - 4, pL.y);
-    ctx.lineTo(pL.x + 2, pL.y);
-    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.28 * frameAlpha).toFixed(3)})`;
-    ctx.lineWidth = 1;
-    ctx.stroke();
+  // Marcas fiduciales de las falanges: son REFERENCIAS ANATÓMICAS del dedo, así
+  // que se desvanecen al formarse el corazón (no flotan sobre él).
+  const fiducialAlpha = 0.28 * frameAlpha * (1 - heartMorph);
+  if (fiducialAlpha > 0.004) {
+    for (const f of [0.30, 0.55, 0.80]) {
+      const vPos = profile.vTop + (profile.vBottom - profile.vTop) * f;
+      const zPos = quad.zn + (1 - vPos) * (quad.zf - quad.zn);
+      const pR = proj.floorPoint((profile.rightAt(vPos) - 0.5) * 2 * quad.halfW, zPos);
+      const pL = proj.floorPoint((profile.leftAt(vPos) - 0.5) * 2 * quad.halfW, zPos);
+      ctx.beginPath();
+      ctx.moveTo(pR.x - 2, pR.y);
+      ctx.lineTo(pR.x + 4, pR.y);
+      ctx.moveTo(pL.x - 4, pL.y);
+      ctx.lineTo(pL.x + 2, pL.y);
+      ctx.strokeStyle = `rgba(255, 255, 255, ${fiducialAlpha.toFixed(3)})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
   }
   ctx.restore();
 
@@ -1537,6 +1930,42 @@ export function drawPreviewWell3D(
     ctx.restore();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
+  }
+
+  // 5c) CORAZÓN: se ilumina con cada latido REAL. Un relleno interior cálido RECORTADO
+  //     al corazón cuya opacidad sigue el pulso del render (`beatPulse`, del
+  //     envolvente de latido del bucle = flanco de picos reales) y un refuerzo del
+  //     bisel con el mismo pulso. `heartMorph` gradúa la aparición. Sin latido no
+  //     hay destello (honestidad: no se inventa pulso). Se pinta antes de la onda.
+  //     `globalAlpha` ya trae `alpha`: NO se vuelve a multiplicar (evita alpha²).
+  if (heartPolygon && heartPolygon.length >= 3 && heartMorph > 0.001) {
+    const b = heartPolygon;
+    let hcx = 0;
+    let hcy = 0;
+    for (const pt of b) { hcx += pt.x; hcy += pt.y; }
+    hcx /= b.length; hcy /= b.length;
+    const hb = polygonBounds(b);
+    const glowR = Math.max(8, Math.max(hb.maxX - hb.minX, hb.maxY - hb.minY) * 0.62);
+    const beatA = HEART_BEAT_GLOW_MAX * beatPulse * heartMorph;
+    if (beatA > 0.004) {
+      ctx.save();
+      traceFinger();
+      clipFinger();
+      const hg = ctx.createRadialGradient(hcx, hcy, 0, hcx, hcy, glowR);
+      hg.addColorStop(0, `rgba(255, 92, 92, ${(beatA).toFixed(3)})`);
+      hg.addColorStop(0.5, `rgba(220, 38, 70, ${(beatA * 0.55).toFixed(3)})`);
+      hg.addColorStop(1, 'rgba(120, 16, 40, 0)');
+      ctx.fillStyle = hg;
+      ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+      ctx.restore();
+    }
+    // Borde del corazón: más luminoso con el latido (refuerzo del bisel).
+    ctx.save();
+    traceFinger();
+    ctx.lineWidth = 1.6 + 1.2 * beatPulse;
+    ctx.strokeStyle = `rgba(255, 150, 150, ${((0.30 + 0.5 * beatPulse) * heartMorph * frameAlpha).toFixed(3)})`;
+    strokeFinger();
+    ctx.restore();
   }
 
   // 6) Destello tenue de cristal de zafiro sobre la cámara.
