@@ -25,11 +25,11 @@ La amplitud de la salida aprendida se representa tal como la produce la regresi�
 
 ## Previsualización operativa
 
-La ventana permanece dentro del monitor en 2D y 3D. Su vídeo se dibuja completo, sin recorte, con una sola operación por frame. La superposición ROI corresponde a la región publicada por el procesador y a las dimensiones reales del frame de análisis; no es una diana fija.
+La ventana permanece dentro del monitor en 2D y 3D. Su vídeo se dibuja completo, sin recorte, y se ancla al piso en perspectiva con un muestreo acotado a 12 franjas por frame (`drawFloorWarpedVideoToFinger`), frente a las decenas que se retiraron: es el mínimo necesario para que la imagen quede apoyada sobre la grilla. La superposición ROI corresponde a la región publicada por el procesador y a las dimensiones reales del frame de análisis; no es una diana fija.
 
 La guía prioriza el mensaje del modelo canónico de colocación. Expone cobertura, quietud, pulsación y fracción de imagen sin recorte/subexposición, además de FPS efectivos. Los indicadores no equivalen a fuerza de contacto ni a diagnósticos. La falta de imagen o evidencia se representa con ausencia de datos. Al detener captura se retiran el vídeo y los indicadores anteriores.
 
-Las instrucciones mantienen al menos 11 px en la ventana compacta. La onda y la grilla no se dibujan por encima del texto. Se retiraron el barrido decorativo, la apertura por calidad y la deformación del vídeo en decenas de franjas: consumían recursos y dificultaban interpretar la captura.
+Las instrucciones mantienen al menos 11 px en la ventana compacta (12 px nominales en la línea principal). La onda y la grilla no se dibujan por encima del texto: el zócalo se pinta en una pasada posterior a la onda (`drawPreviewWellScrim`). Se retiraron el barrido decorativo y la apertura por calidad; la deformación del vídeo se limita al anclaje en perspectiva (≤12 franjas) y la transparencia la gobierna `WELL_VEIL` como fuente única.
 
 ## Interacciones y accesibilidad
 

@@ -4,6 +4,7 @@ import {
   computeCapturePreviewLayout,
   mapCapturePreviewRoi,
   drawPreviewWell3D,
+  drawPreviewWellScrim,
   fingerAnatomicalHalfWidth,
   traceAnatomicalFingerPath,
   makeProjector,
@@ -144,6 +145,112 @@ describe('visor de captura frontal', () => {
     expect(texts).toContain('— fps');
     expect(texts.filter(value => value === '—')).toHaveLength(4);
     expect(texts).not.toContain('100%');
+  });
+
+  describe('ventana previsualizadora operativa dentro del monitor', () => {
+    function monitoringState(): PpgRenderState {
+      const state = makeState();
+      state.props = {
+        isMonitoring: true,
+        diagnostics: {
+          acquisitionStage: 'READY',
+          placementEvidence: {
+            pressure: 'IDEAL', pressureScore: 0.5, seal: 0.7, alignment: 0.95,
+            placement: 'CENTERED', readiness: 'READY', pulsatility: 0.8,
+            centroid: { x: 0.5, y: 0.5 }, offset: { x: 0, y: 0 },
+            guidance: { action: 'HOLD' }, etiology: { cause: 'OPTIMAL' },
+          },
+          sqm: { fpsEffective: 30 },
+        },
+      } as unknown as PpgRenderState['props'];
+      state.now = 1600;
+      state.sweepPulse = 0.4;
+      return state;
+    }
+
+    interface DrawCall { sx: number; sy: number; sw: number; sh: number; dw: number; alpha: number }
+    interface TextCall { text: string; x: number; y: number }
+
+    function recordingContext(): {
+      ctx: CanvasRenderingContext2D;
+      draws: DrawCall[];
+      texts: TextCall[];
+    } {
+      const draws: DrawCall[] = [];
+      const texts: TextCall[] = [];
+      let currentAlpha = 1;
+      const ctx = {
+        get globalAlpha() { return currentAlpha; },
+        set globalAlpha(v: number) { currentAlpha = v; },
+        fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
+        shadowColor: '', shadowBlur: 0, lineCap: '', lineJoin: '', lineDashOffset: 0,
+        save() { /* noop */ }, restore() { /* noop */ }, beginPath() { /* noop */ },
+        closePath() { /* noop */ }, clip() { /* noop */ }, fill() { /* noop */ },
+        stroke() { /* noop */ }, fillRect() { /* noop */ }, strokeRect() { /* noop */ },
+        rect() { /* noop */ }, moveTo() { /* noop */ }, lineTo() { /* noop */ },
+        arc() { /* noop */ }, ellipse() { /* noop */ }, setLineDash() { /* noop */ },
+        translate() { /* noop */ }, rotate() { /* noop */ },
+        measureText: (v: string) => ({ width: v.length * 6 }),
+        createLinearGradient: () => ({ addColorStop: () => undefined }),
+        createRadialGradient: () => ({ addColorStop: () => undefined }),
+        fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
+        drawImage: (
+          _s: unknown, sx: number, sy: number, sw: number, sh: number,
+          _dx: number, _dy: number, dw: number,
+        ) => { draws.push({ sx, sy, sw, sh, dw, alpha: currentAlpha }); },
+      };
+      return { ctx: ctx as unknown as CanvasRenderingContext2D, draws, texts };
+    }
+
+    const source = () => ({ readyState: 4, videoWidth: 1920, videoHeight: 1080 }) as HTMLVideoElement;
+
+    it('dibuja el cuadro completo, sin recorte, con transparencia y pocas franjas', () => {
+      const { ctx, draws } = recordingContext();
+      drawPreviewWell3D(ctx, monitoringState(), source(), undefined, { alpha: 1, expansion: 1 });
+      expect(draws.length).toBeGreaterThan(0);
+      expect(draws.length).toBeLessThanOrEqual(14);
+      for (const d of draws) {
+        expect(d.sx).toBe(0);
+        expect(d.sw).toBe(1920);
+        expect(d.sh).toBeGreaterThan(0);
+        expect(d.sh).toBeLessThanOrEqual(1080);
+        expect(d.alpha).toBeGreaterThan(0);
+        expect(d.alpha).toBeLessThanOrEqual(0.5);
+      }
+    });
+
+    it('pinta el zócalo DESPUÉS de la onda: el pozo no dibuja texto y la guía no tiene carteles', () => {
+      const state = monitoringState();
+      const well = recordingContext();
+      const scrim = recordingContext();
+      drawPreviewWell3D(well.ctx, state, source(), undefined, { alpha: 1, expansion: 1, scrim: false });
+      expect(well.texts).toHaveLength(0);
+      drawPreviewWellScrim(scrim.ctx, state, source(), { alpha: 1, expansion: 1 });
+      const texts = scrim.texts;
+      expect(texts.length).toBeGreaterThanOrEqual(2);
+      for (const t of texts) {
+        expect(t.text).not.toMatch(/DESLIZAR|RETROCEDER|AVANZAR|EJE FIJADO|CENTRAR YEMA/);
+      }
+      const geo = computeFloorPreviewGeometry(state, 1);
+      const xs = [geo.quad.nearLeft.x, geo.quad.nearRight.x, geo.quad.farLeft.x, geo.quad.farRight.x];
+      for (const t of texts) {
+        expect(t.x).toBeGreaterThan(Math.min(...xs));
+        expect(t.x).toBeLessThan(Math.max(...xs));
+        expect(t.y).toBeGreaterThan(geo.farY);
+        expect(t.y).toBeLessThan(geo.nearY);
+      }
+    });
+
+    it('arranca chiquita y se adelanta sobre la grilla al confirmar contacto', () => {
+      const state = monitoringState();
+      const small = recordingContext();
+      const big = recordingContext();
+      drawPreviewWell3D(small.ctx, state, source(), undefined, { alpha: 1, expansion: 0.16 });
+      drawPreviewWell3D(big.ctx, state, source(), undefined, { alpha: 1, expansion: 1 });
+      const maxWidth = (calls: DrawCall[]) => Math.max(...calls.map((d) => d.dw));
+      expect(small.draws.length).toBeGreaterThan(0);
+      expect(maxWidth(small.draws)).toBeLessThan(maxWidth(big.draws) * 0.5);
+    });
   });
 
   describe('morfología anatómica del dedo y proyección 3D', () => {

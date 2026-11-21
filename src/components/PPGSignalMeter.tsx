@@ -20,7 +20,7 @@ import {
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
-import { drawGrid3DBackdrop, drawGrid3DLines, drawPreviewWell3D } from '@/lib/ui/ppg3dProjection';
+import { drawGrid3DBackdrop, drawGrid3DLines, drawPreviewWell3D, drawPreviewWellScrim } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
@@ -119,8 +119,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ecgInspectionRef = useRef<{ buffer: CircularBuffer; estimate?: EcgEstimate }>();
   /** <video> de la cámara cacheado para el pozo 3D (se re-resuelve si se desmonta). */
   const videoWellRef = useRef<HTMLVideoElement | null>(null);
-  /** Estado suavizado de la guía de captura (dock/opacidad/expansión 3D); sólo presentación. */
-  const previewAnimRef = useRef({ dock: 0, alpha: 0, expansion: 0.16, init: false });
+  /** Estado suavizado de la ventana (opacidad/expansión 3D); sólo presentación. */
+  const previewAnimRef = useRef({ alpha: 0, expansion: 0.16, init: false });
   const previewAnimAtRef = useRef(0);
 
   const propsRef = useRef({
@@ -520,39 +520,39 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const ev = p.diagnostics?.placementEvidence;
       const hasContact = p.isMonitoring && p.contactState !== 'NO_CONTACT' && ((ev?.seal ?? 0) > 0.05 || !!p.isFingerDetected);
       const targetExpansion = p.isMonitoring ? (hasContact ? 1.0 : 0.16) : 0;
-      const targetDock = ev
-        ? Math.max(0, Math.min(1, (ev.seal ?? 0) * 0.6 + (ev.alignment ?? 0) * 0.4))
-        : 0;
       const anim = previewAnimRef.current;
       const dt = previewAnimAtRef.current > 0
         ? Math.min(64, Math.max(1, now - previewAnimAtRef.current))
         : 16;
       previewAnimAtRef.current = now;
       if (reducedMotionRef.current) {
-        anim.dock = targetDock;
         anim.alpha = p.isMonitoring ? 1 : 0;
         anim.expansion = targetExpansion;
       } else {
         if (!anim.init) {
-          anim.dock = targetDock;
           anim.alpha = p.isMonitoring ? 1 : 0;
           anim.expansion = targetExpansion;
           anim.init = true;
         }
-        anim.dock += (targetDock - anim.dock) * (1 - Math.exp(-dt / 140));
         anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 200));
         anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 150));
       }
 
       drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, {
-        dock: anim.dock,
+        alpha: anim.alpha,
+        expansion: anim.expansion,
+        scrim: false,
+      });
+
+      // 3) Las ondas cardíacas fluyen por encima de la previsualización con total
+      //    nitidez: el vídeo y el ROI nunca las tapan.
+      drawSignal(ctx, renderState);
+      // 3b) El zócalo de la guía va DESPUÉS de la onda: la instrucción de
+      //     colocación no puede quedar cubierta por la cresta ni por la grilla.
+      drawPreviewWellScrim(ctx, renderState, videoWellRef.current, {
         alpha: anim.alpha,
         expansion: anim.expansion,
       });
-
-      // 3) Las ondas cardíacas se pintan DESPUÉS de la previsualización:
-      //    fluyen por encima con total nitidez, sin ser tapadas en ningún momento.
-      drawSignal(ctx, renderState);
       // Guía de presión SIEMPRE visible (2D y 3D): bucle visual cerrado con el
       // háptico. Va DESPUÉS de la onda — antes quedaba debajo y no se veía.
       drawPressureGauge(ctx, renderState);

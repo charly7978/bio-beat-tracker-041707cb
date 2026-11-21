@@ -18,11 +18,12 @@ const OV = VITAL_THRESHOLDS.PLACEMENT.OVERLAY;
 const { COVER_MIN, COVER_GOOD } = VITAL_THRESHOLDS.PRESSURE;
 
 /**
- * Fracción del lado menor del vídeo que se proyecta sobre la ventana. La usa el
- * pintado del vídeo y su inversa la guía: si se cambian por separado, la huella
- * deja de coincidir con el dedo. Fuente única.
+ * Fracción del vídeo que se proyecta sobre la ventana. Se dibuja el CUADRO
+ * COMPLETO (sin recorte), así que la guía y el vídeo comparten el mismo marco:
+ * si se cambian por separado, la huella deja de coincidir con el dedo.
+ * Fuente única.
  */
-export const WELL_CROP_FRAC = 0.90;
+export const WELL_CROP_FRAC = 1;
 
 // === Preferencias de movimiento ==============================================
 
@@ -671,8 +672,12 @@ function drawPlaceHint(
   ctx.restore();
 }
 
-/** Zócalo de texto DENTRO del cristal: degradado + dos líneas legibles. */
-function drawScrim(
+/**
+ * Zócalo de texto DENTRO del cristal: degradado + dos líneas legibles.
+ * Se exporta para poder pintarlo DESPUÉS de la onda cardíaca: la instrucción
+ * nunca debe quedar tapada por el trazo (la grilla y el vídeo van antes).
+ */
+export function drawWellGuideScrim(
   ctx: CanvasRenderingContext2D,
   geo: FloorPreviewGeometry,
   view: WellGuideView,
@@ -709,7 +714,7 @@ function drawScrim(
     ctx.font = `bold ${size}px ${font}`;
     if (ctx.measureText(view.instruction).width <= maxW) break;
     size -= 0.5;
-  } while (size > 7);
+  } while (size > OV.TEXT_SUB);
 
   // El zócalo ya aporta contraste: nada de `shadowBlur` en el texto (caro por
   // glifo en móvil y aquí se pinta en cada frame).
@@ -747,6 +752,7 @@ export function drawWellFingerprintGuide(
   view: WellGuideView,
   palette: WellGuidePalette,
   font: string,
+  options: { scrim?: boolean } = {},
 ): void {
   const locked = view.phase === 'LOCKED';
   const searching = view.phase === 'SEARCH';
@@ -805,8 +811,9 @@ export function drawWellFingerprintGuide(
     ctx.restore();
   }
 
-  // 4) ZÓCALO: la instrucción viaja dentro del cristal, no en un cartel aparte.
-  drawScrim(ctx, geo, view, palette, font);
+  // 4) ZÓCALO: en el monitor se pinta en una pasada posterior a la onda; aquí
+  //    sigue siendo el comportamiento por defecto para los consumidores directos.
+  if (options.scrim !== false) drawWellGuideScrim(ctx, geo, view, palette, font);
 
   ctx.restore();
 }

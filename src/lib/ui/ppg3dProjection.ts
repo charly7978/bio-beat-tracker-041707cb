@@ -19,7 +19,13 @@
  */
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
-import { deriveWellGuide } from './fingerPlacementOverlay';
+import {
+  WELL_VEIL,
+  deriveWellGuide,
+  drawWellFingerprintGuide,
+  drawWellGuideScrim,
+  wellVeilAt,
+} from './fingerPlacementOverlay';
 
 /** Fuente monoespaciada (misma familia que el renderer 2D). */
 const FONT = '"SF Mono", Consolas, "Roboto Mono", monospace';
@@ -161,8 +167,9 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
 /**
  * Dibuja la GRILLA-PISO en perspectiva (reemplaza `drawECGGrid` cuando 3D estÃ¡ activo).
  * Mantiene la semÃ¡ntica ECG (lÃ­neas mayores/menores) pero con profundidad real.
- * Se pinta DESPUÉS de `drawPreviewWell3D` para que el pozo quede debajo de la
- * grilla y las líneas del piso lo crucen por encima.
+ * Se pinta ANTES de `drawPreviewWell3D`: la ventana queda APOYADA SOBRE la grilla
+ * (no debajo de ella) y la cavidad óptica aporta la señal de profundidad. El
+ * zócalo de texto va en una pasada posterior a la onda para no ser tapado.
  */
 export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const proj = makeProjector(state);
@@ -696,14 +703,17 @@ export function mapCapturePreviewRoi(
     w: (right - left) * video.w, h: (bottom - top) * video.h };
 }
 
-/** Animación opcional del visor (posición y opacidad suavizadas por el componente). */
+/** Animación opcional del visor (opacidad y apertura suavizadas por el componente). */
 export interface PreviewWellAnim {
-  /** 0 = izquierda (buscando), 1 = derecha (colocación lograda). */
-  dock?: number;
   /** Opacidad de entrada [0..1]. */
   alpha?: number;
   /** Expansión 3D hacia el observador y despliegue anatómico del dedo [0..1]. */
   expansion?: number;
+  /**
+   * Si false, el zócalo de texto NO se pinta aquí: el monitor lo dibuja en una
+   * pasada posterior a la onda para que la instrucción nunca quede tapada.
+   */
+  scrim?: boolean;
 }
 
 /**
@@ -781,49 +791,46 @@ export function traceAnatomicalFingerPath(
 }
 
 /**
- * Muestrea el video de la cámara trasera con proyección de perspectiva por franjas
- * para que quede exactamente acostado sobre el piso 3D dentro del monitor.
+ * Muestrea el VÍDEO COMPLETO con la mínima proyección por franjas necesaria para
+ * anclarlo al piso 3D (≤12 operaciones, frente a las decenas retiradas). El
+ * muestreo usa SIEMPRE `geo.sourceVAt`, la misma ley que `projectWellUV`: si la
+ * proyección cambia, el vídeo y la huella guía siguen compartiendo plano.
+ * La transparencia sale de `WELL_VEIL` y de `wellVeilAt` (fuentes únicas).
  */
 function drawFloorWarpedVideoToFinger(
   ctx: CanvasRenderingContext2D,
   source: HTMLVideoElement,
-  proj: Projector,
-  halfW: number,
-  zn: number,
-  zf: number,
-  farY: number,
-  nearY: number,
-  alpha = 0.65,
+  geo: FloorPreviewGeometry,
+  alpha: number,
+  size: number,
 ): void {
-  const cropSide = Math.min(source.videoWidth, source.videoHeight) * 0.90;
-  if (cropSide <= 0) return;
-  const sx = (source.videoWidth - cropSide) / 2;
-  const sy = (source.videoHeight - cropSide) / 2;
+  const { proj, quad, farY, nearY } = geo;
+  if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
   const screenH = Math.max(1, nearY - farY);
-  const step = Math.max(1.8, screenH / 26);
-  const depthSpan = Math.max(1e-6, zf - zn);
+  const step = Math.max(2, screenH / 12);
 
   ctx.save();
-  ctx.globalAlpha = alpha;
   ctx.imageSmoothingEnabled = true;
-
   for (let y = farY; y < nearY; y += step) {
     const y1 = Math.min(nearY, y + step);
-    const dy0 = Math.max(0.5, y - proj.horizonY);
-    const dy1 = Math.max(0.5, y1 - proj.horizonY);
-    const z0 = (proj.zNear * proj.floorSpanY) / dy0;
-    const z1 = (proj.zNear * proj.floorSpanY) / dy1;
-    const v0 = 1 - clamp((z0 - zn) / depthSpan, 0, 1);
-    const v1 = 1 - clamp((z1 - zn) / depthSpan, 0, 1);
-    const scale = (y1 - proj.horizonY) / proj.floorSpanY;
-    const left = proj.vpX - halfW * scale;
-    const width = halfW * 2 * scale;
-    const srcY = sy + v0 * cropSide;
-    const srcH = Math.max(0.01, (v1 - v0) * cropSide);
+    const v0 = geo.sourceVAt(y);
+    const v1 = geo.sourceVAt(y1);
+    const scale = Math.max(0, (y1 - proj.horizonY) / proj.floorSpanY);
+    const left = proj.vpX - quad.halfW * scale;
+    const width = quad.halfW * 2 * scale;
+    const stripAlpha = alpha * (1 - wellVeilAt((v0 + v1) / 2, size)) * WELL_VEIL.VIDEO_ALPHA;
+    if (stripAlpha <= 0.005) continue;
+    ctx.globalAlpha = stripAlpha;
     ctx.drawImage(
       source,
-      sx, srcY, cropSide, srcH,
-      left, y, width, (y1 - y) + 0.6,
+      0,
+      v0 * source.videoHeight,
+      source.videoWidth,
+      Math.max(0.01, (v1 - v0) * source.videoHeight),
+      left,
+      y,
+      width,
+      (y1 - y) + 0.6,
     );
   }
   ctx.restore();
@@ -841,7 +848,11 @@ function drawOpticalChamberRecess(
   zn: number,
   zf: number,
   isOptimal: boolean,
+  size: number,
 ): void {
+  // El marco rectangular se desvanece cuando la ventana está plegada: en el
+  // estado inicial manda la silueta anatómica, no un cuadrado de cámara.
+  const frameAlpha = 0.15 + 0.85 * clamp(size, 0, 1);
   const zRange = zf - zn;
   const znWell = zn - 0.04 * zRange;
   const zfWell = zf + 0.03 * zRange;
@@ -909,7 +920,9 @@ function drawOpticalChamberRecess(
   ctx.lineTo(br.x, br.y);
   ctx.lineTo(bl.x, bl.y);
   ctx.closePath();
-  ctx.strokeStyle = isOptimal ? 'rgba(131, 230, 201, 0.38)' : 'rgba(74, 105, 128, 0.35)';
+  ctx.strokeStyle = isOptimal
+    ? `rgba(131, 230, 201, ${(0.38 * frameAlpha).toFixed(3)})`
+    : `rgba(74, 105, 128, ${(0.35 * frameAlpha).toFixed(3)})`;
   ctx.lineWidth = 1;
   ctx.stroke();
 
@@ -923,185 +936,6 @@ function drawOpticalChamberRecess(
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  ctx.restore();
-}
-
-/**
- * Dibuja las crestas papilares de la huella digital en perspectiva 3D sobre la yema del dedo,
- * iluminadas por la transiluminación roja que proviene del flash trasero.
- */
-function drawDermatoglyphicRidges3D(
-  ctx: CanvasRenderingContext2D,
-  proj: Projector,
-  halfW: number,
-  zn: number,
-  zf: number,
-  nowMs: number,
-  reduced: boolean,
-): void {
-  const zRange = zf - zn;
-  const wavePhase = reduced ? 0.5 : (nowMs % 2400) / 2400;
-  ctx.save();
-  ctx.lineWidth = 0.85;
-
-  const ridgeCount = 6;
-  for (let k = 0; k < ridgeCount; k++) {
-    const t = (k + 1) / (ridgeCount + 1);
-    const rU = 0.36 * (0.22 + 0.78 * t);
-    const rV = 0.28 * (0.22 + 0.78 * t);
-
-    // Variación luminosa a lo largo del barrido de luz
-    const shimmer = Math.exp(-Math.pow((wavePhase - t) * 4, 2));
-    const alpha = (0.12 + 0.22 * shimmer).toFixed(3);
-    ctx.strokeStyle = `rgba(255, 220, 210, ${alpha})`;
-
-    ctx.beginPath();
-    const steps = 36;
-    for (let i = 0; i <= steps; i++) {
-      const a = (i / steps) * Math.PI * 2;
-      // Modulación anatómica del verticilo/whorl
-      const waist = 1 + 0.08 * Math.cos(2 * a);
-      const u = Math.cos(a) * rU * waist;
-      const v = 0.40 + Math.sin(a) * rV;
-      const z = zn + (1 - v) * zRange;
-      const pt = proj.floorPoint(u * 2 * halfW, z);
-      if (i === 0) ctx.moveTo(pt.x, pt.y);
-      else ctx.lineTo(pt.x, pt.y);
-    }
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
-/**
- * Guía colimadora holográfica ultra-sofisticada: retículo micrométrico,
- * indicador de desplazamiento milimétrico suave y bio-pulso resonante.
- */
-function drawSubtleFingerGuidance(
-  ctx: CanvasRenderingContext2D,
-  proj: Projector,
-  halfW: number,
-  zn: number,
-  zf: number,
-  view: ReturnType<typeof deriveWellGuide>,
-  evidence: import('@/lib/finger/fingerPlacementEvidence').FingerPlacementEvidence | undefined,
-  nowMs: number,
-  sweepPulse: number,
-  reduced: boolean,
-): void {
-  const zRange = zf - zn;
-  const targetZ = zn + (1 - 0.40) * zRange;
-  const centerPt = proj.floorPoint(0, targetZ);
-  const s = centerPt.scale;
-
-  const dx = evidence?.offset?.x ?? 0;
-  const dy = evidence?.offset?.y ?? 0;
-  const alignment = evidence?.alignment ?? 0;
-  const isOptimal = (view.phase === 'LOCKED' || alignment > 0.82) && Math.abs(dx) < 0.08 && Math.abs(dy) < 0.08;
-  const accent = isOptimal ? '#83e6c9' : evidence?.pressure === 'HEAVY' ? '#ff9d98' : '#f59e0b';
-
-  // 1) Retículo de colimación óptica en el eje del lente
-  const reticleR = Math.max(9, 16 * s);
-  ctx.save();
-
-  // Dial circular exterior con micro-marcas angulares (0°, 90°, 180°, 270°)
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = isOptimal ? 'rgba(131, 230, 201, 0.45)' : 'rgba(245, 158, 11, 0.45)';
-  ctx.beginPath();
-  ctx.arc(centerPt.x, centerPt.y, reticleR, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // 4 marcas cardinales exteriores tipo vernier quirúrgico
-  for (let deg = 0; deg < 360; deg += 90) {
-    const rad = (deg * Math.PI) / 180;
-    const cosA = Math.cos(rad);
-    const sinA = Math.sin(rad);
-    ctx.beginPath();
-    ctx.moveTo(centerPt.x + cosA * (reticleR - 3), centerPt.y + sinA * (reticleR - 3));
-    ctx.lineTo(centerPt.x + cosA * (reticleR + 4), centerPt.y + sinA * (reticleR + 4));
-    ctx.stroke();
-  }
-
-  // Retículo central interior de micro-foco
-  const innerR = Math.max(3, 5 * s);
-  ctx.beginPath();
-  ctx.arc(centerPt.x, centerPt.y, innerR, 0, Math.PI * 2);
-  ctx.stroke();
-
-  if (isOptimal) {
-    // 2a) Bio-pulso tranquilo en sincronía con el latido sistólico real
-    const pulse = reduced ? 0.05 : Math.max(sweepPulse, 0.02);
-    const ringR = reticleR * (1 + 0.90 * pulse);
-    const ringAlpha = (0.42 * (1 - pulse)).toFixed(3);
-    ctx.beginPath();
-    ctx.arc(centerPt.x, centerPt.y, ringR, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(131, 230, 201, ${ringAlpha})`;
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    // Telemetría clínica holográfica minimalista
-    ctx.font = `600 ${Math.max(8, Math.round(9.5 * s))}px ${FONT}`;
-    ctx.fillStyle = '#83e6c9';
-    ctx.textAlign = 'center';
-    ctx.fillText('● CONTACTO ÓPTIMO · EJE FIJADO', centerPt.x, centerPt.y + reticleR + 13 * s);
-  } else {
-    // 2b) Guía sutil direccional: chevrons ópticos flotantes que orientan suavemente
-    const pulseCycle = reduced ? 0.5 : (nowMs % 1200) / 1200;
-    const cueAlpha = 0.30 + 0.40 * Math.sin(pulseCycle * Math.PI);
-    ctx.strokeStyle = `rgba(245, 158, 11, ${cueAlpha.toFixed(3)})`;
-    ctx.lineWidth = 1.5;
-    ctx.lineCap = 'round';
-
-    let hint = 'CENTRAR YEMA EN LENTE';
-    // Corrección milimétrica de coordenadas
-    if (dx < -0.06) {
-      hint = '◄ DESLIZAR A LA IZQUIERDA';
-      const offset = 7 * pulseCycle;
-      const x0 = centerPt.x - reticleR - 8 - offset;
-      ctx.beginPath();
-      ctx.moveTo(x0 + 5, centerPt.y - 4);
-      ctx.lineTo(x0, centerPt.y);
-      ctx.lineTo(x0 + 5, centerPt.y + 4);
-      ctx.stroke();
-    } else if (dx > 0.06) {
-      hint = 'DESLIZAR A LA DERECHA ►';
-      const offset = 7 * pulseCycle;
-      const x0 = centerPt.x + reticleR + 8 + offset;
-      ctx.beginPath();
-      ctx.moveTo(x0 - 5, centerPt.y - 4);
-      ctx.lineTo(x0, centerPt.y);
-      ctx.lineTo(x0 - 5, centerPt.y + 4);
-      ctx.stroke();
-    } else if (dy < -0.06) {
-      hint = '▲ AVANZAR SOBRE LENTE';
-      const offset = 6 * pulseCycle;
-      const y0 = centerPt.y - reticleR - 6 - offset;
-      ctx.beginPath();
-      ctx.moveTo(centerPt.x - 4, y0 + 4);
-      ctx.lineTo(centerPt.x, y0);
-      ctx.lineTo(centerPt.x + 4, y0 + 4);
-      ctx.stroke();
-    } else if (dy > 0.06) {
-      hint = '▼ RETROCEDER';
-      const offset = 6 * pulseCycle;
-      const y0 = centerPt.y + reticleR + 6 + offset;
-      ctx.beginPath();
-      ctx.moveTo(centerPt.x - 4, y0 - 4);
-      ctx.lineTo(centerPt.x, y0);
-      ctx.lineTo(centerPt.x + 4, y0 - 4);
-      ctx.stroke();
-    } else if (evidence?.pressure === 'HEAVY') {
-      hint = 'AFLOJAR PRESIÓN · COLAPSO';
-    } else if (evidence?.pressure === 'LIGHT') {
-      hint = 'APOYO MÁS FIRME';
-    }
-
-    ctx.font = `600 ${Math.max(8, Math.round(9 * s))}px ${FONT}`;
-    ctx.fillStyle = accent;
-    ctx.textAlign = 'center';
-    ctx.fillText(hint, centerPt.x, centerPt.y + reticleR + 13 * s);
-  }
   ctx.restore();
 }
 
@@ -1151,10 +985,69 @@ function drawCaptureMeters(
 }
 
 /**
+ * Escena compartida por el pozo y por su zócalo de texto. Un único cálculo de
+ * evidencia → vista canónica → geometría evita que el vídeo, la huella guía y el
+ * texto se separen si cambia la proyección.
+ */
+function buildPreviewWellScene(
+  state: PpgRenderState,
+  source: HTMLVideoElement | null,
+  anim?: PreviewWellAnim,
+) {
+  const p = state.props;
+  const hasVideo = p.isMonitoring && !!source && source.readyState >= 2
+    && source.videoWidth > 0 && source.videoHeight > 0;
+  const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
+  const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
+  const view = deriveWellGuide({
+    evidence,
+    acquisitionStage: p.diagnostics?.acquisitionStage,
+    hasVideo,
+    nowMs: Number.isFinite(state.now) ? state.now : 0,
+    beatPulse: state.sweepPulse,
+    reducedMotion: state.reducedMotion === true,
+  });
+  const expansion = clamp(anim?.expansion ?? 0.16, 0.14, 1);
+  const geo = computeFloorPreviewGeometry(state, expansion);
+  const isOptimal = view.phase === 'LOCKED';
+  const palette = {
+    tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '156, 184, 205',
+    accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
+  };
+  return { hasVideo, evidence, alpha, view, expansion, geo, palette, isOptimal };
+}
+
+/**
+ * Zócalo de la guía DENTRO del cristal, pintado por encima de la onda cardíaca.
+ * La onda no tapa la instrucción y el texto sigue confinado al trapecio de la
+ * ventana: es la única ruta de texto en el monitor.
+ */
+export function drawPreviewWellScrim(
+  ctx: CanvasRenderingContext2D,
+  state: PpgRenderState,
+  source: HTMLVideoElement | null,
+  anim?: PreviewWellAnim,
+): void {
+  const p = state.props;
+  if (!p.isMonitoring || anim?.scrim === false) return;
+  const scene = buildPreviewWellScene(state, source, anim);
+  if (scene.alpha <= 0.005 || scene.view.phase === 'INACTIVE') return;
+  const { plot } = state.layout;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plot.x, plot.y, plot.w, plot.h);
+  ctx.clip();
+  ctx.globalAlpha = scene.alpha;
+  drawWellGuideScrim(ctx, scene.geo, scene.view, scene.palette, FONT);
+  ctx.restore();
+}
+
+/**
  * Previsualizador 3D ergonómico y anatómico dentro del monitor cardíaco.
  * Apoyado sobre la grilla en el fondo, con perspectiva 3D, transparencia,
  * morfología de dedo humano y guía milimétrica sutil.
- * Se pinta ANTES de la onda cardíaca para que las señales fluyan por encima sin taparse.
+ * Se pinta ANTES de la onda cardíaca; el zócalo se pinta DESPUÉS con
+ * `drawPreviewWellScrim` para que la instrucción nunca quede tapada.
  */
 export function drawPreviewWell3D(
   ctx: CanvasRenderingContext2D,
@@ -1165,23 +1058,12 @@ export function drawPreviewWell3D(
 ): void {
   const p = state.props;
   const nowMs = Number.isFinite(state.now) ? state.now : 0;
-  const hasVideo = p.isMonitoring && !!source && source.readyState >= 2
-    && source.videoWidth > 0 && source.videoHeight > 0;
-  const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
   const reduced = state.reducedMotion === true;
-  const view = deriveWellGuide({
-    evidence,
-    acquisitionStage: p.diagnostics?.acquisitionStage,
-    hasVideo,
-    nowMs,
-    beatPulse: state.sweepPulse,
-    reducedMotion: reduced,
-  });
+  const { hasVideo, alpha, view, expansion, geo, palette, isOptimal } =
+    buildPreviewWellScene(state, source, anim);
 
-  // Salida rápida si la opacidad animada es nula o no se está monitoreando
-  const alphaAnim = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
-  if (!p.isMonitoring || alphaAnim <= 0.005) {
-    // Si no está monitoreando, asegurar estado limpio sin imagen ni fps previos
+  // Salida rápida si la opacidad animada es nula o no se está monitoreando.
+  if (!p.isMonitoring || alpha <= 0.005) {
     const fps = p.isMonitoring ? p.diagnostics?.sqm?.fpsEffective : undefined;
     const fpsLabel = Number.isFinite(fps) ? `${Math.round(fps!)} fps` : '— fps';
     const meters = [
@@ -1199,146 +1081,112 @@ export function drawPreviewWell3D(
     return;
   }
 
+  const { proj, quad, farY, nearY } = geo;
+  const { tint, accent } = palette;
   const { plot } = state.layout;
-  const proj = makeProjector(state);
-
-  // Expansión animada: pequeña al inicio (0.16) y se adelanta/amplía al apoyar el dedo (1.0)
-  const expansion = clamp(anim?.expansion ?? (evidence && evidence.seal > 0.05 ? 1 : 0.16), 0.14, 1);
-  const zRange = proj.zFar - proj.zNear;
-
-  // Profundidad en perspectiva:
-  // Cuando expansion es chica, el borde cercano está más lejos (zn ~ +0.50*zRange) y el semiancho es pequeño.
-  // Cuando se amplía, zn avanza hacia el observador (zn ~ +0.18*zRange) y el semiancho se ensancha ergonómicamente.
-  const znFrac = 0.52 - 0.34 * expansion; // 0.52 -> 0.18
-  const zfFrac = 0.94;
-  const zn = proj.zNear + znFrac * zRange;
-  const zf = proj.zNear + zfFrac * zRange;
-  const halfW = plot.w * (0.15 + 0.46 * expansion);
-
-  const farPt = proj.floorPoint(0, zf);
-  const nearPt = proj.floorPoint(0, zn);
-  const farY = farPt.y;
-  const nearY = nearPt.y;
-
-  const ready = view.phase === 'LOCKED';
-  const isOptimal = (ready || (evidence?.alignment ?? 0) > 0.82) &&
-    Math.abs(evidence?.offset?.x ?? 0) < 0.08 && Math.abs(evidence?.offset?.y ?? 0) < 0.08;
-  const accent = isOptimal ? '#83e6c9' : evidence?.pressure === 'HEAVY' ? '#ff9d98' : evidence ? '#f1d299' : '#9cb8cd';
-
   ctx.save();
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  ctx.globalAlpha = alphaAnim;
+  ctx.globalAlpha = alpha;
 
-  // 1) Pozo óptico tridimensional hundido en la grilla (efecto dorso del celular)
-  drawOpticalChamberRecess(ctx, proj, halfW, zn, zf, isOptimal);
+  // 1) Cavidad óptica hundida en el piso de la grilla (dorso del teléfono).
+  drawOpticalChamberRecess(ctx, proj, quad.halfW, quad.zn, quad.zf, isOptimal, expansion);
 
-  // 2) Base de cristal biológico profundo con gradiente de absorción dérmica
+  // 2) Silueta anatómica de la yema: ni cuadrado ni círculo — cúpula apical,
+  //    pulpejo ancho y fuste hacia la falange.
   ctx.save();
-  traceAnatomicalFingerPath(ctx, proj, halfW, zn, zf);
+  traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
   const glassGrad = ctx.createLinearGradient(0, farY, 0, nearY);
-  glassGrad.addColorStop(0, 'rgba(35, 6, 14, 0.65)');
-  glassGrad.addColorStop(0.45, 'rgba(20, 4, 10, 0.78)');
-  glassGrad.addColorStop(1, 'rgba(8, 2, 6, 0.88)');
+  glassGrad.addColorStop(0, 'rgba(35, 6, 14, 0.45)');
+  glassGrad.addColorStop(0.45, 'rgba(20, 4, 10, 0.55)');
+  glassGrad.addColorStop(1, 'rgba(8, 2, 6, 0.65)');
   ctx.fillStyle = glassGrad;
   ctx.fill();
   ctx.restore();
 
-  // 3) Dedo que viene desde el dorso: transiluminación tisular, dispersión óptica y video
+  // 3) Vídeo real: cuadro completo, transparente y apoyado bajo el plano de la onda.
   if (hasVideo && source) {
     ctx.save();
-    traceAnatomicalFingerPath(ctx, proj, halfW, zn, zf);
+    traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
     ctx.clip();
 
-    // 3a) Epicentro de dispersión subdérmica de fotones (Rayleigh/Mie) del flash LED trasero
-    const centerZ = zn + (1 - 0.40) * (zf - zn);
+    // Transiluminación tenue del flash: no sustituye ni inventa píxeles del vídeo.
+    const centerZ = quad.zn + 0.4 * (quad.zf - quad.zn);
     const pulpCenter = proj.floorPoint(0, centerZ);
     const pulseMod = reduced ? 0 : Math.max(state.sweepPulse, 0);
     const rCore = 8 * pulpCenter.scale;
-    const rScattered = halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
-
+    const rScattered = quad.halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
     const sssGrad = ctx.createRadialGradient(
       pulpCenter.x, pulpCenter.y, rCore,
       pulpCenter.x, pulpCenter.y, Math.max(rCore + 15, rScattered),
     );
-    sssGrad.addColorStop(0, `rgba(255, 215, 140, ${(0.82 + 0.12 * pulseMod).toFixed(3)})`);
-    sssGrad.addColorStop(0.18, `rgba(255, 115, 45, ${(0.80 + 0.10 * pulseMod).toFixed(3)})`);
-    sssGrad.addColorStop(0.42, `rgba(215, 22, 48, ${(0.78 + 0.08 * pulseMod).toFixed(3)})`);
-    sssGrad.addColorStop(0.72, 'rgba(135, 12, 28, 0.70)');
-    sssGrad.addColorStop(1, 'rgba(40, 4, 14, 0.88)');
+    sssGrad.addColorStop(0, `rgba(255, 215, 140, ${(0.30 + 0.08 * pulseMod).toFixed(3)})`);
+    sssGrad.addColorStop(0.25, 'rgba(255, 115, 45, 0.22)');
+    sssGrad.addColorStop(0.55, 'rgba(215, 22, 48, 0.18)');
+    sssGrad.addColorStop(1, 'rgba(40, 4, 14, 0.30)');
     ctx.fillStyle = sssGrad;
     ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
 
-    // 3b) Muestreo proyectivo del video real con transparencia fisiológica
-    const videoAlpha = 0.58 + (reduced ? 0 : 0.06 * Math.sin(nowMs / 700));
-    drawFloorWarpedVideoToFinger(ctx, source, proj, halfW, zn, zf, farY, nearY, videoAlpha);
+    drawFloorWarpedVideoToFinger(ctx, source, geo, alpha, expansion);
 
-    // 3c) Crestas papilares de la huella digital en perspectiva 3D iluminadas por transiluminación
-    drawDermatoglyphicRidges3D(ctx, proj, halfW, zn, zf, nowMs, reduced);
-
-    // 3d) Viñeta periférica volumétrica (curvatura esferoidal de la yema carnosa)
-    const radInner = halfW * 0.28 * pulpCenter.scale;
-    const radOuter = halfW * 1.12 * pulpCenter.scale;
+    // Viñeta volumétrica muy suave: la yema se curva sin volverse opaca.
+    const radInner = quad.halfW * 0.28 * pulpCenter.scale;
+    const radOuter = quad.halfW * 1.12 * pulpCenter.scale;
     const vignette = ctx.createRadialGradient(
       pulpCenter.x, pulpCenter.y, radInner,
       pulpCenter.x, pulpCenter.y, Math.max(radInner + 10, radOuter),
     );
     vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vignette.addColorStop(0.60, 'rgba(2, 6, 12, 0.32)');
-    vignette.addColorStop(1, 'rgba(2, 3, 6, 0.85)');
+    vignette.addColorStop(0.65, 'rgba(2, 6, 12, 0.16)');
+    vignette.addColorStop(1, 'rgba(2, 3, 6, 0.45)');
     ctx.fillStyle = vignette;
     ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-
     ctx.restore();
-  } else if (!hasVideo && p.isMonitoring) {
-    // Modo búsqueda: suave retículo de espera en la cámara posterior
+  } else {
+    // Sin imagen: retícula de espera tenue, sin cartel flotante.
     ctx.save();
-    traceAnatomicalFingerPath(ctx, proj, halfW, zn, zf);
+    traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
     ctx.clip();
-    const waitPulse = reduced ? 0.3 : 0.2 + 0.15 * Math.sin(nowMs / 400);
-    ctx.fillStyle = `rgba(22, 36, 52, ${waitPulse.toFixed(3)})`;
+    ctx.fillStyle = reduced
+      ? 'rgba(22, 36, 52, 0.25)'
+      : `rgba(22, 36, 52, ${(0.18 + 0.08 * Math.sin(nowMs / 400)).toFixed(3)})`;
     ctx.fill();
     ctx.restore();
   }
 
-  // 4) Guía colimadora holográfica milimétrica en el eje óptico
-  if (p.isMonitoring) {
-    drawSubtleFingerGuidance(ctx, proj, halfW, zn, zf, view, evidence, nowMs, state.sweepPulse, reduced);
-  }
+  // 4) Guía sutil y registrada: diana, fantasma en la posición MEDIDA y haz de
+  //    corrección. El zócalo se pinta después de la onda (ver drawPreviewWellScrim).
+  drawWellFingerprintGuide(ctx, geo, view, palette, FONT, { scrim: anim?.scrim !== false });
 
-  // 5) Bisel luminoso ergonómico de la anatomía del dedo
+  // 5) Bisel ergonómico y marcas fiduciales milimétricas en las falanges.
   ctx.save();
-  traceAnatomicalFingerPath(ctx, proj, halfW, zn, zf);
+  traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
   const rimGrad = ctx.createLinearGradient(0, farY, 0, nearY);
-  rimGrad.addColorStop(0, `rgba(${isOptimal ? '131,230,201' : '156,184,205'}, 0.40)`);
-  rimGrad.addColorStop(0.5, accent);
-  rimGrad.addColorStop(1, `rgba(${isOptimal ? '131,230,201' : '156,184,205'}, 0.65)`);
+  rimGrad.addColorStop(0, `rgba(${tint}, 0.30)`);
+  rimGrad.addColorStop(0.5, `rgba(${accent}, ${isOptimal ? 0.55 : 0.35})`);
+  rimGrad.addColorStop(1, `rgba(${tint}, 0.45)`);
   ctx.strokeStyle = rimGrad;
-  ctx.lineWidth = isOptimal ? 1.6 : 1.2;
-  ctx.shadowColor = accent;
-  ctx.shadowBlur = isOptimal ? 7 : 3;
+  ctx.lineWidth = isOptimal ? 1.4 : 1.1;
   ctx.stroke();
-  ctx.shadowBlur = 0;
 
-  // Marcas fiduciales micrométricas en las falanges
   for (const vPos of [0.30, 0.55, 0.80]) {
     const uPos = fingerAnatomicalHalfWidth(vPos);
-    const zPos = zn + (1 - vPos) * (zf - zn);
-    const pR = proj.floorPoint(uPos * 2 * halfW, zPos);
-    const pL = proj.floorPoint(-uPos * 2 * halfW, zPos);
+    const zPos = quad.zn + (1 - vPos) * (quad.zf - quad.zn);
+    const pR = proj.floorPoint(uPos * 2 * quad.halfW, zPos);
+    const pL = proj.floorPoint(-uPos * 2 * quad.halfW, zPos);
     ctx.beginPath();
     ctx.moveTo(pR.x - 2, pR.y);
     ctx.lineTo(pR.x + 4, pR.y);
     ctx.moveTo(pL.x - 4, pL.y);
     ctx.lineTo(pL.x + 2, pL.y);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
     ctx.lineWidth = 1;
     ctx.stroke();
   }
   ctx.restore();
 
-  // 6) Destello diagonal de cristal de lente zafiro sobre la cámara
+  // 6) Destello tenue de cristal de zafiro sobre la cámara.
   drawSapphireLensGlint(ctx, farY, nearY, plot.w, proj.vpX);
 
   ctx.restore();
