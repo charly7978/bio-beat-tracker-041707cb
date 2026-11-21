@@ -21,6 +21,7 @@ import {
   morphFingerToHeart,
   scalePolygonAboutCentroid,
   computeHeartWindowPolygon,
+  sampleFingerProfilePolygon as sampleFingerProfileForTest,
   HEART_BEAT_SCALE,
   HEART_BEAT_GLOW_MAX,
 } from '../ppg3dProjection';
