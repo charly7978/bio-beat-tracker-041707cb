@@ -99,4 +99,19 @@ describe('physiological evidence fusion', () => {
     expect(risk.flags).toEqual([]);
     expect(risk.overall).toBe(0);
   });
+  it('accepts a reduced results-panel payload without respiration or rhythm score', () => {
+    const partial = {
+      heartRate: { value: 75, status: 'VALID' },
+      spo2: { value: null, status: 'REQUIRES_CALIBRATION' },
+      bloodPressure: { value: null, status: 'NO_VALID_SIGNAL' },
+      arrhythmia: { value: { count: 0, status: 'CALIBRANDO...' }, status: 'WARMUP' },
+    } as unknown as VitalSignsResult;
+    const evidence = extractPhysiologicalEvidence(partial);
+    expect(evidence.heartRate).toBe(75);
+    expect(evidence.respiration).toBeNull();
+    expect(evidence.pulseIrregularity).toBeNull();
+    expect(evidence.observedCount).toBe(1);
+    expect(healthRiskAnalyzer.analyze(partial).timeline).toBe('INSUFFICIENT');
+  });
+
 });
