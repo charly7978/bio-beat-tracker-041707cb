@@ -620,9 +620,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // cambia escala/offset en función de la fase ni de la colocación.
     const observedPulse = (observation.red.pulse * (1 - OPTICAL_ANALYSIS_DEFAULTS.greenWeight) +
       observation.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.greenWeight);
-    // Con pulso coherente DEMOSTRADO, el filtro espacial adaptado del campo
-    // sustituye (mezcla gradual, sin escalón de fuente) a la mediana por región:
-    // los saltos/rampas de AE por debajo de maxLogStep no se cuelan en el pulso.
+    // El pulso R/G observado conserva exactamente el mismo origen y amplitud.
+    // CardiacModeLockIn aporta evidencia independiente de contacto; su salida
+    // no sustituye este canal ni altera una medición sin validación específica.
     const pulse = observedPulse;
     const pulseSource = { value: pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain,
       label: 'SPATIAL_RG', strength: Math.abs(pulse) * 1000 };
