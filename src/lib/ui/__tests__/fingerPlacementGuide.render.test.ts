@@ -238,6 +238,33 @@ describe('contrato de pintado de la guía', () => {
     expect(texts[0].text).toMatch(/ESTABLE/);
   });
 
+  it('la pista secundaria y la ambigüedad dejan de ser sr-only y se pintan en el canvas', () => {
+    const input: WellGuideInput = {
+      evidence: evidence({
+        failing: ['Sostén el dedo quieto'],
+        guidance: { action: 'PRESS_MORE', headline: 'PRESIONA MÁS', detail: 'Apoya más superficie', progress: 0.4, confidence: 0.45 },
+        etiology: {
+          cause: 'OFF_CENTER', confidence: 0.45,
+          alternatives: [{ cause: 'MOTION', probability: 0.32 }],
+          explanation: 'Apoya más superficie', headline: '', action: 'PRESS_MORE', evidence: [],
+        },
+      }),
+      acquisitionStage: 'STABILIZING',
+      hasVideo: true, nowMs: 1600, beatPulse: 0.4, reducedMotion: false,
+    };
+    const view = deriveWellGuide(input);
+    expect(view.secondary).toMatch(/quieto/);
+    expect(view.rivalNote).toMatch(/movimiento \(32%\)/);
+
+    const geo = computeFloorPreviewGeometry(makeState(), 1);
+    const ctx = new RecordingContext();
+    drawWellGuideText(ctx as unknown as CanvasRenderingContext2D, geo, view,
+      { tint: '34,197,94', accent: '125,211,252' }, 'monospace');
+    const texts = textCalls(ctx).map((t) => t.text ?? '');
+    expect(texts.some((t) => t.includes('También encaja'))).toBe(true);
+    expect(texts.some((t) => t.includes('quieto'))).toBe(true);
+  });
+
   it('el texto vive dentro de la banda del zócalo, no por encima de la ventana', () => {
     const { ctx, geo } = paint({});
     const scrimTop = projectWellUV(geo, 0.5, VITAL_THRESHOLDS.PLACEMENT.OVERLAY.SCRIM_V).y;

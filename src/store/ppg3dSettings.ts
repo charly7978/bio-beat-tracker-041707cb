@@ -37,12 +37,17 @@ export const usePpg3dSettings = create<Ppg3DSettings>()(
     {
       name: 'ppg-3d-settings',
       version: 2,
-      // El render 2D pasa a ser el perfil inicial para priorizar fluidez en móvil.
-      // La opción 3D sigue disponible en el toggle y se puede activar explícitamente.
-      migrate: (persistedState) => ({
-        ...((persistedState ?? {}) as Partial<Ppg3DSettings>),
-        enabled: false,
-      }) as Ppg3DSettings,
+      // Se CONSERVA la elección guardada del usuario. El rediseño (pozo detrás
+      // de la grilla, HUD tras la onda, paleta cálida) funciona en 2D y en 3D:
+      // forzar `false` aquí le quitaba el rediseño a los usuarios migrados.
+      migrate: (persistedState) => {
+        const saved = (persistedState ?? {}) as Partial<Ppg3DSettings>;
+        return {
+          ...saved,
+          enabled: typeof saved.enabled === 'boolean' ? saved.enabled : true,
+          intensity: typeof saved.intensity === 'number' ? saved.intensity : 1,
+        } as Ppg3DSettings;
+      },
       storage: createJSONStorage(() => localStorage),
       partialize: (s) => ({ enabled: s.enabled, intensity: s.intensity }),
     },

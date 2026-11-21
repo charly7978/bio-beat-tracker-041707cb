@@ -9,6 +9,8 @@ import {
   fingerAnatomicalHalfWidth,
   traceAnatomicalFingerPath,
   anatomicalFingerPath,
+  drawWaveRibbon3D,
+  backlightDepth,
   makeProjector,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
@@ -37,6 +39,23 @@ const quadWidthNear = (q: ReturnType<typeof computeFloorPreviewGeometry>['quad']
   q.nearRight.x - q.nearLeft.x;
 const quadWidthFar = (q: ReturnType<typeof computeFloorPreviewGeometry>['quad']) =>
   q.farRight.x - q.farLeft.x;
+
+describe('retroiluminación del dorso', () => {
+  it('la luz adelanta a la silueta y su foco viaja en z desde el dorso hacia la yema', () => {
+    const closed = backlightDepth(0.16);
+    const mid = backlightDepth(0.5);
+    const open = backlightDepth(1);
+
+    // A mitad de la animación la luz ya casi está encendida: precede al tejido.
+    expect(mid.lead).toBeGreaterThan(0.7);
+    expect(open.lead).toBe(1);
+    expect(closed.lead).toBeLessThan(0.2);
+    // El foco nace lejos (cerca del borde lejano, 1.0) y se adelanta hasta 0.40.
+    expect(closed.centerFrac).toBeGreaterThan(mid.centerFrac);
+    expect(mid.centerFrac).toBeGreaterThan(open.centerFrac);
+    expect(open.centerFrac).toBeCloseTo(0.4, 6);
+  });
+});
 
 describe('computeFloorPreviewGeometry — ventana acostada sobre la grilla', () => {
   it('ancla el borde lejano y abre la ventana hacia el observador', () => {
@@ -325,7 +344,7 @@ describe('visor de captura frontal', () => {
 
     it('frameAlpha atenúa paredes y bisel en el estado compacto y los libera al abrirse', () => {
       const state = monitoringState();
-      const wallPrefixes = ['8, 16, 26', '3, 7, 13', '6, 13, 22', '2, 5, 10', '10, 20, 32', '2, 4, 8'];
+      const wallPrefixes = ['18, 13, 9', '8, 5, 3', '14, 10, 7', '6, 4, 2', '22, 16, 11'];
       const alphaOf = (color: string): number => {
         const m = color.match(/rgba\([^)]*,\s*([\d.]+)\)/);
         return m ? Number(m[1]) : 1;
@@ -361,10 +380,11 @@ describe('visor de captura frontal', () => {
       expect(well).toBeGreaterThan(backdrop);
       // La grilla se pinta DESPUÉS del pozo: ilusión de imagen desde el dorso.
       expect(grid).toBeGreaterThan(well);
-      expect(wave).toBeGreaterThan(grid);
-      expect(text).toBeGreaterThan(wave);
-      // Los displays quedan absorbidos como HUD, después de la grilla.
+      // El HUD va tras la grilla pero ANTES de la onda: ninguna tarjeta opaca
+      // puede tapar la cresta (requisito explícito del usuario).
       expect(hud).toBeGreaterThan(grid);
+      expect(wave).toBeGreaterThan(hud);
+      expect(text).toBeGreaterThan(wave);
       expect(source).not.toContain('drawPreviewWellScrim');
     });
 
@@ -440,6 +460,58 @@ describe('visor de captura frontal', () => {
         expect(pt.x).toBeLessThan(PLOT.x + PLOT.w + 20);
         expect(pt.y).toBeGreaterThanOrEqual(PLOT.y);
       }
+    });
+
+    it('la cresta gana contraste con la presencia del pozo sin alterar su trayectoria', () => {
+      const state = makeState();
+      state.traceRevealed = true;
+      state.showAnnotations = false;
+      const coords = Array.from({ length: 40 }, (_, i) => ({
+        x: PLOT.x + i * (PLOT.w / 39),
+        y: PLOT.y + PLOT.h * 0.45 - 36 * Math.sin(i / 3),
+        isArr: false,
+        val: 0.5 + Math.sin(i / 3),
+      }));
+      const geom = { waveBaseY: PLOT.y + PLOT.h * 0.45, waveH: 80, midValue: 0.5 };
+
+      const capture = (presence: number) => {
+        const strokes: { color: string; width: number }[] = [];
+        const path: { x: number; y: number }[] = [];
+        const target: Record<string, unknown> = {
+          strokeStyle: '', lineWidth: 0, fillStyle: '', font: '', textAlign: '',
+          shadowColor: '', shadowBlur: 0,
+          moveTo(x: number, y: number) { path.push({ x, y }); },
+          lineTo(x: number, y: number) { path.push({ x, y }); },
+          stroke() { strokes.push({ color: String(target.strokeStyle), width: Number(target.lineWidth) }); },
+        };
+        const ctx = new Proxy(target, {
+          get(t, p) {
+            if (p in t) return t[p as string];
+            if (p === 'createLinearGradient' || p === 'createRadialGradient') {
+              return () => ({ addColorStop: () => undefined });
+            }
+            return () => undefined;
+          },
+          set(t, p, v) { t[p as string] = v; return true; },
+        }) as unknown as CanvasRenderingContext2D;
+        drawWaveRibbon3D(ctx, { ...state, wellPresence: presence }, coords, geom);
+        return { strokes, path };
+      };
+
+      const quiet = capture(0);
+      const covered = capture(1);
+      const darkWidth = (s: { color: string; width: number }[]) =>
+        Math.max(...s.filter(x => x.color.includes('rgba(3, 5, 4')).map(x => x.width));
+      expect(darkWidth(quiet.strokes)).toBeGreaterThan(0);
+      expect(darkWidth(covered.strokes)).toBeGreaterThan(darkWidth(quiet.strokes) * 1.8);
+      // El núcleo de la onda conserva su color y grosor: sólo cambia el contraste.
+      const core = (s: { color: string; width: number }[]) =>
+        s.find(x => x.color === 'rgb(178, 240, 202)');
+      expect(core(quiet.strokes)?.width).toBe(2.4);
+      expect(core(covered.strokes)?.width).toBe(2.4);
+      // La trayectoria SÍ se comprueba: idéntica con y sin pozo.
+      expect(quiet.path.length).toBeGreaterThan(40);
+      expect(covered.path).toEqual(quiet.path);
     });
 
     it('reutiliza la silueta cacheada por geometría con LRU acotado (MDN Path2D)', () => {

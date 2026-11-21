@@ -23,7 +23,7 @@ export const COLORS = {
   SIGNAL_GLOW: 'rgba(126, 224, 180, 0.22)',
   SIGNAL_ARR: '#ef4444',
   SIGNAL_ARR_GLOW: 'rgba(239, 68, 68, 0.45)',
-  PEAK_NORMAL: '#83cce4',
+  PEAK_NORMAL: '#e8c98a',
   PEAK_ARR: '#ef4444',
   VALLEY: '#64748b',
   TEXT_PRIMARY: '#9de6bd',
@@ -38,65 +38,65 @@ export const COLORS = {
 };
 
 /**
- * TABLA DE CONSTANTES CONFIGURABLES PARA LAS ONDAS CARDÃACAS (PPG MONITOR)
+ * TABLA DE CONSTANTES CONFIGURABLES PARA LAS ONDAS CARDÍACAS (PPG MONITOR)
  * 
- * Modifica estos valores para calibrar detalladamente la visualizaciÃ³n de la onda
+ * Modifica estos valores para calibrar detalladamente la visualización de la onda
  * y ajustar el comportamiento de los trazos, brillo, auto-escala y marcadores fiduciales.
  */
 export const CARDIAC_WAVE_CONFIG = {
   // === Ventana de Tiempo e Historial ===
   /**
    * Ventana de tiempo visualizada en pantalla en milisegundos.
-   * - Â¿QuÃ© significa?: El lapso de tiempo fÃ­sico de seÃ±al representado de izquierda a derecha.
-   * - Si se sube (ej. 2500 - 3500): La onda se comprime horizontalmente (se ven mÃ¡s ciclos en pantalla, dando un aspecto veloz o de "lÃ¡tigo").
+   * - ¿Qué significa?: El lapso de tiempo físico de señal representado de izquierda a derecha.
+   * - Si se sube (ej. 2500 - 3500): La onda se comprime horizontalmente (se ven más ciclos en pantalla, dando un aspecto veloz o de "látigo").
    * - Si se baja (ej. 1500 - 2000): La onda se estira horizontalmente (se ven menos ciclos, dibujo lento y detallado).
    */
   WINDOW_MS: 2200,
 
   /**
-   * Capacidad del buffer circular de almacenamiento de seÃ±al.
-   * - Â¿QuÃ© significa?: Cantidad de muestras histÃ³ricas mÃ¡ximas guardadas para dibujar en el Canvas.
-   * - Si se sube: Retiene mÃ¡s muestras histÃ³ricas de la seÃ±al (evita cortes visuales si la tasa de muestreo sube).
-   * - Si se baja: Reduce el uso de memoria RAM, pero si se baja demasiado la onda podrÃ­a truncarse.
+   * Capacidad del buffer circular de almacenamiento de señal.
+   * - ¿Qué significa?: Cantidad de muestras históricas máximas guardadas para dibujar en el Canvas.
+   * - Si se sube: Retiene más muestras históricas de la señal (evita cortes visuales si la tasa de muestreo sube).
+   * - Si se baja: Reduce el uso de memoria RAM, pero si se baja demasiado la onda podría truncarse.
    */
   BUFFER_SIZE: 2500,
 
   /**
    * Retraso visual de renderizado en milisegundos.
-   * - Â¿QuÃ© significa?: Tiempo de espera artificial antes de graficar la seÃ±al entrante.
-   * - Si se sube: La onda tarda mÃ¡s en aparecer en el grÃ¡fico, desfasÃ¡ndola hacia el pasado.
-   * - Si se baja: La onda se dibuja de forma mÃ¡s instantÃ¡nea y reactiva en tiempo real.
+   * - ¿Qué significa?: Tiempo de espera artificial antes de graficar la señal entrante.
+   * - Si se sube: La onda tarda más en aparecer en el gráfico, desfasándola hacia el pasado.
+   * - Si se baja: La onda se dibuja de forma más instantánea y reactiva en tiempo real.
    */
   VISUAL_DELAY_MS: 0,
 
-  // === Auto-escala de Amplitud (Ajuste dinÃ¡mico Y) ===
+  // === Auto-escala de Amplitud (Ajuste dinámico Y) ===
   /**
-   * Coeficiente de ataque (crecimiento) del escalado automÃ¡tico de amplitud.
-   * - Â¿QuÃ© significa?: QuÃ© tan rÃ¡pido se expande la escala vertical cuando la seÃ±al de entrada aumenta de tamaÃ±o.
-   * - Si se sube: La onda se adapta instantÃ¡neamente a picos de gran amplitud (evita que se corte por arriba/abajo).
-   * - Si se baja: La onda cambia su tamaÃ±o vertical mÃ¡s despacio, suavizando transiciones bruscas.
+   * Coeficiente de ataque (crecimiento) del escalado automático de amplitud.
+   * - ¿Qué significa?: Qué tan rápido se expande la escala vertical cuando la señal de entrada aumenta de tamaño.
+   * - Si se sube: La onda se adapta instantáneamente a picos de gran amplitud (evita que se corte por arriba/abajo).
+   * - Si se baja: La onda cambia su tamaño vertical más despacio, suavizando transiciones bruscas.
    */
   AMP_ATTACK: 0.50,
 
   /**
-   * Coeficiente de relajaciÃ³n (decrecimiento) del escalado automÃ¡tico de amplitud.
-   * - Â¿QuÃ© significa?: QuÃ© tan rÃ¡pido se contrae la escala vertical cuando la amplitud de la seÃ±al decae.
-   * - Si se sube: La onda recupera tamaÃ±o visual de forma veloz cuando la seÃ±al de entrada se debilita.
-   * - Si se baja: Mantiene la escala amplia por mÃ¡s tiempo, evitando vibraciones molestas si la amplitud fluctÃºa.
+   * Coeficiente de relajación (decrecimiento) del escalado automático de amplitud.
+   * - ¿Qué significa?: Qué tan rápido se contrae la escala vertical cuando la amplitud de la señal decae.
+   * - Si se sube: La onda recupera tamaño visual de forma veloz cuando la señal de entrada se debilita.
+   * - Si se baja: Mantiene la escala amplia por más tiempo, evitando vibraciones molestas si la amplitud fluctúa.
    */
   AMP_RELEASE: 0.30,
 
-  // === EstÃ©tica y Grosor de LÃ­nea (Canvas Rendering) ===
+  // === Estética y Grosor de Línea (Canvas Rendering) ===
   /**
-   * Grosor de la lÃ­nea principal de la onda.
-   * - Â¿QuÃ© significa?: El ancho en pÃ­xeles del trazo base de la seÃ±al.
-   * - Si se sube: Onda mÃ¡s gruesa, densa y visible en pantallas de alta densidad de pÃ­xeles.
-   * - Si se baja: Onda mÃ¡s fina, nÃ­tida y con un look clÃ­nico o mÃ©dico de alta precisiÃ³n (efecto "elÃ©ctrico").
+   * Grosor de la línea principal de la onda.
+   * - ¿Qué significa?: El ancho en píxeles del trazo base de la señal.
+   * - Si se sube: Onda más gruesa, densa y visible en pantallas de alta densidad de píxeles.
+   * - Si se baja: Onda más fina, nítida y con un look clínico o médico de alta precisión (efecto "eléctrico").
    */
   BASE_STROKE_WIDTH: 2.0,
 
   /**
-   * Grosor de la lÃ­nea de brillo secundaria.
+   * Grosor de la línea de brillo secundaria.
    */
   GLOW_STROKE_WIDTH: 1.6,
 
@@ -106,150 +106,150 @@ export const CARDIAC_WAVE_CONFIG = {
   LEADING_STROKE_WIDTH: 1.5,
 
   /**
-   * Desenfoque de sombra del cuerpo de la seÃ±al (Glow).
+   * Desenfoque de sombra del cuerpo de la señal (Glow).
    */
   SHADOW_BLUR_BASE: 3,
 
   /**
-   * Desenfoque de sombra de la punta o cabeza conductora de la seÃ±al.
+   * Desenfoque de sombra de la punta o cabeza conductora de la señal.
    */
   SHADOW_BLUR_LEADING: 5,
 
-  // === Marcadores FisiolÃ³gicos (Fiduciales) ===
+  // === Marcadores Fisiológicos (Fiduciales) ===
   /**
-   * Radio del punto indicador del Pico SistÃ³lico (SYS).
-   * - Â¿QuÃ© significa?: TamaÃ±o del cÃ­rculo cian en el punto mÃ¡ximo de cada latido.
-   * - Si se sube: CÃ­rculos marcadores sistÃ³licos mÃ¡s grandes y fÃ¡ciles de identificar.
-   * - Si se baja: CÃ­rculos mÃ¡s pequeÃ±os y discretos en los picos.
+   * Radio del punto indicador del Pico Sistólico (SYS).
+   * - ¿Qué significa?: Tamaño del círculo ámbar en el punto máximo de cada latido.
+   * - Si se sube: Círculos marcadores sistólicos más grandes y fáciles de identificar.
+   * - Si se baja: Círculos más pequeños y discretos en los picos.
    */
   SYS_PEAK_RADIUS: 3.5,
 
   /**
-   * Radio del indicador del Valle DiastÃ³lico (DIA).
-   * - Â¿QuÃ© significa?: DiÃ¡metro del anillo gris de marcaciÃ³n en el punto mÃ­nimo del latido.
-   * - Si se sube: Marcador diastÃ³lico mÃ¡s grande y visible.
-   * - Si se baja: Marcador diastÃ³lico mÃ¡s diminuto.
+   * Radio del indicador del Valle Diastólico (DIA).
+   * - ¿Qué significa?: Diámetro del anillo gris de marcación en el punto mínimo del latido.
+   * - Si se sube: Marcador diastólico más grande y visible.
+   * - Si se baja: Marcador diastólico más diminuto.
    */
   DIA_VALLEY_RADIUS: 2.4,
 
   /**
-   * Radio del indicador de la Muesca DÃ­crota (DIC).
-   * - Â¿QuÃ© significa?: TamaÃ±o del punto cian claro que resalta el rebote elÃ¡stico aÃ³rtico.
-   * - Si se sube: Marcador de muesca dÃ­crota mÃ¡s grande y notorio.
-   * - Si se baja: Marcador mÃ¡s imperceptible y minimalista.
+   * Radio del indicador de la Muesca Dícrota (DIC).
+   * - ¿Qué significa?: Tamaño del punto ámbar que resalta el rebote elástico aórtico.
+   * - Si se sube: Marcador de muesca dícrota más grande y notorio.
+   * - Si se baja: Marcador más imperceptible y minimalista.
    */
   DIC_NOTCH_RADIUS: 2.4,
 
   /**
    * Radio del anillo de alarma rojo para latidos con arritmia (ARR).
-   * - Â¿QuÃ© significa?: El diÃ¡metro del cÃ­rculo exterior rojo que envuelve los picos anÃ³malos.
-   * - Si se sube: El anillo se expande mÃ¡s lejos de la coordenada del pico.
+   * - ¿Qué significa?: El diámetro del círculo exterior rojo que envuelve los picos anómalos.
+   * - Si se sube: El anillo se expande más lejos de la coordenada del pico.
    * - Si se baja: El anillo abraza estrechamente y de cerca el pico con arritmia.
    */
   ARR_WARNING_RADIUS: 10.0,
 
   /**
-   * Grosor de la lÃ­nea del anillo de advertencia de arritmia.
-   * - Â¿QuÃ© significa?: Ancho del trazo circular de alerta roja.
-   * - Si se sube: Anillo mÃ¡s grueso, visible y alarmante.
-   * - Si se baja: Anillo rojo mÃ¡s fino y discreto.
+   * Grosor de la línea del anillo de advertencia de arritmia.
+   * - ¿Qué significa?: Ancho del trazo circular de alerta roja.
+   * - Si se sube: Anillo más grueso, visible y alarmante.
+   * - Si se baja: Anillo rojo más fino y discreto.
    */
   ARR_WARNING_WIDTH: 1.5,
 
   // === Cursor Conductor (Punta de Barrido) ===
   /**
-   * Radio base del halo pulsÃ¡til que sigue a la punta del barrido.
-   * - Â¿QuÃ© significa?: El tamaÃ±o base del cÃ­rculo que late al ritmo del pulso al frente del barrido.
-   * - Si se sube: Aura de barrido de mayor tamaÃ±o y dinamismo.
-   * - Si se baja: Aura pequeÃ±a y compacta en el extremo del trazado.
+   * Radio base del halo pulsátil que sigue a la punta del barrido.
+   * - ¿Qué significa?: El tamaño base del círculo que late al ritmo del pulso al frente del barrido.
+   * - Si se sube: Aura de barrido de mayor tamaño y dinamismo.
+   * - Si se baja: Aura pequeña y compacta en el extremo del trazado.
    */
   HEAD_PULSE_BASE_RADIUS: 6.0,
 
   /**
-   * Radio del nÃºcleo central blanco en la punta conductora del barrido.
+   * Radio del núcleo central blanco en la punta conductora del barrido.
    */
   HEAD_PULSE_INNER_RADIUS: 3.0,
 
-  // === MÃ¡rgenes y LÃ­mites de Dibujo ===
+  // === Márgenes y Límites de Dibujo ===
   /**
-   * Margen superior de la onda en el grÃ¡fico.
-   * - Â¿QuÃ© significa?: Espacio vacÃ­o superior en pÃ­xeles para que la onda no solape los textos superiores del monitor.
-   * - Si se sube: Desplaza la onda hacia abajo, comprimiendo el Ã¡rea Ãºtil de dibujo.
-   * - Si se baja: Permite que la onda se desplace mÃ¡s arriba en pantalla.
+   * Margen superior de la onda en el gráfico.
+   * - ¿Qué significa?: Espacio vacío superior en píxeles para que la onda no solape los textos superiores del monitor.
+   * - Si se sube: Desplaza la onda hacia abajo, comprimiendo el área útil de dibujo.
+   * - Si se baja: Permite que la onda se desplace más arriba en pantalla.
    */
   WAVE_PAD_TOP: 14,
 
   /**
-   * Margen inferior de la onda en el grÃ¡fico.
-   * - Â¿QuÃ© significa?: Espacio vacÃ­o inferior en pÃ­xeles antes del tacograma para evitar solapamientos.
-   * - Si se sube: Comprime la onda hacia arriba, alejÃ¡ndola del tacograma.
-   * - Si se baja: Permite que los valles de la onda bajen mÃ¡s cerca de la secciÃ³n del tacograma.
+   * Margen inferior de la onda en el gráfico.
+   * - ¿Qué significa?: Espacio vacío inferior en píxeles antes del tacograma para evitar solapamientos.
+   * - Si se sube: Comprime la onda hacia arriba, alejándola del tacograma.
+   * - Si se baja: Permite que los valles de la onda bajen más cerca de la sección del tacograma.
    */
   WAVE_PAD_BOTTOM: 41,
 
-  // === Tiempos de ReacciÃ³n y Velocidades DinÃ¡micas ===
+  // === Tiempos de Reacción y Velocidades Dinámicas ===
   /**
-   * Velocidad de amortiguaciÃ³n (desvanecimiento) de la punta conductora tras cada latido.
-   * - Â¿QuÃ© significa?: Factor multiplicador por cuadro que reduce el tamaÃ±o del halo del cursor (sweepPulse).
-   * - Si se sube: El halo brillante de la punta se apaga mÃ¡s lentamente, dejando un rastro luminoso mÃ¡s largo.
+   * Velocidad de amortiguación (desvanecimiento) de la punta conductora tras cada latido.
+   * - ¿Qué significa?: Factor multiplicador por cuadro que reduce el tamaño del halo del cursor (sweepPulse).
+   * - Si se sube: El halo brillante de la punta se apaga más lentamente, dejando un rastro luminoso más largo.
    * - Si se baja: El halo se apaga de forma abrupta y veloz.
    */
   SWEEP_PULSE_DECAY: 0.90,
 
   /**
-   * Tiempo de rebote (debounce) mÃ­nimo entre picos registrados en milisegundos.
-   * - Â¿QuÃ© significa?: El tiempo de espera mÃ­nimo necesario para procesar visualmente el siguiente latido y evitar falsas detecciones duplicadas.
-   * - Si se sube: Evita falsos picos por ruido, pero puede ignorar latidos reales si la frecuencia cardÃ­aca es extremadamente alta (taquicardia).
+   * Tiempo de rebote (debounce) mínimo entre picos registrados en milisegundos.
+   * - ¿Qué significa?: El tiempo de espera mínimo necesario para procesar visualmente el siguiente latido y evitar falsas detecciones duplicadas.
+   * - Si se sube: Evita falsos picos por ruido, pero puede ignorar latidos reales si la frecuencia cardíaca es extremadamente alta (taquicardia).
    * - Si se baja: Aumenta la sensibilidad ante frecuencias altas, pero puede duplicar marcas visuales en un solo latido.
    */
   PEAK_DEBOUNCE_MS: 250,
 
   /**
    * Intervalo RR (IBI) por defecto utilizado cuando no hay mediciones previas.
-   * - Â¿QuÃ© significa?: El valor base de intervalo entre latidos en milisegundos para inicializar cÃ¡lculos de ritmo.
-   * - Si se sube: La duraciÃ³n de la ventana de anÃ¡lisis inicial es mayor.
-   * - Si se baja: La duraciÃ³n de la ventana inicial es menor.
+   * - ¿Qué significa?: El valor base de intervalo entre latidos en milisegundos para inicializar cálculos de ritmo.
+   * - Si se sube: La duración de la ventana de análisis inicial es mayor.
+   * - Si se baja: La duración de la ventana inicial es menor.
    */
   DEFAULT_RR_INTERVAL_MS: 800,
 
   /**
-   * LÃ­mite de duraciÃ³n fisiolÃ³gica mÃ­nimo para el cÃ¡lculo de alineaciÃ³n de arritmias en milisegundos.
-   * - Â¿QuÃ© significa?: El intervalo RR mÃ­nimo aceptado en el mapeo visual de la alerta.
-   * - Si se sube: Agranda el intervalo mÃ­nimo a marcar.
-   * - Si se baja: Permite marcar anomalÃ­as extremadamente rÃ¡pidas.
+   * Límite de duración fisiológica mínimo para el cálculo de alineación de arritmias en milisegundos.
+   * - ¿Qué significa?: El intervalo RR mínimo aceptado en el mapeo visual de la alerta.
+   * - Si se sube: Agranda el intervalo mínimo a marcar.
+   * - Si se baja: Permite marcar anomalías extremadamente rápidas.
    */
   MIN_ARR_DURATION_MS: 400,
 
   /**
-   * LÃ­mite de duraciÃ³n fisiolÃ³gica mÃ¡ximo para el cÃ¡lculo de alineaciÃ³n de arritmias en milisegundos.
-   * - Â¿QuÃ© significa?: El intervalo RR mÃ¡ximo aceptado en el mapeo visual de la alerta.
+   * Límite de duración fisiológica máximo para el cálculo de alineación de arritmias en milisegundos.
+   * - ¿Qué significa?: El intervalo RR máximo aceptado en el mapeo visual de la alerta.
    * - Si se sube: Permite que las marcas de arritmia persistan en el tiempo de manera prolongada.
-   * - Si se baja: Acorta el tiempo mÃ¡ximo en pantalla que dura el trazo rojo.
+   * - Si se baja: Acorta el tiempo máximo en pantalla que dura el trazo rojo.
    */
   MAX_ARR_DURATION_MS: 1500,
 
   /**
-   * Factor de alineaciÃ³n retrÃ³grada para el marcado de arritmias.
-   * - Â¿QuÃ© significa?: La proporciÃ³n del intervalo RR que se pinta de rojo hacia atrÃ¡s en el tiempo a partir del pico detectado.
-   * - Si se sube: La alerta roja abarca una porciÃ³n mayor del trazado de la onda antes del pico.
-   * - Si se baja: La alerta se concentra solo sobre el pico o ligeramente despuÃ©s.
+   * Factor de alineación retrógrada para el marcado de arritmias.
+   * - ¿Qué significa?: La proporción del intervalo RR que se pinta de rojo hacia atrás en el tiempo a partir del pico detectado.
+   * - Si se sube: La alerta roja abarca una porción mayor del trazado de la onda antes del pico.
+   * - Si se baja: La alerta se concentra solo sobre el pico o ligeramente después.
    */
   ARR_RETRO_ALIGN_FACTOR: 0.35,
 
   /**
-   * Factor de alineaciÃ³n anterÃ³grada para el marcado de arritmias.
-   * - Â¿QuÃ© significa?: La proporciÃ³n del intervalo RR que la alerta roja se mantiene activa hacia adelante en el tiempo a partir del pico.
-   * - Si se sube: El color rojo de la alerta persiste durante mÃ¡s tiempo en el barrido que se desplaza.
-   * - Si se baja: El color rojo desaparece rÃ¡pidamente despuÃ©s de que pasa el pico.
+   * Factor de alineación anterógrada para el marcado de arritmias.
+   * - ¿Qué significa?: La proporción del intervalo RR que la alerta roja se mantiene activa hacia adelante en el tiempo a partir del pico.
+   * - Si se sube: El color rojo de la alerta persiste durante más tiempo en el barrido que se desplaza.
+   * - Si se baja: El color rojo desaparece rápidamente después de que pasa el pico.
    */
   ARR_ANTERO_ALIGN_FACTOR: 1.65,
 
   /**
    * Exponente de agudeza visual para controlar la velocidad de subida y bajada de la onda.
-   * - Â¿QuÃ© significa?: DistorsiÃ³n no-lineal matemÃ¡tica aplicada exclusivamente al trazado del Canvas.
-   * - Si se sube (ej. 1.3 - 1.7): Hace que la subida al pico sistÃ³lico y la caÃ­da posterior sean visualmente mucho mÃ¡s rÃ¡pidas y agudas (efecto "lÃ¡tigo" o "relÃ¡mpago").
-   * - Si se baja (ej. 1.0): La onda se grafica de forma 100% lineal y fiel a la fisiologÃ­a pura sin distorsiÃ³n.
-   * - Â¡ATENCIÃ“N!: Esta constante es 100% visual y estÃ©tica. No afecta la lÃ³gica interna de captaciÃ³n de latidos ni las matemÃ¡ticas mÃ©dicas del procesador, por lo que es totalmente seguro calibrarla sin alterar la detecciÃ³n de pulso.
+   * - ¿Qué significa?: Distorsión no-lineal matemática aplicada exclusivamente al trazado del Canvas.
+   * - Si se sube (ej. 1.3 - 1.7): Hace que la subida al pico sistólico y la caída posterior sean visualmente mucho más rápidas y agudas (efecto "látigo" o "relámpago").
+   * - Si se baja (ej. 1.0): La onda se grafica de forma 100% lineal y fiel a la fisiología pura sin distorsión.
+   * - ¡ATENCIÓN!: Esta constante es 100% visual y estética. No afecta la lógica interna de captación de latidos ni las matemáticas médicas del procesador, por lo que es totalmente seguro calibrarla sin alterar la detección de pulso.
    */
   WAVE_SHARPNESS_EXPONENT: 1,
 };
@@ -280,6 +280,13 @@ export interface PpgLayout {
   header: { x: number; y: number; w: number; h: number };
   metrics: { x: number; y: number; w: number; h: number };
   plot: { x: number; y: number; w: number; h: number; centerY: number };
+  /**
+   * Límite inferior REAL de contenido dibujable: la barra de acciones DOM es
+   * `fixed bottom-0` y tapa los últimos 64 px + safe-area. El plot se extiende
+   * por debajo para cumplir el ≥85 %, pero ningún dato crítico (footer, gauge,
+   * banda morfológica) se pinta por debajo de esta línea.
+   */
+  contentBottom?: number;
   trend: { x: number; y: number; w: number; h: number };
   footer: { x: number; y: number; w: number; h: number };
 }
@@ -385,14 +392,20 @@ export interface PpgRenderState {
   pendingTrendArr: boolean;
   lastPeakProcessedTime: number;
   arrActiveUntil: number;
-  /** Latch: la onda solo se revela cuando la seÃ±al se ESTABILIZÃ“ (adquisiciÃ³n READY). */
+  /** Latch: la onda solo se revela cuando la señal se ESTABILIZÓ (adquisición READY). */
   traceRevealed: boolean;
-  /** Fuerza pulsÃ¡til real [0..1]: comprime la altura de la onda (objeto inerte â†’ plana). */
+  /** Fuerza pulsátil real [0..1]: comprime la altura de la onda (objeto inerte → plana). */
   signalStrength: number;
   /**
-   * Capa de presentaciÃ³n 3D (perspectiva pura en canvas 2D). Si `enabled`, la grilla
+   * Presencia del pozo previsualizador [0..1]. No altera la señal: sólo gradúa
+   * el contraste de presentación de la onda cuando la imagen del dedo ocupa el
+   * monitor, para que la cresta no se pierda sobre el fondo cálido y ocupado.
+   */
+  wellPresence?: number;
+  /**
+   * Capa de presentación 3D (perspectiva pura en canvas 2D). Si `enabled`, la grilla
    * se dibuja como piso en perspectiva y la onda como cinta extruida. La onda reusa
-   * las MISMAS coords honestas â†’ misma forma/amplitud/tiempo que el modo 2D.
+   * las MISMAS coords honestas → misma forma/amplitud/tiempo que el modo 2D.
    */
   threeD?: { enabled: boolean; intensity?: number };
 }
@@ -425,9 +438,9 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const wide = header.w >= 1024;
   const brandY = wide ? 29 : 23;
   ctx.save();
-  ctx.fillStyle = 'rgba(7,16,26,0.8)';
+  ctx.fillStyle = 'rgba(12, 9, 7, 0.82)';
   ctx.fillRect(0, 0, header.w, header.h);
-  ctx.strokeStyle = 'rgba(139,191,205,0.13)';
+  ctx.strokeStyle = 'rgba(198, 172, 140, 0.13)';
   ctx.beginPath(); ctx.moveTo(16, header.h - .5); ctx.lineTo(header.w - 16, header.h - .5); ctx.stroke();
   ctx.fillStyle = COLORS.TEXT_PRIMARY;
   for (let i = 0; i < 4; i++) {
@@ -436,10 +449,10 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   }
   ctx.textAlign = 'left';
   ctx.font = `600 ${wide ? 17 : 14}px system-ui, sans-serif`;
-  ctx.fillStyle = '#edf6fa';
+  ctx.fillStyle = '#f5efe4';
   ctx.fillText('BIO / BEAT', 46, brandY);
   ctx.font = `10px ${FONT_MONO}`;
-  ctx.fillStyle = '#95adbf';
+  ctx.fillStyle = '#b8ab99';
   ctx.fillText('MONITOR ÓPTICO', 46, brandY + 16);
   if (state.layout.metrics.h > 0) {
     const t = Math.max(0, Math.floor(state.props.elapsedTime || 0));
@@ -447,7 +460,7 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const status = state.props.isMonitoring ? time : state.props.preserveResults ? 'REGISTRO' : 'LISTO';
     const x = Math.min(header.w - 112, wide ? header.w * .5 : header.w * .57);
     ctx.textAlign = 'center';
-    ctx.fillStyle = state.props.isMonitoring ? COLORS.TEXT_PRIMARY : '#a3b9c9';
+    ctx.fillStyle = state.props.isMonitoring ? COLORS.TEXT_PRIMARY : '#b8ab99';
     ctx.font = `500 ${wide ? 14 : 11}px ${FONT_MONO}`;
     ctx.fillText(status, x, wide ? 30 : 30);
     if (wide) {
@@ -478,7 +491,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const width = available / 4;
     readings.forEach((r, i) => {
       const x = start + i * width;
-      ctx.fillStyle = '#b1c6d4';
+      ctx.fillStyle = '#c8b9a5';
       fitLabel(ctx, r.short, width - 8, 10);
       ctx.fillText(r.short, x, 17);
       ctx.fillStyle = r.value.startsWith('—') ? '#7f96aa' : r.color;
@@ -529,14 +542,10 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
 
 export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { plot } = state.layout;
-
-  const grad = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-  grad.addColorStop(0, '#1b2140');
-  grad.addColorStop(.48, '#10243b');
-  grad.addColorStop(1, '#0a1429');
-  ctx.fillStyle = grad;
-  ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-  ctx.strokeStyle = '#42647a';
+  // SIN relleno opaco: `drawBackground` ya aporta la superficie. El pozo se
+  // pinta ANTES de esta grilla, así que cualquier relleno aquí lo borraría y
+  // rompería la ilusión de que la imagen viene desde el dorso del teléfono.
+  ctx.strokeStyle = '#5a4a3a';
   ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
 
   const pxPerMm = Math.max(5, Math.min(10, plot.h / 25));
@@ -646,14 +655,16 @@ export function drawPressureGauge(ctx: CanvasRenderingContext2D, state: PpgRende
   const barW = Math.min(180, plot.w * 0.4);
   const barH = 3;
   const barX = plot.x + (plot.w - barW) / 2;
-  const barY = plot.y + plot.h - 6;
+  // Por encima de la barra de acciones DOM (fixed bottom-0), no en el borde del
+  // plot: si no, el gauge queda oculto bajo DETENER/REINICIAR en móvil.
+  const barY = (state.layout.contentBottom ?? plot.y + plot.h) - 6;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.6)';
+  ctx.fillStyle = 'rgba(18, 14, 10, 0.6)';
   ctx.fillRect(barX, barY, barW, barH);
 
   // Zona objetivo
-  ctx.fillStyle = 'rgba(104, 221, 192, 0.5)';
+  ctx.fillStyle = 'rgba(126, 224, 180, 0.5)';
   ctx.fillRect(barX + barW * 0.44, barY, barW * 0.12, barH);
 
   // Cursor aguja
@@ -745,7 +756,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     if (x < plot.x || x > plot.x + plot.w) continue;
     const honestValue = midValue + (pt.value - midValue) * strength;
     
-    // Mapeo normalizado [0..1] para aplicar la transformaciÃ³n de subida/bajada no lineal
+    // Mapeo normalizado [0..1] para aplicar la transformación de subida/bajada no lineal
     const pct = Math.max(0, Math.min(1, (honestValue - stats.min) / safeRange));
     const transformedPct = Math.pow(pct, CARDIAC_WAVE_CONFIG.WAVE_SHARPNESS_EXPONENT);
     const y = plot.y + wavePadTop + (1 - transformedPct) * waveH;
@@ -764,8 +775,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   state.sweepPulse *= CARDIAC_WAVE_CONFIG.SWEEP_PULSE_DECAY;
 
   if (state.threeD?.enabled) {
-    // â”€â”€ MODO 3D: onda como cinta extruida sobre el piso en perspectiva. â”€â”€
-    // Reusa las MISMAS coords honestas â†’ forma, amplitud y tiempo idÃ©nticos al 2D.
+    // ── MODO 3D: onda como cinta extruida sobre el piso en perspectiva. ──
+    // Reusa las MISMAS coords honestas → forma, amplitud y tiempo idénticos al 2D.
     drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue });
   } else {
   // Background areas for arrhythmia
@@ -796,8 +807,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       fillGrad.addColorStop(0, 'rgba(248, 113, 113, 0.12)');
       fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.02)');
     } else {
-      fillGrad.addColorStop(0, 'rgba(104, 221, 192, 0.10)');
-      fillGrad.addColorStop(1, 'rgba(104, 221, 192, 0.01)');
+      fillGrad.addColorStop(0, 'rgba(126, 224, 180, 0.10)');
+      fillGrad.addColorStop(1, 'rgba(126, 224, 180, 0.01)');
     }
     ctx.fillStyle = fillGrad;
     ctx.fill();
@@ -825,6 +836,26 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const recentCut = Math.max(0, totalLen - Math.floor(totalLen * 0.35));
   const leadingCut = Math.max(0, totalLen - Math.floor(totalLen * 0.10));
 
+  // Contraste consciente del pozo (modo 2D): subtrazo oscuro adaptativo sobre la
+  // MISMA trayectoria medida. No suaviza ni inventa muestras; sólo separa la
+  // cresta del fondo cálido cuando la previsualización ocupa el monitor.
+  const wellOcclusion = Math.max(0, Math.min(1, state.wellPresence ?? 0));
+  if (revealed && wellOcclusion > 0.02) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(3, 5, 4, ${(0.14 + 0.40 * wellOcclusion).toFixed(3)})`;
+    ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH + 2.0 * wellOcclusion;
+    seg = 0;
+    while (seg < totalLen - 1) {
+      const isArr = coords[seg].isArr;
+      let segEnd = seg;
+      while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
+      drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
+      ctx.stroke();
+      seg = segEnd;
+    }
+    ctx.restore();
+  }
+
   // Base stroke
   seg = 0;
   while (seg < totalLen - 1) {
@@ -833,7 +864,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
     drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
     ctx.strokeStyle = revealed
-      ? (isArr ? 'rgba(239, 68, 68, 0.4)' : 'rgba(104, 221, 192, 0.45)')
+      ? (isArr ? 'rgba(239, 68, 68, 0.4)' : 'rgba(126, 224, 180, 0.45)')
       : 'rgba(148, 163, 184, 0.25)'; // Low opacity zinc when stabilizing
     ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH;
     ctx.stroke();
@@ -850,7 +881,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       let segEnd = seg;
       while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
       drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
-      ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.65)' : 'rgba(104, 221, 192, 0.68)';
+      ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.65)' : 'rgba(126, 224, 180, 0.68)';
       ctx.lineWidth = CARDIAC_WAVE_CONFIG.GLOW_STROKE_WIDTH;
       ctx.stroke();
       seg = segEnd;
@@ -863,7 +894,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       let segEnd = seg;
       while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
       drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
-      ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.85)' : '#97edd9';
+      ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.85)' : '#b2f0ca';
       ctx.lineWidth = CARDIAC_WAVE_CONFIG.LEADING_STROKE_WIDTH;
       ctx.shadowColor = isArr ? COLORS.SIGNAL_ARR_GLOW : COLORS.SIGNAL_GLOW;
       ctx.stroke();
@@ -910,7 +941,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.fillText(`${nearest.val.toFixed(1)} u.a.`, Math.min(nearest.x + 10, plot.x + plot.w - 90), plot.y + 28);
   }
 
-  // â”€â”€â”€ FIDUCIAL MARKERS: INSTRUMENTATION GRADE (Annotated) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── FIDUCIAL MARKERS: INSTRUMENTATION GRADE (Annotated) ───────────
   if (revealed && state.showAnnotations !== false) {
     ctx.font = `bold 8px ${FONT_MONO}`;
     for (let i = 2; i < coords.length - 2; i++) {
@@ -927,12 +958,12 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
         ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.SYS_PEAK_RADIUS, 0, Math.PI * 2);
         ctx.fillStyle = isArr ? COLORS.PEAK_ARR : '#ffffff';
         ctx.shadowBlur = 10;
-        ctx.shadowColor = isArr ? COLORS.PEAK_ARR : '#83cce4';
+        ctx.shadowColor = isArr ? COLORS.PEAK_ARR : '#e8c98a';
         ctx.fill();
         ctx.shadowBlur = 0;
 
         // Numerical Annotation (Magnitude)
-        ctx.fillStyle = isArr ? COLORS.PEAK_ARR : '#83cce4';
+        ctx.fillStyle = isArr ? COLORS.PEAK_ARR : '#e8c98a';
         ctx.textAlign = 'center';
         ctx.fillText(v.toFixed(1), coords[i].x, coords[i].y - 12);
 
@@ -975,12 +1006,12 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       if (d1_curr < 0 && d1_next > d1_curr && d1_next < 0 && v > midValue) {
          ctx.beginPath();
          ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.DIC_NOTCH_RADIUS, 0, Math.PI * 2);
-         ctx.fillStyle = 'rgba(103, 232, 249, 0.6)';
+         ctx.fillStyle = 'rgba(232, 186, 112, 0.6)';
          ctx.fill();
 
          if (state.props.quality > 70) {
            ctx.font = `7px ${FONT_MONO}`;
-           ctx.fillStyle = 'rgba(103, 232, 249, 0.8)';
+           ctx.fillStyle = 'rgba(232, 186, 112, 0.8)';
            ctx.fillText('DIC', coords[i].x, coords[i].y - 8);
            ctx.font = `bold 8px ${FONT_MONO}`;
          }
@@ -1010,8 +1041,8 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
   ctx.fillRect(barX, barY, barW, barH);
   const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-  grad.addColorStop(0, 'rgba(104, 221, 192, 0.9)');
-  grad.addColorStop(1, 'rgba(103, 232, 249, 0.95)');
+  grad.addColorStop(0, 'rgba(126, 224, 180, 0.9)');
+  grad.addColorStop(1, 'rgba(232, 186, 112, 0.95)');
   ctx.fillStyle = grad;
   ctx.fillRect(barX, barY, barW * progress, barH);
   ctx.restore();
@@ -1095,7 +1126,7 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
       ctx.fillRect(innerX, y1, innerW, y2 - y1);
     }
   };
-  drawBand(60, 100, 'rgba(104, 221, 192, 0.09)');
+  drawBand(60, 100, 'rgba(126, 224, 180, 0.09)');
   drawBand(yMin, 60, 'rgba(245, 158, 11, 0.06)');
   drawBand(100, yMax, 'rgba(239, 68, 68, 0.06)');
 
@@ -1165,8 +1196,8 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   ctx.lineTo(coords[coords.length - 1].x, innerY + innerH);
   ctx.closePath();
   const areaGrad = ctx.createLinearGradient(0, innerY, 0, innerY + innerH);
-  areaGrad.addColorStop(0, 'rgba(104, 221, 192, 0.22)');
-  areaGrad.addColorStop(1, 'rgba(104, 221, 192, 0.02)');
+  areaGrad.addColorStop(0, 'rgba(126, 224, 180, 0.22)');
+  areaGrad.addColorStop(1, 'rgba(126, 224, 180, 0.02)');
   ctx.fillStyle = areaGrad;
   ctx.fill();
 
@@ -1210,7 +1241,7 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   }
 
   const avgY = yToPx(avg);
-  ctx.strokeStyle = 'rgba(103, 232, 249, 0.5)';
+  ctx.strokeStyle = 'rgba(232, 186, 112, 0.5)';
   ctx.setLineDash([2, 3]);
   ctx.beginPath();
   ctx.moveTo(innerX, avgY);

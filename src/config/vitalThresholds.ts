@@ -141,7 +141,7 @@ export const VITAL_THRESHOLDS = {
       /** Ancho del haz de corrección en el origen (px). */
       BEAM_WIDTH: 13,
       /** Desde qué fila del recorte arranca el zócalo de texto (0 = borde lejano). */
-      SCRIM_V: 0.84,
+      SCRIM_V: 0.72,
       /** Línea de instrucción y línea de detalle (px). Mínimo legible: 11 px. */
       TEXT_MAIN: 12,
       TEXT_SUB: 11,

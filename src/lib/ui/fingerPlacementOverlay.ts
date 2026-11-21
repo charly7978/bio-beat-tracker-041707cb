@@ -18,6 +18,46 @@ const OV = VITAL_THRESHOLDS.PLACEMENT.OVERLAY;
 const { COVER_MIN, COVER_GOOD } = VITAL_THRESHOLDS.PRESSURE;
 
 /**
+ * Etiquetas legibles de las causas de la etiología. Fuente única compartida con
+ * `PressureCoach`: el texto visible del canvas y el anuncio accesible nombran
+ * exactamente lo mismo, no dos leyendas distintas.
+ */
+export const CAUSE_LABEL: Record<string, string> = {
+  NO_CONTACT: 'falta de contacto',
+  OFF_CENTER: 'dedo descentrado',
+  EXCESS_PRESSURE: 'presión excesiva',
+  INSUFFICIENT_CONTACT: 'apoyo insuficiente',
+  VASOCONSTRICTION: 'dedo frío',
+  MOTION: 'movimiento',
+  SATURATED: 'sensor saturado',
+  UNDEREXPOSED: 'poca luz',
+  LOW_FPS: 'cámara lenta',
+  OPTIMAL: 'contacto óptimo',
+};
+
+/**
+ * ÚNICA derivación de la información complementaria del coach. La consumen el
+ * texto pintado en el cristal y el anuncio `sr-only`: compartir la función (no
+ * sólo la tabla de etiquetas) garantiza que no puedan divergir umbrales ni texto.
+ */
+export function deriveCoachInsight(evidence: FingerPlacementEvidence): {
+  secondary?: string;
+  rivalNote?: string;
+} {
+  const guidance = evidence.guidance;
+  if (!guidance) return {};
+  const secondary = (evidence.failing ?? []).find(
+    (hint) => hint && !hint.toLowerCase().includes(guidance.headline.toLowerCase()),
+  );
+  const rival = evidence.etiology?.alternatives?.[0];
+  const rivalNote =
+    rival && rival.probability >= 0.18 && guidance.confidence < 0.6
+      ? `También encaja ${CAUSE_LABEL[rival.cause] ?? rival.cause} (${Math.round(rival.probability * 100)}%).`
+      : undefined;
+  return { secondary, rivalNote };
+}
+
+/**
  * Fracción del vídeo que se proyecta sobre la ventana. Se dibuja el CUADRO
  * COMPLETO (sin recorte), así que la guía y el vídeo comparten el mismo marco:
  * si se cambian por separado, la huella deja de coincidir con el dedo.
@@ -95,6 +135,16 @@ export interface WellGuideView {
   instruction: string;
   /** Detalle medido (línea secundaria): el "por qué". */
   detail: string;
+  /**
+   * Pista secundaria del modelo (quietud, centrado, cobertura) que no repetía
+   * `detail`. Antes sólo vivía en el `PressureCoach` sr-only: ahora se ve.
+   */
+  secondary?: string;
+  /**
+   * Ambigüedad declarada con su peso. Decir "también encaja X (Y %)" evita
+   * afirmar más de lo que la señal sostiene. Antes también era sr-only.
+   */
+  rivalNote?: string;
   /** 1 = centrado perfecto. */
   alignment: number;
   /** Sellado normalizado [0..1]: 0 = nada de lente cubierta. */
@@ -258,11 +308,16 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     }
   }
 
+  // Misma derivación que el anuncio accesible (fuente única, ver arriba).
+  const { secondary, rivalNote } = deriveCoachInsight(evidence);
+
   return {
     phase,
     readiness,
     instruction,
     detail,
+    secondary,
+    rivalNote,
     alignment,
     coverage,
     ghost,
@@ -399,10 +454,11 @@ function unitRidges(): RidgePoint[][] {
  * contraste a la instrucción, tiene su propio límite explícito (`SCRIM_MAX`).
  *
  * `VIDEO_ALPHA` controla cuánto vídeo se muestra: con un valor bajo, la grilla
- * del piso se transparenta a través y la ventana se percibe apoyada sobre ella.
- * Orden real de pintado en el monitor: grilla → pozo → onda. La grilla va ANTES
- * del pozo (el pozo queda APOYADO SOBRE la grilla, no debajo) y la onda va DESPUÉS
- * (fluye por encima sin que el vídeo ni el velo la tapen).
+ * del piso se transparenta a través y la ventana se percibe viniendo de abajo.
+ * Orden real de pintado en el monitor: fondo → pozo → GRILLA → HUD → onda.
+ * La grilla va DESPUÉS del pozo (sus líneas cruzan la yema y la hacen leer como
+ * proyectada desde el dorso del teléfono); la onda va al final, por encima de
+ * todo, sin que el vídeo, el velo ni el HUD la tapen.
  */
 export const WELL_VEIL = {
   TINT_MIN: 0.008,
@@ -468,8 +524,8 @@ export interface WellGuidePalette {
   accent: string;
 }
 
-const TEXT_MAIN = '#e6edf6';
-const TEXT_SUB = 'rgba(203, 213, 225, 0.78)';
+const TEXT_MAIN = '#f2ece3';
+const TEXT_SUB = 'rgba(216, 200, 174, 0.82)';
 
 function traceQuad(ctx: CanvasRenderingContext2D, geo: FloorPreviewGeometry): void {
   const { nearLeft, nearRight, farRight, farLeft } = geo.quad;
@@ -729,7 +785,7 @@ function drawWellScrimFill(
 }
 
 /**
- * Las dos líneas de texto de la guía, DENTRO del cristal y DESPUÉS de la onda.
+ * Las líneas de texto de la guía (hasta cuatro), DENTRO del cristal y DESPUÉS de la onda.
  *
  * Es la única ruta de texto DE LA GUÍA de la ventana; el HUD (cabecera, métricas,
  * gauge, tendencia y pie) pinta el suyo. El recorte al trapecio es interno,
@@ -768,8 +824,26 @@ export function drawWellGuideText(
     return;
   }
 
+  // Información que antes sólo existía para lectores de pantalla: la pista
+  // secundaria y la ambigüedad declarada. Se sitúan ARRIBA de la instrucción
+  // pero NUNCA por encima del zócalo, y se omiten si no caben. Nunca una fuente
+  // por debajo de 11 px ni un cartel flotante sobre el vídeo.
+  const scrimTop = projectWellUV(geo, 0.5, OV.SCRIM_V).y;
+  let metaY = Math.max(scrimTop + 11, anchor.y - 13);
+  ctx.font = `${OV.TEXT_SUB}px ${font}`;
+  if (view.rivalNote && metaY >= scrimTop + 11 && ctx.measureText(view.rivalNote).width <= maxW) {
+    ctx.fillStyle = TEXT_SUB;
+    ctx.fillText(view.rivalNote, anchor.x, metaY);
+    metaY -= 12;
+  }
+  if (view.secondary && metaY >= scrimTop + 11 && ctx.measureText(`→ ${view.secondary}`).width <= maxW) {
+    ctx.fillStyle = `rgba(${palette.tint}, 0.82)`;
+    ctx.fillText(`→ ${view.secondary}`, anchor.x, metaY);
+  }
+
   // El relleno del zócalo ya aporta contraste: nada de `shadowBlur` en el texto
   // (caro por glifo en móvil y aquí se pinta en cada frame).
+  ctx.font = `bold ${size}px ${font}`;
   ctx.fillStyle = view.phase === 'LOCKED' ? palette.tint : TEXT_MAIN;
   ctx.fillText(view.instruction, anchor.x, anchor.y);
 

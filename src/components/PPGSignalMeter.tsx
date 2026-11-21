@@ -388,9 +388,27 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     const ro = new ResizeObserver(() => recomputeLayout());
     if (containerRef.current) ro.observe(containerRef.current);
     window.addEventListener('orientationchange', recomputeLayout);
+
+    // MDN: `devicePixelRatio` cambia al arrastrar la ventana a otro monitor,
+    // sin resize ni orientationchange. matchMedia por dppx lo detecta y se
+    // re-suscribe con el nuevo valor (la query deja de coincidir al cambiar).
+    let dprQuery: MediaQueryList | null = null;
+    function onDprChange() {
+      recomputeLayout();
+      watchDpr();
+    }
+    function watchDpr() {
+      dprQuery?.removeEventListener('change', onDprChange);
+      const dpr = window.devicePixelRatio || 1;
+      dprQuery = window.matchMedia(`(resolution: ${dpr}dppx)`);
+      dprQuery.addEventListener('change', onDprChange);
+    }
+    watchDpr();
+
     return () => {
       ro.disconnect();
       window.removeEventListener('orientationchange', recomputeLayout);
+      dprQuery?.removeEventListener('change', onDprChange);
     };
   }, [recomputeLayout, viewport.focus]);
 
@@ -503,7 +521,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       drawBackground(ctx, layoutRef.current.width, layoutRef.current.height);
       drawHeader(ctx, renderState);
       const fullLayout = renderState.layout;
-      const channels = splitMorphologyPlot(fullLayout.plot, hybridRef.current);
+      const channels = splitMorphologyPlot(fullLayout.plot, hybridRef.current, fullLayout.contentBottom);
       renderState.layout = { ...fullLayout, plot: channels.main };
 
       // 1) Sólo el fondo opaco del escenario 3D. La GRILLA se pinta DESPUÉS del
@@ -547,6 +565,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // a mitad del frame (antes el zócalo recalculaba la escena ya decayído).
       const wellAnim = { alpha: anim.alpha, expansion: anim.expansion };
       const wellScene = buildPreviewWellScene(renderState, videoWellRef.current, wellAnim);
+      // Presencia real del pozo → contraste adaptativo de la onda. Sin vídeo no
+      // hay imagen cálida que compita: el subtrazo no se activa.
+      renderState.wellPresence = wellScene.hasVideo
+        ? wellScene.alpha * (0.25 + 0.75 * wellAnim.expansion)
+        : 0;
       drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, wellAnim, wellScene);
 
       // 3) La GRILLA se pinta ENCIMA del pozo: el dedo queda detrás del papel
@@ -557,17 +580,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         drawECGGrid(ctx, renderState);
       }
 
-      // 4) Las ondas cardíacas fluyen por encima de grilla y pozo con total
+      // 4) HUD absorbido por el monitor: se pinta DESPUÉS de la grilla (el papel
+      //    no atraviesa las tarjetas) pero ANTES de la onda, para que la cresta
+      //    quede SIEMPRE por encima y ninguna tarjeta opaque pueda taparla.
+      drawMetricsBar(ctx, renderState);
+      // 5) Las ondas cardíacas fluyen por encima de grilla, pozo y HUD con total
       //    nitidez: vídeo, cavidad y relleno del zócalo nunca las tapan.
       drawSignal(ctx, renderState);
-      // 4b) Sólo las dos líneas de texto se repintan DESPUÉS de la onda: la
+      // 5b) Las líneas de texto de la guía (hasta cuatro) se repintan DESPUÉS de la onda: la
       //     instrucción no queda cubierta por la cresta y ningún degradado vuelve
       //     a oscurecer la señal. Es la única ruta de texto del monitor.
       drawPreviewWellText(ctx, wellScene);
-      // 5) HUD absorbido por el monitor: lecturas y guía de presión van DESPUÉS
-      //    de la grilla para que el papel no atraviese las tarjetas. Bucle visual
-      //    cerrado con el háptico.
-      drawMetricsBar(ctx, renderState);
+      // Bucle visual cerrado con el háptico, también por encima de la onda.
       drawPressureGauge(ctx, renderState);
       if (!fullLayout.feedback) drawAcquisitionOverlay(ctx, renderState);
 

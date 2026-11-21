@@ -1,5 +1,11 @@
 import type { PpgLayout } from './ppgCanvasRenderer';
 
+/** La barra de acciones es `fixed bottom-0`: 64 px + safe-area. Fuente única. */
+export const MONITOR_ACTIONS_H = 64;
+export function monitorActionsTop(height: number, safeBottom: number): number {
+  return height - (MONITOR_ACTIONS_H + safeBottom);
+}
+
 export function hasInlineMonitorControls(width: number, height: number): boolean {
   return width > height && height < 650;
 }
@@ -18,11 +24,14 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const wide = width >= 1024 && height >= 600;
   const short = height < 650;
   const landscape = hasInlineMonitorControls(width, height);
-  const margin = wide ? 24 : 12;
+  const margin = wide ? 24 : landscape ? 12 : 8;
   const sidebarWidth = 244;
-  const header = { x: 0, y: 0, w: width, h: wide ? 64 : 48 };
+  const header = { x: 0, y: 0, w: width, h: wide ? 64 : 46 };
   const buttonsH = 60 + safeBottom;
   const footerH = short ? 0 : 38;
+  // En vertical los botones se superponen como HUD translúcido al pie del
+  // monitor: sólo se reserva un margen mínimo más el unsafe inset imprescindible.
+  const bottomReserve = 12 + Math.min(safeBottom, 4);
 
   // --- Escritorio: columna lateral de instrumentos (sin cambios funcionales) ---
   if (wide) {
@@ -38,6 +47,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
     const plot = { x: margin, y: plotY, w: plotW, h: Math.max(60, plotBottom - plotY), centerY: (plotY + plotBottom) / 2 };
     return {
       width, height, header, metrics, plot,
+      contentBottom: footerY + footerH,
       capturePreview: { x: sideX, y: metrics.y + metrics.h + 12, w: sidebarWidth, h: 164 },
       captureLane: undefined,
       feedback: feedbackHeight ? { x: margin, y: toolbarEnd, w: plotW, h: feedbackHeight } : undefined,
@@ -58,6 +68,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
       width, height, header,
       metrics: { x: 0, y: header.h, w: width, h: width >= 640 ? 0 : 58 },
       plot,
+      contentBottom: Math.min(plot.y + plot.h, monitorActionsTop(height, safeBottom) - 4),
       capturePreview: captureW ? { x: margin + plotW, y: plotY, w: captureW, h: plot.h } : undefined,
       captureLane: undefined,
       feedback: undefined,
@@ -67,18 +78,25 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   }
 
   // --- Vertical: el monitor ABSORBE los displays como HUD superpuesto ----------
-  const plotY = header.h + (focus ? 2 : 4);
-  const plotBottom = height - buttonsH - (focus ? 2 : 4);
+  const plotY = header.h + (focus ? 0 : 2);
+  const plotBottom = height - bottomReserve - (focus ? 0 : 2);
   const plotH = Math.max(60, plotBottom - plotY);
   const plot = { x: margin, y: plotY, w: width - margin * 2, h: plotH, centerY: plotY + plotH / 2 };
   const metricsH = short ? 50 : 60;
   const metrics = { x: margin, y: plotY + 6, w: plot.w, h: metricsH };
   const captureLaneH = Math.max(44, Math.min(52, Math.round(height * .055)));
-  const captureLane = { x: margin, y: metrics.y + metricsH + 6, w: plot.w, h: captureLaneH };
+  // El toolbar DOM se monta justo bajo las métricas y mide 48 px (.monitor-toolbar).
+  // El carril se coloca DESPUÉS: así la tarjeta "Sin imagen" nunca queda debajo
+  // de los controles (era un solape real de ~42 px en el estado inicial).
+  const toolbarH = 48;
+  const captureLane = { x: margin, y: metrics.y + metricsH + toolbarH + 6, w: plot.w, h: captureLaneH };
+  // La barra de acciones DOM tapa el último tramo: ningún dato crítico se dibuja
+  // por debajo de `contentBottom`, aunque el plot siga siendo ≥85 % de altura.
+  const contentBottom = Math.min(plotBottom, monitorActionsTop(height, safeBottom) - 4);
   // El pie se dibuja DENTRO del plot; `footer` conserva su rect para el render.
-  const footer = { x: 0, y: plotBottom - footerH, w: width, h: footerH };
+  const footer = { x: 0, y: Math.max(plot.y, Math.min(plotBottom - footerH, contentBottom - footerH)), w: width, h: footerH };
   return {
-    width, height, header, metrics, plot,
+    width, height, header, metrics, plot, contentBottom,
     capturePreview: undefined,
     captureLane,
     feedback: undefined,
@@ -87,10 +105,34 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   };
 }
 
+/**
+ * Rect de los controles de vista (zoom / inspección / foco). En vertical se
+ * absorben como HUD dentro del plot: colocarlos bajo el plot los sacaba del
+ * viewport al ocupar el monitor ≥85 % de la altura.
+ */
+export function computeMonitorViewControls(layout: PpgLayout) {
+  const wide = layout.width >= 1024 && layout.height >= 600;
+  const inline = hasInlineMonitorControls(layout.width, layout.height);
+  const toolbarTop = wide ? layout.header.h : layout.metrics.y + layout.metrics.h;
+  const vertical = !wide && !inline;
+  const controlWidth = inline ? layout.width - layout.plot.x * 2 : layout.plot.w;
+  const width = vertical ? Math.min(212, controlWidth) : controlWidth * (inline ? .44 : 1);
+  const top = vertical
+    ? layout.plot.y + layout.plot.h - 140
+    : (inline ? toolbarTop + 2 : layout.plot.y + layout.plot.h + 22);
+  const left = vertical
+    ? layout.plot.x + controlWidth - width
+    : layout.plot.x + (inline ? controlWidth * .56 : 0);
+  return { top, left, width };
+}
+
 /** Ambos canales comparten el mismo tiempo y ancho; se reserva espacio entre ellos. */
-export function splitMorphologyPlot(plot: PpgLayout['plot'], enabled: boolean) {
-  const band = enabled && plot.h >= 175 ? Math.min(136, Math.max(84, Math.round(plot.h * .26))) : 0;
-  const mainH = plot.h - (band > 0 ? band + 22 : 0);
+export function splitMorphologyPlot(plot: PpgLayout['plot'], enabled: boolean, bottomLimit = plot.y + plot.h) {
+  // Nada de contenido útil por debajo de la barra de acciones DOM.
+  const usableBottom = Math.max(plot.y + 60, Math.min(bottomLimit, plot.y + plot.h));
+  const usableH = usableBottom - plot.y;
+  const band = enabled && usableH >= 175 ? Math.min(136, Math.max(84, Math.round(usableH * .26))) : 0;
+  const mainH = usableH - (band > 0 ? band + 22 : 0);
   return {
     main: { ...plot, h: mainH, centerY: plot.y + mainH / 2 },
     morphology: { ...plot, y: plot.y + mainH + (band ? 22 : 0), h: band, centerY: plot.y + mainH + (band ? 22 : 0) + band / 2 },

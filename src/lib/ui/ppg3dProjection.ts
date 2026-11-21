@@ -1,21 +1,21 @@
 /**
- * PPG 3D PROJECTION â€” Capa de profundidad real para el monitor cardÃ­aco.
+ * PPG 3D PROJECTION — Capa de profundidad real para el monitor cardíaco.
  *
- * Render en CANVAS 2D PURO con proyecciÃ³n en perspectiva (modelo pinhole / ley 1/z).
- * Implementa dos elementos validados de visualizaciÃ³n 3D:
- *   1) GRILLA-PISO en perspectiva (tÃ©cnica "outrun/synthwave floor"): las filas de
+ * Render en CANVAS 2D PURO con proyección en perspectiva (modelo pinhole / ley 1/z).
+ * Implementa dos elementos validados de visualización 3D:
+ *   1) GRILLA-PISO en perspectiva (técnica "outrun/synthwave floor"): las filas de
  *      profundidad se comprimen hacia un horizonte y las columnas de tiempo convergen
- *      a un punto de fuga â†’ profundidad real.
+ *      a un punto de fuga → profundidad real.
  *   2) ONDA como CINTA 3D EXTRUIDA (ribbon): cresta frontal honesta + cara lateral
  *      hacia el piso + cara superior con grosor en profundidad + sombra proyectada.
  *
  * CLAVE: la onda NO se recalcula. Reusa EXACTAMENTE las mismas coordenadas honestas
  * (`coords`) que produce el render 2D (mismo gate de strength, mismo mapeo de amplitud,
- * misma marcaciÃ³n de arritmia, mismo barrido temporal). El 3D es sÃ³lo presentaciÃ³n:
- * la actividad cardÃ­aca del dedo se representa idÃ©ntica al modo 2D.
+ * misma marcación de arritmia, mismo barrido temporal). El 3D es sólo presentación:
+ * la actividad cardíaca del dedo se representa idéntica al modo 2D.
  *
- * Sin dependencias de Three.js / React-Three-Fiber (no compilan en mÃ³vil, son pesadas).
- * SÃ³lo importa el TIPO del renderer (erased en runtime) â†’ sin ciclos de import.
+ * Sin dependencias de Three.js / React-Three-Fiber (no compilan en móvil, son pesadas).
+ * Sólo importa el TIPO del renderer (erased en runtime) → sin ciclos de import.
  */
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
@@ -30,7 +30,7 @@ import {
 /** Fuente monoespaciada (misma familia que el renderer 2D). */
 const FONT = '"SF Mono", Consolas, "Roboto Mono", monospace';
 
-/** Coordenada honesta de la onda, idÃ©ntica a la que arma `drawSignal` en 2D. */
+/** Coordenada honesta de la onda, idéntica a la que arma `drawSignal` en 2D. */
 export interface WaveCoord {
   x: number;
   y: number;
@@ -38,7 +38,7 @@ export interface WaveCoord {
   val: number;
 }
 
-/** GeometrÃ­a 2D de la zona de onda, para recuperar amplitud normalizada y tiempo. */
+/** Geometría 2D de la zona de onda, para recuperar amplitud normalizada y tiempo. */
 export interface WaveGeom {
   waveBaseY: number;
   waveH: number;
@@ -66,7 +66,7 @@ export interface Projector {
    * Proyecta un punto del escenario:
    *  - u  [0..1] eje lateral/tiempo (0 = izquierda/antiguo, 1 = derecha/reciente)
    *  - d  [0..1] profundidad (0 = cerca/frente, 1 = lejos/horizonte)
-   *  - h  [0..1] altura sobre el piso (0 = piso, 1 = altura mÃ¡xima)
+   *  - h  [0..1] altura sobre el piso (0 = piso, 1 = altura máxima)
    */
   project: (u: number, d: number, h: number) => ProjPoint;
   scaleAt: (d: number) => number;
@@ -74,23 +74,23 @@ export interface Projector {
    * Proyecta un punto del PISO en coordenadas-mundo:
    *  - xWorld: desplazamiento lateral en px-a-distancia-cercana (0 = centro)
    *  - zWorld: profundidad real [zNear..zFar]
-   * Las unidades de xWorld y de la profundidad comparten escala â†’ celdas cuadradas.
+   * Las unidades de xWorld y de la profundidad comparten escala → celdas cuadradas.
    */
   floorPoint: (xWorld: number, zWorld: number) => ProjPoint;
 }
 
-// === CalibraciÃ³n de la cÃ¡mara virtual ===========================================
+// === Calibración de la cámara virtual ===========================================
 const Z_NEAR = 1;
-const Z_FAR = 5.2; // compresiÃ³n de profundidad (mayor = horizonte mÃ¡s comprimido)
-// Grilla mÃ¡s GRANDE: horizonte subido (mÃ¡s piso visible) y margen inferior menor.
-const HORIZON_FRAC = 0.08; // horizonte mÃ¡s alto â†’ piso (grilla) mÃ¡s grande
+const Z_FAR = 5.2; // compresión de profundidad (mayor = horizonte más comprimido)
+// Grilla más GRANDE: horizonte subido (más piso visible) y margen inferior menor.
+const HORIZON_FRAC = 0.08; // horizonte más alto → piso (grilla) más grande
 const NEAR_MARGIN_PX = 30; // sitio para el tacograma + etiquetas de tiempo del eje
-const MAX_LIFT_FRAC = 0.62; // altura mÃ¡x. de la onda como fracciÃ³n del piso visible
+const MAX_LIFT_FRAC = 0.62; // altura máx. de la onda como fracción del piso visible
 // Banda de profundidad que ocupa la cinta de onda (grosor 3D real del trazo).
 const WAVE_D_FRONT = 0.05;
 const WAVE_D_BACK = 0.17;
 
-// Paleta local (evita import de valores desde el renderer â†’ sin ciclo en runtime).
+// Paleta local (evita import de valores desde el renderer → sin ciclo en runtime).
 const C = {
   signal: '126, 224, 180', // verde ECG (identidad de la señal)
   signalBright: '178, 240, 202',
@@ -111,12 +111,12 @@ export function makeProjector(state: PpgRenderState): Projector {
   const maxLift = floorSpanY * MAX_LIFT_FRAC * intensity;
 
   const zAt = (d: number) => Z_NEAR + clamp(d, 0, 1) * (Z_FAR - Z_NEAR);
-  const scaleAt = (d: number) => Z_NEAR / zAt(d); // 1 cerca â†’ pequeÃ±o lejos
+  const scaleAt = (d: number) => Z_NEAR / zAt(d); // 1 cerca → pequeño lejos
 
   const project = (u: number, d: number, h: number): ProjPoint => {
     const s = scaleAt(d);
     const x = vpX + (u - 0.5) * plot.w * s;
-    const groundY = horizonY + floorSpanY * s; // s=1 â†’ nearY ; sâ†’0 â†’ horizonY
+    const groundY = horizonY + floorSpanY * s; // s=1 → nearY ; s→0 → horizonY
     const y = groundY - h * maxLift * s;
     return { x, y, scale: s };
   };
@@ -181,7 +181,7 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
 
-  // LÃ­nea de horizonte (tenue, marca el punto de fuga).
+  // Línea de horizonte (tenue, marca el punto de fuga).
   ctx.strokeStyle = `rgba(${C.gridMinor}, 0.35)`;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -189,18 +189,18 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.lineTo(plot.x + plot.w, proj.horizonY);
   ctx.stroke();
 
-  // === GRILLA CUADRADA en perspectiva (baldosas) â€” celdas GRANDES =============
+  // === GRILLA CUADRADA en perspectiva (baldosas) — celdas GRANDES =============
   // Celda en unidades-mundo (= px en el borde cercano), MISMA medida en ancho (X)
-  // y en profundidad (Z) â†’ celdas cuadradas que se escorzan hacia el horizonte.
-  // Menos columnas = celdas mÃ¡s grandes. LÃ­neas mayores cada 5 (estilo papel ECG).
+  // y en profundidad (Z) → celdas cuadradas que se escorzan hacia el horizonte.
+  // Menos columnas = celdas más grandes. Líneas mayores cada 5 (estilo papel ECG).
   const TARGET_COLS = 11;
   const cellPx = proj.plotW / TARGET_COLS;
   const halfCols = Math.ceil(TARGET_COLS / 2);
   const halfX = halfCols * cellPx;
-  const dZ = cellPx / proj.floorSpanY; // paso de profundidad = ancho de celda â†’ cuadrada
+  const dZ = cellPx / proj.floorSpanY; // paso de profundidad = ancho de celda → cuadrada
 
-  // Filas (Z constante): cuadradas cerca, agrupÃ¡ndose al horizonte. Se cortan cuando
-  // dos filas quedan a < 2 px (evita el moirÃ© en la lejanÃ­a).
+  // Filas (Z constante): cuadradas cerca, agrupándose al horizonte. Se cortan cuando
+  // dos filas quedan a < 2 px (evita el moiré en la lejanía).
   let rowIdx = 0;
   let prevRowY = Number.POSITIVE_INFINITY;
   for (let z = proj.zNear; z <= proj.zFar + 1e-6; z += dZ, rowIdx++) {
@@ -219,7 +219,7 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
     prevRowY = a.y;
   }
 
-  // Columnas (X constante): separadas cellPx en mundo â†’ convergen al punto de fuga.
+  // Columnas (X constante): separadas cellPx en mundo → convergen al punto de fuga.
   for (let k = -halfCols; k <= halfCols; k++) {
     const xw = k * cellPx;
     const near = proj.floorPoint(xw, proj.zNear);
@@ -246,13 +246,13 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.lineTo(fr.x, fr.y);
   ctx.stroke();
 
-  // Referencias numÃ©ricas de los ejes (amplitud + tiempo).
+  // Referencias numéricas de los ejes (amplitud + tiempo).
   drawGridReferences3D(ctx, proj, plot, state.amplitudeStats, state.windowMs ?? WINDOW_MS);
 
   ctx.restore();
 }
 
-/** Etiquetas numÃ©ricas de los ejes: amplitud (a.u.) a la izquierda y tiempo (-Ns) al frente. */
+/** Etiquetas numéricas de los ejes: amplitud (a.u.) a la izquierda y tiempo (-Ns) al frente. */
 function drawGridReferences3D(
   ctx: CanvasRenderingContext2D,
   proj: Projector,
@@ -279,7 +279,7 @@ function drawGridReferences3D(
     ctx.fillText(val.toFixed(0), plot.x + 10, p.y + 3);
   }
 
-  // Marcas de tiempo en el borde cercano (-0s â€¦ -Ns); lo reciente a la derecha.
+  // Marcas de tiempo en el borde cercano (-0s … -Ns); lo reciente a la derecha.
   const seconds = Math.floor(windowMs / 1000);
   ctx.font = `bold 10px ${FONT}`;
   ctx.fillStyle = '#ffffff';
@@ -295,8 +295,8 @@ function drawGridReferences3D(
 
 /**
  * Dibuja la ONDA como cinta 3D extruida sobre el piso en perspectiva.
- * Consume las MISMAS `coords` honestas del render 2D â€” la forma, la amplitud y el
- * tiempo son idÃ©nticos; sÃ³lo cambia la proyecciÃ³n.
+ * Consume las MISMAS `coords` honestas del render 2D — la forma, la amplitud y el
+ * tiempo son idénticos; sólo cambia la proyección.
  */
 export function drawWaveRibbon3D(
   ctx: CanvasRenderingContext2D,
@@ -309,7 +309,7 @@ export function drawWaveRibbon3D(
   const { plot } = state.layout;
   const revealed = state.traceRevealed;
 
-  // Amplitud normalizada honesta [0..1] desde la coord 2D (idÃ©ntica a la del 2D).
+  // Amplitud normalizada honesta [0..1] desde la coord 2D (idéntica a la del 2D).
   const hOf = (c: WaveCoord) => clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1);
   const uOf = (c: WaveCoord) => clamp((c.x - plot.x) / plot.w, 0, 1);
 
@@ -373,7 +373,7 @@ export function drawWaveRibbon3D(
     }
   }
 
-  // 2) Cara superior de la cinta (entre cresta frontal y trasera) â†’ grosor 3D.
+  // 2) Cara superior de la cinta (entre cresta frontal y trasera) → grosor 3D.
   if (revealed) {
     ctx.beginPath();
     ctx.moveTo(Pf[0].x, Pf[0].y);
@@ -398,7 +398,7 @@ export function drawWaveRibbon3D(
   ctx.fillStyle = wallGrad;
   ctx.fill();
 
-  // 3b) Sobre-pintado rojo translÃºcido en segmentos de arritmia.
+  // 3b) Sobre-pintado rojo translúcido en segmentos de arritmia.
   let s = 0;
   while (s < n) {
     if (!coords[s].isArr) { s++; continue; }
@@ -425,22 +425,31 @@ export function drawWaveRibbon3D(
     ctx.stroke();
   }
 
-  // 5) Cresta frontal: la onda honesta. Segmentada por arritmia, con glow.
+  // 5) Cresta frontal: la onda honesta. Segmentada por arritmia, con contraste
+  //    CONSCIENTE DEL POZO. Tres trazos sobre la MISMA trayectoria medida: un
+  //    subtrazo oscuro que la separa del vídeo cálido y de la grilla (más fuerte
+  //    cuanto más ocupa el pozo), un halo de capa ancha y el núcleo nítido.
+  //    MDN desaconseja `shadowBlur` en el bucle: aquí se logra con trazos.
+  const occlusion = clamp(state.wellPresence ?? 0, 0, 1);
   const drawCrestSeg = (from: number, to: number, arr: boolean) => {
     ctx.beginPath();
     ctx.moveTo(Pf[from].x, Pf[from].y);
     traceMeasuredPath(ctx, Pf, from, to);
     if (revealed) {
-      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.9)` : `rgb(${C.signalBright})`;
-      ctx.shadowColor = arr ? `rgba(${C.arr}, 0.55)` : `rgba(${C.signal}, 0.55)`;
-      ctx.shadowBlur = 4;
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = `rgba(3, 5, 4, ${(0.14 + 0.40 * occlusion).toFixed(3)})`;
+      ctx.lineWidth = 2.2 + 2.0 * occlusion;
+      ctx.stroke();
+      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.16)` : `rgba(${C.signal}, 0.14)`;
+      ctx.lineWidth = 5.6;
+      ctx.stroke();
+      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.95)` : `rgb(${C.signalBright})`;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
     } else {
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
-      ctx.shadowBlur = 0;
       ctx.lineWidth = 1.6;
+      ctx.stroke();
     }
-    ctx.stroke();
   };
   s = 0;
   while (s < n - 1) {
@@ -452,8 +461,8 @@ export function drawWaveRibbon3D(
   }
   ctx.shadowBlur = 0;
 
-  // 6) Marcadores fiduciales con VALORES en tiempo real: picos mÃ¡ximos (SYS),
-  //    valles mÃ­nimos (DIA), muesca dÃ­crota (DIC) y etiquetas de arritmia (ARR).
+  // 6) Marcadores fiduciales con VALORES en tiempo real: picos máximos (SYS),
+  //    valles mínimos (DIA), muesca dícrota (DIC) y etiquetas de arritmia (ARR).
   if (revealed && state.showAnnotations !== false) {
     const quality = state.props.quality ?? 0;
     ctx.textAlign = 'center';
@@ -466,7 +475,7 @@ export function drawWaveRibbon3D(
       const next2 = coords[i + 2].val;
       const p = Pf[i];
 
-      // Pico sistÃ³lico (mÃ¡ximo local) â†’ punto + valor + etiqueta SYS/ARR.
+      // Pico sistólico (máximo local) → punto + valor + etiqueta SYS/ARR.
       if (v > prev && v > next && v > prev2 && v > next2 && v > geom.midValue) {
         const r = 2.6 + p.scale * 1.6;
         ctx.beginPath();
@@ -491,7 +500,7 @@ export function drawWaveRibbon3D(
         }
       }
 
-      // Valle diastÃ³lico (mÃ­nimo local) â†’ anillo + valor + etiqueta DIA.
+      // Valle diastólico (mínimo local) → anillo + valor + etiqueta DIA.
       if (v < prev && v < next && v < prev2 && v < next2 && v < geom.midValue) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.4, 0, Math.PI * 2);
@@ -505,24 +514,24 @@ export function drawWaveRibbon3D(
         ctx.fillText('DIA', p.x, p.y + 24);
       }
 
-      // Muesca dÃ­crota (DIC) â†’ punto + etiqueta si la calidad es alta.
+      // Muesca dícrota (DIC) → punto + etiqueta si la calidad es alta.
       const d1Curr = v - prev;
       const d1Next = next - v;
       if (d1Curr < 0 && d1Next > d1Curr && d1Next < 0 && v > geom.midValue) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(103, 232, 249, 0.6)';
+        ctx.fillStyle = 'rgba(232, 186, 112, 0.6)';
         ctx.fill();
         if (quality > 70) {
           ctx.font = `7px ${FONT}`;
-          ctx.fillStyle = 'rgba(103, 232, 249, 0.85)';
+          ctx.fillStyle = 'rgba(232, 186, 112, 0.85)';
           ctx.fillText('DIC', p.x, p.y - 7);
         }
       }
     }
   }
 
-  // 7) Halo pulsÃ¡til en la punta conductora (cresta mÃ¡s reciente).
+  // 7) Halo pulsátil en la punta conductora (cresta más reciente).
   const head = Pf[n - 1];
   const headArr = coords[n - 1].isArr;
   const pulse = state.reducedMotion ? 0.04 : Math.max(state.sweepPulse, 0.04);
@@ -548,6 +557,18 @@ function clamp(v: number, lo: number, hi: number): number {
 function smoothstep01(t: number): number {
   const x = clamp(t, 0, 1);
   return x * x * (3 - 2 * x);
+}
+
+/**
+ * Fase de la retroiluminación del DORSO. `lead` llega a 1 antes de que la
+ * silueta se despliegue: la luz atraviesa el teléfono primero y el tejido
+ * emerge después. `centerFrac` desplaza el foco en profundidad —del borde lejano
+ * (dorso) al centro de la yema (pantalla)— dando un parallax 1/z suave sin
+ * modificar la homografía anclada de la grilla.
+ */
+export function backlightDepth(expansion: number): { lead: number; centerFrac: number } {
+  const lead = smoothstep01(Math.min(1, expansion / 0.62));
+  return { lead, centerFrac: 0.74 - 0.34 * lead };
 }
 
 // Geometría compartida del plano: la guía proyectiva sigue utilizando este
@@ -949,8 +970,8 @@ function drawOpticalChamberRecess(
   // 1) Pared izquierda hundida (ocluida hacia la profundidad). Su opacidad
   // obedece a `frameAlpha`: con la ventana chiquita no manda un marco oscuro.
   const wallL = ctx.createLinearGradient(fl.x, fl.y, bl.x, bl.y);
-  wallL.addColorStop(0, `rgba(8, 16, 26, ${(0.70 * frameAlpha).toFixed(3)})`);
-  wallL.addColorStop(1, `rgba(3, 7, 13, ${(0.90 * frameAlpha).toFixed(3)})`);
+  wallL.addColorStop(0, `rgba(18, 13, 9, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallL.addColorStop(1, `rgba(8, 5, 3, ${(0.90 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(fl.x, fl.y);
   ctx.lineTo(bl.x, bl.y);
@@ -962,8 +983,8 @@ function drawOpticalChamberRecess(
 
   // 2) Pared derecha hundida
   const wallR = ctx.createLinearGradient(fr.x, fr.y, br.x, br.y);
-  wallR.addColorStop(0, `rgba(6, 13, 22, ${(0.70 * frameAlpha).toFixed(3)})`);
-  wallR.addColorStop(1, `rgba(2, 5, 10, ${(0.90 * frameAlpha).toFixed(3)})`);
+  wallR.addColorStop(0, `rgba(14, 10, 7, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallR.addColorStop(1, `rgba(6, 4, 2, ${(0.90 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(fr.x, fr.y);
   ctx.lineTo(br.x, br.y);
@@ -975,8 +996,8 @@ function drawOpticalChamberRecess(
 
   // 3) Pared trasera (hacia el horizonte del chasis)
   const wallFar = ctx.createLinearGradient(0, bl.y, 0, dbl.y);
-  wallFar.addColorStop(0, `rgba(10, 20, 32, ${(0.85 * frameAlpha).toFixed(3)})`);
-  wallFar.addColorStop(1, `rgba(2, 4, 8, ${(0.95 * frameAlpha).toFixed(3)})`);
+  wallFar.addColorStop(0, `rgba(22, 16, 11, ${(0.85 * frameAlpha).toFixed(3)})`);
+  wallFar.addColorStop(1, `rgba(6, 4, 2, ${(0.95 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(bl.x, bl.y);
   ctx.lineTo(br.x, br.y);
@@ -1050,10 +1071,10 @@ function drawCaptureMeters(
     const x = card.x + 10 + i * cellW;
     const measured = typeof meter.value === 'number' && Number.isFinite(meter.value);
     const level = measured ? clamp(meter.value!, 0, 1) : 0;
-    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#99b3c6'; ctx.fillText(meter.label, x, meterY, cellW - 3);
-    ctx.font = `11px ${FONT}`; ctx.fillStyle = measured ? '#e1edf3' : '#7892a5';
+    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#b8ab99'; ctx.fillText(meter.label, x, meterY, cellW - 3);
+    ctx.font = `11px ${FONT}`; ctx.fillStyle = measured ? '#f2ece3' : '#9c8d7c';
     ctx.fillText(measured ? `${Math.round(level * 100)}%` : '—', x, meterY + 15, cellW - 3);
-    ctx.fillStyle = '#2a4050'; ctx.fillRect(x, meterY + 23, cellW - 7, 2);
+    ctx.fillStyle = '#3b332a'; ctx.fillRect(x, meterY + 23, cellW - 7, 2);
     if (measured) { ctx.fillStyle = accent; ctx.fillRect(x, meterY + 23, (cellW - 7) * level, 2); }
   });
 }
@@ -1086,7 +1107,7 @@ export function buildPreviewWellScene(
   const geo = computeFloorPreviewGeometry(state, expansion);
   const isOptimal = view.phase === 'LOCKED';
   const palette = {
-    tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '156, 184, 205',
+    tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '200, 184, 160',
     accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
   };
   return { hasVideo, evidence, alpha, view, expansion, geo, palette, isOptimal, plot: state.layout.plot };
@@ -1160,12 +1181,12 @@ export function drawPreviewWell3D(
     ctx.save();
     // Estado propio: no heredar font/fillStyle/textAlign del grid de ejes.
     ctx.font = `600 11px ${FONT}`;
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = '#e8ddcd';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillText('Sin imagen', card.x, card.y + 14);
     ctx.fillText(fpsLabel, card.x, card.y + 28);
-    drawCaptureMeters(ctx, card, meters, '#9cb8cd');
+    drawCaptureMeters(ctx, card, meters, '#c8b9a5');
     ctx.restore();
     return;
   }
@@ -1190,12 +1211,15 @@ export function drawPreviewWell3D(
 
   // 0) Retroiluminación del dorso. Nace DETRÁS del pozo y de la grilla: al
   //    abrirse, un halo cálido se filtra entre las líneas del papel milimetrado.
-  //    `smoothstep` evita el salto lineal al pasar de chiquita a anatómica.
+  //    `backlightDepth` hace que la luz ADELANTE a la silueta y que su foco
+  //    viaje en z desde el dorso (lejos) hasta la yema (cerca): la sensación es
+  //    de procedencia, no de un simple escalado del trapecio.
   if (expansion > 0.01) {
-    const centerZ = quad.zn + 0.4 * (quad.zf - quad.zn);
+    const { lead, centerFrac } = backlightDepth(expansion);
+    const centerZ = quad.zn + centerFrac * (quad.zf - quad.zn);
     const core = proj.floorPoint(0, centerZ);
     const glowR = Math.max(1, quad.halfW * (1.55 + 0.45 * expansion) * core.scale);
-    const glowA = WELL_VEIL.BACKLIGHT_MAX * alpha * smoothstep01(expansion);
+    const glowA = WELL_VEIL.BACKLIGHT_MAX * alpha * lead;
     const glow = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, glowR);
     glow.addColorStop(0, `rgba(255, 104, 66, ${glowA.toFixed(3)})`);
     glow.addColorStop(0.45, `rgba(186, 44, 62, ${(glowA * 0.5).toFixed(3)})`);
