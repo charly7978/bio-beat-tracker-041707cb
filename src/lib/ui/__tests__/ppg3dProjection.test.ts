@@ -24,6 +24,7 @@ import {
   sampleFingerProfilePolygon as sampleFingerProfileForTest,
   HEART_BEAT_SCALE,
   previewBeatEnvelope,
+  previewAdaptiveExpansion,
   HEART_BEAT_GLOW_MAX,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
@@ -870,41 +871,129 @@ describe('visor de captura frontal', () => {
       expect(computeHeartWindowPolygon(proj, 140, 5, 5, profile, 1, 1)).toBeNull();
     });
 
-    it('usa un solo evento para expandir e iluminar el contorno de vídeo', () => {
+    it('la escena productiva no sustituye el dedo por corazón, aun con órdenes antiguas', () => {
       const state = makeState();
-      state.props = { ...state.props, isMonitoring: true };
+      state.props = {
+        isMonitoring: true, isFingerDetected: true, quality: 80,
+        diagnostics: {
+          acquisitionStage: 'READY',
+          placementEvidence: {
+            pressure: 'IDEAL', seal: 0.52, placement: 'EDGE',
+            readiness: 'READY', centroid: { x: 0.70, y: 0.45 },
+            alignment: 0.35, pulsatility: 0.9,
+            guidance: { action: 'HOLD' },
+            etiology: { cause: 'OPTIMAL' },
+          },
+        },
+      } as unknown as PpgRenderState['props'];
       state.signalStrength = 1;
-      state.sweepPulse = 1;
-      const source = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
-      const anim = { alpha: 1, expansion: 1, heartMorph: 1 };
+      state.reducedMotion = false;
+      const video = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
+      const anim = { alpha: 1, expansion: 0.9, heartMorph: 1 };
 
-      const idle = buildPreviewWellScene(state, source, anim);
-      expect(idle.heartPolygon).not.toBeNull();
+      const idle = buildPreviewWellScene(state, video, anim);
+      expect(idle.heartMorph).toBe(0);
+      expect(idle.heartPolygon).toBeNull();
       expect(idle.beatPulse).toBe(0);
-      expect(idle.beatScale).toBe(1);
+      expect(idle.view.phase).toBe('LOCKED');
+      expect(idle.view.target.u).toBeGreaterThan(0.6); // guía sobre apoyo útil descentrado
 
-      const beat = buildPreviewWellScene(state, source, { ...anim, beatPulse: 1 });
-      expect(beat.beatPulse).toBe(1);
-      expect(beat.beatScale).toBeCloseTo(1 + HEART_BEAT_SCALE, 6);
+      const beat = buildPreviewWellScene(state, video, { ...anim, beatPulse: 1 });
+      expect(beat.beatPulse).toBeCloseTo(0.88, 6);
+      expect(beat.beatScale).toBe(1);
+      expect(beat.heartPolygon).toBeNull();
+      expect(beat.profile).toBe(idle.profile);
 
-      const tail = buildPreviewWellScene(state, source, { ...anim, beatPulse: 0.5 });
-      expect(tail.beatPulse).toBe(0.5);
-      expect(tail.beatScale).toBeCloseTo(1 + HEART_BEAT_SCALE * 0.5, 6);
+      const tail = buildPreviewWellScene(state, video, { ...anim, beatPulse: 0.5 });
+      expect(tail.beatPulse).toBeCloseTo(0.44, 6);
+      expect(tail.beatScale).toBe(1);
 
-      const missingVideo = buildPreviewWellScene(state, null, { ...anim, beatPulse: 1 });
-      expect(missingVideo.heartPolygon).toBeNull();
-      expect(missingVideo.beatPulse).toBe(0);
+      const noImage = buildPreviewWellScene(state, null, { ...anim, beatPulse: 1 });
+      expect(noImage.beatPulse).toBe(0);
+      state.reducedMotion = true;
+      const reduced = buildPreviewWellScene(state, video, { ...anim, beatPulse: 1 });
+      expect(reduced.beatPulse).toBe(0);
+    });
+
+    it('la apertura sigue la calidad de la señal sin exigir cubrir toda la lente', () => {
+      const tip = {
+        left: new Float32Array([0.30, 0.32, 0.48, 0.50]),
+        right: new Float32Array([0.62, 0.64, 0.78, 0.80]),
+        size: 4, vTop: 0.1, vBottom: 0.8,
+        coverage: 0.10, confidence: 0.91, exact: true,
+        retained: false, uLeft: 0.30, uRight: 0.80, revision: 2,
+      } as FingerSilhouette;
+      const idle = previewAdaptiveExpansion(false, tip, 1, 100, true);
+      const weak = previewAdaptiveExpansion(true, tip, 0.08, 12, false);
+      const strong = previewAdaptiveExpansion(true, tip, 0.92, 95, true);
+      expect(idle).toBe(0.16);
+      expect(strong).toBeGreaterThan(weak);
+      expect(strong).toBeGreaterThan(0.7);
+      expect(strong).toBeLessThanOrEqual(0.94);
+      const noMeasuredContour = previewAdaptiveExpansion(true, null, 0.95, 95, true);
+      expect(noMeasuredContour).toBeLessThanOrEqual(0.64);
+
+      const state = makeState();
+      state.props = { isMonitoring: true } as PpgRenderState['props'];
+      const scene = buildPreviewWellScene(state, null, {
+        expansion: strong, morph: 1, silhouette: tip,
+      });
+      expect(scene.profile.leftAt(0.25)).toBeGreaterThan(0.3);
+      expect(scene.profile.rightAt(0.75)).toBeLessThanOrEqual(0.8);
+    });
+
+    it('el visor nunca interrumpe el monitor al iniciar sin cámara o al obtener READY', () => {
+      const state = makeState();
+      state.props = {
+        isMonitoring: true, isFingerDetected: false, quality: 0,
+        diagnostics: { acquisitionStage: 'SEARCHING' },
+      } as unknown as PpgRenderState['props'];
+      state.signalStrength = 0;
+      state.now = 1100;
+      const context = new Proxy({
+        globalAlpha: 1, lineWidth: 1, strokeStyle: '', fillStyle: '',
+        createLinearGradient: () => ({ addColorStop: () => undefined }),
+        createRadialGradient: () => ({ addColorStop: () => undefined }),
+        measureText: () => ({ width: 20 }),
+      }, {
+        get: (target, key) => key in target
+          ? target[key as keyof typeof target] : () => undefined,
+      }) as unknown as CanvasRenderingContext2D;
+
+      expect(() => drawPreviewWell3D(context, state, null, undefined, {
+        alpha: 1, expansion: 0.16, beatPulse: 0,
+      })).not.toThrow();
+
+      state.props = {
+        isMonitoring: true, isFingerDetected: true, quality: 92,
+        diagnostics: {
+          acquisitionStage: 'READY',
+          placementEvidence: {
+            pressure: 'IDEAL', seal: 0.18, placement: 'EDGE',
+            readiness: 'READY', centroid: { x: 0.74, y: 0.40 },
+            guidance: { action: 'HOLD' }, pulsatility: 0.8,
+            etiology: { cause: 'OPTIMAL' },
+          },
+        },
+      } as unknown as PpgRenderState['props'];
+      state.signalStrength = 0.95;
+      const video = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
+      const anim = { alpha: 1, expansion: 0.88, heartMorph: 1, beatPulse: 0.5 };
+      const scene = buildPreviewWellScene(state, video, anim);
+      expect(scene.heartPolygon).toBeNull();
+      expect(() => drawPreviewWell3D(context, state, video, undefined, anim, scene)).not.toThrow();
     });
 
     it('reinicia la envolvente al recibir el siguiente evento y descarta picos vencidos', () => {
       expect(previewBeatEnvelope(1000, -Infinity)).toBe(0);
+      expect(previewBeatEnvelope(999, 1000)).toBe(0); // no se anticipa un latido
       expect(previewBeatEnvelope(1000, 1000)).toBe(1);
       expect(previewBeatEnvelope(1115, 1000)).toBeCloseTo(0.25);
       expect(previewBeatEnvelope(1230, 1000)).toBe(0);
       expect(previewBeatEnvelope(1240, 1240)).toBe(1);
     });
 
-    it('con movimiento reducido el corazón no late ni se deforma aunque haya señal', () => {
+    it('con movimiento reducido no aparecen latidos visuales aunque exista señal', () => {
       const state = makeState();
       state.props = { isMonitoring: true, diagnostics: { acquisitionStage: 'READY' } } as unknown as PpgRenderState['props'];
       state.reducedMotion = true;
@@ -920,7 +1009,7 @@ describe('visor de captura frontal', () => {
       expect(scene.beatPulse * HEART_BEAT_GLOW_MAX).toBe(0);
     });
 
-    it('drawPreviewWell3D: el rim del corazón pulsa con el latido real (y no pulsa sin latido)', () => {
+    it('la intensidad luminosa del borde sólo aumenta si hay un pulso real', () => {
       const rimCenterOpacity = (sweepPulse: number): number => {
         const frameAlpha = 1;
         const pulseMod = sweepPulse;

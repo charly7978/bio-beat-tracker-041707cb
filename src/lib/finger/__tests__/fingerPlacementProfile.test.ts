@@ -53,5 +53,7 @@ describe('fingerPlacementProfile', () => {
   it('genera texto de guía por modo', () => {
     expect(placementHintText('hybrid')).toMatch(/yema/i);
     expect(placementHintText('tip')).toMatch(/punta/i);
+    expect(placementHintText('tip')).not.toMatch(/no solo|cubra la yema/i);
+    expect(placementHintText('hybrid')).not.toMatch(/cubriendo la lente/i);
   });
 });

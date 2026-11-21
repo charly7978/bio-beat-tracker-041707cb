@@ -191,8 +191,8 @@ function clamp(v: number, lo: number, hi: number): number {
 
 const INSTRUCTION: Record<WellPhase, string> = {
   INACTIVE: 'SIN SEÑAL',
-  SEARCH: 'APOYA LA YEMA EN LA LENTE',
-  ALIGN: 'CUBRE UN POCO MÁS LA LENTE',
+  SEARCH: 'APOYA PUNTA O YEMA',
+  ALIGN: 'AJUSTA EL PUNTO DE APOYO',
   PRESSURE: 'AJUSTA LA PRESIÓN',
   SETTLING: 'MANTÉN UN APOYO CÓMODO',
   LOCKED: 'SEÑAL ESTABLE',
@@ -238,9 +238,18 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   const rawU = frameToCrop(evidence.centroid.x);
   const rawV = frameToCrop(evidence.centroid.y);
   const ghost = { u: clamp01(rawU), v: clamp01(rawV) };
+  // Si el modelo NO pide corrección, registrar la diana sobre el tejido
+  // (un apoyo inclinado de punta puede producir mejor pulso fuera del centro).
+  const requestsCenter = evidence.guidance.action === 'CENTER' ||
+    evidence.guidance.action === 'REPOSITION';
+  if (!requestsCenter && evidence.placement !== 'NO_FINGER') {
+    target.u = ghost.u;
+    target.v = ghost.v;
+  }
   const correction = { u: 0.5 - rawU, v: 0.5 - rawV };
   const offset = Math.hypot(correction.u, correction.v);
   const severity = clamp01(offset / OV.MAX_OFFSET);
+  // Valor relativo del modelo, NO porcentaje físico de lente cubierta.
   const coverage = clamp01(
     (evidence.seal - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN),
   );
@@ -265,9 +274,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   else if (['MOTION', 'SATURATED', 'UNDEREXPOSED', 'LOW_FPS', 'VASOCONSTRICTION'].includes(evidence.etiology.cause)) phase = 'SETTLING';
   else if (evidence.pressure === 'LIGHT' || evidence.pressure === 'HEAVY') phase = 'PRESSURE';
   else if (
-    evidence.readiness !== 'READY' &&
-    evidence.placement !== 'CENTERED' &&
-    (evidence.guidance.action === 'CENTER' || evidence.guidance.action === 'REPOSITION' || evidence.seal < COVER_GOOD)
+    evidence.readiness !== 'READY' && requestsCenter
   ) phase = 'ALIGN';
   else phase = 'SETTLING';
 
@@ -275,16 +282,16 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     phase === 'PRESSURE'
       ? evidence.pressure === 'HEAVY'
         ? 'SUELTA UN POCO'
-        : 'CUBRE MÁS SIN APRETAR'
+        : 'APOYA SUAVEMENTE, SIN APRETAR'
       : INSTRUCTION[phase];
 
   let detail =
     phase === 'SEARCH'
-      ? 'CÁMARA TRASERA · APOYO SUAVE'
+      ? 'CÁMARA TRASERA · PUNTA O YEMA'
       : phase === 'ALIGN'
-        ? `LENTE CUBIERTA ${Math.round(coverage * 100)}%`
+        ? `ACOPLAMIENTO ÓPTICO ${Math.round(coverage * 100)}%`
         : phase === 'PRESSURE'
-          ? evidence.pressure === 'HEAVY' ? 'AFLOJA SIN RETIRAR LA YEMA' : 'APOYA MÁS SUPERFICIE DE LA YEMA'
+          ? evidence.pressure === 'HEAVY' ? 'AFLOJA SIN RETIRAR EL DEDO' : 'PRUEBA PUNTA O YEMA SUAVEMENTE'
           : phase === 'SETTLING'
             ? 'REUNIENDO SEÑAL'
           : 'MANTÉN EL DEDO ASÍ';
@@ -370,7 +377,10 @@ function traceRidge(
   cv: number,
   scale: number,
   pts: RidgePoint[],
+  angle = 0,
 ): void {
+  const cs = Math.cos(angle);
+  const sn = Math.sin(angle);
   const { zn, zf, halfW } = geo.quad;
   const span = zf - zn;
   const vpX = geo.proj.vpX;
@@ -378,8 +388,10 @@ function traceRidge(
   const floorSpanY = geo.proj.floorSpanY;
   const zNear = geo.proj.zNear;
   for (let i = 0; i < pts.length; i++) {
-    const u = cu + pts[i].u * scale;
-    const v = cv + pts[i].v * scale;
+    const du = pts[i].u * scale;
+    const dv = pts[i].v * scale;
+    const u = cu + du * cs - dv * sn;
+    const v = cv + du * sn + dv * cs;
     const s = zNear / (zn + (1 - v) * span);
     const x = vpX + (u - 0.5) * 2 * halfW * s;
     const y = horizonY + floorSpanY * s;
@@ -589,6 +601,8 @@ function drawRidgeSet(
     dashed: boolean;
     /** Contracción [0..1]: las crestas se cierran al confirmar. */
     contract: number;
+    /** Inclinación del contorno observado, sin pretensión de identidad biométrica. */
+    orientation?: number;
   },
 ): void {
   const ridges = unitRidges();
@@ -599,7 +613,7 @@ function drawRidgeSet(
     const a = clamp01(opts.baseAlpha * (0.62 + 0.38 * ridgeGlow(opts.glow, k, ridges.length)));
     if (a <= 0.01) continue;
     ctx.beginPath();
-    traceRidge(ctx, geo, cu, cv, scale * shrink, ridges[k]);
+    traceRidge(ctx, geo, cu, cv, scale * shrink, ridges[k], opts.orientation ?? 0);
     ctx.setLineDash(opts.dashed ? [5, 5] : []);
     ctx.lineWidth = opts.lineWidth * (0.82 + 0.30 * (k / Math.max(1, ridges.length - 1)));
     ctx.strokeStyle = `rgba(${opts.tint}, ${a.toFixed(3)})`;
@@ -665,7 +679,7 @@ function drawCorrectionBeam(
   ctx.lineDashOffset = 0;
 }
 
-/** Anillo de cobertura: cuánta lente cubre el dedo respecto al objetivo. */
+/** Anillo de acoplamiento óptico relativo, no de área física de la lente. */
 function drawCoverageRing(
   ctx: CanvasRenderingContext2D,
   geo: FloorPreviewGeometry,
@@ -876,6 +890,8 @@ export function drawWellFingerprintGuide(
   palette: WellGuidePalette,
   _font?: string,
   marksAlpha = 1,
+  orientation = 0,
+  clipRidges?: () => void,
 ): void {
   const locked = view.phase === 'LOCKED';
   const searching = view.phase === 'SEARCH';
@@ -898,13 +914,17 @@ export function drawWellFingerprintGuide(
   //    Sin `shadowBlur`: el halo sobre trazos es de lo más caro del canvas 2D y
   //    este bucle compite con la captura de frames del detector de latidos.
   ctx.save();
+  // Sólo las crestas están registradas DENTRO del dedo. Flechas, diana de
+  // búsqueda y textos deben continuar visibles fuera de esa silueta.
+  clipRidges?.();
   drawRidgeSet(ctx, geo, view.target.u, view.target.v, 1, {
     baseAlpha: view.targetAlpha * (searching ? 0.75 : 1) * view.breath,
     lineWidth: OV.RIDGE_WIDTH,
-    glow: view.scan,
+    glow: locked ? view.lock : view.scan,
     tint: palette.tint,
     dashed: false,
     contract: locked ? view.lock : 0,
+    orientation,
   });
   ctx.restore();
 
@@ -917,6 +937,7 @@ export function drawWellFingerprintGuide(
   // 2) FANTASMA + HAZ: la posición real del dedo y hacia dónde llevarlo.
   if (view.ghostVisible) {
     ctx.save();
+    clipRidges?.();
     drawRidgeSet(ctx, geo, view.ghost.u, view.ghost.v, view.ghostScale, {
       baseAlpha: view.ghostAlpha * view.breath,
       lineWidth: OV.RIDGE_WIDTH * 0.85,
@@ -924,6 +945,7 @@ export function drawWellFingerprintGuide(
       tint: palette.accent,
       dashed: true,
       contract: 0,
+      orientation,
     });
     ctx.restore();
     if (view.offset > OV.DEADBAND) drawCorrectionBeam(ctx, geo, view, palette);

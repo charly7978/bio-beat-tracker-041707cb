@@ -889,10 +889,30 @@ const HEART_FIT_FRAC = 0.92;
 export const HEART_BEAT_SCALE = 0.045;
 export const HEART_BEAT_GLOW_MAX = 0.5;
 
-/** Ataque en el primer frame disponible y retorno suave en tiempo monotónico. */
+/**
+ * Apertura visual basada en los diagnósticos EXISTENTES. No es tamaño físico:
+ * una punta inclinada puede dar señal buena aun ocupando poco del cuadro.
+ */
+export function previewAdaptiveExpansion(
+  hasContact: boolean,
+  silhouette: FingerSilhouette | null,
+  strength: number,
+  quality: number,
+  ready: boolean,
+): number {
+  if (!hasContact) return 0.16;
+  const observed = !!silhouette && (silhouette.exact || silhouette.retained === true);
+  const area = clamp(silhouette?.coverage ?? 0, 0, 1);
+  const spatial = smoothstep01(area / 0.18);
+  const optical = Math.max(clamp(strength, 0, 1), clamp(quality / 100, 0, 1));
+  return clamp(0.26 + 0.22 * spatial + 0.26 * optical + (ready ? 0.20 : 0),
+    0.16, observed ? 0.94 : 0.64);
+}
+
+/** La envolvente existe sólo DESPUÉS del pico aceptado; jamás antes. */
 export function previewBeatEnvelope(frameMs: number, detectedAtMs: number): number {
   const elapsed = frameMs - detectedAtMs;
-  if (!Number.isFinite(elapsed) || elapsed >= 230) return 0;
+  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 230) return 0;
   const remaining = 1 - Math.max(0, elapsed) / 230;
   return remaining * remaining;
 }
@@ -1587,12 +1607,20 @@ export function buildPreviewWellScene(
     && source.videoWidth > 0 && source.videoHeight > 0;
   const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
   const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
+  // Envolvente procedente del pico aceptado por el router, no del reloj del Canvas.
+  const opticalStrength = clamp(state.signalStrength ?? 0, 0, 1);
+  const opticalQuality = clamp((p.quality ?? 0) / 100, 0, 1);
+  const validBeat = hasVideo && p.isFingerDetected === true &&
+    p.diagnostics?.acquisitionStage === 'READY' && state.reducedMotion !== true;
+  const opticalBeat = validBeat
+    ? clamp(anim?.beatPulse ?? 0, 0, 1) * opticalStrength * (0.4 + 0.6 * opticalQuality)
+    : 0;
   const view = deriveWellGuide({
     evidence,
     acquisitionStage: p.diagnostics?.acquisitionStage,
     hasVideo,
     nowMs: Number.isFinite(state.now) ? state.now : 0,
-    beatPulse: state.sweepPulse,
+    beatPulse: opticalBeat,
     reducedMotion: state.reducedMotion === true,
   });
   const expansion = clamp(anim?.expansion ?? 0.16, 0.14, 1);
@@ -1610,13 +1638,11 @@ export function buildPreviewWellScene(
     tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '200, 184, 160',
     accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
   };
-  const heartMorph = hasVideo ? clamp(anim?.heartMorph ?? 0, 0, 1) : 0;
-  const strength = clamp(state.signalStrength ?? 0, 0, 1);
-  const intensity = 0.35 + 0.65 * strength;
-  const beatPulse = heartMorph > 0.001 && state.reducedMotion !== true
-    ? clamp(anim?.beatPulse ?? 0, 0, 1) * intensity
-    : 0;
-  const beatScale = 1 + HEART_BEAT_SCALE * beatPulse;
+  // Visor anatómico: el corazón NUNCA reemplaza el dedo; mismo pipeline de vídeo.
+  // Se conserva temporalmente la API geométrica legada para no romper consumidores.
+  const heartMorph = 0;
+  const beatPulse = view.phase === 'LOCKED' ? opticalBeat : 0;
+  const beatScale = 1;
   const heartPolygon = computeHeartWindowPolygon(
     geo.proj, geo.quad.halfW, geo.quad.zn, geo.quad.zf,
     profile, heartMorph, beatScale,
@@ -1873,10 +1899,18 @@ export function drawPreviewWell3D(
     ctx.restore();
   }
 
-  // 4) Guía sutil y registrada: diana, fantasma en la posición MEDIDA, haz de
-  //    corrección y relleno de contraste. El texto se repinta después de la onda
-  //    con `drawPreviewWellText` (misma escena, sin recalcular proyección).
-  drawWellFingerprintGuide(ctx, geo, view, palette, FONT, 1 - heartMorph);
+  // 4) La huella-guía se proyecta en el contorno del dedo que realmente vemos.
+  //    Clip y guía comparten la MISMA forma; no hay ventana de huella paralela.
+  const upperV = profile.vTop + 0.22 * (profile.vBottom - profile.vTop);
+  const lowerV = profile.vTop + 0.78 * (profile.vBottom - profile.vTop);
+  const upperU = (profile.leftAt(upperV) + profile.rightAt(upperV)) * 0.5;
+  const lowerU = (profile.leftAt(lowerV) + profile.rightAt(lowerV)) * 0.5;
+  const ridgeOrientation = Math.atan(clamp(
+    (lowerU - upperU) / Math.max(0.15, lowerV - upperV), -1, 1,
+  ));
+  drawWellFingerprintGuide(ctx, geo, view, palette, FONT,
+    0.55 + 0.45 * clamp((p.quality ?? 0) / 100, 0, 1), ridgeOrientation,
+    () => { traceFinger(); clipFinger(); });
 
   // 5) Bisel ergonómico y marcas fiduciales milimétricas en las falanges.
   //    El pulso del latido modula el halo del borde: el contorno "respira" con
@@ -1913,10 +1947,9 @@ export function drawPreviewWell3D(
   }
   ctx.restore();
 
-  // 5b) Destello que RECORRE el contorno: una fracción del perímetro se ilumina
-  //     y viaja despacio. Comunica "interfaz viva" sin grimpar la clínica.
-  //     Con movimiento reducido no se anima (la diana y el pulso bastan).
-  if (!reduced && heartMorph < 0.02 && expansion > 0.25) {
+  // 5b) Recorrido óptico sólo por cada latido validado. En reposo no hay
+  //     resplandor que gire periódicamente como si se midiera circulación.
+  if (!reduced && view.phase === 'LOCKED' && beatPulse > 0.015 && expansion > 0.25) {
     const perim = Math.max(
       60,
       (quad.nearRight.x - quad.nearLeft.x) * 2 + Math.max(40, nearY - farY) * 2,
@@ -1924,7 +1957,7 @@ export function drawPreviewWell3D(
     ctx.save();
     traceFinger();
     ctx.setLineDash([perim * 0.13, perim]);
-    ctx.lineDashOffset = -perim * ((nowMs / 3800) % 1);
+    ctx.lineDashOffset = -perim * (1 - Math.sqrt(clamp(anim?.beatPulse ?? 0, 0, 1)));
     ctx.lineWidth = 1.7;
     ctx.strokeStyle = `rgba(${accent}, ${((0.16 + 0.16 * pulseMod) * frameAlpha).toFixed(3)})`;
     ctx.stroke();
