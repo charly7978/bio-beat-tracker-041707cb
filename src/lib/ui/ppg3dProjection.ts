@@ -20,6 +20,7 @@
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import type { FingerSilhouette } from './fingerSilhouetteTracker';
+import { HeartSdfRenderer } from './heartSdf';
 import {
   WELL_VEIL,
   deriveWellGuide,
@@ -588,8 +589,8 @@ export function backlightDepth(expansion: number): { lead: number; centerFrac: n
 // imagen" / fallback; el visor operativo es el pozo 3D de `drawPreviewWell3D`.
 
 const PREVIEW_D_FAR = 0.95;          // borde lejano (anclado, junto al horizonte)
-const PREVIEW_D_NEAR_OPEN = 0.32;    // borde cercano con colocación óptima (más al fondo)
-const PREVIEW_D_NEAR_CLOSED = 0.62;  // borde cercano sin contacto (plegada, más al fondo)
+const PREVIEW_D_NEAR_OPEN = 0.25;    // borde cercano con colocación óptima (más al fondo)
+const PREVIEW_D_NEAR_CLOSED = 0.60;  // borde cercano sin contacto (plegada, más al fondo)
 const PREVIEW_HALF_W_OPEN = 0.72;    // semiancho vs plot.w con colocación óptima
 const PREVIEW_HALF_W_CLOSED = 0.12;  // semiancho vs plot.w sin contacto
 /** Cuatro esquinas de la ventana proyectadas sobre el piso en perspectiva. */
@@ -1336,10 +1337,19 @@ function buildProfilePath(
   return path;
 }
 
-// === Caché del Path2D del corazón =============================================
-// Misma idea que FINGER_PATH_CACHE: entre latidos y con geometría/silueta
-// estables, la firma no cambia y se reutiliza la MISMA instancia (evita un
-// `new Path2D()` por frame en reposo). Acotada a 6 entradas.
+/** Caché del Path2D del corazón ============================================= */
+let heartSdf: HeartSdfRenderer | null = null;
+function getHeartSdf(): HeartSdfRenderer | null {
+  if (heartSdf === null) {
+    try {
+      heartSdf = new HeartSdfRenderer(256);
+    } catch {
+      heartSdf = null;
+    }
+  }
+  return heartSdf;
+}
+
 const HEART_PATH_CACHE = new Map<string, Path2D>();
 const HEART_PATH_CACHE_LIMIT = 6;
 function heartPathSignature(
@@ -1644,7 +1654,7 @@ export function buildPreviewWellScene(
   return {
     hasVideo, evidence, alpha, view, expansion, morph, silhouette, profile,
     geo, palette, isOptimal, plot: state.layout.plot,
-    heartMorph, beatPulse, beatScale, heartPolygon,
+    heartMorph, beatPulse, beatScale, heartPolygon, pulseWave, strength,
   };
 }
 
@@ -1701,6 +1711,8 @@ export function drawPreviewWell3D(
   const heartMorph = resolved.heartMorph;
   const beatPulse = resolved.beatPulse;
   const beatScale = resolved.beatScale;
+  const pulseWave = resolved.pulseWave;
+  const strength = resolved.strength;
   // Mismo contrato que la cavidad: el estado chiquito no muestra un marco
   // luminoso (ni siquiera anatomizado), sólo un filo casi invisible.
   const frameAlpha = 0.15 + 0.85 * clamp(expansion, 0, 1);
@@ -1987,6 +1999,31 @@ export function drawPreviewWell3D(
     ctx.strokeStyle = `rgba(255, 150, 150, ${((0.30 + 0.5 * beatPulse) * heartMorph * frameAlpha).toFixed(3)})`;
     strokeFinger();
     ctx.restore();
+  }
+
+  // 5d) CORAZÓN SDF (WebGL) — técnica de visualización premium: la forma se
+  //     rasteriza desde un Signed Distance Field con glow `exp(-k·d)`, rim light y
+  //     especular, anti-aliased a cualquier resolución (investigación 2026: SDF glow
+  //     en visualización médica/scientífica). Se compone sobre el vídeo real con
+  //     `lighter` (la señal real sigue viéndose por dentro). Late con el pulso REAL
+  //     (`pulseWave`) y destella por latido (`beatPulse`). Si no hay WebGL → cae al
+  //     2D de arriba (sin regresión).
+  if (heartPolygon && heartPolygon.length >= 3 && heartMorph > 0.02) {
+    const sdf = getHeartSdf();
+    if (sdf && sdf.available && !reduced) {
+      const sprite = sdf.render(pulseWave, strength, beatPulse);
+      if (sprite) {
+        const hb = polygonBounds(heartPolygon);
+        const cxm = (hb.minX + hb.maxX) * 0.5;
+        const cym = (hb.minY + hb.maxY) * 0.5;
+        const side = Math.max(hb.maxX - hb.minX, hb.maxY - hb.minY) * 1.15;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = alpha * heartMorph;
+        ctx.drawImage(sprite, cxm - side / 2, cym - side / 2, side, side);
+        ctx.restore();
+      }
+    }
   }
 
   // 6) Destello tenue de cristal de zafiro sobre la cámara.
