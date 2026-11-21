@@ -23,7 +23,7 @@ import {
   WELL_VEIL,
   deriveWellGuide,
   drawWellFingerprintGuide,
-  drawWellGuideScrim,
+  drawWellGuideText,
   wellVeilAt,
 } from './fingerPlacementOverlay';
 
@@ -142,9 +142,9 @@ export function makeProjector(state: PpgRenderState): Projector {
 }
 
 /**
- * Fondo negro del escenario 3D. Va ANTES del pozo de previsualización: la
- * ventana se apoya sobre este fondo y las líneas de la grilla se pintan después,
- * de modo que el pozo queda visualmente DEBAJO del piso.
+ * Fondo negro del escenario 3D. Va ANTES de la grilla y del pozo: la ventana se
+ * apoya SOBRE este fondo y sobre las líneas del piso (no debajo de ellas), como
+ * una imagen que llega de abajo/atrás y queda recostada en la grilla del monitor.
  */
 export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { plot } = state.layout;
@@ -168,8 +168,8 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
  * Dibuja la GRILLA-PISO en perspectiva (reemplaza `drawECGGrid` cuando 3D estÃ¡ activo).
  * Mantiene la semÃ¡ntica ECG (lÃ­neas mayores/menores) pero con profundidad real.
  * Se pinta ANTES de `drawPreviewWell3D`: la ventana queda APOYADA SOBRE la grilla
- * (no debajo de ella) y la cavidad óptica aporta la señal de profundidad. El
- * zócalo de texto va en una pasada posterior a la onda para no ser tapado.
+ * (no debajo de ella) y la cavidad óptica aporta la señal de profundidad. Pozo y
+ * onda comparten este piso; la onda se pinta después, por encima de ambos.
  */
 export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const proj = makeProjector(state);
@@ -544,8 +544,8 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 // Geometría compartida del plano: la guía proyectiva sigue utilizando este
-// contrato. El visor operativo se presenta frontal para leer captura y ROI
-// sin la compresión vertical de la perspectiva del piso.
+// contrato. `computeCapturePreviewLayout` es sólo la tarjeta del estado "sin
+// imagen" / fallback; el visor operativo es el pozo 3D de `drawPreviewWell3D`.
 
 const PREVIEW_D_FAR = 0.95;          // borde lejano (anclado, junto al horizonte)
 const PREVIEW_D_NEAR_OPEN = 0.19;    // borde cercano con colocación óptima
@@ -709,11 +709,6 @@ export interface PreviewWellAnim {
   alpha?: number;
   /** Expansión 3D hacia el observador y despliegue anatómico del dedo [0..1]. */
   expansion?: number;
-  /**
-   * Si false, el zócalo de texto NO se pinta aquí: el monitor lo dibuja en una
-   * pasada posterior a la onda para que la instrucción nunca quede tapada.
-   */
-  scrim?: boolean;
 }
 
 /**
@@ -873,11 +868,17 @@ function drawOpticalChamberRecess(
   const dbr = { x: br.x, y: br.y + dropFar };
 
   ctx.save();
+  // La cavidad es el dorso del teléfono: sus paredes envuelven la silueta
+  // anatómica (ésta se dibuja DESPUÉS, por encima). NO se recorta a la yema:
+  // hacerlo eliminaba las paredes por completo, porque están a 1.14×halfW y el
+  // perfil anatómico apenas llega a 0.98×halfW. El estado compacto no muestra un
+  // rectángulo oscuro porque TODAS las paredes y el bisel obedecen a `frameAlpha`.
 
-  // 1) Pared izquierda hundida (ocluida hacia la profundidad)
+  // 1) Pared izquierda hundida (ocluida hacia la profundidad). Su opacidad
+  // obedece a `frameAlpha`: con la ventana chiquita no manda un marco oscuro.
   const wallL = ctx.createLinearGradient(fl.x, fl.y, bl.x, bl.y);
-  wallL.addColorStop(0, 'rgba(8, 16, 26, 0.70)');
-  wallL.addColorStop(1, 'rgba(3, 7, 13, 0.90)');
+  wallL.addColorStop(0, `rgba(8, 16, 26, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallL.addColorStop(1, `rgba(3, 7, 13, ${(0.90 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(fl.x, fl.y);
   ctx.lineTo(bl.x, bl.y);
@@ -889,8 +890,8 @@ function drawOpticalChamberRecess(
 
   // 2) Pared derecha hundida
   const wallR = ctx.createLinearGradient(fr.x, fr.y, br.x, br.y);
-  wallR.addColorStop(0, 'rgba(6, 13, 22, 0.70)');
-  wallR.addColorStop(1, 'rgba(2, 5, 10, 0.90)');
+  wallR.addColorStop(0, `rgba(6, 13, 22, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallR.addColorStop(1, `rgba(2, 5, 10, ${(0.90 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(fr.x, fr.y);
   ctx.lineTo(br.x, br.y);
@@ -902,8 +903,8 @@ function drawOpticalChamberRecess(
 
   // 3) Pared trasera (hacia el horizonte del chasis)
   const wallFar = ctx.createLinearGradient(0, bl.y, 0, dbl.y);
-  wallFar.addColorStop(0, 'rgba(10, 20, 32, 0.85)');
-  wallFar.addColorStop(1, 'rgba(2, 4, 8, 0.95)');
+  wallFar.addColorStop(0, `rgba(10, 20, 32, ${(0.85 * frameAlpha).toFixed(3)})`);
+  wallFar.addColorStop(1, `rgba(2, 4, 8, ${(0.95 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(bl.x, bl.y);
   ctx.lineTo(br.x, br.y);
@@ -985,11 +986,12 @@ function drawCaptureMeters(
 }
 
 /**
- * Escena compartida por el pozo y por su zócalo de texto. Un único cálculo de
- * evidencia → vista canónica → geometría evita que el vídeo, la huella guía y el
- * texto se separen si cambia la proyección.
+ * Escena ÚNICA de la ventana. Un solo cálculo evidencia → vista canónica →
+ * geometría alimenta el pozo y su texto: el vídeo, la huella guía y la
+ * instrucción no pueden separarse, y no se reconstruye la escena dos veces en
+ * el mismo frame (antes el texto reutilizaba un `sweepPulse` ya decayído).
  */
-function buildPreviewWellScene(
+export function buildPreviewWellScene(
   state: PpgRenderState,
   source: HTMLVideoElement | null,
   anim?: PreviewWellAnim,
@@ -1014,40 +1016,44 @@ function buildPreviewWellScene(
     tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '156, 184, 205',
     accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
   };
-  return { hasVideo, evidence, alpha, view, expansion, geo, palette, isOptimal };
+  return { hasVideo, evidence, alpha, view, expansion, geo, palette, isOptimal, plot: state.layout.plot };
 }
 
+/** Tipo de la escena compartida por el pozo y por su texto. */
+export type PreviewWellScene = ReturnType<typeof buildPreviewWellScene>;
+
 /**
- * Zócalo de la guía DENTRO del cristal, pintado por encima de la onda cardíaca.
- * La onda no tapa la instrucción y el texto sigue confinado al trapecio de la
- * ventana: es la única ruta de texto en el monitor.
+ * Las dos líneas de instrucción, DESPUÉS de la onda cardíaca.
+ *
+ * Sólo repinta glifos: el degradado de contraste ya quedó debajo de la onda en
+ * `drawPreviewWell3D`, así que ninguna franja oscura vuelve a teñir la señal.
+ * Es la única ruta de texto en el monitor, recibe la escena ya calculada y el
+ * recorte al trapecio lo hace `drawWellGuideText` (nunca hay cartel flotante).
  */
-export function drawPreviewWellScrim(
+export function drawPreviewWellText(
   ctx: CanvasRenderingContext2D,
-  state: PpgRenderState,
-  source: HTMLVideoElement | null,
-  anim?: PreviewWellAnim,
+  scene: PreviewWellScene,
 ): void {
-  const p = state.props;
-  if (!p.isMonitoring || anim?.scrim === false) return;
-  const scene = buildPreviewWellScene(state, source, anim);
-  if (scene.alpha <= 0.005 || scene.view.phase === 'INACTIVE') return;
-  const { plot } = state.layout;
+  const { plot, geo, view, palette, alpha } = scene;
+  if (alpha <= 0.005 || view.phase === 'INACTIVE') return;
   ctx.save();
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  ctx.globalAlpha = scene.alpha;
-  drawWellGuideScrim(ctx, scene.geo, scene.view, scene.palette, FONT);
+  ctx.globalAlpha = alpha;
+  drawWellGuideText(ctx, geo, view, palette, FONT);
   ctx.restore();
 }
 
 /**
  * Previsualizador 3D ergonómico y anatómico dentro del monitor cardíaco.
- * Apoyado sobre la grilla en el fondo, con perspectiva 3D, transparencia,
- * morfología de dedo humano y guía milimétrica sutil.
- * Se pinta ANTES de la onda cardíaca; el zócalo se pinta DESPUÉS con
- * `drawPreviewWellScrim` para que la instrucción nunca quede tapada.
+ * Apoyado SOBRE la grilla en el fondo (nunca debajo), con perspectiva 3D,
+ * transparencia, morfología de dedo humano y guía milimétrica sutil.
+ *
+ * Todo —cavidad, vídeo, relleno del zócalo, diana/fantasma/haz y bisel— se pinta
+ * ANTES de la onda cardíaca para que las señales fluyan por encima sin ser
+ * tapadas. Sólo las dos líneas de texto se repintan DESPUÉS, con
+ * `drawPreviewWellText`, usando esta MISMA escena.
  */
 export function drawPreviewWell3D(
   ctx: CanvasRenderingContext2D,
@@ -1055,12 +1061,16 @@ export function drawPreviewWell3D(
   source: HTMLVideoElement | null,
   _contactState?: string,
   anim?: PreviewWellAnim,
+  scene?: PreviewWellScene,
 ): void {
   const p = state.props;
   const nowMs = Number.isFinite(state.now) ? state.now : 0;
   const reduced = state.reducedMotion === true;
   const { hasVideo, alpha, view, expansion, geo, palette, isOptimal } =
-    buildPreviewWellScene(state, source, anim);
+    scene ?? buildPreviewWellScene(state, source, anim);
+  // Mismo contrato que la cavidad: el estado chiquito no muestra un marco
+  // luminoso (ni siquiera anatomizado), sólo un filo casi invisible.
+  const frameAlpha = 0.15 + 0.85 * clamp(expansion, 0, 1);
 
   // Salida rápida si la opacidad animada es nula o no se está monitoreando.
   if (!p.isMonitoring || alpha <= 0.005) {
@@ -1074,8 +1084,13 @@ export function drawPreviewWell3D(
     ];
     const { card } = computeCapturePreviewLayout(state, { dock: 0 });
     ctx.save();
-    ctx.fillText('Sin imagen', card.x, card.y);
-    ctx.fillText(fpsLabel, card.x, card.y);
+    // Estado propio: no heredar font/fillStyle/textAlign del grid de ejes.
+    ctx.font = `600 11px ${FONT}`;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('Sin imagen', card.x, card.y + 14);
+    ctx.fillText(fpsLabel, card.x, card.y + 28);
     drawCaptureMeters(ctx, card, meters, '#9cb8cd');
     ctx.restore();
     return;
@@ -1098,9 +1113,9 @@ export function drawPreviewWell3D(
   ctx.save();
   traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
   const glassGrad = ctx.createLinearGradient(0, farY, 0, nearY);
-  glassGrad.addColorStop(0, 'rgba(35, 6, 14, 0.45)');
-  glassGrad.addColorStop(0.45, 'rgba(20, 4, 10, 0.55)');
-  glassGrad.addColorStop(1, 'rgba(8, 2, 6, 0.65)');
+  glassGrad.addColorStop(0, `rgba(35, 6, 14, ${(WELL_VEIL.BODY_MAX * 0.75).toFixed(3)})`);
+  glassGrad.addColorStop(0.45, `rgba(20, 4, 10, ${WELL_VEIL.BODY_MAX.toFixed(3)})`);
+  glassGrad.addColorStop(1, `rgba(8, 2, 6, ${(WELL_VEIL.BODY_MAX * 1.15).toFixed(3)})`);
   ctx.fillStyle = glassGrad;
   ctx.fill();
   ctx.restore();
@@ -1121,10 +1136,10 @@ export function drawPreviewWell3D(
       pulpCenter.x, pulpCenter.y, rCore,
       pulpCenter.x, pulpCenter.y, Math.max(rCore + 15, rScattered),
     );
-    sssGrad.addColorStop(0, `rgba(255, 215, 140, ${(0.30 + 0.08 * pulseMod).toFixed(3)})`);
-    sssGrad.addColorStop(0.25, 'rgba(255, 115, 45, 0.22)');
-    sssGrad.addColorStop(0.55, 'rgba(215, 22, 48, 0.18)');
-    sssGrad.addColorStop(1, 'rgba(40, 4, 14, 0.30)');
+    sssGrad.addColorStop(0, `rgba(255, 215, 140, ${(WELL_VEIL.SSS_MAX + 0.03 * pulseMod).toFixed(3)})`);
+    sssGrad.addColorStop(0.25, `rgba(255, 115, 45, ${(WELL_VEIL.SSS_MAX * 0.75).toFixed(3)})`);
+    sssGrad.addColorStop(0.55, `rgba(215, 22, 48, ${(WELL_VEIL.SSS_MAX * 0.62).toFixed(3)})`);
+    sssGrad.addColorStop(1, `rgba(40, 4, 14, ${(WELL_VEIL.SSS_MAX * 1.1).toFixed(3)})`);
     ctx.fillStyle = sssGrad;
     ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
 
@@ -1138,8 +1153,8 @@ export function drawPreviewWell3D(
       pulpCenter.x, pulpCenter.y, Math.max(radInner + 10, radOuter),
     );
     vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vignette.addColorStop(0.65, 'rgba(2, 6, 12, 0.16)');
-    vignette.addColorStop(1, 'rgba(2, 3, 6, 0.45)');
+    vignette.addColorStop(0.65, `rgba(2, 6, 12, ${(WELL_VEIL.VIGNETTE_MAX * 0.6).toFixed(3)})`);
+    vignette.addColorStop(1, `rgba(2, 3, 6, ${WELL_VEIL.VIGNETTE_MAX.toFixed(3)})`);
     ctx.fillStyle = vignette;
     ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
     ctx.restore();
@@ -1155,17 +1170,18 @@ export function drawPreviewWell3D(
     ctx.restore();
   }
 
-  // 4) Guía sutil y registrada: diana, fantasma en la posición MEDIDA y haz de
-  //    corrección. El zócalo se pinta después de la onda (ver drawPreviewWellScrim).
-  drawWellFingerprintGuide(ctx, geo, view, palette, FONT, { scrim: anim?.scrim !== false });
+  // 4) Guía sutil y registrada: diana, fantasma en la posición MEDIDA, haz de
+  //    corrección y relleno de contraste. El texto se repinta después de la onda
+  //    con `drawPreviewWellText` (misma escena, sin recalcular proyección).
+  drawWellFingerprintGuide(ctx, geo, view, palette, FONT);
 
   // 5) Bisel ergonómico y marcas fiduciales milimétricas en las falanges.
   ctx.save();
   traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
   const rimGrad = ctx.createLinearGradient(0, farY, 0, nearY);
-  rimGrad.addColorStop(0, `rgba(${tint}, 0.30)`);
-  rimGrad.addColorStop(0.5, `rgba(${accent}, ${isOptimal ? 0.55 : 0.35})`);
-  rimGrad.addColorStop(1, `rgba(${tint}, 0.45)`);
+  rimGrad.addColorStop(0, `rgba(${tint}, ${(0.30 * frameAlpha).toFixed(3)})`);
+  rimGrad.addColorStop(0.5, `rgba(${accent}, ${((isOptimal ? 0.55 : 0.35) * frameAlpha).toFixed(3)})`);
+  rimGrad.addColorStop(1, `rgba(${tint}, ${(0.45 * frameAlpha).toFixed(3)})`);
   ctx.strokeStyle = rimGrad;
   ctx.lineWidth = isOptimal ? 1.4 : 1.1;
   ctx.stroke();
@@ -1180,7 +1196,7 @@ export function drawPreviewWell3D(
     ctx.lineTo(pR.x + 4, pR.y);
     ctx.moveTo(pL.x - 4, pL.y);
     ctx.lineTo(pL.x + 2, pL.y);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.28 * frameAlpha).toFixed(3)})`;
     ctx.lineWidth = 1;
     ctx.stroke();
   }

@@ -392,13 +392,17 @@ function unitRidges(): RidgePoint[][] {
 // === Presupuesto de transparencia ==============================================
 
 /**
- * Alpha de cada capa que se pinta ENCIMA del vídeo. La suma de todas es lo que
- * el usuario percibe como "opacidad" de la ventana: el dedo (rojo oscuro sobre
- * negro) tiene que verse a través de ellas. Ninguna capa pasa de 0.20.
+ * Alpha de cada capa que se pinta ENCIMA del vídeo, TODAS gobernadas desde aquí.
+ * La transmitancia compuesta —no una capa aislada— es lo que el usuario percibe:
+ * el dedo (rojo oscuro sobre negro) y la grilla tienen que verse a través de
+ * todas a la vez. Las capas decorativas no pasan de ~0.30; el zócalo, que da
+ * contraste a la instrucción, tiene su propio límite explícito (`SCRIM_MAX`).
  *
  * `VIDEO_ALPHA` controla cuánto vídeo se muestra: con un valor bajo, la grilla
- * del piso se transparenta a través y la ventana se percibe recostada debajo.
- * Las líneas de la grilla también se pintan por encima del pozo.
+ * del piso se transparenta a través y la ventana se percibe apoyada sobre ella.
+ * Orden real de pintado en el monitor: grilla → pozo → onda. La grilla va ANTES
+ * del pozo (el pozo queda APOYADO SOBRE la grilla, no debajo) y la onda va DESPUÉS
+ * (fluye por encima sin que el vídeo ni el velo la tapen).
  */
 export const WELL_VEIL = {
   TINT_MIN: 0.008,
@@ -409,6 +413,13 @@ export const WELL_VEIL = {
   GLASS_FAR: 0.015,
   // Menor alpha deja ver la grilla a través del vídeo y refuerza el plano apoyado bajo el piso.
   VIDEO_ALPHA: 0.42,
+  // Cuerpo anatómico, transiluminación y viñeta. Fuentes únicas: el render las
+  // consume en vez de usar literales, para que la transparencia sea auditable.
+  BODY_MAX: 0.28,
+  SSS_MAX: 0.18,
+  VIGNETTE_MAX: 0.20,
+  // Límite del degradado del zócalo (contraste de texto sin apagar la señal).
+  SCRIM_MAX: 0.45,
 } as const;
 
 function depthVeilAt(v: number): number {
@@ -673,29 +684,25 @@ function drawPlaceHint(
 }
 
 /**
- * Zócalo de texto DENTRO del cristal: degradado + dos líneas legibles.
- * Se exporta para poder pintarlo DESPUÉS de la onda cardíaca: la instrucción
- * nunca debe quedar tapada por el trazo (la grilla y el vídeo van antes).
+ * Relleno de contraste del zócalo DENTRO del cristal.
+ *
+ * Se pinta ANTES de la onda cardíaca (dentro de `drawPreviewWell3D`): el degradado
+ * oscuro NO puede teñir la cresta. La onda fluye por encima del relleno y las dos
+ * líneas de texto se repintan DESPUÉS con `drawWellGuideText`, sin volver a
+ * extender ninguna franja oscura sobre la señal.
  */
-export function drawWellGuideScrim(
+function drawWellScrimFill(
   ctx: CanvasRenderingContext2D,
   geo: FloorPreviewGeometry,
-  view: WellGuideView,
-  palette: WellGuidePalette,
-  font: string,
 ): void {
   const { nearLeft, nearRight } = geo.quad;
-  // Sin ancho suficiente el texto no cabe dentro del cristal y acabaría
-  // dibujándose fuera: en ese estado no hay zócalo (tampoco hay ventana que
-  // leer). Evita el "cartel" flotante que se veía al plegar la ventana.
   if (nearRight.x - nearLeft.x < 96) return;
-
   const topL = projectWellUV(geo, 0, OV.SCRIM_V);
   const topR = projectWellUV(geo, 1, OV.SCRIM_V);
   const grad = ctx.createLinearGradient(0, topL.y, 0, nearLeft.y);
   grad.addColorStop(0, 'rgba(2, 6, 12, 0)');
-  grad.addColorStop(0.45, 'rgba(2, 6, 12, 0.50)');
-  grad.addColorStop(1, 'rgba(2, 6, 12, 0.80)');
+  grad.addColorStop(0.45, `rgba(2, 6, 12, ${(WELL_VEIL.SCRIM_MAX * 0.55).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(2, 6, 12, ${WELL_VEIL.SCRIM_MAX.toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(topL.x, topL.y);
   ctx.lineTo(topR.x, topR.y);
@@ -704,6 +711,30 @@ export function drawWellGuideScrim(
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
+}
+
+/**
+ * Las dos líneas de texto de la guía, DENTRO del cristal y DESPUÉS de la onda.
+ *
+ * Es la ÚNICA ruta de texto en el monitor. El recorte al trapecio es interno,
+ * así que ningún glifo puede convertirse en cartel flotante aunque la ventana
+ * se esté plegando. La instrucción se reduce desde `OV.TEXT_MAIN` hasta
+ * `OV.TEXT_SUB` (11 px, mínimo legible); si aun así no cabe, no se pinta y la
+ * guía sigue siendo comprensible sin texto (diana / fantasma / haz).
+ */
+export function drawWellGuideText(
+  ctx: CanvasRenderingContext2D,
+  geo: FloorPreviewGeometry,
+  view: WellGuideView,
+  palette: WellGuidePalette,
+  font: string,
+): void {
+  const { nearLeft, nearRight } = geo.quad;
+  if (nearRight.x - nearLeft.x < 96 || view.phase === 'INACTIVE') return;
+
+  ctx.save();
+  traceQuad(ctx, geo);
+  ctx.clip();
 
   const anchor = projectWellUV(geo, 0.5, 0.9);
   const maxW = (nearRight.x - nearLeft.x) * 0.86;
@@ -714,30 +745,32 @@ export function drawWellGuideScrim(
     ctx.font = `bold ${size}px ${font}`;
     if (ctx.measureText(view.instruction).width <= maxW) break;
     size -= 0.5;
-  } while (size > OV.TEXT_SUB);
+  } while (size >= OV.TEXT_SUB);
+  // Si ni al mínimo legible cabe, no hay texto: nunca un cartel fuera del cristal.
+  if (ctx.measureText(view.instruction).width > maxW) {
+    ctx.restore();
+    return;
+  }
 
-  // El zócalo ya aporta contraste: nada de `shadowBlur` en el texto (caro por
-  // glifo en móvil y aquí se pinta en cada frame).
+  // El relleno del zócalo ya aporta contraste: nada de `shadowBlur` en el texto
+  // (caro por glifo en móvil y aquí se pinta en cada frame).
   ctx.fillStyle = view.phase === 'LOCKED' ? palette.tint : TEXT_MAIN;
   ctx.fillText(view.instruction, anchor.x, anchor.y);
 
   // Punto de estado: el color no es el único canal (posición + texto lo dicen).
-  const subSize = OV.TEXT_SUB;
-  ctx.font = `${subSize}px ${font}`;
-  const dotY = anchor.y + 11;
-  ctx.beginPath();
-  ctx.arc(
-    anchor.x - ctx.measureText(view.detail).width / 2 - 8,
-    dotY - 3,
-    2.2,
-    0,
-    Math.PI * 2,
-  );
-  ctx.fillStyle = `rgba(${palette.tint}, ${(0.55 + 0.45 * view.breath).toFixed(3)})`;
-  ctx.fill();
+  ctx.font = `${OV.TEXT_SUB}px ${font}`;
+  const detailW = ctx.measureText(view.detail).width;
+  if (detailW <= maxW) {
+    const dotY = anchor.y + 11;
+    ctx.beginPath();
+    ctx.arc(anchor.x - detailW / 2 - 8, dotY - 3, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${palette.tint}, ${(0.55 + 0.45 * view.breath).toFixed(3)})`;
+    ctx.fill();
 
-  ctx.fillStyle = TEXT_SUB;
-  ctx.fillText(view.detail, anchor.x, dotY);
+    ctx.fillStyle = TEXT_SUB;
+    ctx.fillText(view.detail, anchor.x, dotY);
+  }
+  ctx.restore();
 }
 
 /**
@@ -751,8 +784,7 @@ export function drawWellFingerprintGuide(
   geo: FloorPreviewGeometry,
   view: WellGuideView,
   palette: WellGuidePalette,
-  font: string,
-  options: { scrim?: boolean } = {},
+  _font?: string,
 ): void {
   const locked = view.phase === 'LOCKED';
   const searching = view.phase === 'SEARCH';
@@ -811,9 +843,10 @@ export function drawWellFingerprintGuide(
     ctx.restore();
   }
 
-  // 4) ZÓCALO: en el monitor se pinta en una pasada posterior a la onda; aquí
-  //    sigue siendo el comportamiento por defecto para los consumidores directos.
-  if (options.scrim !== false) drawWellGuideScrim(ctx, geo, view, palette, font);
+  // 4) ZÓCALO: sólo el relleno de contraste, ANTES de la onda. Las dos líneas de
+  //    texto las pinta el monitor DESPUÉS con `drawWellGuideText`: ni la onda
+  //    tapa la instrucción ni un degradado vuelve a teñir la señal.
+  drawWellScrimFill(ctx, geo);
 
   ctx.restore();
 }

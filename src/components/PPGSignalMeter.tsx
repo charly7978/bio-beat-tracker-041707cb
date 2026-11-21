@@ -20,7 +20,13 @@ import {
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
-import { drawGrid3DBackdrop, drawGrid3DLines, drawPreviewWell3D, drawPreviewWellScrim } from '@/lib/ui/ppg3dProjection';
+import {
+  buildPreviewWellScene,
+  drawGrid3DBackdrop,
+  drawGrid3DLines,
+  drawPreviewWell3D,
+  drawPreviewWellText,
+} from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
@@ -538,21 +544,20 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 150));
       }
 
-      drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, {
-        alpha: anim.alpha,
-        expansion: anim.expansion,
-        scrim: false,
-      });
+      // Escena ÚNICA: la misma evidencia → vista → geometría alimentan el pozo y
+      // su texto. Se construye ANTES de la onda para que `sweepPulse` no cambie
+      // a mitad del frame (antes el zócalo recalculaba la escena ya decayído).
+      const wellAnim = { alpha: anim.alpha, expansion: anim.expansion };
+      const wellScene = buildPreviewWellScene(renderState, videoWellRef.current, wellAnim);
+      drawPreviewWell3D(ctx, renderState, videoWellRef.current, p.contactState, wellAnim, wellScene);
 
       // 3) Las ondas cardíacas fluyen por encima de la previsualización con total
-      //    nitidez: el vídeo y el ROI nunca las tapan.
+      //    nitidez: vídeo, cavidad y relleno del zócalo nunca las tapan.
       drawSignal(ctx, renderState);
-      // 3b) El zócalo de la guía va DESPUÉS de la onda: la instrucción de
-      //     colocación no puede quedar cubierta por la cresta ni por la grilla.
-      drawPreviewWellScrim(ctx, renderState, videoWellRef.current, {
-        alpha: anim.alpha,
-        expansion: anim.expansion,
-      });
+      // 3b) Sólo las dos líneas de texto se repintan DESPUÉS de la onda: la
+      //     instrucción no queda cubierta por la cresta y ningún degradado vuelve
+      //     a oscurecer la señal. Es la única ruta de texto del monitor.
+      drawPreviewWellText(ctx, wellScene);
       // Guía de presión SIEMPRE visible (2D y 3D): bucle visual cerrado con el
       // háptico. Va DESPUÉS de la onda — antes quedaba debajo y no se veía.
       drawPressureGauge(ctx, renderState);

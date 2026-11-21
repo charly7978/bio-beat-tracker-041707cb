@@ -10,6 +10,7 @@ import { computeFloorPreviewGeometry } from '../ppg3dProjection';
 import {
   deriveWellGuide,
   drawWellFingerprintGuide,
+  drawWellGuideText,
   fingerprintRidges,
   projectWellUV,
   type WellGuideInput,
@@ -121,13 +122,12 @@ function paint(overrides: Partial<WellGuideInput>): { ctx: RecordingContext; geo
     ...overrides,
   };
   const ctx = new RecordingContext();
-  drawWellFingerprintGuide(
-    ctx as unknown as CanvasRenderingContext2D,
-    geo,
-    deriveWellGuide(input),
-    { tint: '34,197,94', accent: '125,211,252' },
-    'monospace',
-  );
+  const view = deriveWellGuide(input);
+  const palette = { tint: '34,197,94', accent: '125,211,252' };
+  drawWellFingerprintGuide(ctx as unknown as CanvasRenderingContext2D, geo, view, palette, 'monospace');
+  // El monitor reparte el pintado en dos pasadas: relleno/víctima antes de la
+  // onda y glifos después. Aquí se encadenan para comprobar el contrato completo.
+  drawWellGuideText(ctx as unknown as CanvasRenderingContext2D, geo, view, palette, 'monospace');
   return { ctx, geo };
 }
 

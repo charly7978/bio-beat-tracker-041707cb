@@ -3,8 +3,9 @@
  *
  * Es la parte más importante del bucle cerrado y la que faltaba: el modelo ya
  * calculaba un veredicto, pero la única frase que llegaba al usuario era un
- * texto de 9 px pintado dentro del canvas, debajo de la onda. Aquí la guía se
- * muestra como una tarjeta fija, grande y legible sobre el video.
+ * texto pintado dentro del canvas. Aquí la guía se expone al árbol de
+ * accesibilidad (lectura de pantalla) y se refuerza con el gauge y el háptico
+ * del canvas: no hay tarjeta flotante sobre el vídeo que tape la captura.
  *
  * No decide nada: consume `placementEvidence.guidance`, la MISMA decisión que
  * alimenta el háptico y el gauge del canvas. Así el texto, el color y la

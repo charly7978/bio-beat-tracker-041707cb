@@ -3,13 +3,16 @@ import {
   computeFloorPreviewGeometry,
   computeCapturePreviewLayout,
   mapCapturePreviewRoi,
+  buildPreviewWellScene,
   drawPreviewWell3D,
-  drawPreviewWellScrim,
+  drawPreviewWellText,
   fingerAnatomicalHalfWidth,
   traceAnatomicalFingerPath,
   makeProjector,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 // Geometría real de un móvil de 390×844 (misma que `recomputeLayout`).
 const PLOT = { x: 12, y: 132, w: 366, h: 542, centerY: 403 };
@@ -131,11 +134,15 @@ describe('visor de captura frontal', () => {
     const state = makeState();
     state.props = { isMonitoring: false, diagnostics: { sqm: { fpsEffective: 30, saturationRatio: 0, underexposureRatio: 0 } } } as PpgRenderState['props'];
     const texts: string[] = [];
+    const positions: Array<{ text: string; y: number }> = [];
     let drawnVideo = 0;
     const ctx = new Proxy({
       measureText: (value: string) => ({ width: value.length * 5 }),
       createLinearGradient: () => ({ addColorStop: () => undefined }),
-      fillText: (value: string) => texts.push(value),
+      fillText: (value: string, _x: number, y: number) => {
+        texts.push(value);
+        positions.push({ text: value, y });
+      },
       drawImage: () => { drawnVideo++; },
     }, { get: (target, key) => key in target ? target[key as keyof typeof target] : () => undefined }) as unknown as CanvasRenderingContext2D;
     const source = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
@@ -145,6 +152,12 @@ describe('visor de captura frontal', () => {
     expect(texts).toContain('— fps');
     expect(texts.filter(value => value === '—')).toHaveLength(4);
     expect(texts).not.toContain('100%');
+    // Las dos etiquetas del estado "sin imagen" no pueden sobreimprimirse.
+    const noImage = positions.find(p => p.text === 'Sin imagen');
+    const fps = positions.find(p => p.text === '— fps');
+    expect(noImage).toBeDefined();
+    expect(fps).toBeDefined();
+    expect(noImage!.y).not.toBe(fps!.y);
   });
 
   describe('ventana previsualizadora operativa dentro del monitor', () => {
@@ -175,9 +188,15 @@ describe('visor de captura frontal', () => {
       ctx: CanvasRenderingContext2D;
       draws: DrawCall[];
       texts: TextCall[];
+      gradients: number;
+      solidFills: number;
+      areaFills: number;
     } {
       const draws: DrawCall[] = [];
       const texts: TextCall[] = [];
+      let gradients = 0;
+      let solidFills = 0;
+      let areaFills = 0;
       let currentAlpha = 1;
       const ctx = {
         get globalAlpha() { return currentAlpha; },
@@ -185,21 +204,28 @@ describe('visor de captura frontal', () => {
         fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
         shadowColor: '', shadowBlur: 0, lineCap: '', lineJoin: '', lineDashOffset: 0,
         save() { /* noop */ }, restore() { /* noop */ }, beginPath() { /* noop */ },
-        closePath() { /* noop */ }, clip() { /* noop */ }, fill() { /* noop */ },
-        stroke() { /* noop */ }, fillRect() { /* noop */ }, strokeRect() { /* noop */ },
+        closePath() { /* noop */ }, clip() { /* noop */ }, fill() { solidFills++; },
+        stroke() { /* noop */ }, fillRect() { areaFills++; }, strokeRect() { /* noop */ },
         rect() { /* noop */ }, moveTo() { /* noop */ }, lineTo() { /* noop */ },
         arc() { /* noop */ }, ellipse() { /* noop */ }, setLineDash() { /* noop */ },
         translate() { /* noop */ }, rotate() { /* noop */ },
         measureText: (v: string) => ({ width: v.length * 6 }),
-        createLinearGradient: () => ({ addColorStop: () => undefined }),
-        createRadialGradient: () => ({ addColorStop: () => undefined }),
+        createLinearGradient: () => { gradients++; return { addColorStop: () => undefined }; },
+        createRadialGradient: () => { gradients++; return { addColorStop: () => undefined }; },
         fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
         drawImage: (
           _s: unknown, sx: number, sy: number, sw: number, sh: number,
           _dx: number, _dy: number, dw: number,
-        ) => { draws.push({ sx, sy, sw, sh, dw, alpha: currentAlpha }); },
+        ) => { areaFills++; draws.push({ sx, sy, sw, sh, dw, alpha: currentAlpha }); },
       };
-      return { ctx: ctx as unknown as CanvasRenderingContext2D, draws, texts };
+      return {
+        ctx: ctx as unknown as CanvasRenderingContext2D,
+        draws,
+        texts,
+        get gradients() { return gradients; },
+        get solidFills() { return solidFills; },
+        get areaFills() { return areaFills; },
+      };
     }
 
     const source = () => ({ readyState: 4, videoWidth: 1920, videoHeight: 1080 }) as HTMLVideoElement;
@@ -219,13 +245,16 @@ describe('visor de captura frontal', () => {
       }
     });
 
-    it('pinta el zócalo DESPUÉS de la onda: el pozo no dibuja texto y la guía no tiene carteles', () => {
+    it('pinta el texto DESPUÉS de la onda: el pozo no dibuja texto y la guía no tiene carteles', () => {
       const state = monitoringState();
+      const anim = { alpha: 1, expansion: 1 };
+      // La escena se construye UNA vez y la comparten pozo y texto (mismo frame).
+      const scene = buildPreviewWellScene(state, source(), anim);
       const well = recordingContext();
       const scrim = recordingContext();
-      drawPreviewWell3D(well.ctx, state, source(), undefined, { alpha: 1, expansion: 1, scrim: false });
+      drawPreviewWell3D(well.ctx, state, source(), undefined, anim, scene);
       expect(well.texts).toHaveLength(0);
-      drawPreviewWellScrim(scrim.ctx, state, source(), { alpha: 1, expansion: 1 });
+      drawPreviewWellText(scrim.ctx, scene);
       const texts = scrim.texts;
       expect(texts.length).toBeGreaterThanOrEqual(2);
       for (const t of texts) {
@@ -239,6 +268,59 @@ describe('visor de captura frontal', () => {
         expect(t.y).toBeGreaterThan(geo.farY);
         expect(t.y).toBeLessThan(geo.nearY);
       }
+    });
+
+    it('la pasada de texto no extiende ningún degradado sobre la onda', () => {
+      const state = monitoringState();
+      const scene = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 1 });
+      const well = recordingContext();
+      drawPreviewWell3D(well.ctx, state, source(), undefined, { alpha: 1, expansion: 1 }, scene);
+      expect(well.gradients).toBeGreaterThan(0); // cristal / transiluminación / viñeta / zócalo
+
+      const text = recordingContext();
+      drawPreviewWellText(text.ctx, scene);
+      expect(text.texts.length).toBeGreaterThanOrEqual(2);
+      // El relleno oscuro quedó en la pasada del pozo (debajo de la onda): repintar
+      // texto no puede volver a teñir la cresta con una franja semiopaca.
+      expect(text.gradients).toBe(0);
+      // Ni degradados ni rellenos de área: sólo glifos y el punto de estado (2.2 px).
+      expect(text.areaFills).toBe(0);
+      expect(text.solidFills).toBeLessThanOrEqual(1);
+    });
+
+    it('pozo y texto consumen la misma escena canónica sin recalcularla', () => {
+      const state = monitoringState();
+      const anim = { alpha: 1, expansion: 1 };
+      const scene = buildPreviewWellScene(state, source(), anim);
+      const well = recordingContext();
+      const text = recordingContext();
+      drawPreviewWell3D(well.ctx, state, source(), undefined, anim, scene);
+      drawPreviewWellText(text.ctx, scene);
+      expect(text.texts[0].text).toBe(scene.view.instruction);
+      expect(text.texts[1].text).toBe(scene.view.detail);
+
+      // Si el texto recalculara la escena con un expansion distinto, anclas
+      // distintas: se comprueba que obedece a la escena que recibió.
+      const partial = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.6 });
+      const partialText = recordingContext();
+      drawPreviewWellText(partialText.ctx, partial);
+      expect(partialText.texts[0].text).toBe(text.texts[0].text);
+      expect(partialText.texts[0].y).not.toBe(text.texts[0].y);
+      expect(partial.geo.quad.nearLeft.y).not.toBe(scene.geo.quad.nearLeft.y);
+    });
+
+    it('el monitor pinta pozo → onda → texto en ese orden, sin pasada de zócalo antigua', () => {
+      const source = readFileSync(
+        resolve(process.cwd(), 'src/components/PPGSignalMeter.tsx'),
+        'utf8',
+      );
+      const well = source.indexOf('drawPreviewWell3D(ctx');
+      const wave = source.indexOf('drawSignal(ctx, renderState)');
+      const text = source.indexOf('drawPreviewWellText(ctx, wellScene)');
+      expect(well).toBeGreaterThan(-1);
+      expect(wave).toBeGreaterThan(well);
+      expect(text).toBeGreaterThan(wave);
+      expect(source).not.toContain('drawPreviewWellScrim');
     });
 
     it('arranca chiquita y se adelanta sobre la grilla al confirmar contacto', () => {
