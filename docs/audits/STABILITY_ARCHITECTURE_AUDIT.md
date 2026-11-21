@@ -1091,6 +1091,38 @@ Líneas revisadas: 3893; fallas ninguna.
 
 Líneas revisadas: 4700; fallas ninguna.
 
+
+### Revisión de producción: lote 71-84
+
+| Ruta | LOC | Contacto | Continuidad | Óptica | Reset | Fisiología |
+|---|---:|---:|---:|---:|---:|---:|
+| `src/lib/vitals/pwaPhysiologicalBpEngine.ts` | 403 | 6 | 16 | 0 | 0 | 14 |
+| `src/lib/vitals/respiratorySmartFusion.ts` | 247 | 0 | 0 | 0 | 0 | 27 |
+| `src/main.tsx` | 6 | 0 | 0 | 0 | 0 | 0 |
+| `src/modules/signal-processing/detectors/ElgendiPeakDetector.ts` | 296 | 0 | 2 | 0 | 0 | 13 |
+| `src/modules/signal-processing/detectors/PeakDetectionEnsemble.ts` | 194 | 0 | 2 | 5 | 0 | 14 |
+| `src/modules/signal-processing/shared/AdaptiveNotch.ts` | 152 | 0 | 0 | 0 | 1 | 6 |
+**src/modules/signal-processing/shared/AdaptiveNotch.ts sitios críticos:** L131 `export function resetAdaptiveNotch(state: AdaptiveNotchState`.
+
+| `src/modules/signal-processing/shared/BesselFilter.ts` | 187 | 0 | 0 | 0 | 1 | 0 |
+**src/modules/signal-processing/shared/BesselFilter.ts sitios críticos:** L184 `this.reset();`.
+
+| `src/modules/signal-processing/shared/HampelOnline.ts` | 124 | 1 | 3 | 0 | 1 | 0 |
+**src/modules/signal-processing/shared/HampelOnline.ts sitios críticos:** L103 `export function resetHampelState(state: HampelOnlineState): `.
+
+| `src/modules/signal-processing/shared/dsp.ts` | 283 | 1 | 0 | 3 | 1 | 9 |
+**src/modules/signal-processing/shared/dsp.ts sitios críticos:** L280 `f.reset();`.
+
+| `src/modules/signal-processing/shared/pulseAgc.ts` | 92 | 2 | 0 | 0 | 1 | 9 |
+**src/modules/signal-processing/shared/pulseAgc.ts sitios críticos:** L88 `export function resetPulseAgc(state: PulseAgcState): void {`.
+
+| `src/modules/vital-signs/BloodPressureProcessor.ts` | 334 | 21 | 8 | 0 | 0 | 25 |
+| `src/modules/vital-signs/CalibrationManager.ts` | 224 | 0 | 3 | 0 | 0 | 10 |
+| `src/modules/vital-signs/DisplaySmoothing.ts` | 79 | 0 | 31 | 0 | 0 | 14 |
+| `src/modules/vital-signs/PPGFeatureExtractor.ts` | 531 | 0 | 3 | 0 | 0 | 22 |
+
+Líneas revisadas: 3152; fallas ninguna.
+
 ## Próximos controles antes de retirar código
 
 1. Trazar los importadores/consumidores reales de cada módulo y el propietario de cada estado.
