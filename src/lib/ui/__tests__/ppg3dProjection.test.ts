@@ -23,7 +23,7 @@ import {
   computeHeartWindowPolygon,
   sampleFingerProfilePolygon as sampleFingerProfileForTest,
   HEART_BEAT_SCALE,
-  HEART_BEAT_AMP,
+  previewBeatEnvelope,
   HEART_BEAT_GLOW_MAX,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
@@ -870,58 +870,38 @@ describe('visor de captura frontal', () => {
       expect(computeHeartWindowPolygon(proj, 140, 5, 5, profile, 1, 1)).toBeNull();
     });
 
-    it('la escena expone el corazón y lo ancla al PULSO real (escala) + latido (glow)', () => {
+    it('usa un solo evento para expandir e iluminar el contorno de vídeo', () => {
       const state = makeState();
-      state.props = {
-        isMonitoring: true,
-        diagnostics: { acquisitionStage: 'READY', placementEvidence: undefined },
-      } as unknown as PpgRenderState['props'];
+      state.props = { ...state.props, isMonitoring: true };
+      state.signalStrength = 1;
+      state.sweepPulse = 1;
       const source = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
+      const anim = { alpha: 1, expansion: 1, heartMorph: 1 };
 
-      // Sin heartMorph → sin corazón.
-      const noHeart = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1 });
-      expect(noHeart.heartMorph).toBe(0);
-      expect(noHeart.heartPolygon).toBeNull();
+      const idle = buildPreviewWellScene(state, source, anim);
+      expect(idle.heartPolygon).not.toBeNull();
+      expect(idle.beatPulse).toBe(0);
+      expect(idle.beatScale).toBe(1);
 
-      // Sístole (pulseWave=1) + señal plena + latido (beatScale del envolvente) →
-      // el corazón se EXPANDE (beatScale>1) y DESTELLA (beatPulse>0).
-      state.signalStrength = 1;
-      const withHeart = buildPreviewWellScene(state, source, {
-        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 1, beatScale: 1 + HEART_BEAT_SCALE,
-      });
-      expect(withHeart.heartMorph).toBe(1);
-      expect(withHeart.beatPulse).toBeCloseTo(1, 6);
-      expect(withHeart.beatScale).toBeCloseTo(1 + HEART_BEAT_AMP, 6);
-      expect(withHeart.heartPolygon).not.toBeNull();
+      const beat = buildPreviewWellScene(state, source, { ...anim, beatPulse: 1 });
+      expect(beat.beatPulse).toBe(1);
+      expect(beat.beatScale).toBeCloseTo(1 + HEART_BEAT_SCALE, 6);
 
-      // Diástole (pulseWave=0) → sin deformación (beatScale=1): el corazón vuelve a
-      // su tamaño de reposo (no inventa pulso).
-      const diastole = buildPreviewWellScene(state, source, {
-        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 0, beatScale: 1,
-      });
-      expect(diastole.beatScale).toBe(1);
+      const tail = buildPreviewWellScene(state, source, { ...anim, beatPulse: 0.5 });
+      expect(tail.beatPulse).toBe(0.5);
+      expect(tail.beatScale).toBeCloseTo(1 + HEART_BEAT_SCALE * 0.5, 6);
 
-      // La deformación es PROPORCIONAL a la onda: media onda expande a la mitad.
-      const half = buildPreviewWellScene(state, source, {
-        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 0.5, beatScale: 1,
-      });
-      expect(half.beatScale).toBeCloseTo(1 + HEART_BEAT_AMP * 0.5, 6);
-      expect(half.beatScale).toBeLessThan(withHeart.beatScale);
+      const missingVideo = buildPreviewWellScene(state, null, { ...anim, beatPulse: 1 });
+      expect(missingVideo.heartPolygon).toBeNull();
+      expect(missingVideo.beatPulse).toBe(0);
+    });
 
-      // "Inteligente": con señal DÉBIL la deformación es menor que con señal plena.
-      state.signalStrength = 0;
-      const weak = buildPreviewWellScene(state, source, {
-        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 1, beatScale: 1 + HEART_BEAT_SCALE,
-      });
-      expect(weak.beatScale).toBeLessThan(withHeart.beatScale);
-
-      // El glow destella por latido real: con beatScale del envolvente a media
-      // amplitud → beatPulse ≈ 0.5.
-      state.signalStrength = 1;
-      const env = buildPreviewWellScene(state, source, {
-        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 0, beatScale: 1 + HEART_BEAT_SCALE * 0.5,
-      });
-      expect(env.beatPulse).toBeCloseTo(0.5, 6);
+    it('reinicia la envolvente al recibir el siguiente evento y descarta picos vencidos', () => {
+      expect(previewBeatEnvelope(1000, -Infinity)).toBe(0);
+      expect(previewBeatEnvelope(1000, 1000)).toBe(1);
+      expect(previewBeatEnvelope(1115, 1000)).toBeCloseTo(0.25);
+      expect(previewBeatEnvelope(1230, 1000)).toBe(0);
+      expect(previewBeatEnvelope(1240, 1240)).toBe(1);
     });
 
     it('con movimiento reducido el corazón no late ni se deforma aunque haya señal', () => {
@@ -930,8 +910,9 @@ describe('visor de captura frontal', () => {
       state.reducedMotion = true;
       state.sweepPulse = 1;
       state.signalStrength = 1;
-      const scene = buildPreviewWellScene(state, null, {
-        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 1, beatScale: 1 + HEART_BEAT_SCALE,
+      const source = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
+      const scene = buildPreviewWellScene(state, source, {
+        alpha: 1, expansion: 1, heartMorph: 1, beatPulse: 1,
       });
       expect(scene.beatPulse).toBe(0);
       expect(scene.beatScale).toBe(1);
@@ -941,13 +922,13 @@ describe('visor de captura frontal', () => {
 
     it('drawPreviewWell3D pinta el destello del latido y no lo pinta sin latido', () => {
       // Cuenta los addColorStop con color de brillo cardíaco '255, 92, 92'.
-      const countBeatGlow = (sweepPulse: number): number => {
+      const countBeatGlow = (beatPulse: number): number => {
         const state = makeState();
         state.props = {
           isMonitoring: true,
           diagnostics: { acquisitionStage: 'READY' },
         } as unknown as PpgRenderState['props'];
-        state.sweepPulse = sweepPulse;
+        state.sweepPulse = 1;
         const stops: string[] = [];
         const grad = () => {
           const g: { offset: number; color: string }[] = [];
@@ -975,8 +956,9 @@ describe('visor de captura frontal', () => {
           drawImage: () => {},
         }, { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => undefined) }) as unknown as CanvasRenderingContext2D;
         const source = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
-        const scene = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1, heartMorph: 1 });
-        drawPreviewWell3D(ctx, state, source, undefined, { alpha: 1, expansion: 1, heartMorph: 1 }, scene);
+        const anim = { alpha: 1, expansion: 1, heartMorph: 1, beatPulse };
+        const scene = buildPreviewWellScene(state, source, anim);
+        drawPreviewWell3D(ctx, state, source, undefined, anim, scene);
         return stops.filter((c) => c.includes('255, 92, 92')).length;
       };
 
