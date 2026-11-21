@@ -970,6 +970,29 @@ Sin coincidencias textuales
 
 **Errores de lectura:** src/components/PressureCoach.ts:NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/contents#get-repository-content","status":"404"}.
 
+
+### Revisión general de producción (lote 1–14)
+
+| Archivo | Líneas | Contacto | Continuidad | Óptica | Reinicios | Medición |
+|---|---:|---:|---:|---:|---:|---:|
+| `src/App.tsx` | 85 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/AIAnalysisModal.tsx` | 55 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/ActionButtons.tsx` | 56 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/DisclaimerModal.tsx` | 57 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/EcgModelInfo.tsx` | 35 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/MonitorControls.tsx` | 53 | 0 | 0 | 1 | 0 | 3 |
+| `src/components/PPGSignalMeter.tsx` | 801 | 56 | 21 | 16 | 3 | 74 |
+**src/components/PPGSignalMeter.tsx — sitios a revisar:** L201 `ecgBufferRef.current?.clear();`; L224 `dataBufferRef.current?.clear();`; L225 `ecgBufferRef.current?.clear();`; L228 `silhouetteTrackerRef.current?.reset();`; L346 `dataBufferRef.current?.clear();`; L347 `ecgBufferRef.current?.clear();`; L564 `tracker.reset();`; L694 `dataBufferRef.current?.clear();`; L695 `ecgBufferRef.current?.clear();`; L699 `silhouetteTrackerRef.current?.reset();`.
+
+| `src/components/PoincarePlot.tsx` | 235 | 0 | 0 | 4 | 0 | 0 |
+| `src/components/Ppg3DToggle.tsx` | 15 | 0 | 0 | 0 | 0 | 0 |
+| `src/components/PressureCoach.tsx` | 199 | 10 | 3 | 1 | 0 | 1 |
+| `src/components/PulseIndicator.tsx` | 13 | 0 | 0 | 0 | 0 | 4 |
+| `src/components/ResultsModal.tsx` | 264 | 5 | 0 | 0 | 0 | 9 |
+| `src/components/TelemedicineModal.tsx` | 39 | 0 | 0 | 0 | 0 | 0 |
+
+Lectura del lote: 1907 líneas; errores: 1. 
+
 ## Próximos controles antes de retirar código
 
 1. Trazar los importadores/consumidores reales de cada módulo y el propietario de cada estado.
