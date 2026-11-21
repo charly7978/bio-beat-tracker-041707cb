@@ -562,9 +562,12 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const ev = p.diagnostics?.placementEvidence;
       const hasContact = p.isMonitoring && p.contactState !== 'NO_CONTACT' && ((ev?.seal ?? 0) > 0.05 || !!p.isFingerDetected);
       // Arranca diminuta (0.16) y se despliega con la cobertura REAL del dedo:
-      // 0.42 al primer contacto, 1.0 cuando la yema cubre la lente.
+      // 0.42 al primer contacto, 1.0 cuando la yema cubre la lente. Si el
+      // rastreador no está disponible, se conserva el despliegue total al contacto.
       const coverage = silhouette?.coverage ?? 0;
-      const contactExpansion = 0.42 + 0.58 * smoothstep01(clamp01((coverage - 0.04) / 0.42));
+      const contactExpansion = silhouette
+        ? 0.42 + 0.58 * smoothstep01(clamp01((coverage - 0.04) / 0.42))
+        : 1.0;
       const targetExpansion = p.isMonitoring ? (hasContact ? contactExpansion : 0.16) : 0;
       // Morfología: 0 = perfil anatómico de reserva, 1 = contorno medido exacto.
       const targetMorph = p.isMonitoring && silhouette?.exact ? 1 : 0;
@@ -600,36 +603,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         silhouette,
       };
       const wellScene = buildPreviewWellScene(renderState, videoWellRef.current, wellAnim);
-      if (import.meta.env.DEV) {
-        (window as unknown as { __wellDebug?: unknown }).__wellDebug = {
-          hasVideo: wellScene.hasVideo,
-          alpha: wellScene.alpha,
-          expansion: wellScene.expansion,
-          morph: wellScene.morph,
-          phase: wellScene.view.phase,
-          profileVTop: wellScene.profile.vTop,
-          profileVBottom: wellScene.profile.vBottom,
-          profileLeftMid: wellScene.profile.leftAt(0.5),
-          profileRightMid: wellScene.profile.rightAt(0.5),
-          silhouette: wellScene.silhouette
-            ? {
-                exact: wellScene.silhouette.exact,
-                coverage: wellScene.silhouette.coverage,
-                vTop: wellScene.silhouette.vTop,
-                vBottom: wellScene.silhouette.vBottom,
-                uLeft: wellScene.silhouette.uLeft,
-                uRight: wellScene.silhouette.uRight,
-              }
-            : null,
-          video: videoWellRef.current
-            ? {
-                readyState: videoWellRef.current.readyState,
-                w: videoWellRef.current.videoWidth,
-                h: videoWellRef.current.videoHeight,
-              }
-            : null,
-        };
-      }
       // Presencia real del pozo → contraste adaptativo de la onda. Sin vídeo no
       // hay imagen cálida que compita: el subtrazo no se activa.
       renderState.wellPresence = wellScene.hasVideo

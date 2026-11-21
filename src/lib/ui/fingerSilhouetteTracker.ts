@@ -19,7 +19,7 @@
  *   5. Extrae el contorno por filas: borde izquierdo y derecho por fila.
  *   6. Suaviza en el tiempo (EMA limitada por salto máximo).
  *
- * Coste: ≤9 k píxeles por actualización a ~11 Hz. El render del pozo sigue a
+ * Coste: ≤12 k píxeles por actualización a ~11 Hz. El render del pozo sigue a
  * 30–60 fps y sólo lee el perfil suavizado.
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
