@@ -23,6 +23,7 @@ import {
   computeHeartWindowPolygon,
   sampleFingerProfilePolygon as sampleFingerProfileForTest,
   HEART_BEAT_SCALE,
+  HEART_BEAT_AMP,
   HEART_BEAT_GLOW_MAX,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
@@ -869,7 +870,7 @@ describe('visor de captura frontal', () => {
       expect(computeHeartWindowPolygon(proj, 140, 5, 5, profile, 1, 1)).toBeNull();
     });
 
-    it('la escena expone el corazón sólo con heartMorph y late con el sweepPulse del render', () => {
+    it('la escena expone el corazón y lo ancla al PULSO real (escala) + latido (glow)', () => {
       const state = makeState();
       state.props = {
         isMonitoring: true,
@@ -882,41 +883,56 @@ describe('visor de captura frontal', () => {
       expect(noHeart.heartMorph).toBe(0);
       expect(noHeart.heartPolygon).toBeNull();
 
-      // Con heartMorph=1 y latido pleno (sweepPulse=1, señal plena) → corazón que late.
-      state.sweepPulse = 1;
+      // Sístole (pulseWave=1) + señal plena + latido (beatScale del envolvente) →
+      // el corazón se EXPANDE (beatScale>1) y DESTELLA (beatPulse>0).
       state.signalStrength = 1;
-      const withHeart = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1, heartMorph: 1 });
+      const withHeart = buildPreviewWellScene(state, source, {
+        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 1, beatScale: 1 + HEART_BEAT_SCALE,
+      });
       expect(withHeart.heartMorph).toBe(1);
       expect(withHeart.beatPulse).toBeCloseTo(1, 6);
-      expect(withHeart.beatScale).toBeCloseTo(1 + HEART_BEAT_SCALE, 6);
+      expect(withHeart.beatScale).toBeCloseTo(1 + HEART_BEAT_AMP, 6);
       expect(withHeart.heartPolygon).not.toBeNull();
 
-      // Sin latido (sweepPulse=0) → beatScale=1 (no inventa pulso).
-      state.sweepPulse = 0;
-      const rest = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1, heartMorph: 1 });
-      expect(rest.beatScale).toBe(1);
+      // Diástole (pulseWave=0) → sin deformación (beatScale=1): el corazón vuelve a
+      // su tamaño de reposo (no inventa pulso).
+      const diastole = buildPreviewWellScene(state, source, {
+        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 0, beatScale: 1,
+      });
+      expect(diastole.beatScale).toBe(1);
 
-      // Animación "inteligente": con señal DÉBIL el latido es más leve que con señal plena.
-      state.sweepPulse = 1;
+      // La deformación es PROPORCIONAL a la onda: media onda expande a la mitad.
+      const half = buildPreviewWellScene(state, source, {
+        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 0.5, beatScale: 1,
+      });
+      expect(half.beatScale).toBeCloseTo(1 + HEART_BEAT_AMP * 0.5, 6);
+      expect(half.beatScale).toBeLessThan(withHeart.beatScale);
+
+      // "Inteligente": con señal DÉBIL la deformación es menor que con señal plena.
       state.signalStrength = 0;
-      const weak = buildPreviewWellScene(state, source, { alpha: 1, expansion: 1, heartMorph: 1 });
-      expect(weak.beatPulse).toBeLessThan(withHeart.beatPulse);
+      const weak = buildPreviewWellScene(state, source, {
+        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 1, beatScale: 1 + HEART_BEAT_SCALE,
+      });
       expect(weak.beatScale).toBeLessThan(withHeart.beatScale);
 
-      // beatScale del bucle (envolvente de latido) manda sobre sweepPulse.
+      // El glow destella por latido real: con beatScale del envolvente a media
+      // amplitud → beatPulse ≈ 0.5.
       state.signalStrength = 1;
       const env = buildPreviewWellScene(state, source, {
-        alpha: 1, expansion: 1, heartMorph: 1, beatScale: 1 + HEART_BEAT_SCALE * 0.5,
+        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 0, beatScale: 1 + HEART_BEAT_SCALE * 0.5,
       });
       expect(env.beatPulse).toBeCloseTo(0.5, 6);
     });
 
-    it('con movimiento reducido el corazón no late (beatScale=1) aunque haya sweepPulse', () => {
+    it('con movimiento reducido el corazón no late ni se deforma aunque haya señal', () => {
       const state = makeState();
       state.props = { isMonitoring: true, diagnostics: { acquisitionStage: 'READY' } } as unknown as PpgRenderState['props'];
       state.reducedMotion = true;
       state.sweepPulse = 1;
-      const scene = buildPreviewWellScene(state, null, { alpha: 1, expansion: 1, heartMorph: 1 });
+      state.signalStrength = 1;
+      const scene = buildPreviewWellScene(state, null, {
+        alpha: 1, expansion: 1, heartMorph: 1, pulseWave: 1, beatScale: 1 + HEART_BEAT_SCALE,
+      });
       expect(scene.beatPulse).toBe(0);
       expect(scene.beatScale).toBe(1);
       // beatPulse 0 → el brillo del latido no debe encenderse.

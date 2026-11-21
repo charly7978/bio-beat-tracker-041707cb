@@ -145,6 +145,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   /** Envolvente del latido del corazón (0..1): flanco de subida en picos REALES. */
   const heartBeatRef = useRef(0);
   const prevPeakRef = useRef(false);
+  /** Onda de pulso REAL normalizada [0..1] (sístole/diástole) que deforma el corazón. */
+  const heartPulseRef = useRef(0.35);
 
   const propsRef = useRef({
     value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
@@ -616,6 +618,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
       const beatScale = 1 + HEART_BEAT_SCALE * heartBeatRef.current;
 
+      // ONDA DE PULSO REAL → deformación del corazón. Se normaliza el valor PPG
+      // actual con el rango de amplitud (EMA del render) a [0..1]: 0 = diástole
+      // (valle), 1 = sístole (pico). Suavizado para quitar jitter. El corazón se
+      // expande en sístole y relaja en diástole siguiendo TU onda, no una escala fija.
+      const st = amplitudeStatsRef.current;
+      let pulseTarget = heartPulseRef.current;
+      if (st && st.range > 1 && Number.isFinite(p.value)) {
+        pulseTarget = Math.max(0, Math.min(1, (p.value - st.min) / st.range));
+      }
+      heartPulseRef.current += (pulseTarget - heartPulseRef.current) * 0.4;
+      const pulseWave = heartPulseRef.current;
+
       if (reducedMotionRef.current) {
         anim.alpha = p.isMonitoring ? 1 : 0;
         anim.expansion = targetExpansion;
@@ -648,6 +662,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         silhouette,
         heartMorph: anim.heartMorph,
         beatScale,
+        pulseWave,
       };
       const wellScene = buildPreviewWellScene(renderState, videoWellRef.current, wellAnim);
       // Presencia real del pozo → contraste adaptativo de la onda. Sin vídeo no

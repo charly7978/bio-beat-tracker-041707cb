@@ -760,10 +760,15 @@ export interface PreviewWellAnim {
    */
   heartMorph?: number;
   /**
-   * Escala del latido del corazón (1 = sin pulso). La alimenta el `sweepPulse`
-   * del render (picos REALES), NUNCA un reloj interno: cero latido inventado.
+   * Escala del latido del corazón (1 = sin latido). Alimentada por la envolvente
+   * de picos REALES para el destello (glow).
    */
   beatScale?: number;
+  /**
+   * Onda de pulso REAL normalizada [0..1] (0 diástole, 1 sístole). Deforma el
+   * corazón siguiendo la morfología real del pulso del usuario.
+   */
+  pulseWave?: number;
 }
 
 /**
@@ -890,6 +895,8 @@ export interface HeartPoint { x: number; y: number; }
 const HEART_FIT_FRAC = 0.92;
 /** Escala sutil del latido (fracción del tamaño) amplificada por el pulso real [0..1]. */
 export const HEART_BEAT_SCALE = 0.055;
+/** Amplitud MÁXIMA de deformación del corazón en sístole (∝ onda de pulso real). */
+export const HEART_BEAT_AMP = 0.10;
 /** Opacidad máxima del destello interior del corazón en el pico del latido real. */
 export const HEART_BEAT_GLOW_MAX = 0.5;
 /** Muestras del contorno mórfico (subset del muestreo del dedo para coste acotado). */
@@ -1608,15 +1615,16 @@ export function buildPreviewWellScene(
     tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '200, 184, 160',
     accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
   };
-  // Corazón: sólo presentación. El bucle de render entrega `beatScale` desde su
-  // propio envolvente de latido (flanco de subida de picos REALES, decaimiento
-  // garantizado por frame), así el latido es un pulso nítido, no una meseta, y no
-  // puede quedarse congelado. Sin ese dato se cae a `sweepPulse`. La intensidad se
-  // modula por la FUERZA de señal real (`signalStrength`): señal débil → latido
-  // más leve (animación "inteligente", adaptada al pulso del usuario).
+  // Corazón = PULSO REAL. Escala (deformación) guiada por la ONDA de pulso real
+  // (`pulseWave` [0..1]: 0 diástole, 1 sístole), con amplitud proporcional a la
+  // FUERZA de señal real (`signalStrength`): así el corazón se expande en cada
+  // sístole y relaja en diástole siguiendo TU onda, no una escala fija. El GLOW
+  // (iluminación) destella en cada latido REAL detectado (envolvente de `beatScale`
+  // / `sweepPulse`). Sin latido real no hay ni deformación ni destello.
   const heartMorph = clamp(anim?.heartMorph ?? 0, 0, 1);
   const strength = clamp(state.signalStrength ?? 0, 0, 1);
-  const intensity = 0.45 + 0.55 * strength;
+  const pulseWave = clamp(anim?.pulseWave ?? 0, 0, 1);
+  const intensity = 0.35 + 0.65 * strength;
   let beatPulse = 0;
   if (state.reducedMotion !== true) {
     if (anim?.beatScale != null) {
@@ -1625,7 +1633,10 @@ export function buildPreviewWellScene(
       beatPulse = clamp(state.sweepPulse ?? 0, 0, 1) * intensity;
     }
   }
-  const beatScale = 1 + HEART_BEAT_SCALE * beatPulse;
+  // Deformación: sigue la onda de pulso (sístole↑ diástole↓). En reposo (sin señal)
+  // el corazón queda a escala neutra. La amplitud crece con la fuerza real.
+  const pulseScale = state.reducedMotion === true ? 1 : 1 + HEART_BEAT_AMP * pulseWave * intensity;
+  const beatScale = pulseScale;
   const heartPolygon = computeHeartWindowPolygon(
     geo.proj, geo.quad.halfW, geo.quad.zn, geo.quad.zf,
     profile, heartMorph, beatScale,
