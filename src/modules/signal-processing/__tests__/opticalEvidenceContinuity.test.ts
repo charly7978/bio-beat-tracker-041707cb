@@ -129,6 +129,16 @@ describe('optical evidence continuity uses one physical regime', () => {
       const changed = scene.signals.at(-1)!;
       expect(changed.diagnostics?.continuity?.epoch).toBeGreaterThan(originEpoch);
       expect(changed.diagnostics?.continuity?.valid).toBe(false);
+      const changedEpoch = changed.diagnostics!.continuity!.epoch;
+
+      // El reset deliberado de AdaptivePixelRoi aumenta su contador interno:
+      // no debe provocar un SEGUNDO reset de la sesión en el frame siguiente.
+      scene.processor.processFrame(fingerFrame(time + 2 * (1000 / 30)), time + 2 * (1000 / 30), {
+        revision: 2,
+        settling: false,
+      });
+      const next = scene.signals.at(-1)!;
+      expect(next.diagnostics?.continuity?.epoch).toBe(changedEpoch);
     } finally {
       scene.processor.stop();
     }
