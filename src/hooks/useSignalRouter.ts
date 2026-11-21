@@ -599,6 +599,10 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
           lastSignal.timestamp,
           lastSignal.morphologyFiltered ?? signalValue,
         );
+      } else {
+        // El próximo punto medido empezará un segmento nuevo. No conectar
+        // gráficamente los extremos de un intervalo rechazado.
+        ppgMeterRef.current.markSignalGap();
       }
       if (lastSignal.ecgEstimate) ppgMeterRef.current.pushEcgEstimate(lastSignal.ecgEstimate);
     }
