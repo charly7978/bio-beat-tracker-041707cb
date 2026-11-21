@@ -1017,6 +1017,30 @@ Lectura del lote: 1907 líneas; errores: 1.
 
 Lectura del lote: 2267 líneas; errores: 0. 
 
+
+### Revisión general de producción (lote 29–42)
+
+| Archivo | Líneas | Contacto | Continuidad | Óptica | Reinicios | Medición |
+|---|---:|---:|---:|---:|---:|---:|
+| `src/integrations/supabase/client.ts` | 18 | 0 | 0 | 0 | 0 | 0 |
+| `src/integrations/supabase/previewAuthStorage.ts` | 151 | 0 | 1 | 0 | 0 | 0 |
+| `src/integrations/supabase/types.ts` | 399 | 0 | 12 | 3 | 0 | 15 |
+| `src/lib/capacitor/healthBridge.ts` | 121 | 3 | 0 | 0 | 0 | 4 |
+| `src/lib/device/cameraDeviceProfile.ts` | 83 | 12 | 2 | 0 | 3 | 0 |
+| `src/lib/device/frameClock.ts` | 115 | 0 | 0 | 0 | 0 | 0 |
+**src/lib/device/frameClock.ts — sitios a revisar:** L34 `export function createVideoFrameIdentityState(): VideoFrameIdentitySta`.
+
+| `src/lib/device/lensCoLocation.ts` | 238 | 6 | 4 | 0 | 0 | 0 |
+| `src/lib/device/platform.ts` | 15 | 0 | 0 | 0 | 0 | 0 |
+| `src/lib/measurement/calibrationUpdates.ts` | 22 | 2 | 0 | 0 | 0 | 5 |
+| `src/lib/measurement/detectorCalibration.ts` | 55 | 0 | 0 | 3 | 0 | 6 |
+| `src/lib/measurement/displaySmoothing.ts` | 79 | 7 | 0 | 0 | 0 | 14 |
+| `src/lib/measurement/peakEmitPolicy.ts` | 140 | 4 | 8 | 3 | 0 | 5 |
+| `src/lib/measurement/peakScoring.ts` | 65 | 0 | 3 | 3 | 0 | 6 |
+| `src/lib/measurements/savePolicy.ts` | 158 | 8 | 6 | 4 | 0 | 40 |
+
+Lectura del lote: 1659 líneas; errores: 0. 
+
 ## Próximos controles antes de retirar código
 
 1. Trazar los importadores/consumidores reales de cada módulo y el propietario de cada estado.
