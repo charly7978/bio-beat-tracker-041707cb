@@ -417,9 +417,12 @@ export const WELL_VEIL = {
   // consume en vez de usar literales, para que la transparencia sea auditable.
   BODY_MAX: 0.28,
   SSS_MAX: 0.18,
-  VIGNETTE_MAX: 0.20,
+  VIGNETTE_MAX: 0.18,
   // Límite del degradado del zócalo (contraste de texto sin apagar la señal).
-  SCRIM_MAX: 0.45,
+  SCRIM_MAX: 0.40,
+  // La guía es un DECAL sutil sobre la yema, no el elemento dominante: escala
+  // todas sus crestas/haces/anillos para que el vídeo de sangre gane siempre.
+  GUIDE_SCALE: 0.55,
 } as const;
 
 function depthVeilAt(v: number): number {
@@ -716,7 +719,8 @@ function drawWellScrimFill(
 /**
  * Las dos líneas de texto de la guía, DENTRO del cristal y DESPUÉS de la onda.
  *
- * Es la ÚNICA ruta de texto en el monitor. El recorte al trapecio es interno,
+ * Es la única ruta de texto DE LA GUÍA de la ventana; el HUD (cabecera, métricas,
+ * gauge, tendencia y pie) pinta el suyo. El recorte al trapecio es interno,
  * así que ningún glifo puede convertirse en cartel flotante aunque la ventana
  * se esté plegando. La instrucción se reduce desde `OV.TEXT_MAIN` hasta
  * `OV.TEXT_SUB` (11 px, mínimo legible); si aun así no cabe, no se pinta y la
@@ -795,6 +799,10 @@ export function drawWellFingerprintGuide(
   ctx.save();
   traceQuad(ctx, geo);
   ctx.clip();
+  // La guía es un decal SUTIL sobre la yema: todas sus crestas, haces y anillos
+  // se escalan a la vez para quedar subordinados al vídeo de sangre. El zócalo
+  // se repone a su alpha antes de pintarse (el texto va en otra pasada).
+  ctx.globalAlpha *= WELL_VEIL.GUIDE_SCALE;
 
   // 1) DIANA: fija en el centro óptico de la lente. Es la referencia.
   //    Sin `shadowBlur`: el halo sobre trazos es de lo más caro del canvas 2D y
@@ -843,9 +851,11 @@ export function drawWellFingerprintGuide(
     ctx.restore();
   }
 
-  // 4) ZÓCALO: sólo el relleno de contraste, ANTES de la onda. Las dos líneas de
-  //    texto las pinta el monitor DESPUÉS con `drawWellGuideText`: ni la onda
-  //    tapa la instrucción ni un degradado vuelve a teñir la señal.
+  // 4) ZÓCALO: sólo el relleno de contraste, ANTES de la onda. Se restaura el
+  //    alpha (el zócalo no es guía: da contraste al texto). Las dos líneas las
+  //    pinta el monitor DESPUÉS con `drawWellGuideText`: ni la onda tapa la
+  //    instrucción ni un degradado vuelve a teñir la señal.
+  ctx.globalAlpha /= WELL_VEIL.GUIDE_SCALE;
   drawWellScrimFill(ctx, geo);
 
   ctx.restore();

@@ -733,19 +733,18 @@ export function fingerAnatomicalHalfWidth(v: number): number {
   return 0.44 - 0.035 * (1 - Math.cos(t * Math.PI * 0.5));
 }
 
-/**
- * Traza la silueta anatómica continua del dedo proyectada en perspectiva 3D sobre el piso.
- */
-export function traceAnatomicalFingerPath(
-  ctx: CanvasRenderingContext2D,
+/** Sumidero de trazado compartido por CanvasRenderingContext2D y Path2D (MDN Path2D: "retain and replay"). */
+type FingerOutlineSink = Pick<Path2D, 'moveTo' | 'lineTo' | 'closePath'>;
+
+function traceFingerOutline(
+  sink: FingerOutlineSink,
   proj: Projector,
   halfW: number,
   zn: number,
   zf: number,
-  samples = 42,
+  samples: number,
 ): void {
   const zRange = zf - zn;
-  ctx.beginPath();
   let first = true;
 
   // Lado derecho: desde el ápice (v=0) hasta la base articular (v=1)
@@ -755,10 +754,10 @@ export function traceAnatomicalFingerPath(
     const z = zn + (1 - v) * zRange;
     const pt = proj.floorPoint(u * 2 * halfW, z);
     if (first) {
-      ctx.moveTo(pt.x, pt.y);
+      sink.moveTo(pt.x, pt.y);
       first = false;
     } else {
-      ctx.lineTo(pt.x, pt.y);
+      sink.lineTo(pt.x, pt.y);
     }
   }
 
@@ -770,7 +769,7 @@ export function traceAnatomicalFingerPath(
     const v = 1.0 + arch;
     const z = zn + (1 - v) * zRange;
     const pt = proj.floorPoint(u * 2 * halfW, z);
-    ctx.lineTo(pt.x, pt.y);
+    sink.lineTo(pt.x, pt.y);
   }
 
   // Lado izquierdo: desde la base (v=1) subiendo de regreso al ápice (v=0)
@@ -779,10 +778,69 @@ export function traceAnatomicalFingerPath(
     const u = -fingerAnatomicalHalfWidth(v);
     const z = zn + (1 - v) * zRange;
     const pt = proj.floorPoint(u * 2 * halfW, z);
-    ctx.lineTo(pt.x, pt.y);
+    sink.lineTo(pt.x, pt.y);
   }
 
-  ctx.closePath();
+  sink.closePath();
+}
+
+/**
+ * Caché LRU de la silueta anatómica. `floorPoint` depende exclusivamente de
+ * (vpX, horizonY, floorSpanY), así que esos tres valores más la geometría del
+ * pozo identifican de forma completa el trazado. Se cuantiza a 0,01 px para no
+ * crear una entrada por micro-variación de layout y se acota a 4 formas (los
+ * estados SEARCH / ALIGN / LOCKED / transición). MDN Path2D permite "retain and
+ * replay": evita retrazar ~92 segmentos × 4 veces por frame.
+ */
+const FINGER_PATH_CACHE = new Map<string, Path2D>();
+const FINGER_PATH_CACHE_LIMIT = 4;
+
+function fingerPathKey(proj: Projector, halfW: number, zn: number, zf: number, samples: number): string {
+  const q = (n: number) => Math.round(n * 100);
+  return [proj.vpX, proj.horizonY, proj.floorSpanY, halfW, zn, zf, samples].map(q).join('|');
+}
+
+/** Devuelve la silueta cacheada, o `null` si Path2D no existe (jsdom / Safari antiguo). */
+export function anatomicalFingerPath(
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  samples = 42,
+): Path2D | null {
+  if (typeof Path2D === 'undefined') return null;
+  const key = fingerPathKey(proj, halfW, zn, zf, samples);
+  const hit = FINGER_PATH_CACHE.get(key);
+  if (hit) {
+    FINGER_PATH_CACHE.delete(key);
+    FINGER_PATH_CACHE.set(key, hit); // LRU: el más reciente al final
+    return hit;
+  }
+  const path = new Path2D();
+  traceFingerOutline(path, proj, halfW, zn, zf, samples);
+  FINGER_PATH_CACHE.set(key, path);
+  const oldest = FINGER_PATH_CACHE.keys().next().value;
+  if (FINGER_PATH_CACHE.size > FINGER_PATH_CACHE_LIMIT && oldest !== undefined) {
+    FINGER_PATH_CACHE.delete(oldest);
+  }
+  return path;
+}
+
+/**
+ * Traza la silueta directamente en el contexto (ruta de compatibilidad para
+ * contextos grabados en tests y navegadores sin Path2D). En producción se usa
+ * `anatomicalFingerPath` + `ctx.fill/clip/stroke(path)`.
+ */
+export function traceAnatomicalFingerPath(
+  ctx: CanvasRenderingContext2D,
+  proj: Projector,
+  halfW: number,
+  zn: number,
+  zf: number,
+  samples = 42,
+): void {
+  ctx.beginPath();
+  traceFingerOutline(ctx, proj, halfW, zn, zf, samples);
 }
 
 /**
@@ -816,16 +874,23 @@ function drawFloorWarpedVideoToFinger(
     const stripAlpha = alpha * (1 - wellVeilAt((v0 + v1) / 2, size)) * WELL_VEIL.VIDEO_ALPHA;
     if (stripAlpha <= 0.005) continue;
     ctx.globalAlpha = stripAlpha;
+    // MDN Optimizing canvas: coords de destino ENTERAS evitan el anti-aliasing
+    // de subpíxel. El solape de 1 px (en vez de 0.6) tapa costuras entre franjas
+    // sin reintroducir fracciones.
+    const dx = Math.round(left);
+    const dy = Math.round(y);
+    const dw = Math.max(1, Math.round(left + width) - dx);
+    const dh = Math.max(1, Math.round(y1) - dy + 1);
     ctx.drawImage(
       source,
       0,
       v0 * source.videoHeight,
       source.videoWidth,
       Math.max(0.01, (v1 - v0) * source.videoHeight),
-      left,
-      y,
-      width,
-      (y1 - y) + 0.6,
+      dx,
+      dy,
+      dw,
+      dh,
     );
   }
   ctx.restore();
@@ -933,7 +998,7 @@ function drawOpticalChamberRecess(
   const lensR = 36 * lensCenter.scale;
   ctx.beginPath();
   ctx.ellipse(lensCenter.x, lensCenter.y + 4 * lensCenter.scale, lensR, lensR * 0.45, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(148, 185, 210, 0.22)';
+  ctx.strokeStyle = `rgba(148, 185, 210, ${(0.22 * frameAlpha).toFixed(3)})`;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -950,13 +1015,14 @@ function drawSapphireLensGlint(
   nearY: number,
   plotW: number,
   vpX: number,
+  frameAlpha: number,
 ): void {
   ctx.save();
   const glint = ctx.createLinearGradient(vpX - plotW * 0.35, farY, vpX + plotW * 0.35, nearY);
   glint.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  glint.addColorStop(0.42, 'rgba(180, 225, 255, 0.04)');
-  glint.addColorStop(0.50, 'rgba(255, 255, 255, 0.09)');
-  glint.addColorStop(0.58, 'rgba(180, 225, 255, 0.03)');
+  glint.addColorStop(0.42, `rgba(180, 225, 255, ${(0.04 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.50, `rgba(255, 255, 255, ${(0.09 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.58, `rgba(180, 225, 255, ${(0.03 * frameAlpha).toFixed(3)})`);
   glint.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = glint;
   ctx.fillRect(vpX - plotW, farY, plotW * 2, nearY - farY);
@@ -1027,7 +1093,8 @@ export type PreviewWellScene = ReturnType<typeof buildPreviewWellScene>;
  *
  * Sólo repinta glifos: el degradado de contraste ya quedó debajo de la onda en
  * `drawPreviewWell3D`, así que ninguna franja oscura vuelve a teñir la señal.
- * Es la única ruta de texto en el monitor, recibe la escena ya calculada y el
+ * Es la única ruta de texto DE LA GUÍA de la ventana (no del HUD), recibe la
+ * escena ya calculada y el
  * recorte al trapecio lo hace `drawWellGuideText` (nunca hay cartel flotante).
  */
 export function drawPreviewWellText(
@@ -1099,6 +1166,15 @@ export function drawPreviewWell3D(
   const { proj, quad, farY, nearY } = geo;
   const { tint, accent } = palette;
   const { plot } = state.layout;
+  // Una sola silueta por frame, reutilizada por fill/clip/stroke (MDN Path2D).
+  // El fallback mantiene el contrato con contextos grabados sin Path2D.
+  const fingerPath = anatomicalFingerPath(proj, quad.halfW, quad.zn, quad.zf);
+  const traceFinger = () => {
+    if (!fingerPath) traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
+  };
+  const fillFinger = () => (fingerPath ? ctx.fill(fingerPath) : ctx.fill());
+  const clipFinger = () => (fingerPath ? ctx.clip(fingerPath) : ctx.clip());
+  const strokeFinger = () => (fingerPath ? ctx.stroke(fingerPath) : ctx.stroke());
   ctx.save();
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
@@ -1111,20 +1187,20 @@ export function drawPreviewWell3D(
   // 2) Silueta anatómica de la yema: ni cuadrado ni círculo — cúpula apical,
   //    pulpejo ancho y fuste hacia la falange.
   ctx.save();
-  traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
+  traceFinger();
   const glassGrad = ctx.createLinearGradient(0, farY, 0, nearY);
   glassGrad.addColorStop(0, `rgba(35, 6, 14, ${(WELL_VEIL.BODY_MAX * 0.75).toFixed(3)})`);
   glassGrad.addColorStop(0.45, `rgba(20, 4, 10, ${WELL_VEIL.BODY_MAX.toFixed(3)})`);
   glassGrad.addColorStop(1, `rgba(8, 2, 6, ${(WELL_VEIL.BODY_MAX * 1.15).toFixed(3)})`);
   ctx.fillStyle = glassGrad;
-  ctx.fill();
+  fillFinger();
   ctx.restore();
 
   // 3) Vídeo real: cuadro completo, transparente y apoyado bajo el plano de la onda.
   if (hasVideo && source) {
     ctx.save();
-    traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
-    ctx.clip();
+    traceFinger();
+    clipFinger();
 
     // Transiluminación tenue del flash: no sustituye ni inventa píxeles del vídeo.
     const centerZ = quad.zn + 0.4 * (quad.zf - quad.zn);
@@ -1161,12 +1237,12 @@ export function drawPreviewWell3D(
   } else {
     // Sin imagen: retícula de espera tenue, sin cartel flotante.
     ctx.save();
-    traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
-    ctx.clip();
+    traceFinger();
+    clipFinger();
     ctx.fillStyle = reduced
       ? 'rgba(22, 36, 52, 0.25)'
       : `rgba(22, 36, 52, ${(0.18 + 0.08 * Math.sin(nowMs / 400)).toFixed(3)})`;
-    ctx.fill();
+    fillFinger();
     ctx.restore();
   }
 
@@ -1177,14 +1253,14 @@ export function drawPreviewWell3D(
 
   // 5) Bisel ergonómico y marcas fiduciales milimétricas en las falanges.
   ctx.save();
-  traceAnatomicalFingerPath(ctx, proj, quad.halfW, quad.zn, quad.zf);
+  traceFinger();
   const rimGrad = ctx.createLinearGradient(0, farY, 0, nearY);
   rimGrad.addColorStop(0, `rgba(${tint}, ${(0.30 * frameAlpha).toFixed(3)})`);
   rimGrad.addColorStop(0.5, `rgba(${accent}, ${((isOptimal ? 0.55 : 0.35) * frameAlpha).toFixed(3)})`);
   rimGrad.addColorStop(1, `rgba(${tint}, ${(0.45 * frameAlpha).toFixed(3)})`);
   ctx.strokeStyle = rimGrad;
   ctx.lineWidth = isOptimal ? 1.4 : 1.1;
-  ctx.stroke();
+  strokeFinger();
 
   for (const vPos of [0.30, 0.55, 0.80]) {
     const uPos = fingerAnatomicalHalfWidth(vPos);
@@ -1203,7 +1279,7 @@ export function drawPreviewWell3D(
   ctx.restore();
 
   // 6) Destello tenue de cristal de zafiro sobre la cámara.
-  drawSapphireLensGlint(ctx, farY, nearY, plot.w, proj.vpX);
+  drawSapphireLensGlint(ctx, farY, nearY, plot.w, proj.vpX, frameAlpha);
 
   ctx.restore();
 }

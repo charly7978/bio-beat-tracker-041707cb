@@ -134,11 +134,6 @@ const FALLBACK: Accent = ACCENTS.WAIT;
  * confianza suficiente. Con `NONE` de confianza baja no se afirma nada (la
  * filosofía del repo es "no reading" antes que una lectura inventada).
  */
-/**
- * Estados de rechazo del frame en los que la presión NO es evaluable. Mostrar
- * "presión óptima · mantén" con la imagen saturada o subexpuesta sería otra vez
- * "decir cualquier cosa": el modelo no puede ver el lecho capilar.
- */
 export function PressureCoach({ evidence, isMonitoring, srOnly = false }: PressureCoachProps) {
   if (!isMonitoring || !evidence) return null;
 

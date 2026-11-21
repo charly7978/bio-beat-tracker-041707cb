@@ -183,6 +183,7 @@ describe('visor de captura frontal', () => {
 
     interface DrawCall { sx: number; sy: number; sw: number; sh: number; dw: number; alpha: number }
     interface TextCall { text: string; x: number; y: number }
+    interface ColorStop { offset: number; color: string }
 
     function recordingContext(): {
       ctx: CanvasRenderingContext2D;
@@ -191,13 +192,21 @@ describe('visor de captura frontal', () => {
       gradients: number;
       solidFills: number;
       areaFills: number;
+      stops: ColorStop[][];
     } {
       const draws: DrawCall[] = [];
       const texts: TextCall[] = [];
+      const stops: ColorStop[][] = [];
       let gradients = 0;
       let solidFills = 0;
       let areaFills = 0;
       let currentAlpha = 1;
+      const recordGradient = () => {
+        gradients++;
+        const group: ColorStop[] = [];
+        stops.push(group);
+        return { addColorStop: (offset: number, color: string) => { group.push({ offset, color }); } };
+      };
       const ctx = {
         get globalAlpha() { return currentAlpha; },
         set globalAlpha(v: number) { currentAlpha = v; },
@@ -210,8 +219,8 @@ describe('visor de captura frontal', () => {
         arc() { /* noop */ }, ellipse() { /* noop */ }, setLineDash() { /* noop */ },
         translate() { /* noop */ }, rotate() { /* noop */ },
         measureText: (v: string) => ({ width: v.length * 6 }),
-        createLinearGradient: () => { gradients++; return { addColorStop: () => undefined }; },
-        createRadialGradient: () => { gradients++; return { addColorStop: () => undefined }; },
+        createLinearGradient: () => recordGradient(),
+        createRadialGradient: () => recordGradient(),
         fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
         drawImage: (
           _s: unknown, sx: number, sy: number, sw: number, sh: number,
@@ -225,6 +234,7 @@ describe('visor de captura frontal', () => {
         get gradients() { return gradients; },
         get solidFills() { return solidFills; },
         get areaFills() { return areaFills; },
+        get stops() { return stops; },
       };
     }
 
@@ -307,6 +317,29 @@ describe('visor de captura frontal', () => {
       expect(partialText.texts[0].text).toBe(text.texts[0].text);
       expect(partialText.texts[0].y).not.toBe(text.texts[0].y);
       expect(partial.geo.quad.nearLeft.y).not.toBe(scene.geo.quad.nearLeft.y);
+    });
+
+    it('frameAlpha atenúa paredes y bisel en el estado compacto y los libera al abrirse', () => {
+      const state = monitoringState();
+      const wallPrefixes = ['8, 16, 26', '3, 7, 13', '6, 13, 22', '2, 5, 10', '10, 20, 32', '2, 4, 8'];
+      const alphaOf = (color: string): number => {
+        const m = color.match(/rgba\([^)]*,\s*([\d.]+)\)/);
+        return m ? Number(m[1]) : 1;
+      };
+      const wallAlphas = (expansion: number): number[] => {
+        const anim = { alpha: 1, expansion };
+        const ctx = recordingContext();
+        drawPreviewWell3D(ctx.ctx, state, source(), undefined, anim, buildPreviewWellScene(state, source(), anim));
+        return ctx.stops.flat()
+          .filter(stop => wallPrefixes.some(prefix => stop.color.startsWith(`rgba(${prefix}`)))
+          .map(stop => alphaOf(stop.color));
+      };
+      const small = wallAlphas(0.16);
+      const big = wallAlphas(1);
+      expect(small.length).toBeGreaterThan(0);
+      expect(Math.max(...small)).toBeLessThanOrEqual(0.30);
+      expect(Math.max(...big)).toBeGreaterThanOrEqual(0.90);
+      expect(Math.max(...big)).toBeGreaterThan(Math.max(...small) * 3);
     });
 
     it('el monitor pinta pozo → onda → texto en ese orden, sin pasada de zócalo antigua', () => {
