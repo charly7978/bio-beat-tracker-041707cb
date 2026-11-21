@@ -77,7 +77,7 @@ Los botones tienen nombres accesibles y foco visible; existe alternativa de tecl
 
 ## Verificación y límites pendientes
 
-`npm run check:all` en verde: lint, tipos, higiene de imports, arquitectura, guardas contra datos inventados, **801 pruebas**, compilación y comprobación del bundle.
+`npm run check:all` en verde: lint, tipos, higiene de imports, arquitectura, guardas contra datos inventados, **803 pruebas**, compilación y comprobación del bundle.
 
 Verificación visual real mediante automatización de navegador (Chromium headless, 390×844): pantalla de bienvenida, entrada al monitor y estado "Buscando señal" sin errores de consola ni peticiones fallidas. Se confirma el monitor ampliado, la paleta cálida, la tarjeta "Sin imagen" **debajo** del toolbar (antes solapada) y los controles de vista **dentro del viewport** como HUD (antes quedaban a 852 px, fuera de una pantalla de 844 px).
 

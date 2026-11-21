@@ -842,8 +842,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const wellOcclusion = Math.max(0, Math.min(1, state.wellPresence ?? 0));
   if (revealed && wellOcclusion > 0.02) {
     ctx.save();
-    ctx.strokeStyle = `rgba(3, 5, 4, ${(0.14 + 0.40 * wellOcclusion).toFixed(3)})`;
-    ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH + 2.0 * wellOcclusion;
+    ctx.strokeStyle = `rgba(3, 5, 4, ${(0.10 + 0.26 * wellOcclusion).toFixed(3)})`;
+    ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH + 1.4 * wellOcclusion;
     seg = 0;
     while (seg < totalLen - 1) {
       const isArr = coords[seg].isArr;

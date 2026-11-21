@@ -436,15 +436,26 @@ export function drawWaveRibbon3D(
     ctx.moveTo(Pf[from].x, Pf[from].y);
     traceMeasuredPath(ctx, Pf, from, to);
     if (revealed) {
-      ctx.strokeStyle = `rgba(3, 5, 4, ${(0.14 + 0.40 * occlusion).toFixed(3)})`;
-      ctx.lineWidth = 2.2 + 2.0 * occlusion;
+      // Subtrazo SUTIL: sólo separa del vídeo, no engorda la onda. Un contorno
+      // oscuro grueso era lo que hacía la cresta rígida y "robótica".
+      ctx.strokeStyle = `rgba(3, 5, 4, ${(0.10 + 0.26 * occlusion).toFixed(3)})`;
+      ctx.lineWidth = 1.6 + 1.4 * occlusion;
       ctx.stroke();
-      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.16)` : `rgba(${C.signal}, 0.14)`;
-      ctx.lineWidth = 5.6;
+      // Halo en dos capas muy suaves, sin aristas.
+      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.10)` : `rgba(${C.signal}, 0.10)`;
+      ctx.lineWidth = 7.2;
       ctx.stroke();
+      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.16)` : `rgba(${C.signal}, 0.18)`;
+      ctx.lineWidth = 4.4;
+      ctx.stroke();
+      // Núcleo con glow suave: RESTAURA LA SOLTURA. Es un único stroke por
+      // segmento (no por muestra), así que el coste sigue siendo acotado.
+      ctx.shadowColor = arr ? `rgba(${C.arr}, 0.45)` : `rgba(${C.signal}, 0.5)`;
+      ctx.shadowBlur = 4;
       ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.95)` : `rgb(${C.signalBright})`;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.2;
       ctx.stroke();
+      ctx.shadowBlur = 0;
     } else {
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
       ctx.lineWidth = 1.6;

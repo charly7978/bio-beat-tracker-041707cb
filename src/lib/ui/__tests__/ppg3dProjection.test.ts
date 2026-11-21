@@ -507,8 +507,8 @@ describe('visor de captura frontal', () => {
       // El núcleo de la onda conserva su color y grosor: sólo cambia el contraste.
       const core = (s: { color: string; width: number }[]) =>
         s.find(x => x.color === 'rgb(178, 240, 202)');
-      expect(core(quiet.strokes)?.width).toBe(2.4);
-      expect(core(covered.strokes)?.width).toBe(2.4);
+      expect(core(quiet.strokes)?.width).toBe(2.2);
+      expect(core(covered.strokes)?.width).toBe(2.2);
       // La trayectoria SÍ se comprueba: idéntica con y sin pozo.
       expect(quiet.path.length).toBeGreaterThan(40);
       expect(covered.path).toEqual(quiet.path);

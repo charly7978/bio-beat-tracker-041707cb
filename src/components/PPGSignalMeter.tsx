@@ -670,7 +670,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     : !isMonitoring ? (preserveResults ? 'Puedes inspeccionar la onda' : 'Inicia la medición para activar la cámara')
     : guidance?.headline || (ready ? 'Mantén la mano quieta' : 'Cubre cámara y flash con la yema');
   const feedback = layoutUi.feedback;
-  const { main: mainPlot, morphology } = splitMorphologyPlot(layoutUi.plot, hybrid);
+  const { main: mainPlot, morphology } = splitMorphologyPlot(layoutUi.plot, hybrid, layoutUi.contentBottom);
   const progress = diagnostics?.acquisitionProgress;
   const showProgress = isMonitoring && stage === 'STABILIZING' && typeof progress === 'number' && Number.isFinite(progress);
   const acquisitionPercent = Math.round(Math.max(0, Math.min(1, progress ?? 0)) * 100);

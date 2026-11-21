@@ -32,13 +32,13 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  ctx.fillStyle = 'rgba(6, 15, 25, 0.94)';
+  ctx.fillStyle = 'rgba(18, 14, 10, 0.94)';
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
 
   const compact = plot.w < 520;
   const channels = [
-    { key: 'velocity' as const, title: compact ? 'VPG · dPPG/dt' : 'VPG · PRIMERA DERIVADA · dPPG/dt', color: '#79dce9', unit: 'u.r./s' },
-    { key: 'acceleration' as const, title: compact ? 'APG · d²PPG/dt²' : 'APG · SEGUNDA DERIVADA · d²PPG/dt²', color: '#b4a6f4', unit: 'u.r./s²' },
+    { key: 'velocity' as const, title: compact ? 'VPG · dPPG/dt' : 'VPG · PRIMERA DERIVADA · dPPG/dt', color: '#9de6bd', unit: 'u.r./s' },
+    { key: 'acceleration' as const, title: compact ? 'APG · d²PPG/dt²' : 'APG · SEGUNDA DERIVADA · d²PPG/dt²', color: '#e8c98a', unit: 'u.r./s²' },
   ];
   const channelHeight = plot.h / channels.length;
 
@@ -64,7 +64,7 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
     const scaleBelow = titleWidth + scaleWidth + 28 > plot.w;
 
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(124, 153, 173, 0.19)';
+    ctx.strokeStyle = 'rgba(198, 172, 140, 0.19)';
     ctx.setLineDash([3, 5]);
     ctx.beginPath();
     ctx.moveTo(plot.x, baseline);
@@ -75,7 +75,7 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
     if (segments.length) {
       drawChannel(ctx, segments, channel.key, channel.color, extent, amplitudePx, baseline, plot.x, plot.w, startMs, windowMs);
     } else if (index === 0) {
-      ctx.fillStyle = '#8fa6b7';
+      ctx.fillStyle = '#c8b9a5';
       ctx.font = `${compact ? 10 : 11}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText(canShowData ? 'Esperando muestras continuas' : 'Esperando señal del dedo', plot.x + plot.w / 2, baseline + 3);
@@ -85,15 +85,15 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
     // legibles y su fondo evita que una muestra pase por encima del número.
     const scaleY = scaleBelow ? top + channelHeight - 3 : top + 13;
     if (scaleBelow) {
-      ctx.fillStyle = 'rgba(6, 15, 25, 0.96)';
+      ctx.fillStyle = 'rgba(18, 14, 10, 0.96)';
       ctx.fillRect(plot.x + plot.w - scaleWidth - 11, scaleY - 10, scaleWidth + 5, 13);
     }
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#8fa6b7';
+    ctx.fillStyle = '#c8b9a5';
     ctx.font = scaleFont;
     ctx.fillText(scaleText, plot.x + plot.w - 8, scaleY);
 
-    ctx.strokeStyle = 'rgba(124, 153, 173, 0.15)';
+    ctx.strokeStyle = 'rgba(198, 172, 140, 0.15)';
     ctx.beginPath();
     ctx.moveTo(plot.x, top);
     ctx.lineTo(plot.x + plot.w, top);
