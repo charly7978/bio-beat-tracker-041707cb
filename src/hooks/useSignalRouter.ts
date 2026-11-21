@@ -750,6 +750,18 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     }
 
     const emittedPeak = hasUsableContact && heartBeatResult.isPeak;
+    const previewPlacementReady = pressureEvidence?.readiness === 'READY';
+    const previewQualityReady =
+      rawSqi >= VITAL_THRESHOLDS.STABILIZATION.MIN_SQI &&
+      (lastSignal.perfusionIndex ?? 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PI &&
+      (typeof sqm.periodicity === 'number' ? sqm.periodicity : 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PERIODICITY &&
+      (typeof sqm.motionScore === 'number' ? sqm.motionScore : Infinity) <= VITAL_THRESHOLDS.STABILIZATION.MAX_MOTION;
+    ppgMeterRef?.current?.updatePreviewSignal(
+      sampleValid && !staleStatus && contactState === 'STABLE_CONTACT' &&
+        stab.stage === 'READY' && previewPlacementReady && previewQualityReady,
+      emittedPeak,
+      nowT,
+    );
 
     if (emittedPeak) {
       setBeatMarker(1);
