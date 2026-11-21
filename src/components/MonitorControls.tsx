@@ -18,7 +18,7 @@ export function MonitorControls({ viewport: v, layout, quality, isMonitoring, ha
     <div className="monitor-toolbar" style={toolbarStyle}>
       <div className="monitor-channel"><span className={isMonitoring ? 'signal-dot active' : 'signal-dot'} />
         <span>SEÑAL <strong>PPG</strong></span>
-        <span className="monitor-quality">SQI {Math.round(quality)}%</span>
+        <span className="monitor-quality">SQI {isMonitoring ? `${Math.round(quality)}%` : '—'}</span>
       </div>
       <div className="monitor-modes">
         <button type="button" className="monitor-hybrid-toggle" disabled={!hybridAvailable} aria-pressed={showHybrid} onClick={onToggleHybrid} title={hybridAvailable ? 'Combinar PPG con el modelo entrenado o las derivadas ópticas' : 'La vista híbrida necesita más altura; gira el dispositivo'}>
@@ -27,7 +27,7 @@ export function MonitorControls({ viewport: v, layout, quality, isMonitoring, ha
         <Ppg3DToggle disabled={v.inspecting} />
       </div>
     </div>
-    <div className="monitor-view-controls" style={{ top: inline ? toolbarTop + 2 : layout.plot.y + layout.plot.h + 8, left: layout.plot.x + (inline ? controlWidth * .56 : 0), right: 'auto', width: controlWidth * (inline ? .44 : 1) }}>
+    <div className="monitor-view-controls" style={{ top: inline ? toolbarTop + 2 : layout.plot.y + layout.plot.h + 22, left: layout.plot.x + (inline ? controlWidth * .56 : 0), right: 'auto', width: controlWidth * (inline ? .44 : 1) }}>
       <div className="monitor-control-group" aria-label="Escala temporal">
         <button className="monitor-icon-button" aria-label="Alejar señal" disabled={v.windowMs >= 8000} onClick={() => v.changeWindow(v.windowMs * 1.5)}><Minus size={16} /></button>
         <output aria-label="Ventana temporal" className="monitor-scale">{(v.windowMs / 1000).toFixed(1)}<small> s</small></output>

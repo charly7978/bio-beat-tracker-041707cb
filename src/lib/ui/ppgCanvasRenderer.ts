@@ -12,9 +12,9 @@ export const COLORS = {
   PANEL_BG: 'rgba(10, 18, 30, 0.92)',
   PANEL_BORDER: 'rgba(104, 221, 192, 0.32)',
   PANEL_BORDER_DIM: 'rgba(148, 163, 184, 0.18)',
-  GRID_MINOR: 'rgba(137, 165, 180, 0.075)',
-  GRID_MAJOR: 'rgba(137, 165, 180, 0.15)',
-  GRID_SEC: 'rgba(137, 165, 180, 0.20)',
+  GRID_MINOR: 'rgba(144, 145, 229, 0.12)',
+  GRID_MAJOR: 'rgba(156, 163, 240, 0.24)',
+  GRID_SEC: 'rgba(102, 211, 240, 0.30)',
   SCANLINE: 'rgba(255, 255, 255, 0.012)',
   BASELINE: 'rgba(255, 255, 255, 0.25)',
   SIGNAL: '#68ddc0',
@@ -458,7 +458,7 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 
 export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { metrics } = state.layout;
-  const stacked = metrics.w <= 240 && metrics.h > 250;
+  const stacked = metrics.w <= 244 && metrics.h >= 232;
   const rr = state.props.respirationRate ?? 0;
   const readings = [
     { label: 'PULSO', short: 'PULSO', value: state.displayBpm > 0 ? String(state.displayBpm) : '—', unit: 'BPM', color: COLORS.TEXT_PRIMARY, note: 'Frecuencia del pulso' },
@@ -492,35 +492,34 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   readings.forEach((r, i) => {
     const x = metrics.x + xInset + (stacked ? 0 : i * (cardW + gap));
     const y = metrics.y + (stacked ? i * (cardH + gap) : 4);
-    const pad = stacked ? 16 : 7;
+    const pad = stacked ? 14 : 5;
     const glass = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
-    glass.addColorStop(0, i === 0 ? 'rgba(26, 66, 76, .92)' : 'rgba(32, 57, 80, .88)');
-    glass.addColorStop(.52, 'rgba(16, 35, 53, .94)');
-    glass.addColorStop(1, 'rgba(9, 20, 34, .97)');
+    glass.addColorStop(0, i === 0 ? '#183a46' : '#1c2944');
+    glass.addColorStop(1, '#101a2d');
     ctx.fillStyle = glass;
-    ctx.beginPath(); ctx.roundRect(x, y, cardW, cardH, stacked ? 12 : 8); ctx.fill();
-    ctx.strokeStyle = i === 0 ? 'rgba(122,230,209,.4)' : 'rgba(151,193,216,.24)';
+    ctx.beginPath();
+    ctx.roundRect(x, y, cardW, cardH, 10);
+    ctx.fill();
+    ctx.strokeStyle = i === 0 ? '#50a69a' : '#435779';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = r.color;
-    ctx.fillRect(x + pad, y + (stacked ? 15 : 10), 2, stacked ? 12 : 7);
+
+    const center = x + cardW / 2;
     const label = stacked ? r.label : r.short;
-    ctx.fillStyle = '#b4c9d8';
-    fitLabel(ctx, label, cardW - pad * 2 - 7, stacked ? 10 : 9);
-    ctx.fillText(label, x + pad + 7, y + (stacked ? 25 : 16));
-    const valueSize = stacked ? (i === 2 ? 34 : 48) : (i === 2 ? 21 : 28);
-    const valueY = y + (stacked ? Math.min(cardH - 39, 82) : cardH < 60 ? 39 : 43);
-    fitLabel(ctx, r.value, cardW - pad * 2, valueSize, '500');
-    ctx.fillStyle = r.value.startsWith('—') ? '#7a92a6' : r.color;
-    ctx.fillText(r.value, x + pad, valueY);
+    const maxWidth = cardW - pad * 2;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#cfdfed';
+    fitLabel(ctx, label, maxWidth, stacked ? 12 : 11, '600');
+    ctx.fillText(label, center, y + (stacked ? 17 : 13));
+
+    const valueSize = stacked ? Math.min(i === 2 ? 29 : 36, cardH * .44) : Math.min(i === 2 ? 23 : 29, cardH * .42);
+    fitLabel(ctx, r.value, maxWidth, valueSize, '600');
+    ctx.fillStyle = r.value.startsWith('—') ? '#899cb6' : r.color;
+    ctx.fillText(r.value, center, y + cardH * .72);
+
     ctx.font = `10px ${FONT_MONO}`;
-    ctx.fillStyle = '#a1bacb';
-    ctx.fillText(r.unit, x + pad, y + (stacked ? Math.min(cardH - 23, 102) : cardH - 6));
-    if (stacked && cardH >= 110) {
-      ctx.font = '11px system-ui, sans-serif';
-      ctx.fillStyle = '#91a9bd';
-      ctx.fillText(r.note, x + pad, y + cardH - 12);
-    }
+    ctx.fillStyle = '#b6c9dd';
+    ctx.fillText(r.unit, center, y + cardH - 6);
   });
   ctx.restore();
 }
@@ -529,9 +528,9 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
   const { plot } = state.layout;
 
   const grad = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-  grad.addColorStop(0, '#12293b');
-  grad.addColorStop(.48, '#0a1929');
-  grad.addColorStop(1, '#07121f');
+  grad.addColorStop(0, '#1b2140');
+  grad.addColorStop(.48, '#10243b');
+  grad.addColorStop(1, '#0a1429');
   ctx.fillStyle = grad;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
   ctx.strokeStyle = '#42647a';
@@ -598,7 +597,7 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
   for (let s = 0; s <= seconds; s++) {
     const x = plot.x + plot.w - (s * 1000 / windowMs) * plot.w;
     ctx.textAlign = s === 0 ? 'right' : s === seconds ? 'left' : 'center';
-    ctx.fillText(s === 0 ? '0 s' : `−${s} s`, x, plot.y + plot.h + 14);
+    ctx.fillText(s === 0 ? '0 s' : `−${s} s`, x, plot.y + plot.h - 6);
   }
 
   const stats = state.amplitudeStats;
@@ -608,13 +607,13 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
   for (let i = 0; i <= 4; i++) {
     const y = plot.y + (i / 4) * plot.h;
     const val = stats.max - (i / 4) * stats.range;
-    ctx.fillText(val.toFixed(0), plot.x + 8, y + 4);
+    ctx.fillText(val.toFixed(0), plot.x + 8, Math.max(plot.y + 12, Math.min(y + 4, plot.y + plot.h - 19)));
   }
 
-  ctx.textAlign = 'left';
+  ctx.textAlign = 'right';
   ctx.fillStyle = COLORS.TEXT_DIM;
-  ctx.font = `bold 10px ${FONT_MONO}`;
-  ctx.fillText(`${(windowMs / 1000).toFixed(1)} s · amplitud relativa`, plot.x + 8, plot.y - 6);
+  ctx.font = `10px ${FONT_MONO}`;
+  ctx.fillText('Amplitud relativa', plot.x + plot.w - 9, plot.y + 14);
 
 }
 

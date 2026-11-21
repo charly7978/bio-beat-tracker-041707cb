@@ -22,7 +22,7 @@ class ReadoutContext {
   }
   fillText(text: string, x: number, y: number) {
     const width = this.measureText(text).width;
-    this.texts.push({ text, x: this.textAlign === 'right' ? x - width : x, y, width });
+    this.texts.push({ text, x: this.textAlign === 'right' ? x - width : this.textAlign === 'center' ? x - width / 2 : x, y, width });
   }
 }
 

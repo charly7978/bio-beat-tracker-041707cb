@@ -17,7 +17,13 @@ describe('monitor layout', () => {
     });
   }
   it('gives a phone more than half its height to the observed channels', () => {
-    expect(computeMonitorLayout(390, 844).plot.h).toBeGreaterThan(844 * .55);
+    expect(computeMonitorLayout(390, 844).plot.h).toBeGreaterThan(844 * .5);
+  });
+  it('reserva espacio para cámara y displays en escritorio', () => {
+    const { plot, metrics, capturePreview, footer } = computeMonitorLayout(1366, 768);
+    expect(capturePreview!.x).toBeGreaterThan(plot.x + plot.w);
+    expect(capturePreview!.y).toBeGreaterThanOrEqual(metrics.y + metrics.h);
+    expect(capturePreview!.y + capturePreview!.h).toBeLessThanOrEqual(footer.y);
   });
   it('preserves the complete plot when the hybrid view is disabled', () => {
     const plot = computeMonitorLayout(1440, 900).plot;
@@ -45,7 +51,7 @@ describe('monitor layout', () => {
       const lane = layout.captureLane!;
       expect(lane.w).toBeGreaterThan(200);
       expect(lane.h).toBeGreaterThanOrEqual(48);
-      expect(lane.y).toBeGreaterThanOrEqual(layout.metrics.y + layout.metrics.h);
+      expect(lane.y).toBeGreaterThanOrEqual(layout.metrics.y + layout.metrics.h + 48);
       // El carril nunca invade el área de la onda.
       expect(lane.y + lane.h).toBeLessThanOrEqual(layout.plot.y);
       expect(lane.x).toBeGreaterThanOrEqual(0);

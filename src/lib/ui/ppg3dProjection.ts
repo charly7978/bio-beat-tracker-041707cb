@@ -147,9 +147,10 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
   const floor = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-  floor.addColorStop(0, '#091423');
-  floor.addColorStop(.63, '#122b40');
-  floor.addColorStop(1, '#081522');
+  floor.addColorStop(0, '#10152b');
+  floor.addColorStop(.46, '#21254b');
+  floor.addColorStop(.69, '#162b46');
+  floor.addColorStop(1, '#091527');
   ctx.fillStyle = floor;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
   ctx.strokeStyle = '#42647a';
@@ -200,7 +201,7 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
     const b = proj.floorPoint(halfX, z);
     const isMajor = rowIdx % 5 === 0;
     const fade = 0.3 + 0.7 * a.scale;
-    const alpha = (isMajor ? 0.32 : 0.12) * fade;
+    const alpha = (isMajor ? 0.56 : 0.27) * fade;
     ctx.strokeStyle = `rgba(${C.gridMinor}, ${alpha.toFixed(3)})`;
     ctx.lineWidth = isMajor ? 1.2 : 0.7;
     ctx.beginPath();
@@ -217,7 +218,7 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
     const far = proj.floorPoint(xw, proj.zFar);
     const isMajor = k % 5 === 0;
     const g = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
-    g.addColorStop(0, `rgba(${C.gridMinor}, ${isMajor ? 0.32 : 0.12})`);
+    g.addColorStop(0, `rgba(${C.gridMinor}, ${isMajor ? 0.48 : 0.25})`);
     g.addColorStop(1, `rgba(${C.gridMinor}, 0.05)`);
     ctx.strokeStyle = g;
     ctx.lineWidth = isMajor ? 1.1 : 0.65;
@@ -661,11 +662,12 @@ export function computeCapturePreviewLayout(
     };
   }
 
-  const compact = width < 760 || host.h < 260;
-  const w = Math.min(compact ? 190 : 260, Math.max(0, host.w - 16));
-  const h = Math.min(compact ? 136 : 170, Math.max(0, host.h - 16));
-  const x = host.x + host.w - w - 8;
-  const y = compact ? host.y + host.h - h - 8 : host.y + 12;
+  const dedicated = capturePreview === host && width >= 1024 && state.layout.height >= 600;
+  const compact = !dedicated && (width < 760 || host.h < 260);
+  const w = Math.min(compact ? 190 : 260, Math.max(0, host.w - (dedicated ? 0 : 16)));
+  const h = Math.min(compact ? 136 : 170, Math.max(0, host.h - (dedicated ? 0 : 16)));
+  const x = dedicated ? host.x : host.x + host.w - w - 8;
+  const y = dedicated ? host.y : compact ? host.y + host.h - h - 8 : host.y + 12;
   const videoW = compact ? 66 : 100;
   const videoH = compact ? 50 : 75;
   return {

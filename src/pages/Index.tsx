@@ -431,7 +431,7 @@ const Index = () => {
           type="button"
           onClick={() => setShowTelemedicine(true)}
           aria-label="Telemedicina WebRTC"
-          className="app-top-action absolute top-1.5 right-14 z-30"
+          className="app-top-action absolute top-1.5 right-[64px] z-30"
         >
           <Activity className="h-4 w-4" />
         </button>

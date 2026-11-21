@@ -306,3 +306,17 @@
 @media (prefers-reduced-motion: reduce) {
   .monitor-shell *, .welcome-screen * { animation: none !important; transition: none !important; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .monitor-canvas { animation: monitor-appear 280ms ease-out both; }
+  .monitor-plot-pulse {
+    position: absolute;
+    pointer-events: none;
+    box-shadow: inset -8px 0 30px -15px #7eeedaa0;
+    animation: plot-pulse 290ms ease-out both;
+  }
+}
+@keyframes plot-pulse { from { opacity: .8; } to { opacity: 0; } }
+.monitor-feedback-beat .monitor-beat-event { color: #b7f7ed; filter: drop-shadow(0 0 4px #67e8d679); }
+.monitor-feedback { box-shadow: inset 0 1px #d1eeff24, 0 4px 14px #0003; }
+@keyframes monitor-appear { from { opacity: .65; } }

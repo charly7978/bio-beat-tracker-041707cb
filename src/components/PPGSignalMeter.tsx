@@ -611,6 +611,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     : !isMonitoring ? (preserveResults ? 'Puedes inspeccionar la onda' : 'Inicia la medición para activar la cámara')
     : guidance?.headline || (ready ? 'Mantén la mano quieta' : 'Cubre cámara y flash con la yema');
   const feedback = layoutUi.feedback;
+  const { main: mainPlot, morphology } = splitMorphologyPlot(layoutUi.plot, hybrid);
   const progress = diagnostics?.acquisitionProgress;
   const showProgress = isMonitoring && stage === 'STABILIZING' && typeof progress === 'number' && Number.isFinite(progress);
   const acquisitionPercent = Math.round(Math.max(0, Math.min(1, progress ?? 0)) * 100);
@@ -623,6 +624,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         role="img" tabIndex={0} aria-label="Monitor de señal óptica PPG interactivo" aria-describedby="monitor-gestures"
         {...viewport.canvasHandlers}
       />
+      {showPulse && isMonitoring && isFingerDetected && !viewport.inspecting && <div
+          className="monitor-plot-pulse"
+          style={{ left: mainPlot.x, top: mainPlot.y, width: mainPlot.w, height: mainPlot.h }}
+          aria-hidden="true"
+        />}
       <dl className="sr-only" aria-label="Valores del monitor">
         <dt>Pulso</dt><dd>{isFingerDetected || preserveResults ? bpm || 'Sin lectura' : 'Sin lectura'} BPM</dd>
         <dt>Saturación estimada</dt><dd>{isFingerDetected || preserveResults ? spo2 || 'Sin lectura' : 'Sin lectura'} %</dd>
@@ -643,7 +649,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         isMonitoring={isMonitoring && !feedback}
       />
       <MonitorControls viewport={viewport} layout={layoutUi} quality={quality} isMonitoring={isMonitoring} hasSamples={hasSamples} hybrid={hybrid} onToggleHybrid={toggleHybrid} analysisMode={analysisMode} onToggleAnalysisMode={toggleAnalysisMode} />
-      {hybrid && analysisMode === 'ecg' && splitMorphologyPlot(layoutUi.plot, true).morphology.h > 0 && <button type="button" className="monitor-model-info" aria-label="Ver evaluación del modelo PPG a ECG" title="Resultados reales de evaluación del modelo" onClick={() => setShowModelInfo(true)} style={{ top: splitMorphologyPlot(layoutUi.plot, true).morphology.y, left: layoutUi.plot.x + layoutUi.plot.w - 36 }}><Info size={16}/></button>}
+      {hybrid && analysisMode === 'ecg' && morphology.h > 0 && <button type="button" className="monitor-model-info" aria-label="Ver evaluación del modelo PPG a ECG" title="Resultados reales de evaluación del modelo" onClick={() => setShowModelInfo(true)} style={{ top: morphology.y, left: layoutUi.plot.x + layoutUi.plot.w - 36 }}><Info size={16}/></button>}
       {showModelInfo && <EcgModelInfo onClose={() => setShowModelInfo(false)}/>}
       <div
         className={feedback ? 'monitor-feedback' : 'sr-only'}
