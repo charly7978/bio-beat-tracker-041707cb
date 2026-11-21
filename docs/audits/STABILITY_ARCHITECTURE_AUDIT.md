@@ -1069,6 +1069,28 @@ Lectura del lote: 1659 líneas; errores: 0.
 
 Líneas revisadas: 3893; fallas ninguna.
 
+
+### Revisión de producción: lote 57-70
+
+| Ruta | LOC | Contacto | Continuidad | Óptica | Reset | Fisiología |
+|---|---:|---:|---:|---:|---:|---:|
+| `src/lib/ui/measuredTrace.ts` | 36 | 0 | 0 | 0 | 0 | 0 |
+| `src/lib/ui/monitorLayout.ts` | 141 | 0 | 0 | 0 | 0 | 0 |
+| `src/lib/ui/monitorViewport.ts` | 12 | 0 | 0 | 0 | 0 | 0 |
+| `src/lib/ui/ppg3dProjection.ts` | 1975 | 90 | 2 | 12 | 0 | 24 |
+| `src/lib/ui/ppgCanvasRenderer.ts` | 1312 | 15 | 10 | 9 | 0 | 34 |
+| `src/lib/ui/ppgMonitorClinical.ts` | 176 | 7 | 4 | 0 | 0 | 17 |
+| `src/lib/ui/pulseMorphology.ts` | 85 | 0 | 0 | 0 | 0 | 6 |
+| `src/lib/ui/pulseMorphologyRenderer.ts` | 135 | 2 | 0 | 14 | 0 | 5 |
+| `src/lib/ui/waveHonesty.ts` | 32 | 0 | 2 | 2 | 0 | 1 |
+| `src/lib/utils.ts` | 10 | 0 | 0 | 0 | 0 | 0 |
+| `src/lib/vitals/beerLambertOptics.ts` | 347 | 1 | 2 | 17 | 0 | 2 |
+| `src/lib/vitals/defaultVitalSignsResult.ts` | 51 | 1 | 0 | 1 | 0 | 8 |
+| `src/lib/vitals/mlpWeights.ts` | 21 | 1 | 0 | 0 | 0 | 0 |
+| `src/lib/vitals/opticalCalibrationModel.ts` | 367 | 30 | 5 | 6 | 0 | 31 |
+
+Líneas revisadas: 4700; fallas ninguna.
+
 ## Próximos controles antes de retirar código
 
 1. Trazar los importadores/consumidores reales de cada módulo y el propietario de cada estado.
