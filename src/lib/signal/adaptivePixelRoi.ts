@@ -25,6 +25,8 @@ import { clamp } from '@/utils/math';
 
 const P = VITAL_THRESHOLDS.PIXEL_ROI;
 const F = VITAL_THRESHOLDS.FINGER;
+/** Candidatos en orden de costo: reposo primero, desplazamientos menores después. */
+const MOTION_GRID_OFFSETS = [0, -1, 1, -2, 2] as const;
 
 export interface AdaptivePixelRoiFrame {
   spatialObservation: SpatialObservation;
@@ -503,8 +505,8 @@ export class AdaptivePixelRoi {
 
     let first = -Infinity, second = -Infinity, zero = -Infinity;
     let bestDx = 0, bestDy = 0, bestCorrelation = 0;
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
+    for (const dy of MOTION_GRID_OFFSETS) {
+      for (const dx of MOTION_GRID_OFFSETS) {
         let n = 0, aSum = 0, bSum = 0, aa = 0, bb = 0, ab = 0;
         for (let gy = gy0 + 1; gy < gy1; gy += 2) {
           const oldY = gy - dy;
@@ -529,7 +531,12 @@ export class AdaptivePixelRoi {
         const corr = (ab - aSum*bSum/n) / Math.sqrt(Math.max(1e-9, varA*varB));
         if (!Number.isFinite(corr)) continue;
         const score = corr*(0.7 + 0.3*n/visible) - 0.015*(Math.abs(dx) + Math.abs(dy));
-        if (dx === 0 && dy === 0) zero = score;
+        if (dx === 0 && dy === 0) {
+          zero = score;
+          // Camino rápido: 1 evaluación en reposo, no 25. Conserva sensibilidad
+          // al micromovimiento cuando la coincidencia fija deja de ser excelente.
+          if (corr > 0.985 && n / visible > 0.97) return unchanged;
+        }
         if (score > first) {
           second = first; first = score;
           bestDx = dx; bestDy = dy; bestCorrelation = corr;
