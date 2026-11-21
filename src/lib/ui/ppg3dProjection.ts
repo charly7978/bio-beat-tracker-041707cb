@@ -1026,7 +1026,7 @@ function drawOpticalChamberRecess(
   const lensR = 36 * lensCenter.scale;
   ctx.beginPath();
   ctx.ellipse(lensCenter.x, lensCenter.y + 4 * lensCenter.scale, lensR, lensR * 0.45, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(148, 185, 210, ${(0.22 * frameAlpha).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(198, 172, 140, ${(0.22 * frameAlpha).toFixed(3)})`;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -1048,9 +1048,9 @@ function drawSapphireLensGlint(
   ctx.save();
   const glint = ctx.createLinearGradient(vpX - plotW * 0.35, farY, vpX + plotW * 0.35, nearY);
   glint.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  glint.addColorStop(0.42, `rgba(180, 225, 255, ${(0.04 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.42, `rgba(232, 186, 112, ${(0.04 * frameAlpha).toFixed(3)})`);
   glint.addColorStop(0.50, `rgba(255, 255, 255, ${(0.09 * frameAlpha).toFixed(3)})`);
-  glint.addColorStop(0.58, `rgba(180, 225, 255, ${(0.03 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.58, `rgba(232, 186, 112, ${(0.03 * frameAlpha).toFixed(3)})`);
   glint.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = glint;
   ctx.fillRect(vpX - plotW, farY, plotW * 2, nearY - farY);
@@ -1117,7 +1117,7 @@ export function buildPreviewWellScene(
 export type PreviewWellScene = ReturnType<typeof buildPreviewWellScene>;
 
 /**
- * Las dos líneas de instrucción, DESPUÉS de la onda cardíaca.
+ * Las líneas de instrucción (hasta cuatro), DESPUÉS de la onda cardíaca.
  *
  * Sólo repinta glifos: el degradado de contraste ya quedó debajo de la onda en
  * `drawPreviewWell3D`, así que ninguna franja oscura vuelve a teñir la señal.
@@ -1147,7 +1147,7 @@ export function drawPreviewWellText(
  *
  * Todo —cavidad, vídeo, relleno del zócalo, diana/fantasma/haz y bisel— se pinta
  * ANTES de la onda cardíaca para que las señales fluyan por encima sin ser
- * tapadas. Sólo las dos líneas de texto se repintan DESPUÉS, con
+ * tapadas. Las líneas de texto (hasta cuatro) se repintan DESPUÉS, con
  * `drawPreviewWellText`, usando esta MISMA escena.
  */
 export function drawPreviewWell3D(

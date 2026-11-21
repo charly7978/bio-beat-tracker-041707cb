@@ -938,7 +938,7 @@ export function drawWellFingerprintGuide(
   }
 
   // 4) ZÓCALO: sólo el relleno de contraste, ANTES de la onda. Se restaura el
-  //    alpha (el zócalo no es guía: da contraste al texto). Las dos líneas las
+  //    alpha (el zócalo no es guía: da contraste al texto). Las líneas las
   //    pinta el monitor DESPUÉS con `drawWellGuideText`: ni la onda tapa la
   //    instrucción ni un degradado vuelve a teñir la señal.
   ctx.globalAlpha /= WELL_VEIL.GUIDE_SCALE;

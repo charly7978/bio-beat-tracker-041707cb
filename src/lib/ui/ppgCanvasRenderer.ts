@@ -1272,18 +1272,18 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const { footer } = state.layout;
   if (footer.h < 28) return;
   ctx.save();
-  ctx.fillStyle = 'rgba(8,18,30,0.96)';
+  ctx.fillStyle = 'rgba(18, 14, 10, 0.96)';
   ctx.fillRect(footer.x, footer.y, footer.w, footer.h);
-  ctx.strokeStyle = 'rgba(125,169,194,0.18)';
+  ctx.strokeStyle = 'rgba(198, 172, 140, 0.18)';
   ctx.beginPath(); ctx.moveTo(footer.x + 12, footer.y); ctx.lineTo(footer.x + footer.w - 12, footer.y); ctx.stroke();
   const hrv = state.hrv;
   const enough = state.props.rrIntervals.filter(isPhysiologicalRR).length >= 3;
   const cells = [
-    { label: 'IBI', value: state.ibiDisplay > 0 ? `${state.ibiDisplay} ms` : '—', color: '#9edeee' },
-    { label: 'SDNN', value: enough ? `${hrv.sdnn} ms` : '—', color: '#c0d0de' },
-    { label: 'RMSSD', value: enough ? `${hrv.rmssd} ms` : '—', color: '#c0d0de' },
-    { label: 'pNN50', value: enough ? `${hrv.pnn50}%` : '—', color: '#c0d0de' },
-    { label: 'CV', value: enough ? hrv.cv.toFixed(2) : '—', color: '#c0d0de' },
+    { label: 'IBI', value: state.ibiDisplay > 0 ? `${state.ibiDisplay} ms` : '—', color: '#e8c98a' },
+    { label: 'SDNN', value: enough ? `${hrv.sdnn} ms` : '—', color: '#d4c4b0' },
+    { label: 'RMSSD', value: enough ? `${hrv.rmssd} ms` : '—', color: '#d4c4b0' },
+    { label: 'pNN50', value: enough ? `${hrv.pnn50}%` : '—', color: '#d4c4b0' },
+    { label: 'CV', value: enough ? hrv.cv.toFixed(2) : '—', color: '#d4c4b0' },
   ];
   const wide = footer.w >= 800;
   const cellW = (wide ? Math.min(660, footer.w * .62) : footer.w - 24) / cells.length;
@@ -1291,7 +1291,7 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const x = footer.x + 12 + i * cellW;
     ctx.textAlign = 'left';
     ctx.font = `9px ${FONT_MONO}`;
-    ctx.fillStyle = '#8fa9bd';
+    ctx.fillStyle = '#c8b9a5';
     ctx.fillText(c.label, x, footer.y + 12);
     fitLabel(ctx, c.value, cellW - 6, 11);
     ctx.fillStyle = c.color;
@@ -1301,10 +1301,10 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const rhythm = buildRhythmPanel(state.props.arrhythmiaStatus, state.props.arrhythmiaCount, state.props.rrIntervals, state.hrv);
     ctx.textAlign = 'right';
     ctx.font = `10px ${FONT_MONO}`;
-    ctx.fillStyle = rhythm.level === 'danger' ? '#fca5a5' : '#a9bdcc';
+    ctx.fillStyle = rhythm.level === 'danger' ? '#fca5a5' : '#c8b9a5';
     ctx.fillText(rhythm.title, footer.x + footer.w - 20, footer.y + 14);
     ctx.font = '10px system-ui, sans-serif';
-    ctx.fillStyle = '#839db2';
+    ctx.fillStyle = '#b8ab99';
     ctx.fillText('Variabilidad del pulso · sin diagnóstico ECG', footer.x + footer.w - 20, footer.y + 30);
   }
   ctx.restore();

@@ -96,7 +96,7 @@ export function ResultsModal({
               <div className="text-zinc-500 text-[9px] mt-1 font-medium">BPM PROMEDIO</div>
             </div>
             <div className="bg-zinc-950/80 rounded-xl p-3 text-center border border-zinc-900/50">
-              <Activity className="w-4 h-4 text-cyan-400 mx-auto mb-1" />
+              <Activity className="w-4 h-4 text-amber-300 mx-auto mb-1" />
               <div className="text-white text-2xl font-bold leading-none">
                 {vitalSigns.spo2.value != null && vitalSigns.spo2.value > 0 ? Math.round(vitalSigns.spo2.value) : '--'}
                 <span className="text-sm text-zinc-400">%</span>
@@ -204,9 +204,9 @@ export function ResultsModal({
 
           {/* Contexto fisiológico integral: observaciones reales, sin completar datos ausentes */}
           {riskAssessment && (
-            <div className="bg-zinc-950/80 rounded-xl p-3 border border-cyan-900/30 space-y-1.5">
+            <div className="bg-zinc-950/80 rounded-xl p-3 border border-amber-900/30 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-cyan-300 text-[10px] font-semibold tracking-wide">
+                <span className="text-amber-200 text-[10px] font-semibold tracking-wide">
                   LECTURA FISIOLÓGICA INTEGRAL
                 </span>
                 <span className="text-zinc-400 text-[9px] tabular-nums">

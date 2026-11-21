@@ -743,7 +743,7 @@ export function SettingsModal({
                   onClick={handleExportCSV}
                   className="flex-1 py-2 rounded-xl bg-zinc-950 border border-zinc-900 hover:bg-zinc-900 text-white font-bold text-xs transition-all flex items-center justify-center gap-2"
                 >
-                  <Activity className="w-4 h-4 text-cyan-400" /> EXPORTAR CSV
+                  <Activity className="w-4 h-4 text-amber-300" /> EXPORTAR CSV
                 </button>
                 <button
                   type="button"
