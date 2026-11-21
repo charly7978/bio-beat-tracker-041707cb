@@ -1281,7 +1281,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const field = this.cardiacModeReading;
     return {
       continuity: { epoch: this.analysisEpoch, valid: this.analysisValid, reason: this.analysisReason,
-        overlap: roi.spatialObservation.overlapRatio, agreement: roi.spatialObservation.regionAgreement },
+        overlap: roi.spatialObservation.overlapRatio, agreement: roi.spatialObservation.regionAgreement,
+        registration: roi.spatialObservation.registration },
       placementEvidence: this.lastPlacementEvidence ?? undefined,
       cardiacMode: field
         ? {
