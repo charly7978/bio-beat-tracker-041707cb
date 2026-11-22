@@ -11,7 +11,7 @@ import {
   SESSION_LATCH,
   updateMeasurementSessionLatch,
 } from '@/lib/measurement/measurementSessionLatch';
-import { advanceNoBpmRecoveryFrames, canCollectMorphologyFrame, evaluateMeasurementReadiness } from '@/lib/measurement/measurementReadiness';
+import { canCollectMorphologyFrame, evaluateMeasurementReadiness } from '@/lib/measurement/measurementReadiness';
 import { bpmFromEmittedRr } from '@/lib/measurement/peakEmitPolicy';
 import {
   createStabilizationState,
@@ -312,9 +312,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     morphologyStreamActiveRef.current = false;
     processVitalSigns.resetMorphologyWindow();
     processVitalSigns.resetRespirationWindow();
-    // Sólo un reset de sesión debe restaurar la escala de amplitud; un
-    // microcorte de dedo conserva el rango visual para evitar saltos.
-    ppgMeterRef?.current?.clearBuffer('session');
+    ppgMeterRef?.current?.clearBuffer();
 
   }, [processVitalSigns, ppgMeterRef]);
 
@@ -708,9 +706,10 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       if (!hasUsableContact) {
         unstableFrameCounter.current++;
       } else if (bpmOut <= 0) {
-        // No saturar en 60: la recuperación tardía del ritmo ocurre a 90.
-        // Se satura en 91 para que el evento de 90 suceda una sola vez.
-        unstableFrameCounter.current = advanceNoBpmRecoveryFrames(unstableFrameCounter.current);
+        unstableFrameCounter.current = Math.min(
+          unstableFrameCounter.current + 1,
+          UNSTABLE_ZERO_THRESHOLD,
+        );
         if (
           hasUsableContact &&
           unstableFrameCounter.current === STALE_PEAK_REACQUIRE_FRAMES

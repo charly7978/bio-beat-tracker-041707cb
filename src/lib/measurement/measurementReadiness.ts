@@ -42,16 +42,6 @@ export interface MorphologyFrameInput {
   timestampMs: number | undefined;
 }
 
-/**
- * Streak de dedo realmente presente sin BPM: 40 y 90 frames son eventos
- * independientes. El estado 91 impide volver a disparar el evento de 90
- * continuamente; esta función NO acepta latidos ni modifica gates clínicos.
- */
-export function advanceNoBpmRecoveryFrames(current: number): number {
-  const late = VITAL_THRESHOLDS.CONTACT.STALE_NO_BPM_FRAMES;
-  return Math.min(late + 1, Math.max(0, Math.floor(Number.isFinite(current) ? current : 0)) + 1);
-}
-
 /** Una onda válida cruza cero; eso no significa que se haya perdido el dedo. */
 export function canCollectMorphologyFrame(input: MorphologyFrameInput): input is MorphologyFrameInput & { value: number; timestampMs: number } {
   return input.vitalsDspReady && input.hasUsableContact &&

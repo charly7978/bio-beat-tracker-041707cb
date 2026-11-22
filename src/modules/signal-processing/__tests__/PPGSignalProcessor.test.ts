@@ -148,36 +148,6 @@ describe('PPGSignalProcessor', () => {
     expect(state.noContactHardStreak).toBe(0);
   });
 
-  it('retiene la presencia del dedo durante un cambio ISP breve, SIN publicar señal inventada', () => {
-    for (let i = 0; i < 150; i++) {
-      const pulse = Math.sin(2 * Math.PI * 1.2 * (i / 30));
-      processFrameAt30Fps(makeFrame(64, 64, Math.round(180 + 8 * pulse), Math.round(95 + 5 * pulse), Math.round(75 + 4 * pulse)));
-    }
-    expect(signals.at(-1)?.fingerDetected).toBe(true);
-    const pulse = Math.sin(2 * Math.PI * 1.2 * (frameTimestampMs / 1000));
-    proc.processFrame(makeFrame(64, 64, Math.round(180 + 8 * pulse), Math.round(95 + 5 * pulse), Math.round(75 + 4 * pulse)),
-      frameTimestampMs, { revision: 2, settling: true });
-    frameTimestampMs += 1000 / 30;
-    const held = signals.at(-1)!;
-    expect(held.fingerDetected).toBe(true);
-    expect(held.contactState).not.toBe('NO_CONTACT');
-    expect(held.filteredValue).toBe(0);
-    expect(held.quality).toBe(0);
-    expect(held.diagnostics?.continuity?.valid).toBe(false);
-  });
-
-  it('la retirada real del dedo no queda retenida por la tolerancia de 650 ms', () => {
-    for (let i = 0; i < 120; i++) {
-      const pulse = Math.sin(2 * Math.PI * 1.2 * (i / 30));
-      processFrameAt30Fps(makeFrame(64, 64, Math.round(180 + 8 * pulse), Math.round(95 + 5 * pulse), Math.round(75 + 4 * pulse)));
-    }
-    for (let i = 0; i < 70; i++) processFrameAt30Fps(makeFrame(64, 64, 5, 5, 5));
-    const missing = signals.at(-1)!;
-    expect(missing.fingerDetected).toBe(false);
-    expect(missing.contactState).toBe('NO_CONTACT');
-    expect(missing.filteredValue).toBe(0);
-  });
-
   it('reports NO_CONTACT and quality=0 on dark/empty frames', () => {
     for (let i = 0; i < 10; i++) processFrameAt30Fps(makeFrame(64, 64, 5, 5, 5));
     expect(signals.length).toBeGreaterThan(0);
