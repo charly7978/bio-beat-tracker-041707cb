@@ -25,6 +25,15 @@ En `PPGSignalProcessor.ts`, la condición `analysisValid && !observationValid` e
 4. `useSignalRouter` ya no añade al monitor un punto con valor cero cuando el frame no contiene una muestra PPG válida. Durante el hueco la hora de adquisición continúa; los puntos reales futuros conservan sus timestamps.
 5. Una revisión de cámara reinicia `AdaptivePixelRoi` una sola vez. La época espacial que incrementa ese reset deliberado queda reconocida para no volver a reiniciar el segmento en el frame siguiente.
 
+## Correcciones posteriores a la revisión de código
+
+La revisión de la PR unificada detectó dos problemas de integración y ambos quedaron atendidos **antes de promover a main**:
+
+1. `AdaptivePixelRoi` incrementaba su época al pasar de observación válida a inválida, anulando el beneficio de retener contexto en `PPGSignalProcessor`. Ahora la ROI cambia de época solo por ruptura de reloj, cambio de malla/resolución o reset explícito; el procesador PPG mantiene la autoridad sobre invalidación transitoria del régimen cardíaco. Se actualizó el ensayo de soporte real en `adaptivePixelRoi.test.ts`.
+2. Omitir frames inválidos no impedía que Canvas conectara sus extremos con una curva. La interfaz `PPGSignalMeterHandle` dispone ahora de `markSignalGap()`: almacena un indicador en el siguiente punto **real**, sin crear una muestra nueva. La memoria circular conserva ese marcador; `traceMeasuredPath()` interrumpe la trayectoria; el monitor divide relleno y trazos 2D/3D por segmentos contiguos. No se generan marcadores sistólicos a través del hueco y solo la última sección 3D muestra halo de punta.
+
+Pruebas agregadas sobre corte de trayectoria y persistencia de marcas de discontinuidad en el buffer circular. La ejecución real de Vitest/TS/Android continúa pendiente: controles estáticos no prueban compilación ni mejora de captura.
+
 ## Qué se conserva intacto
 
 - Detección de dedo, firma de hemoglobina, temporalidad de pico, PI, SQI, límites RR y filtros de adquisición.
