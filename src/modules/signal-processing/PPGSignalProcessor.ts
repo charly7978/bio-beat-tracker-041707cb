@@ -569,6 +569,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
 
     if (!observationValid) {
+      // Un cambio breve de AE/ISP o de soporte óptico NO significa que el dedo
+      // desapareció físicamente: si el detector ya confirmó contacto y el ROI
+      // todavía observa tejido, conservar solo la IDENTIDAD DE COLOCACIÓN.
+      // No habilita muestras, picos, SQI, PI ni signos vitales.
+      const positionRetained = this.fingerDetected &&
+        this.contactState !== 'NO_CONTACT' &&
+        this.shouldHoldFingerContinuity(roi, timestamp);
       // No generar un punto de onda por decaimiento del último valor:
       // el número cero es SOLO un marcador de ausencia y continuity.valid=false.
       // La memoria de contacto puede sobrevivir; el frame no es una medición.
@@ -579,8 +586,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.onSignalReady({
         timestamp,
         rawValue: 0, filteredValue: 0, displayValue: 0, quality: 0,
-        fingerDetected: opticallyRecoverable,
-        contactState: opticallyRecoverable ? 'UNSTABLE_CONTACT' : this.contactState,
+        // El estado físico de colocación puede sobrevivir a un frame inválido;
+        // el gate continuity.valid=false sigue prohibiendo procesar esa muestra.
+        fingerDetected: positionRetained,
+        contactState: positionRetained ? 'UNSTABLE_CONTACT' : this.contactState,
         motionArtifact,
         roi: this.signalRoiFromMetrics(roi),
         perfusionIndex: 0,

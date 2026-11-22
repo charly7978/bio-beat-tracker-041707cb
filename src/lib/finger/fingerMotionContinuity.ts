@@ -17,8 +17,13 @@ export interface FingerContinuityEvidence {
   openFlash: boolean;
 }
 
-/** Retención corta, medida con timestamps de captura y no con cantidad de frames. */
-export const MICRO_MOTION_CONTACT_HOLD_MS = 320;
+/**
+ * Microtolerancia para una posición YA confirmada. No amplía la ventana de
+ * medida ni rellena muestras perdidas: sólo conserva contexto de contacto
+ * si todavía hay sellado óptico y firma de tejido. El límite evita mantener
+ * un dedo fantasma cuando se lo retira realmente.
+ */
+export const MICRO_MOTION_CONTACT_HOLD_MS = 650;
 
 export function shouldPreserveFingerContinuity(e: FingerContinuityEvidence): boolean {
   const F = VITAL_THRESHOLDS.FINGER;
