@@ -409,8 +409,9 @@ export interface RidgePoint {
 
 /**
  * Crestas de una huella: lazos concéntricos cerrados, más alargados en `v` que
- * en `u` (la almohadilla del dedo lo es) y con el "delta" abierto en las
- * crestas exteriores. Determinista: sin azar, misma huella en cada frame.
+ * en `u` (la almohadilla del dedo lo es). Las crestas son completas:
+ * una abertura decorativa se confundía con una "mordida" del tejido real.
+ * Determinista: sin azar, misma huella en cada frame.
  */
 export function fingerprintRidges(
   cu: number,
@@ -435,9 +436,9 @@ function buildRidges(
     const t = (k + 1) / n;
     const ru = OV.RIDGE_U * scale * (0.20 + 0.80 * t);
     const rv = OV.RIDGE_V * scale * (0.20 + 0.80 * t);
-    const gap = k >= n - 3 ? 0.55 + 0.35 * (k - (n - 3)) : 0;
-    const start = -Math.PI / 2 + gap / 2 + 0.22 * t;
-    const sweep = Math.PI * 2 - gap;
+    // Sin huecos decorativos: un corte se interpreta como tejido ausente.
+    const start = -Math.PI / 2 + 0.22 * t;
+    const sweep = Math.PI * 2;
     const pts: RidgePoint[] = [];
     for (let i = 0; i <= samplesPerRidge; i++) {
       const a = start + (i / samplesPerRidge) * sweep;

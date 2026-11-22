@@ -481,12 +481,20 @@ describe('fingerprintRidges — forma determinista y registrable', () => {
     const outer = outerRidge(1);
     const us = outer.map((p) => p.u);
     const vs = outer.map((p) => p.v);
-    // El delta se abre arriba (no es un óvalo cerrado): el eje X sí va centrado y
-    // todo cae dentro del semieje configurado.
+    // Crestas completas, centradas en X y dentro del semieje configurado.
     expect((Math.max(...us) + Math.min(...us)) / 2).toBeCloseTo(0.5, 3);
     const rv = VITAL_THRESHOLDS.PLACEMENT.OVERLAY.RIDGE_V;
     expect(Math.min(...vs)).toBeGreaterThan(0.5 - rv * 1.1);
     expect(Math.max(...vs)).toBeLessThan(0.5 + rv * 1.1);
+  });
+
+  it('no dibuja una mordida artificial en las tres crestas exteriores', () => {
+    const ridges = fingerprintRidges(0.5, 0.5, 1);
+    for (const ridge of ridges.slice(-3)) {
+      const first = ridge[0];
+      const last = ridge[ridge.length - 1];
+      expect(Math.hypot(first.u - last.u, first.v - last.v)).toBeLessThan(1e-6);
+    }
   });
 
   it('la almohadilla es más larga que ancha (forma de huella, no de círculo)', () => {
