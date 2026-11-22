@@ -84,7 +84,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const plot = { x: margin, y: plotY, w: width - margin * 2, h: plotH, centerY: plotY + plotH / 2 };
   // Dos filas de lecturas en móviles: cuatro columnas obligaban a usar
   // tipografía microscópica en 320–390 px. El plot permanece como fondo HUD.
-  const metricsH = height < 620 ? 94 : height < 720 ? 102 : 112;
+  const metricsH = height < 620 ? 116 : height < 720 ? 122 : 130;
   const metrics = { x: margin, y: plotY + 6, w: plot.w, h: metricsH };
   const captureLaneH = Math.max(44, Math.min(52, Math.round(height * .055)));
   // El toolbar DOM se monta justo bajo las métricas y mide 48 px (.monitor-toolbar).
