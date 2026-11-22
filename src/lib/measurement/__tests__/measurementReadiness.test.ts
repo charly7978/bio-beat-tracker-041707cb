@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { canCollectMorphologyFrame, evaluateMeasurementReadiness, type MorphologyFrameInput } from '../measurementReadiness';
+import { advanceNoBpmRecoveryFrames, canCollectMorphologyFrame, evaluateMeasurementReadiness, type MorphologyFrameInput } from '../measurementReadiness';
 import {
   createMeasurementSessionLatch,
   updateMeasurementSessionLatch,
 } from '../measurementSessionLatch';
 
 describe('measurementReadiness', () => {
+  it('alcanza los eventos 40 y 90 de reacquisición una sola vez', () => {
+    let frames = 0;
+    const crossed: number[] = [];
+    for (let i = 0; i < 180; i++) {
+      frames = advanceNoBpmRecoveryFrames(frames);
+      if (frames === 40 || frames === 90) crossed.push(frames);
+    }
+    expect(crossed).toEqual([40, 90]);
+    expect(frames).toBe(91);
+    expect(advanceNoBpmRecoveryFrames(Number.NaN)).toBe(1);
+    expect(advanceNoBpmRecoveryFrames(-1)).toBe(1);
+  });
+
   const goodFrame: MorphologyFrameInput = {
     vitalsDspReady: true, hasUsableContact: true, contactState: 'STABLE_CONTACT',
     motionArtifact: false, value: 0.2, timestampMs: 1000,

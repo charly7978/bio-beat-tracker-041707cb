@@ -87,7 +87,8 @@ export interface PPGSignalMeterHandle {
   /** Informar hueco óptico, sin añadir ninguna muestra al buffer de onda. */
   markSignalGap: () => void;
   pushEcgEstimate: (estimate: EcgEstimate) => void;
-  clearBuffer: () => void;
+  /** 'session' reinicia sólo las memorias visuales; 'contact' preserva la escala. */
+  clearBuffer: (mode?: 'contact' | 'session') => void;
   updatePreviewSignal: (ready: boolean, isBeat: boolean, nowMs: number) => void;
 }
 
@@ -181,6 +182,46 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   // Una única traslación de reloj conserva los intervalos de captura originales.
   const clockOffsetRef = useRef<number | null>(null);
 
+
+  /** Única semántica de borrado del monitor: no alterar el DSP ni crear puntos. */
+  const clearMonitorPresentation = useCallback((mode: 'contact' | 'session' = 'contact') => {
+    dataBufferRef.current?.clear();
+    waveGapPendingRef.current = false;
+    ecgBufferRef.current?.clear();
+    ecgEstimateRef.current = undefined;
+    ecgInspectionRef.current = undefined;
+    clockOffsetRef.current = null;
+    silhouetteTrackerRef.current?.reset();
+    previewAnimRef.current.heartMorph = 0;
+    previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
+    hasSamplesRef.current = false;
+    setHasSamples(false);
+    if (mode !== 'session') return;
+    // Una sesión nueva empieza con la MISMA escala y memoria de dibujo,
+    // tanto si se inició por botón como después de Resetear.
+    amplitudeStatsRef.current = { min: -50, max: 50, range: 100 };
+    traceRevealedRef.current = false;
+    waveVisibilityRef.current = { strength: 0, traceRevealed: false };
+    sweepPulseRef.current = 0;
+    lastPeakTimeRef.current = 0;
+    lastPeakProcessedRef.current = 0;
+    arrActiveUntilRef.current = 0;
+    lastArrhythmiaCountRef.current = 0;
+    beatHistoryRef.current = [];
+    pendingTrendArrRef.current = false;
+    ibiDisplayRef.current = 0;
+    hrvDisplayRef.current = { sdnn: 0, rmssd: 0, pnn50: 0, cv: 0 };
+    bpmStatsRef.current = { min: 0, max: 0, sum: 0, n: 0 };
+    bpmTrendRef.current = [];
+    lastBpmSampleRef.current = 0;
+    smoothedBpmRef.current = 0;
+    displayBpmRef.current = 0;
+    displaySpo2Ref.current = 0;
+    displaySysRef.current = 0;
+    displayDiaRef.current = 0;
+    setShowPulse(false);
+  }, []);
+
   useImperativeHandle(ref, () => ({
     pushSignal: (val: number, timestampMs: number, sourceValue?: number) => {
       if (!dataBufferRef.current) return;
@@ -236,18 +277,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       preview.readyAt = nowMs;
       if (isBeat) preview.beatAt = nowMs;
     },
-    clearBuffer: () => {
-      dataBufferRef.current?.clear();
-      waveGapPendingRef.current = false;
-      ecgBufferRef.current?.clear();
-      ecgEstimateRef.current = undefined;
-      clockOffsetRef.current = null;
-      silhouetteTrackerRef.current?.reset();
-      // Reinicia el estado del corazón: nueva captura → vuelve al dedo, sin latido.
-      previewAnimRef.current.heartMorph = 0;
-      previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
-      hasSamplesRef.current = false; setHasSamples(false);
-    }
+    clearBuffer: clearMonitorPresentation,
   }));
 
   const layoutRef = useRef<PpgLayout>({
@@ -719,26 +749,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const returnLive = viewport.returnLive;
   const handleReset = useCallback(() => {
     returnLive();
-    dataBufferRef.current?.clear();
-    waveGapPendingRef.current = false;
-    ecgBufferRef.current?.clear();
-    ecgEstimateRef.current = undefined;
-    ecgInspectionRef.current = undefined;
-    clockOffsetRef.current = null;
-    silhouetteTrackerRef.current?.reset();
-    // Reinicia el estado del corazón: nueva medición → vuelve al dedo, sin latido.
-    previewAnimRef.current.heartMorph = 0;
-    previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
-    hasSamplesRef.current = false; setHasSamples(false);
-    amplitudeStatsRef.current = { min: -50, max: 50, range: 100 };
-    beatHistoryRef.current = [];
-    lastArrhythmiaCountRef.current = 0;
-    lastPeakProcessedRef.current = 0;
-    arrActiveUntilRef.current = 0;
-    ibiDisplayRef.current = 0;
-    hrvDisplayRef.current = { sdnn: 0, rmssd: 0, pnn50: 0, cv: 0 };
-    bpmStatsRef.current = { min: 0, max: 0, sum: 0, n: 0 };
-    bpmTrendRef.current = [];
+    clearMonitorPresentation('session');
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (ctx) {
@@ -746,7 +757,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ctx.fillRect(0, 0, canvas!.width, canvas!.height);
     }
     onReset();
-  }, [onReset, returnLive]);
+  }, [onReset, returnLive, clearMonitorPresentation]);
 
   const guidance = isMonitoring ? diagnostics?.placementEvidence?.guidance : undefined;
   const stage = isMonitoring ? diagnostics?.acquisitionStage : undefined;

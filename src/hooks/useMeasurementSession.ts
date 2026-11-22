@@ -200,10 +200,13 @@ export function useMeasurementSession({
 
 
   const finalizingRef = useRef(false);
+  // Evita que un guardado asíncrono de una medición vieja cierre la siguiente.
+  const sessionGenerationRef = useRef(0);
 
   // === INICIO DE MONITOREO ===
   const startMonitoring = useCallback(() => {
     if (isMonitoring) return;
+    sessionGenerationRef.current++;
     finalizingRef.current = false;
 
     void triggerSessionStartHaptic();
@@ -262,6 +265,7 @@ export function useMeasurementSession({
   const finalizeMeasurement = useCallback(async () => {
     if (!isMonitoring || finalizingRef.current) return;
     finalizingRef.current = true;
+    const generation = sessionGenerationRef.current;
 
     try {
       playCompletionSound();
@@ -307,6 +311,8 @@ export function useMeasurementSession({
           signalQuality: sqForSave,
           artifactMetrics,
         });
+        // No apagar el nuevo stream cuando termina un guardado anterior.
+        if (sessionGenerationRef.current !== generation) return;
         if (wasSaved) {
           healthBridge.checkAvailability().then(avail => {
             if (avail) healthBridge.saveVitals(dataToSave);
@@ -318,6 +324,7 @@ export function useMeasurementSession({
         }
       }
 
+      if (sessionGenerationRef.current !== generation) return;
       setIsCameraOn(false);
 
       if (cameraStream) {
@@ -351,6 +358,8 @@ export function useMeasurementSession({
 
   // === RESET COMPLETO ===
   const handleReset = useCallback(() => {
+    sessionGenerationRef.current++;
+    finalizingRef.current = false;
     stopFrameLoop();
     if (measurementTimerRef.current) {
       clearInterval(measurementTimerRef.current);
