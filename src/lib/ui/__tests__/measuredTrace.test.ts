@@ -21,6 +21,24 @@ describe('interpolación visual entre muestras observadas', () => {
       }
     });
   });
+  it('interrumpe el trazo entre muestras reales separadas por un intervalo sin datos', () => {
+    const points = [
+      { x: 0, y: 1 }, { x: 1, y: 3 },
+      { x: 7, y: 2, breakBefore: true }, { x: 8, y: 5 },
+    ];
+    const moves: number[][] = [];
+    const curves: number[][] = [];
+    const ctx = {
+      moveTo: (...args: number[]) => moves.push(args),
+      bezierCurveTo: (...args: number[]) => curves.push(args),
+    } as unknown as CanvasRenderingContext2D;
+
+    traceMeasuredPath(ctx, points);
+    expect(moves).toEqual([[7, 2]]);
+    expect(curves).toHaveLength(2);
+    expect(curves.some(c => c[4] === 7 && c[5] === 2)).toBe(false);
+  });
+
   it('la cara de retorno recorre la misma curva en sentido inverso', () => {
     const points = [{ x: 0, y: 0 }, { x: 4, y: 9 }, { x: 10, y: 2 }];
     const forward: number[][] = []; const reverse: number[][] = [];

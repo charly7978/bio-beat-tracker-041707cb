@@ -304,6 +304,7 @@ export function drawWaveRibbon3D(
   state: PpgRenderState,
   coords: WaveCoord[],
   geom: WaveGeom,
+  showHead = true,
 ): void {
   if (coords.length < 2 || geom.waveH <= 0) return;
   const proj = makeProjector(state);
@@ -543,6 +544,9 @@ export function drawWaveRibbon3D(
     }
   }
 
+  // Sólo la última sección realmente capturada lleva el halo de punta.
+  // Un corte no debe crear una segunda punta que parezca otro latido.
+  if (showHead) {
   // 7) Halo pulsátil en la punta conductora (cresta más reciente).
   const head = Pf[n - 1];
   const headArr = coords[n - 1].isArr;
@@ -557,6 +561,7 @@ export function drawWaveRibbon3D(
   ctx.arc(head.x, head.y, 3, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
+  }
 
   ctx.restore();
 }

@@ -590,11 +590,20 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     const showWaveform = hasUsableContact;
 
     if (ppgMeterRef?.current) {
-      ppgMeterRef.current.pushSignal(
-        showWaveform ? (lastSignal.displayValue ?? signalValue) : 0,
-        lastSignal.timestamp,
-        sampleValid ? (lastSignal.morphologyFiltered ?? signalValue) : Number.NaN,
-      );
+      // Un frame inválido no equivale a una muestra de amplitud cero.
+      // No agregamos ni un punto visual mientras la cámara carece de evidencia.
+      // El Canvas conserva el tiempo real entre muestras; no se altera el DSP.
+      if (showWaveform && sampleValid) {
+        ppgMeterRef.current.pushSignal(
+          lastSignal.displayValue ?? signalValue,
+          lastSignal.timestamp,
+          lastSignal.morphologyFiltered ?? signalValue,
+        );
+      } else {
+        // El próximo punto medido empezará un segmento nuevo. No conectar
+        // gráficamente los extremos de un intervalo rechazado.
+        ppgMeterRef.current.markSignalGap();
+      }
       if (lastSignal.ecgEstimate) ppgMeterRef.current.pushEcgEstimate(lastSignal.ecgEstimate);
     }
 

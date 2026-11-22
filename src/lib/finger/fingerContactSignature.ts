@@ -21,7 +21,6 @@ export interface HistogramStats {
   peakHeight: number;
 }
 
-let prevFrameGray: Uint8ClampedArray | null = null;
 let zloR = 0;
 let zloG = 0;
 let zloB = 0;
@@ -56,22 +55,6 @@ export function computeHistogramStats(grayPixels: Uint8ClampedArray): HistogramS
     if (h > peakHeight) peakHeight = h;
   }
   return { binsOccupied, peakHeight };
-}
-
-export function computeTemporalVariance(
-  currentGray: Uint8ClampedArray,
-): number {
-  if (!prevFrameGray || prevFrameGray.length !== currentGray.length) {
-    prevFrameGray = new Uint8ClampedArray(currentGray);
-    return 1;
-  }
-  let sumDelta = 0;
-  for (let i = 0; i < currentGray.length; i++) {
-    sumDelta += Math.abs(currentGray[i] - prevFrameGray[i]);
-  }
-  prevFrameGray = new Uint8ClampedArray(currentGray);
-  const meanDelta = sumDelta / currentGray.length;
-  return meanDelta / 255;
 }
 
 export function computeFingerEnsemble(
