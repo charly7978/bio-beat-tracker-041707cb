@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { PPGSignalProcessor } from '../PPGSignalProcessor';
 import type { ProcessedSignal } from '../../../types/signal';
 
@@ -40,6 +40,83 @@ describe('PPGSignalProcessor', () => {
     frameTimestampMs = 1_000;
     proc = new PPGSignalProcessor((s) => signals.push(s));
     proc.start();
+  });
+
+  describe('estabilidad real del DSP frente a variaciones de FPS', () => {
+    type RateInternals = {
+      updateSampleRate: (timestamp: number) => void;
+      frameCount: number;
+      estimatedSampleRate: number;
+      bandpassFilter: { setSampleRate: (rate: number) => void };
+      morphBandpassFilter: { setSampleRate: (rate: number) => void };
+      signalSplitter: { setSampleRate: (rate: number) => void };
+      beginAnalysisEpoch: () => void;
+      hasLastRawPulse: boolean;
+      lastRawPulseValue: number;
+      hasLastRawMorph: boolean;
+      lastRawMorphValue: number;
+    };
+
+    function rateProbe() {
+      const state = proc as unknown as RateInternals;
+      const hr = vi.spyOn(state.bandpassFilter, 'setSampleRate');
+      const morph = vi.spyOn(state.morphBandpassFilter, 'setSampleRate');
+      const vitals = vi.spyOn(state.signalSplitter, 'setSampleRate');
+      let t = 1000;
+      const feed = (hz: number, frames: number) => {
+        for (let i = 0; i < frames; i++) {
+          state.frameCount++;
+          state.updateSampleRate(t);
+          t += 1000 / hz;
+        }
+      };
+      return { state, hr, morph, vitals, feed };
+    }
+
+    it('no borra el estado IIR ante oscilaciones pasajeras del FPS estimado', () => {
+      const { state, hr, morph, vitals, feed } = rateProbe();
+      feed(30, 60);
+      feed(35, 10); // una sola ventana de 10 cuadros a distinta cadencia
+      feed(30, 60);
+      expect(hr).not.toHaveBeenCalled();
+      expect(morph).not.toHaveBeenCalled();
+      expect(vitals).not.toHaveBeenCalled();
+      expect(state.estimatedSampleRate).toBe(30);
+    });
+
+    it('adapta los tres filtros juntos cuando el nuevo FPS es sostenido', () => {
+      const { state, hr, morph, vitals, feed } = rateProbe();
+      feed(30, 60);
+      feed(35, 100);
+      expect(hr).toHaveBeenCalledTimes(1);
+      expect(morph).toHaveBeenCalledTimes(1);
+      expect(vitals).toHaveBeenCalledTimes(1);
+      expect(state.estimatedSampleRate).toBeGreaterThan(33);
+      expect(state.estimatedSampleRate).toBeLessThan(37);
+    });
+
+    it('se adapta enseguida a un salto grande y real del FPS de cámara', () => {
+      const { state, hr, morph, vitals, feed } = rateProbe();
+      feed(30, 60);
+      feed(60, 70);
+      expect(hr).toHaveBeenCalledTimes(1);
+      expect(morph).toHaveBeenCalledTimes(1);
+      expect(vitals).toHaveBeenCalledTimes(1);
+      expect(state.estimatedSampleRate).toBeGreaterThan(55);
+    });
+
+    it('no arrastra valores de limitación de pendiente entre épocas ópticas', () => {
+      const internal = proc as unknown as RateInternals;
+      internal.hasLastRawPulse = true;
+      internal.lastRawPulseValue = 100_000;
+      internal.hasLastRawMorph = true;
+      internal.lastRawMorphValue = -100_000;
+      internal.beginAnalysisEpoch();
+      expect(internal.hasLastRawPulse).toBe(false);
+      expect(internal.lastRawPulseValue).toBe(0);
+      expect(internal.hasLastRawMorph).toBe(false);
+      expect(internal.lastRawMorphValue).toBe(0);
+    });
   });
 
   it('reports NO_CONTACT and quality=0 on dark/empty frames', () => {

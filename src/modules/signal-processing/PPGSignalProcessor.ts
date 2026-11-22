@@ -177,6 +177,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private greenBaseline = 0;
   private blueBaseline = 0;
   private estimatedSampleRate: number = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE;
+  /** Candidato sostenido de frecuencia de cámara; evita vaciar IIR por jitter. */
+  private pendingSampleRateHz = 0;
+  private pendingSampleRateChecks = 0;
   private lastFrameTimestamp = 0;
   private lastAcquisitionTimestampMs = 0;
 
@@ -1372,12 +1375,37 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const median = fiTail[Math.floor(fiTail.length / 2)] ?? 33;
     const estimatedFps = clamp(1000 / median, CAPTURE_TIMING_DEFAULTS.minSampleRateHz, CAPTURE_TIMING_DEFAULTS.maxSampleRateHz);
 
-    if (Math.abs(estimatedFps - this.estimatedSampleRate) > 2) {
-      this.estimatedSampleRate = estimatedFps;
-      this.bandpassFilter.setSampleRate(this.estimatedSampleRate);
-      this.morphBandpassFilter.setSampleRate(this.estimatedSampleRate);
-      this.signalSplitter.setSampleRate(this.estimatedSampleRate);
+    const rateShift = Math.abs(estimatedFps - this.estimatedSampleRate);
+    if (rateShift <= CAPTURE_TIMING_DEFAULTS.filterRateMinDeltaHz) {
+      // Vuelve al régimen conocido: cancelar la candidatura sin resetear filtros.
+      this.pendingSampleRateChecks = 0;
+      this.pendingSampleRateHz = 0;
+      return;
     }
+    if (rateShift < CAPTURE_TIMING_DEFAULTS.filterRateMajorDeltaHz) {
+      // El FPS mediano puede oscilar alrededor de 30/33/35 con carga de Canvas.
+      // Sólo un régimen nuevo sostenido justifica reiniciar el filtro IIR.
+      if (
+        this.pendingSampleRateChecks > 0 &&
+        Math.abs(estimatedFps - this.pendingSampleRateHz) <=
+          CAPTURE_TIMING_DEFAULTS.filterRateCandidateToleranceHz
+      ) {
+        this.pendingSampleRateHz += 0.25 * (estimatedFps - this.pendingSampleRateHz);
+        this.pendingSampleRateChecks++;
+      } else {
+        this.pendingSampleRateHz = estimatedFps;
+        this.pendingSampleRateChecks = 1;
+      }
+      if (this.pendingSampleRateChecks < CAPTURE_TIMING_DEFAULTS.filterRateConfirmations) return;
+    }
+    // Salto mayor: ajuste inmediato. Desviación moderada: 3 medianas coherentes.
+    // La frecuencia de muestreo de la cámara NO se modifica, sólo el DSP.
+    this.pendingSampleRateChecks = 0;
+    this.pendingSampleRateHz = 0;
+    this.estimatedSampleRate = estimatedFps;
+    this.bandpassFilter.setSampleRate(this.estimatedSampleRate);
+    this.morphBandpassFilter.setSampleRate(this.estimatedSampleRate);
+    this.signalSplitter.setSampleRate(this.estimatedSampleRate);
   }
 
   private extractROI(imageData: ImageData, timestamp: number): ROIMetrics {
@@ -1410,6 +1438,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private beginAnalysisEpoch(): void {
     this.analysisEpoch++;
     this.analysisAnchor = null;
+    // Una época óptica nueva invalida el punto previo del limitador de pendiente:
+    // arrastrarlo desde otro régimen aplanaba el primer pulso observado.
+    this.hasLastRawPulse = false;
+    this.lastRawPulseValue = 0;
+    this.hasLastRawMorph = false;
+    this.lastRawMorphValue = 0;
     this.rawBuffer.reset(); this.filteredBuffer.reset();
     this.filteredTimestampBuffer.reset();
     this.redBuffer.reset(); this.greenBuffer.reset(); this.blueBuffer.reset();
@@ -1583,6 +1617,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.motionScore = 0;
     this.postMotionRecoveryUntilMs = 0;
     this.lastFrameTimestamp = 0;
+    this.pendingSampleRateHz = 0;
+    this.pendingSampleRateChecks = 0;
     this.lastLogTime = 0;
     this.underexposureEma = 0;
     this.consecutiveNoContactFrames = 0;
