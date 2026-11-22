@@ -30,6 +30,12 @@ const P = VITAL_THRESHOLDS.PIXEL_ROI;
 export const SILHOUETTE_MAX_SIDE = 128;
 /** Intervalo mínimo entre lecturas del cuadro (ms). */
 export const SILHOUETTE_MIN_INTERVAL_MS = 90;
+/**
+ * Cuando la colocación, adquisición y calidad ya son estables, el detector de
+ * contorno (SÓLO VISUAL) lee menos imágenes. El Worker PPG sigue procesando
+ * cada frame de cámara; esta optimización nunca altera sus muestras ni gates.
+ */
+export const SILHOUETTE_STABLE_INTERVAL_MS = 180;
 /** Constante de tiempo del suavizado temporal (ms). */
 export const SILHOUETTE_SMOOTH_TAU_MS = 170;
 /** Si no hay silueta válida durante este tiempo, el siguiente frame válido arranca de cero. */
@@ -465,7 +471,11 @@ export class FingerSilhouetteTracker {
    * Devuelve el objeto reutilizado (válido hasta la siguiente actualización) o
    * `null` si todavía no hay vídeo/canvas.
    */
-  update(source: HTMLVideoElement | null, nowMs: number): FingerSilhouette | null {
+  update(
+    source: HTMLVideoElement | null,
+    nowMs: number,
+    stablePreview = false,
+  ): FingerSilhouette | null {
     if (
       !source ||
       source.readyState < 2 ||
@@ -475,7 +485,12 @@ export class FingerSilhouetteTracker {
       return null;
     }
     const elapsed = nowMs - this.lastUpdate;
-    if (elapsed < this.minIntervalMs) {
+    // No ralentizar SEARCH/ALIGN ni el momento de conseguir pulso; sólo
+    // reducir la carga principal cuando el diagnóstico confirmó estabilidad.
+    const intervalMs = stablePreview
+      ? Math.max(this.minIntervalMs, SILHOUETTE_STABLE_INTERVAL_MS)
+      : this.minIntervalMs;
+    if (elapsed < intervalMs) {
       return this.silhouette.size > 0 ? this.silhouette : null;
     }
     this.lastUpdate = nowMs;

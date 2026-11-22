@@ -32,3 +32,18 @@
 - El fallo de 21-11-2026 fue una regresión del render; faltaban `nowMs` y `reduced`. Cualquier variable borrada exige check de tipos.
 - La apariencia del dedo no demuestra el rendimiento PPG. La aceptación clínica requiere muestras reales y un dispositivo de referencia.
 - El despliegue correcto de Vercel no sustituye la prueba funcional del botón Iniciar.
+
+## Ajuste incremental y medible del 21-11-2026 (feedback de campo)
+**Observación humana, no prueba clínica:** el usuario observa mejora clara en fluidez/estabilidad visual, pero reconoce detección de latidos algo menos sensible y dificultad persistente al ubicar la punta en la cámara. Esta versión debe conservarse como referencia de producto y toda corrección debe ser pequeña, revertible y respaldada por una comparación A/B en el mismo teléfono.
+
+**Hipótesis 1 — contención del hilo principal, pendiente de medir.** El visor calcula una silueta por segmentación de 128 px aproximadamente cada 90 ms, además del procesamiento por cámara y del render de pantalla. Los callbacks de vídeo ejecutan trabajo en el hilo principal y pueden sufrir demoras de aplicación; una revisión de validez de HR-PPG advierte que la configuración de captura, resolución y rendimiento del teléfono condicionan la calidad y la cadencia de los cuadros. Referencias:
+- MDN, `requestVideoFrameCallback` y ejecución en hilo principal: https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback
+- Revisión de validez frente a ECG: https://pmc.ncbi.nlm.nih.gov/articles/PMC10937558/
+- Robustez PPG en teléfono y fluctuación de FPS: https://pmc.ncbi.nlm.nih.gov/articles/PMC7181214/
+- Seguimiento de bloqueo de frames (W3C 2026): https://www.w3.org/TR/long-animation-frames/
+
+**Modificación A/B mínima:** la silueta gráfica conserva el ritmo rápido de ~90 ms mientras se busca contacto, se ajusta la punta o la calidad es baja. Sólo si el Worker y el estabilizador ya reportan READY y calidad >= 70, se actualiza esa *silueta visual* cada ~180 ms. No se reduce el FPS de cámara ni se modifica el Worker, el detector de latidos, las muestras, las ventanas DSP o las reglas fisiológicas. Al salir de READY, se recupera el ritmo rápido de inmediato.
+
+**Prueba exigida en el mismo equipo, con la misma luz y dedo, antes de atribuir mejoras:** medir tiempo desde Iniciar hasta primer latido aceptado, FPS efectivo de cámara y caídas, tiempo hasta READY, número de latidos aceptados/rechazados, pausas de ondas, tiempo hasta localizar el punto cómodo entre punta y yema, y errores de instrucciones. Comparar estable anterior frente a versión nueva con al menos tres repeticiones alternadas por condición, sin presentar esa muestra como validación clínica.
+
+**Decisión de seguridad:** si la cadencia real o el tiempo hasta primer latido empeora, retirar únicamente la modificación de frecuencia de silueta. No aumentar la permisividad clínica ni convertir una medición insuficiente en READY para mejorar la apariencia.

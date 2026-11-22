@@ -1,10 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   analyzeSilhouetteMask,
   cleanSilhouetteMask,
   createSilhouetteScratch,
   tissueMaskFromFrame,
   SILHOUETTE_MAX_SIDE,
+  SILHOUETTE_MIN_INTERVAL_MS,
+  SILHOUETTE_STABLE_INTERVAL_MS,
+  FingerSilhouetteTracker,
 } from '../fingerSilhouetteTracker';
 
 function ellipseMask(
@@ -154,5 +157,37 @@ describe('SILHOUETTE_MAX_SIDE — contrato público', () => {
   it('expone el lado mayor de trabajo', () => {
     expect(SILHOUETTE_MAX_SIDE).toBeGreaterThanOrEqual(64);
     expect(SILHOUETTE_MAX_SIDE).toBeLessThanOrEqual(128);
+  });
+});
+describe('FingerSilhouetteTracker — protección del rendimiento PPG', () => {
+  it('sólo reduce la lectura VISUAL de la imagen en estado estable, y vuelve enseguida al modo rápido', () => {
+    expect(SILHOUETTE_STABLE_INTERVAL_MS).toBeGreaterThan(SILHOUETTE_MIN_INTERVAL_MS);
+    let captures = 0;
+    const ctx = {
+      drawImage: () => { captures++; },
+      getImageData: () => ({
+        data: new Uint8ClampedArray(128 * 72 * 4),
+      }),
+    } as unknown as CanvasRenderingContext2D;
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockImplementation((() => ctx) as HTMLCanvasElement['getContext']);
+    try {
+      const tracker = new FingerSilhouetteTracker();
+      const video = { readyState: 4, videoWidth: 128, videoHeight: 72 } as HTMLVideoElement;
+      expect(tracker.update(video, 0, false)).not.toBeNull();
+      expect(captures).toBe(1);
+      // READY: no se repiten copias y segmentaciones cada 90 ms.
+      tracker.update(video, 100, true);
+      expect(captures).toBe(1);
+      tracker.update(video, 180, true);
+      expect(captures).toBe(2);
+      // Si el estado deja de ser fiable, recupera su intervalo original.
+      tracker.update(video, 280, false);
+      expect(captures).toBe(3);
+      tracker.update(video, 370, false);
+      expect(captures).toBe(4);
+    } finally {
+      getContext.mockRestore();
+    }
   });
 });

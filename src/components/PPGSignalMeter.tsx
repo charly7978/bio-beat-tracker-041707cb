@@ -569,7 +569,15 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // Recoge el borde durante la aproximación. Al sellarse la lente, el borde
       // puede desaparecer del encuadre y el tracker conserva el último perfil
       // fiable de este mismo stream para la salida visual.
-      const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, rafTimestamp) : null;
+      // Al completar una medición estable y de buena calidad, el trazado
+      // decorativo baja su frecuencia de lectura de imagen; el Worker PPG no.
+      // Al perder señal/posición vuelve al intervalo rápido de inmediato.
+      const stablePreview = p.isFingerDetected &&
+        p.diagnostics?.acquisitionStage === 'READY' &&
+        ev?.readiness === 'READY' && p.quality >= 70;
+      const silhouette = p.isMonitoring && hasVideo
+        ? tracker.update(video, rafTimestamp, stablePreview)
+        : null;
       const preview = previewSignalRef.current;
       const ready = hasContact && p.isFingerDetected &&
         p.diagnostics?.acquisitionStage === 'READY' &&
