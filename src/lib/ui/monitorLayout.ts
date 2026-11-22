@@ -82,7 +82,9 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const plotBottom = height - bottomReserve - (focus ? 0 : 2);
   const plotH = Math.max(60, plotBottom - plotY);
   const plot = { x: margin, y: plotY, w: width - margin * 2, h: plotH, centerY: plotY + plotH / 2 };
-  const metricsH = short ? 50 : 60;
+  // Dos filas de lecturas en móviles: cuatro columnas obligaban a usar
+  // tipografía microscópica en 320–390 px. El plot permanece como fondo HUD.
+  const metricsH = height < 620 ? 94 : height < 720 ? 102 : 112;
   const metrics = { x: margin, y: plotY + 6, w: plot.w, h: metricsH };
   const captureLaneH = Math.max(44, Math.min(52, Math.round(height * .055)));
   // El toolbar DOM se monta justo bajo las métricas y mide 48 px (.monitor-toolbar).
@@ -127,6 +129,24 @@ export function computeMonitorViewControls(layout: PpgLayout) {
     ? layout.plot.x
     : layout.plot.x + (inline ? controlWidth * .56 : 0);
   return { top, left, width };
+}
+
+/**
+ * Geometría legible de signos vitales en el HUD vertical (2 × 2).
+ * El cálculo es puro, sin lógica de medición: la cámara, el SQI y los picos
+ * mantienen su frecuencia y sus timestamps originales.
+ */
+export function compactVitalCardRects(metrics: PpgLayout['metrics']) {
+  const gutter = 6;
+  const inset = 1;
+  const cardW = (metrics.w - 2 * inset - gutter) / 2;
+  const cardH = (metrics.h - 2 * inset - gutter) / 2;
+  return Array.from({ length: 4 }, (_, index) => ({
+    x: metrics.x + inset + (index % 2) * (cardW + gutter),
+    y: metrics.y + inset + Math.floor(index / 2) * (cardH + gutter),
+    w: cardW,
+    h: cardH,
+  }));
 }
 
 /** Ambos canales comparten el mismo tiempo y ancho; se reserva espacio entre ellos. */
