@@ -3,6 +3,7 @@ import { CircularBuffer } from '../../utils/CircularBuffer';
 import { isPhysiologicalRR } from '../../utils/physio';
 import { buildRhythmPanel } from './ppgMonitorClinical';
 import { drawWaveRibbon3D } from './ppg3dProjection';
+import { compactVitalCardRects } from './monitorLayout';
 
 export const FONT_MONO = '"SF Mono", Consolas, "Roboto Mono", monospace';
 
@@ -480,7 +481,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     { label: 'PULSO', short: 'PULSO', value: state.displayBpm > 0 ? String(state.displayBpm) : '—', unit: 'BPM', color: COLORS.TEXT_PRIMARY, note: 'Frecuencia del pulso' },
     { label: 'SpO₂ · EXPERIMENTAL', short: 'SpO₂ EXP.', value: state.displaySpo2 > 0 ? String(state.displaySpo2) : '—', unit: '%', color: COLORS.SPO2, note: 'Sin validación clínica' },
     { label: 'PRESIÓN · EXPERIMENTAL', short: 'PA EXP.', value: state.displaySys > 0 && state.displayDia > 0 ? `${state.displaySys}/${state.displayDia}` : '—/—', unit: 'mmHg', color: COLORS.BP, note: state.props.bpStatus === 'REQUIRES_CALIBRATION' || state.props.bpStatus === 'CALIBRATION_EXPIRED' ? 'Requiere calibración' : 'Sin validación clínica' },
-    { label: 'RESPIRACIÓN', short: 'RESP.', value: rr > 0 ? String(Math.round(rr)) : '—', unit: 'rpm', color: '#d0e0ed', note: rr > 0 ? 'Estimación desde PPG' : state.props.isMonitoring ? 'Adquiriendo señal' : 'En espera' },
+    { label: 'RESPIRACIÓN', short: 'RESP.', value: rr > 0 ? String(Math.round(rr)) : '—', unit: 'rpm', color: '#f1d08a', note: rr > 0 ? 'Estimación desde PPG' : state.props.isMonitoring ? 'Adquiriendo señal' : 'En espera' },
   ];
   ctx.save();
   ctx.textAlign = 'left';
@@ -501,41 +502,67 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.restore();
     return;
   }
+  const compact = !stacked && metrics.h >= 90 && metrics.w < 800;
+  const compactCards = compact ? compactVitalCardRects(metrics) : null;
   const gap = stacked ? 10 : 5;
   const xInset = stacked ? 0 : 12;
   const cardW = stacked ? metrics.w : (metrics.w - xInset * 2 - gap * 3) / 4;
   const cardH = stacked ? (metrics.h - gap * 3) / 4 : metrics.h - 8;
   readings.forEach((r, i) => {
-    const x = metrics.x + xInset + (stacked ? 0 : i * (cardW + gap));
-    const y = metrics.y + (stacked ? i * (cardH + gap) : 4);
-    const pad = stacked ? 14 : 5;
-    const glass = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
-    glass.addColorStop(0, i === 0 ? '#1b3447' : '#162a3d');
-    glass.addColorStop(1, '#091827');
+    const rect = compactCards?.[i];
+    const x = rect?.x ?? metrics.x + xInset + (stacked ? 0 : i * (cardW + gap));
+    const y = rect?.y ?? metrics.y + (stacked ? i * (cardH + gap) : 4);
+    const w = rect?.w ?? cardW;
+    const h = rect?.h ?? cardH;
+    const pad = compact ? 12 : stacked ? 14 : 5;
+    const glass = ctx.createLinearGradient(x, y, x + w, y + h);
+    // Cristal tintado: conserva contraste real de las cifras sin cubrir la onda.
+    glass.addColorStop(0, i === 0 ? 'rgba(28, 61, 66, 0.94)' : 'rgba(23, 38, 57, 0.93)');
+    glass.addColorStop(1, 'rgba(6, 17, 31, 0.96)');
     ctx.fillStyle = glass;
     ctx.beginPath();
-    ctx.roundRect(x, y, cardW, cardH, 10);
+    ctx.roundRect(x, y, w, h, compact ? 12 : 10);
     ctx.fill();
-    ctx.strokeStyle = i === 0 ? '#4a9bb2' : '#385b74';
+    ctx.strokeStyle = i === 0 ? 'rgba(112, 228, 195, 0.57)' : i === 1
+      ? 'rgba(105, 215, 246, 0.46)' : i === 2
+      ? 'rgba(181, 166, 255, 0.46)' : 'rgba(240, 202, 128, 0.44)';
     ctx.lineWidth = 1;
     ctx.stroke();
+    // Reflejo y línea de canal; sin animaciones que parezcan latidos.
+    ctx.fillStyle = r.color;
+    ctx.fillRect(x + (compact ? 12 : 9), y + 1.5, compact ? 27 : 16, 2);
 
-    const center = x + cardW / 2;
+    const center = x + w / 2;
     const label = stacked ? r.label : r.short;
-    const maxWidth = cardW - pad * 2;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#f0faff';
-    fitLabel(ctx, label, maxWidth, stacked ? 12 : 11, '600');
-    ctx.fillText(label, center, y + (stacked ? 17 : 13));
+    const maxWidth = w - pad * 2;
+    if (compact) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#d6e7f1';
+      fitLabel(ctx, label, maxWidth, 10, '600');
+      ctx.fillText(label, x + pad, y + 15);
 
-    const valueSize = stacked ? Math.min(i === 2 ? 29 : 36, cardH * .44) : Math.min(i === 2 ? 23 : 29, cardH * .42);
-    fitLabel(ctx, r.value, maxWidth, valueSize, '600');
-    ctx.fillStyle = r.value.startsWith('—') ? '#a2bac9' : r.color;
-    ctx.fillText(r.value, center, y + cardH * .72);
-
-    ctx.font = `10px ${FONT_MONO}`;
-    ctx.fillStyle = '#c3ddec';
-    ctx.fillText(r.unit, center, y + cardH - 6);
+      const valueText = r.value;
+      const valueSize = Math.min(i === 2 ? 22 : 25, h * .52);
+      ctx.fillStyle = valueText.startsWith('—') ? '#a2bac9' : r.color;
+      fitLabel(ctx, valueText, maxWidth - 34, valueSize, '650');
+      ctx.fillText(valueText, x + pad, y + h - 9);
+      ctx.textAlign = 'right';
+      ctx.font = `9px ${FONT_MONO}`;
+      ctx.fillStyle = '#bbd2df';
+      ctx.fillText(r.unit, x + w - 9, y + h - 10);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#eff8ff';
+      fitLabel(ctx, label, maxWidth, stacked ? 12 : 11, '600');
+      ctx.fillText(label, center, y + (stacked ? 17 : 13));
+      const valueSize = stacked ? Math.min(i === 2 ? 29 : 36, h * .44) : Math.min(i === 2 ? 23 : 29, h * .42);
+      fitLabel(ctx, r.value, maxWidth, valueSize, '600');
+      ctx.fillStyle = r.value.startsWith('—') ? '#a2bac9' : r.color;
+      ctx.fillText(r.value, center, y + h * .72);
+      ctx.font = `10px ${FONT_MONO}`;
+      ctx.fillStyle = '#c3ddec';
+      ctx.fillText(r.unit, center, y + h - 6);
+    }
   });
   ctx.restore();
 }
