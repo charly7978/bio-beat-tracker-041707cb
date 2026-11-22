@@ -13,9 +13,10 @@ vi.mock('@/utils/logger', () => ({
 }));
 
 type Controls = Record<string, string | number | boolean>;
-function camera(options: { ignore?: (entry: Controls) => boolean; reject?: (entry: Controls) => boolean; torchSyntax?: 'fourth' | 'stale'; unsupported?: boolean } = {}) {
+function camera(options: { ignore?: (entry: Controls) => boolean; reject?: (entry: Controls) => boolean; torchSyntax?: 'fourth' | 'stale'; unsupported?: boolean; focusModes?: string[] } = {}) {
+  const focusModes = options.focusModes ?? ['continuous', 'manual'];
   const settings: Controls = {
-    exposureMode: 'continuous', whiteBalanceMode: 'continuous', focusMode: 'continuous',
+    exposureMode: 'continuous', whiteBalanceMode: 'continuous', focusMode: focusModes.includes('continuous') ? 'continuous' : (focusModes[0] ?? 'manual'),
     iso: 120, exposureTime: 15, colorTemperature: 5100, focusDistance: 5, frameRate: 30,
   };
   const calls: Controls[] = [];
@@ -24,7 +25,7 @@ function camera(options: { ignore?: (entry: Controls) => boolean; reject?: (entr
     getSettings: () => ({ ...settings }),
     getCapabilities: () => options.unsupported ? {} : {
       exposureMode: ['continuous', 'manual'], whiteBalanceMode: ['continuous', 'manual'],
-      focusMode: ['continuous', 'manual'], focusDistance: { min: 2.5, max: 10 },
+      focusMode: focusModes, focusDistance: { min: 2.5, max: 10 },
       iso: { min: 25, max: 800 }, exposureTime: { min: 1, max: 100 },
       exposureCompensation: { min: -2, max: 2 }, colorTemperature: { min: 2000, max: 8000 },
       frameRate: { min: 15, max: 30 }, torch: true,
@@ -86,10 +87,26 @@ describe('CameraView: controles y ciclo de adquisición', () => {
     expect(h.ready).toHaveBeenCalledWith(c.stream);
     expect(c.calls).toContainEqual({ exposureMode: 'continuous' });
     expect(c.calls).toContainEqual({ whiteBalanceMode: 'continuous' });
-    const mode = c.calls.findIndex(entry => entry.focusMode === 'manual');
-    expect(c.calls[mode + 1]).toEqual({ focusDistance: 2.5 });
+    expect(c.calls).toContainEqual({ focusMode: 'continuous' });
+    expect(c.calls.some(entry => entry.focusMode === 'manual' || 'focusDistance' in entry)).toBe(false);
     expect(c.calls.some(entry => 'iso' in entry || 'exposureCompensation' in entry || 'exposureTime' in entry)).toBe(false);
     expect(h.ref.current?.getAcquisitionState()).toEqual({ revision: 1, settling: false });
+  });
+
+  it('sin autofoco continuo no fuerza el modo manual ni una distancia extrema', async () => {
+    const c = camera({ focusModes: ['manual'] });
+    const h = await renderCamera(vi.fn().mockResolvedValue(c.stream));
+    expect(h.ready).toHaveBeenCalledWith(c.stream);
+    expect(c.calls.some(entry => 'focusMode' in entry || 'focusDistance' in entry)).toBe(false);
+    expect(c.settings.focusDistance).toBe(5);
+  });
+
+  it('si el driver ignora el autofoco continuo no fuerza un enfoque manual', async () => {
+    const c = camera({ ignore: entry => entry.focusMode === 'continuous' });
+    const h = await renderCamera(vi.fn().mockResolvedValue(c.stream));
+    expect(h.ready).toHaveBeenCalledWith(c.stream);
+    expect(c.calls).toContainEqual({ focusMode: 'continuous' });
+    expect(c.calls.some(entry => entry.focusMode === 'manual' || 'focusDistance' in entry)).toBe(false);
   });
 
   it('fija los valores medidos antes del modo manual sin salto hacia un rojo objetivo', async () => {

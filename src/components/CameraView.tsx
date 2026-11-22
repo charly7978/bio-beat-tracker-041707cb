@@ -154,14 +154,11 @@ async function stabilizeTrack(track: MediaStreamTrack, isCurrent: () => boolean,
   }
   // AE/AWB remain continuous throughout placement. Only focus can be fixed now.
   await restoreAutomatic(track, isCurrent, markChange);
-  if (caps.focusMode?.includes('manual')) {
-    if (await applyCameraStep(track, { focusMode: 'manual' }, 'foco manual', isCurrent, markChange)) {
-      const near = caps.focusDistance?.min;
-      if (typeof near === 'number' && Number.isFinite(near)) {
-        await applyCameraStep(track, { focusDistance: near }, 'distancia de foco', isCurrent, markChange);
-      }
-    }
-  } else if (caps.focusMode?.includes('continuous')) {
+  // Prefer autofocus during placement: a fingertip held obliquely may move
+  // between optical planes. In image-capture APIs, minimum focusDistance is
+  // not the nearest focus; forcing that value can leave the finger defocused.
+  // On devices without continuous AF, preserve the driver's existing focus.
+  if (caps.focusMode?.includes('continuous')) {
     await applyCameraStep(track, { focusMode: 'continuous' }, 'foco continuo', isCurrent, markChange);
   }
 }
