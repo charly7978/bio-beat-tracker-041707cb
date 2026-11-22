@@ -7,35 +7,12 @@
  */
 import type { PpgRenderState } from './ppgCanvasRenderer';
 import type { PreviewWellScene } from './ppg3dProjection';
-import { projectWellUV } from './fingerPlacementOverlay';
+import { normalizePpgOpticalRoi, projectWellUV } from './fingerPlacementOverlay';
 
-export interface DiagnosticUvRect {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
+export type DiagnosticUvRect = NonNullable<ReturnType<typeof normalizePpgOpticalRoi>>;
 
-type PixelRoi = { x: number; y: number; width: number; height: number };
-type FrameSize = { width: number; height: number };
-
-const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
-
-/** ROI del Worker a coordenadas normalizadas del cuadro completo, sin recorte. */
-export function normalizeDiagnosticRoi(
-  roi?: PixelRoi,
-  frame?: FrameSize,
-): DiagnosticUvRect | null {
-  if (!roi || !frame) return null;
-  const values = [roi.x, roi.y, roi.width, roi.height, frame.width, frame.height];
-  if (!values.every(Number.isFinite) || frame.width <= 0 || frame.height <= 0 ||
-      roi.width <= 0 || roi.height <= 0) return null;
-  const left = clamp01(roi.x / frame.width);
-  const top = clamp01(roi.y / frame.height);
-  const right = clamp01((roi.x + roi.width) / frame.width);
-  const bottom = clamp01((roi.y + roi.height) / frame.height);
-  return right > left && bottom > top ? { left, top, right, bottom } : null;
-}
+/** Comparte exactamente el mismo transformador de coordenadas que el visor. */
+export const normalizeDiagnosticRoi = normalizePpgOpticalRoi;
 
 export function drawPpgGeometryDiagnostics(
   ctx: CanvasRenderingContext2D,
@@ -108,7 +85,9 @@ export function drawPpgGeometryDiagnostics(
 
   const sourceRatio = video && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : 0;
   const workerRatio = frame && frame.height > 0 ? frame.width / frame.height : 0;
-  const ratioMismatch = sourceRatio > 0 && workerRatio > 0 &&
+  // useFrameLoop escala el VIDEO COMPLETO al lienzo del Worker; no lo gira.
+  // El cambio de aspecto es esperado; u=x/W y v=y/H conservan sus ejes.
+  const nonUniformScale = sourceRatio > 0 && workerRatio > 0 &&
     Math.abs(sourceRatio / workerRatio - 1) > 0.03;
   const status = silhouette
     ? silhouette.exact ? 'ACTUAL' : silhouette.retained ? 'RETENIDA' : 'SIN BORDE'
@@ -117,7 +96,7 @@ export function drawPpgGeometryDiagnostics(
     'DIAGNOSTICO PPG | CIAN=ROI ROSA=DEDO',
     'AMARILLO=D CENTROIDE | BLANCO=G GUIA',
     `SILUETA ${status} | ROI ${roi ? 'VISIBLE' : 'NO DISPONIBLE'}`,
-    `VIDEO ${video?.videoWidth ?? 0}x${video?.videoHeight ?? 0} | WORKER ${frame?.width ?? 0}x${frame?.height ?? 0}${ratioMismatch ? ' !FORMATO DISTINTO' : ''}`,
+    `VIDEO ${video?.videoWidth ?? 0}x${video?.videoHeight ?? 0} / DSP ${frame?.width ?? 0}x${frame?.height ?? 0} ${nonUniformScale ? 'ESCALA X/Y' : 'SIN GIRO'}`,
   ];
   const x = plot.x + 8;
   const y = plot.y + 8;
@@ -128,7 +107,7 @@ export function drawPpgGeometryDiagnostics(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   rows.forEach((line, i) => {
-    ctx.fillStyle = i === 3 && ratioMismatch ? '#ff9a74' : '#e8f2f5';
+    ctx.fillStyle = '#e8f2f5';
     ctx.fillText(line, x, y + i * 14, textWidth - 8);
   });
   ctx.restore();

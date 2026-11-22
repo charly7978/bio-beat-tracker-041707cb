@@ -25,6 +25,7 @@ import {
   HEART_BEAT_SCALE,
   previewBeatEnvelope,
   previewAdaptiveExpansion,
+  previewFingerMorphTarget,
   HEART_BEAT_GLOW_MAX,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
@@ -663,6 +664,26 @@ describe('visor de captura frontal', () => {
     });
   });
 
+  describe('seguridad del contorno geométrico (nunca afecta la PPG)', () => {
+    it('si el tejido toca el borde de captura no copia un dedo cortado', () => {
+      const fragment = {
+        exact: true, confidence: 0.91, retained: false,
+        uLeft: 0, uRight: 0.83, vTop: 0.09, vBottom: 0.9,
+      } as FingerSilhouette;
+      expect(previewFingerMorphTarget(true, fragment)).toBe(0);
+      expect(previewFingerMorphTarget(false, fragment)).toBe(0);
+      expect(previewFingerMorphTarget(true, { ...fragment, uLeft: NaN })).toBe(0);
+    });
+    it('mantiene el contorno visible bien observado sin cambiar ninguna medición', () => {
+      const complete = {
+        exact: true, confidence: 0.92, retained: false,
+        uLeft: 0.19, uRight: 0.84, vTop: 0.12, vBottom: 1,
+      } as FingerSilhouette;
+      expect(previewFingerMorphTarget(true, complete)).toBeCloseTo(0.92, 6);
+      expect(previewFingerMorphTarget(true, null)).toBe(0);
+    });
+  });
+
   describe('corazón — mórfico dedo→corazón y latido real', () => {
     it('genera un corazón cerrado, con un punto mínimo inferior (punta) y anchura máxima arriba', () => {
       const cx = 100, cy = 100, hw = 40, hh = 40;
@@ -913,6 +934,38 @@ describe('visor de captura frontal', () => {
       state.reducedMotion = true;
       const reduced = buildPreviewWellScene(state, video, { ...anim, beatPulse: 1 });
       expect(reduced.beatPulse).toBe(0);
+    });
+
+    it('la captura 480×640 conserva ROI y guía en los ejes del Worker 320×240', () => {
+      const state = makeState();
+      state.props = {
+        isMonitoring: true, isFingerDetected: true, quality: 73,
+        diagnostics: {
+          acquisitionStage: 'READY',
+          roi: { x: 48, y: 72, width: 96, height: 96 },
+          frameSize: { width: 320, height: 240 },
+          placementEvidence: {
+            readiness: 'READY', pressure: 'IDEAL', placement: 'EDGE',
+            centroid: { x: 0.70, y: 0.54 }, alignment: 0.45,
+            seal: 0.25, pulsatility: 0.8,
+            guidance: { action: 'HOLD' },
+            etiology: { cause: 'OPTIMAL', alternatives: [] },
+          },
+        },
+      } as unknown as PpgRenderState['props'];
+      const video = { readyState: 4, videoWidth: 480, videoHeight: 640 } as HTMLVideoElement;
+      const scene = buildPreviewWellScene(state, video, { alpha: 1, expansion: 0.8 });
+      // ROI centro (96/320, 120/240): no se debe rotar ni invertir.
+      expect(scene.view.target.u).toBeCloseTo(0.30, 6);
+      expect(scene.view.target.v).toBeCloseTo(0.50, 6);
+      expect(scene.view.ghost.u).toBeCloseTo(0.70, 6);
+      expect(scene.view.ghost.v).toBeCloseTo(0.54, 6);
+      expect(scene.view.phase).toBe('LOCKED');
+      expect(scene.heartPolygon).toBeNull();
+
+      // Una cámara no lista no puede inyectar en la guía el ROI antiguo.
+      const offline = buildPreviewWellScene(state, null, { alpha: 1, expansion: 0.8 });
+      expect(offline.view.phase).toBe('INACTIVE');
     });
 
     it('la apertura sigue la calidad de la señal sin exigir cubrir toda la lente', () => {

@@ -4,6 +4,7 @@ import {
   WELL_VEIL,
   deriveWellGuide,
   fingerprintRidges,
+  normalizePpgOpticalRoi,
   frameToCrop,
   projectWellUV,
   wellVeilAt,
@@ -302,6 +303,46 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
     expect(v.instruction).toContain('ESTABLE');
   });
 
+  it('al tener pulso utilizable la huella señala el ROI realmente medido', () => {
+    const v = view({
+      roiCenter: { u: 0.38, v: 0.46 },
+      evidence: evidence({
+        placement: 'EDGE', readiness: 'READY',
+        centroid: { x: 0.69, y: 0.54 },
+        guidance: { ...evidence().guidance, action: 'HOLD' },
+      }),
+    });
+    expect(v.phase).toBe('LOCKED');
+    expect(v.target).toEqual({ u: 0.38, v: 0.46 });
+    expect(v.ghost).toEqual({ u: 0.69, v: 0.54 });
+    expect(v.ghostVisible).toBe(false);
+  });
+
+  it('el ROI no anula una orden legítima del sistema de recentrar', () => {
+    const v = view({
+      roiCenter: { u: 0.38, v: 0.46 },
+      acquisitionStage: 'STABILIZING',
+      evidence: evidence({
+        placement: 'EDGE', readiness: 'ALIGNING',
+        centroid: { x: 0.70, y: 0.55 },
+        guidance: { ...evidence().guidance, action: 'CENTER' },
+      }),
+    });
+    expect(v.phase).toBe('ALIGN');
+    expect(v.target).toEqual({ u: 0.5, v: 0.5 });
+    expect(v.ghostVisible).toBe(true);
+  });
+
+  it('en presión alta indica ajustar apoyo sin perseguir el dibujo', () => {
+    const v = view({
+      roiCenter: { u: 0.44, v: 0.42 },
+      evidence: evidence({ readiness: 'PRESSURE', pressure: 'HEAVY' }),
+    });
+    expect(v.instruction).toBe('SUELTA UN POCO');
+    expect(v.detail).toMatch(/SIN MOVER EL DEDO/);
+    expect(v.target).toEqual({ u: 0.44, v: 0.42 });
+  });
+
   it('con contacto parcial sin fallo de centrado no solicita cubrir más lente', () => {
     const v = view({
       acquisitionStage: 'STABILIZING',
@@ -353,6 +394,20 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
     const b = view({ reducedMotion: true, nowMs: 900 });
     expect(a.scan).toBe(b.scan);
     expect(a.breath).toBe(1);
+  });
+});
+
+describe('transformación óptica: worker 320×240 y vídeo vertical 480×640', () => {
+  it('conserva los ejes normalizados aunque la cámara se escale sin uniformidad', () => {
+    // useFrameLoop usa drawImage(video, 0, 0, 320, 240), sin rotación.
+    // El punto (80,60) del DSP sigue siendo (0.25,0.25) del vídeo.
+    const r = normalizePpgOpticalRoi(
+      { x: 80, y: 60, width: 80, height: 60 },
+      { width: 320, height: 240 },
+    );
+    expect(r).toEqual({ left: 0.25, top: 0.25, right: 0.5, bottom: 0.5 });
+    expect((r!.left * 480)).toBe(120);
+    expect((r!.top * 640)).toBe(160);
   });
 });
 

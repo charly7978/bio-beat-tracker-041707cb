@@ -120,6 +120,8 @@ export interface WellGuideInput {
   acquisitionStage?: string;
   /** ¿Hay imagen de cámara disponible? Sin ella no hay nada que alinear. */
   hasVideo: boolean;
+  /** Centro del ROI que realmente usa el Worker; misma normalización u,v. */
+  roiCenter?: { u: number; v: number } | null;
   /** Reloj del render (ms) para la animación. */
   nowMs: number;
   /** Latido real [0..1] (barrido del monitor) para el pulso de confirmación. */
@@ -173,6 +175,32 @@ export interface WellGuideView {
   lock: number;
   /** Respiración lenta [0.85..1]. */
   breath: number;
+}
+
+export interface PpgOpticalRoiRect {
+  x: number; y: number; width: number; height: number;
+}
+export interface PpgOpticalFrameSize { width: number; height: number; }
+export interface PpgNormalizedRect { left: number; top: number; right: number; bottom: number; }
+
+/**
+ * Fuente única: el Worker recibe el vídeo completo mediante drawImage a un
+ * lienzo 320×240. No se intercambian ejes ni se recorta el campo: el escalado
+ * puede ser NO uniforme, pero las coordenadas normalizadas son las mismas.
+ * Si useFrameLoop cambia su encuadre, actualizar este contrato y sus tests.
+ */
+export function normalizePpgOpticalRoi(
+  roi?: PpgOpticalRoiRect,
+  frame?: PpgOpticalFrameSize,
+): PpgNormalizedRect | null {
+  if (!roi || !frame) return null;
+  if (![roi.x, roi.y, roi.width, roi.height, frame.width, frame.height].every(Number.isFinite)
+    || frame.width <= 0 || frame.height <= 0 || roi.width <= 0 || roi.height <= 0) return null;
+  const left = clamp01(roi.x / frame.width);
+  const top = clamp01(roi.y / frame.height);
+  const right = clamp01((roi.x + roi.width) / frame.width);
+  const bottom = clamp01((roi.y + roi.height) / frame.height);
+  return right > left && bottom > top ? { left, top, right, bottom } : null;
 }
 
 /** Normaliza una coordenada del frame completo a coordenada del recorte. */
@@ -243,8 +271,15 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   const requestsCenter = evidence.guidance.action === 'CENTER' ||
     evidence.guidance.action === 'REPOSITION';
   if (!requestsCenter && evidence.placement !== 'NO_FINGER') {
-    target.u = ghost.u;
-    target.v = ghost.v;
+    // La huella señala la zona que está alimentando la medición, no sólo
+    // el centro de toda la mancha roja. Ante ROI ausente/incorrecto, conserva
+    // el centroide del Worker. Nunca pide mover un contacto ya utilizable.
+    const roi = input.roiCenter;
+    const useRoi = !!roi && Number.isFinite(roi.u) && Number.isFinite(roi.v) &&
+      roi.u >= 0 && roi.u <= 1 && roi.v >= 0 && roi.v <= 1 &&
+      (evidence.readiness === 'READY' || evidence.readiness === 'PRESSURE');
+    target.u = useRoi ? roi.u : ghost.u;
+    target.v = useRoi ? roi.v : ghost.v;
   }
   const correction = { u: 0.5 - rawU, v: 0.5 - rawV };
   const offset = Math.hypot(correction.u, correction.v);
@@ -291,7 +326,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
       : phase === 'ALIGN'
         ? `ACOPLAMIENTO ÓPTICO ${Math.round(coverage * 100)}%`
         : phase === 'PRESSURE'
-          ? evidence.pressure === 'HEAVY' ? 'AFLOJA SIN RETIRAR EL DEDO' : 'PRUEBA PUNTA O YEMA SUAVEMENTE'
+          ? evidence.pressure === 'HEAVY' ? 'SIN MOVER EL DEDO · AFLOJA' : 'SIN MOVERLO · APOYA SUAVE'
           : phase === 'SETTLING'
             ? 'REUNIENDO SEÑAL'
           : 'MANTÉN EL DEDO ASÍ';

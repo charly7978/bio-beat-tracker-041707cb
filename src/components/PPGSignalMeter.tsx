@@ -28,6 +28,7 @@ import {
   drawPreviewWellText,
   previewBeatEnvelope,
   previewAdaptiveExpansion,
+  previewFingerMorphTarget,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
@@ -601,8 +602,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const targetExpansion = previewAdaptiveExpansion(
         hasContact, silhouette, signalStrengthNow, p.quality ?? 0, ready,
       );
-      const targetMorph = hasContact && silhouette &&
-        (silhouette.exact || silhouette.retained) ? 1 : 0;
+      const targetMorph = previewFingerMorphTarget(hasContact, silhouette);
       const targetHeart = 0; // Contrato del visor: nunca transforma el dedo en corazón.
       const beatPulse = ready ? previewBeatEnvelope(rafTimestamp, preview.beatAt) : 0;
 

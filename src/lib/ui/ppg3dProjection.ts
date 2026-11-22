@@ -22,6 +22,7 @@ import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import type { FingerSilhouette } from './fingerSilhouetteTracker';
 import {
   WELL_VEIL,
+  normalizePpgOpticalRoi,
   deriveWellGuide,
   drawWellFingerprintGuide,
   drawWellGuideText,
@@ -737,13 +738,9 @@ export function mapCapturePreviewRoi(
   frame: { width: number; height: number } | undefined,
   video: CapturePreviewRect,
 ): CapturePreviewRect | null {
-  if (!roi || !frame || ![roi.x, roi.y, roi.width, roi.height, frame.width, frame.height].every(Number.isFinite)
-    || frame.width <= 0 || frame.height <= 0 || roi.width <= 0 || roi.height <= 0) return null;
-  const left = clamp(roi.x / frame.width, 0, 1);
-  const top = clamp(roi.y / frame.height, 0, 1);
-  const right = clamp((roi.x + roi.width) / frame.width, 0, 1);
-  const bottom = clamp((roi.y + roi.height) / frame.height, 0, 1);
-  if (right <= left || bottom <= top) return null;
+  const mapped = normalizePpgOpticalRoi(roi, frame);
+  if (!mapped) return null;
+  const { left, top, right, bottom } = mapped;
   return { x: video.x + left * video.w, y: video.y + top * video.h,
     w: (right - left) * video.w, h: (bottom - top) * video.h };
 }
@@ -912,6 +909,29 @@ export function previewAdaptiveExpansion(
   const optical = Math.max(clamp(strength, 0, 1), clamp(quality / 100, 0, 1));
   return clamp(0.26 + 0.22 * spatial + 0.26 * optical + (ready ? 0.20 : 0),
     0.16, observed ? 0.94 : 0.64);
+}
+
+/**
+ * Confianza exclusivamente VISUAL del contorno: el pulso y la presión jamás
+ * dependen de este valor. Si la máscara toca la parte superior o ambos lados
+ * del sensor, el contorno probablemente está recortado por el encuadre.
+ * En ese caso el dibujo vuelve gradualmente al dedo anatómico completo.
+ * El borde inferior se permite (la mano suele continuar fuera del cuadro).
+ */
+export function previewFingerMorphTarget(
+  contact: boolean,
+  silhouette: FingerSilhouette | null,
+): number {
+  if (!contact || !silhouette || (!silhouette.exact && !silhouette.retained)) return 0;
+  if (![silhouette.uLeft, silhouette.uRight, silhouette.vTop, silhouette.confidence]
+    .every(Number.isFinite)) return 0;
+  const margin = Math.min(
+    clamp(silhouette.uLeft, 0, 1),
+    1 - clamp(silhouette.uRight, 0, 1),
+    clamp(silhouette.vTop, 0, 1),
+  );
+  const edgeConfidence = smoothstep01((margin - 0.005) / 0.045);
+  return clamp(silhouette.confidence, 0, 1) * edgeConfidence;
 }
 
 /** La envolvente existe sólo DESPUÉS del pico aceptado; jamás antes. */
@@ -1620,8 +1640,15 @@ export function buildPreviewWellScene(
   const opticalBeat = validBeat
     ? clamp(anim?.beatPulse ?? 0, 0, 1) * opticalStrength * (0.4 + 0.6 * opticalQuality)
     : 0;
+  const normalizedRoi = hasVideo
+    ? normalizePpgOpticalRoi(p.diagnostics?.roi, p.diagnostics?.frameSize)
+    : null;
   const view = deriveWellGuide({
     evidence,
+    roiCenter: normalizedRoi
+      ? { u: (normalizedRoi.left + normalizedRoi.right) / 2,
+          v: (normalizedRoi.top + normalizedRoi.bottom) / 2 }
+      : null,
     acquisitionStage: p.diagnostics?.acquisitionStage,
     hasVideo,
     nowMs: Number.isFinite(state.now) ? state.now : 0,

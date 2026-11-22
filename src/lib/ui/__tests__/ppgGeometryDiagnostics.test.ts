@@ -20,6 +20,14 @@ describe('diagnóstico geométrico — ROI del Worker al encuadre', () => {
     )).toBeNull();
   });
 
+  it('usa la misma normalización que la diana de colocación', () => {
+    const roi = { x: 48, y: 70, width: 80, height: 100 };
+    const frame = { width: 320, height: 240 };
+    expect(normalizeDiagnosticRoi(roi, frame)).toEqual({
+      left: 0.15, top: 70 / 240, right: 0.4, bottom: 170 / 240,
+    });
+  });
+
   it('rechaza valores inválidos sin provocar fallos del monitor', () => {
     expect(normalizeDiagnosticRoi()).toBeNull();
     expect(normalizeDiagnosticRoi(
