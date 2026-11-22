@@ -21,11 +21,7 @@ export function ActionButtons({ isMonitoring, onStartMeasurement, onReset }: Act
         type="button"
         aria-label={isMonitoring ? 'Detener y guardar medición' : 'Iniciar medición'}
         onClick={onStartMeasurement}
-        className={`group flex items-center justify-center gap-2 font-bold text-xs tracking-widest uppercase transition-all duration-200 border-r border-white/5 active:scale-[0.98] ${
-          isMonitoring
-            ? 'bg-red-500/15 hover:bg-red-500/25 text-red-400'
-            : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400'
-        }`}
+        className={`monitor-primary-control group flex items-center justify-center gap-2 font-bold text-xs tracking-widest uppercase ${isMonitoring ? 'is-stopping' : 'is-starting'}`}
       >
         {isMonitoring ? (
           <>
@@ -44,7 +40,7 @@ export function ActionButtons({ isMonitoring, onStartMeasurement, onReset }: Act
         type="button"
         aria-label="Reiniciar medición"
         onClick={onReset}
-        className="flex items-center justify-center gap-2 font-semibold text-xs tracking-wider uppercase text-zinc-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] active:scale-[0.98] transition-all duration-200"
+        className="monitor-reset-control flex items-center justify-center gap-2 font-semibold text-xs tracking-wider uppercase"
       >
         <RotateCcw className="w-3.5 h-3.5 text-zinc-400 group-hover:text-white" />
         <span>REINICIAR</span>
