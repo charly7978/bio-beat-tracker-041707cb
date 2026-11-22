@@ -97,9 +97,9 @@ const C = {
   signal: '126, 224, 180', // verde ECG (identidad de la señal)
   signalBright: '178, 240, 202',
   arr: '239, 92, 72',
-  cyan: '226, 176, 122', // ámbar suave en vez de cian
-  horizon: '240, 184, 112',
-  gridMinor: '198, 176, 146', // papel milimetrado cálido
+  cyan: '112, 220, 238', // cian frío de instrumentación
+  horizon: '120, 210, 241',
+  gridMinor: '134, 183, 210', // grilla sobre zafiro
 };
 
 export function makeProjector(state: PpgRenderState): Projector {
@@ -156,13 +156,13 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
   const floor = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-  floor.addColorStop(0, '#17120f');
-  floor.addColorStop(.46, '#241c16');
-  floor.addColorStop(.69, '#1a1d18');
-  floor.addColorStop(1, '#0b0908');
+  floor.addColorStop(0, '#0c1d31');
+  floor.addColorStop(.46, '#162e49');
+  floor.addColorStop(.69, '#10283f');
+  floor.addColorStop(1, '#071525');
   ctx.fillStyle = floor;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-  ctx.strokeStyle = '#5a4a3a';
+  ctx.strokeStyle = '#35607c';
   ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
   ctx.restore();
 }
@@ -534,11 +534,11 @@ export function drawWaveRibbon3D(
       if (d1Curr < 0 && d1Next > d1Curr && d1Next < 0 && v > geom.midValue) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(232, 186, 112, 0.6)';
+        ctx.fillStyle = 'rgba(139, 225, 247, 0.6)';
         ctx.fill();
         if (quality > 70) {
           ctx.font = `7px ${FONT}`;
-          ctx.fillStyle = 'rgba(232, 186, 112, 0.85)';
+          ctx.fillStyle = 'rgba(139, 225, 247, 0.85)';
           ctx.fillText('DIC', p.x, p.y - 7);
         }
       }
@@ -1507,8 +1507,8 @@ function drawOpticalChamberRecess(
   // 1) Pared izquierda hundida (ocluida hacia la profundidad). Su opacidad
   // obedece a `frameAlpha`: con la ventana chiquita no manda un marco oscuro.
   const wallL = ctx.createLinearGradient(fl.x, fl.y, bl.x, bl.y);
-  wallL.addColorStop(0, `rgba(18, 13, 9, ${(0.70 * frameAlpha).toFixed(3)})`);
-  wallL.addColorStop(1, `rgba(8, 5, 3, ${(0.90 * frameAlpha).toFixed(3)})`);
+  wallL.addColorStop(0, `rgba(12, 28, 45, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallL.addColorStop(1, `rgba(5, 16, 31, ${(0.90 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(fl.x, fl.y);
   ctx.lineTo(bl.x, bl.y);
@@ -1520,8 +1520,8 @@ function drawOpticalChamberRecess(
 
   // 2) Pared derecha hundida
   const wallR = ctx.createLinearGradient(fr.x, fr.y, br.x, br.y);
-  wallR.addColorStop(0, `rgba(14, 10, 7, ${(0.70 * frameAlpha).toFixed(3)})`);
-  wallR.addColorStop(1, `rgba(6, 4, 2, ${(0.90 * frameAlpha).toFixed(3)})`);
+  wallR.addColorStop(0, `rgba(9, 25, 43, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallR.addColorStop(1, `rgba(3, 13, 26, ${(0.90 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(fr.x, fr.y);
   ctx.lineTo(br.x, br.y);
@@ -1533,8 +1533,8 @@ function drawOpticalChamberRecess(
 
   // 3) Pared trasera (hacia el horizonte del chasis)
   const wallFar = ctx.createLinearGradient(0, bl.y, 0, dbl.y);
-  wallFar.addColorStop(0, `rgba(22, 16, 11, ${(0.85 * frameAlpha).toFixed(3)})`);
-  wallFar.addColorStop(1, `rgba(6, 4, 2, ${(0.95 * frameAlpha).toFixed(3)})`);
+  wallFar.addColorStop(0, `rgba(14, 33, 49, ${(0.85 * frameAlpha).toFixed(3)})`);
+  wallFar.addColorStop(1, `rgba(3, 13, 26, ${(0.95 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(bl.x, bl.y);
   ctx.lineTo(br.x, br.y);
@@ -1563,7 +1563,7 @@ function drawOpticalChamberRecess(
   const lensR = 36 * lensCenter.scale;
   ctx.beginPath();
   ctx.ellipse(lensCenter.x, lensCenter.y + 4 * lensCenter.scale, lensR, lensR * 0.45, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(198, 172, 140, ${(0.22 * frameAlpha).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(124, 204, 228, ${(0.22 * frameAlpha).toFixed(3)})`;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -1585,9 +1585,9 @@ function drawSapphireLensGlint(
   ctx.save();
   const glint = ctx.createLinearGradient(vpX - plotW * 0.35, farY, vpX + plotW * 0.35, nearY);
   glint.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  glint.addColorStop(0.42, `rgba(232, 186, 112, ${(0.04 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.42, `rgba(139, 225, 247, ${(0.04 * frameAlpha).toFixed(3)})`);
   glint.addColorStop(0.50, `rgba(255, 255, 255, ${(0.09 * frameAlpha).toFixed(3)})`);
-  glint.addColorStop(0.58, `rgba(232, 186, 112, ${(0.03 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.58, `rgba(139, 225, 247, ${(0.03 * frameAlpha).toFixed(3)})`);
   glint.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = glint;
   ctx.fillRect(vpX - plotW, farY, plotW * 2, nearY - farY);
@@ -1608,10 +1608,10 @@ function drawCaptureMeters(
     const x = card.x + 10 + i * cellW;
     const measured = typeof meter.value === 'number' && Number.isFinite(meter.value);
     const level = measured ? clamp(meter.value!, 0, 1) : 0;
-    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#b8ab99'; ctx.fillText(meter.label, x, meterY, cellW - 3);
-    ctx.font = `11px ${FONT}`; ctx.fillStyle = measured ? '#f2ece3' : '#9c8d7c';
+    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#b4ccde'; ctx.fillText(meter.label, x, meterY, cellW - 3);
+    ctx.font = `11px ${FONT}`; ctx.fillStyle = measured ? '#edf9ff' : '#adc4d6';
     ctx.fillText(measured ? `${Math.round(level * 100)}%` : '—', x, meterY + 15, cellW - 3);
-    ctx.fillStyle = '#3b332a'; ctx.fillRect(x, meterY + 23, cellW - 7, 2);
+    ctx.fillStyle = '#35566d'; ctx.fillRect(x, meterY + 23, cellW - 7, 2);
     if (measured) { ctx.fillStyle = accent; ctx.fillRect(x, meterY + 23, (cellW - 7) * level, 2); }
   });
 }

@@ -67,6 +67,18 @@ describe('monitor layout', () => {
     }
   });
 
+  it('evita que ambos grupos de controles se superpongan en pantallas estrechas', () => {
+    for (const [w, h] of [[320, 568], [360, 640], [375, 667], [390, 844]]) {
+      const layout = computeMonitorLayout(w, h, 24);
+      const controls = computeMonitorViewControls(layout);
+      // En 320px caben 128px de escala + 124px de acciones + separación.
+      // El antiguo límite de 212px provocaba desbordamiento real.
+      expect(controls.width, `${w}×${h}`).toBeGreaterThanOrEqual(280);
+      expect(controls.left).toBe(layout.plot.x);
+      expect(controls.left + controls.width).toBeLessThanOrEqual(w - layout.plot.x);
+    }
+  });
+
   it('no oculta bajo la barra de acciones el footer, el gauge ni la banda morfológica', () => {
     for (const [w, h, sb] of [[320, 568, 0], [320, 568, 24], [375, 667, 20], [390, 844, 0], [390, 844, 34]]) {
       const layout = computeMonitorLayout(w, h, sb);

@@ -116,12 +116,15 @@ export function computeMonitorViewControls(layout: PpgLayout) {
   const toolbarTop = wide ? layout.header.h : layout.metrics.y + layout.metrics.h;
   const vertical = !wide && !inline;
   const controlWidth = inline ? layout.width - layout.plot.x * 2 : layout.plot.w;
-  const width = vertical ? Math.min(212, controlWidth) : controlWidth * (inline ? .44 : 1);
+  // La antigua reserva de 212 px era menor que los DOS grupos de botones
+  // (134+132+gap): desbordaban más allá del borde derecho del teléfono.
+  // En vertical, usar el ancho completo del plot sin afectar el dibujo.
+  const width = vertical ? controlWidth : controlWidth * (inline ? .44 : 1);
   const top = vertical
     ? layout.plot.y + layout.plot.h - 140
     : (inline ? toolbarTop + 2 : layout.plot.y + layout.plot.h + 22);
   const left = vertical
-    ? layout.plot.x + controlWidth - width
+    ? layout.plot.x
     : layout.plot.x + (inline ? controlWidth * .56 : 0);
   return { top, left, width };
 }
