@@ -5,6 +5,9 @@ import { PpgToEcgEstimator } from '../lib/models/ppgToEcg';
 
 let processor: PPGSignalProcessor | null = null;
 let ecgEstimator: PpgToEcgEstimator | null = null;
+// El Worker es permanente; la identidad de sesión NO lo es.
+let processingSession = 0;
+let frameSession: number | null = null;
 
 // Escuchar mensajes del hilo principal
 self.onmessage = async (event: MessageEvent) => {
@@ -36,7 +39,8 @@ self.onmessage = async (event: MessageEvent) => {
             data: {
               signal,
               rgbStats: processor ? processor.getRGBStats() : null,
-              backpressureState: processor ? processor.getBackpressureState() : null
+              backpressureState: processor ? processor.getBackpressureState() : null,
+              session: frameSession,
             }
           });
         };
@@ -58,32 +62,39 @@ self.onmessage = async (event: MessageEvent) => {
 
       case 'start':
         if (processor) {
+          processingSession = data?.session ?? 0;
           ecgEstimator?.reset();
           processor.start();
-          self.postMessage({ type: 'started' });
+          self.postMessage({ type: 'started', data: { session: processingSession } });
         }
         break;
 
-      case 'stop':
+      case 'stop': {
+        processingSession = 0;
         if (processor) {
           ecgEstimator?.reset();
           processor.stop();
-          self.postMessage({ type: 'stopped' });
+          self.postMessage({ type: 'stopped', data: { session: data?.session } });
         }
         break;
+      }
 
       case 'processFrame': {
-        if (!processor || !processor.isProcessing) {
-          self.postMessage({ type: 'frameProcessed' });
+        const { imageData, timestamp, captureState, session } = data as {
+          imageData: ImageData; timestamp?: number;
+          captureState?: CameraCaptureState; session: number;
+        };
+        if (!processor || !processor.isProcessing || session !== processingSession) {
+          self.postMessage({ type: 'frameProcessed', data: { session } });
           return;
         }
-        const { imageData, timestamp, captureState } = data as { imageData: ImageData; timestamp?: number; captureState?: CameraCaptureState };
+        frameSession = session;
         try {
           processor.processFrame(imageData, timestamp, captureState);
         } finally {
-          // ACK único por frame: signalReady es dato, frameProcessed es control
-          // de flujo. Así un error accesorio nunca libera dos veces la misma imagen.
-          self.postMessage({ type: 'frameProcessed' });
+          frameSession = null;
+          // No entregar un ACK viejo como permiso para usar otra sesión.
+          self.postMessage({ type: 'frameProcessed', data: { session } });
         }
         break;
       }

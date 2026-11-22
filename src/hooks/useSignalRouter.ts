@@ -165,6 +165,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const lastPressureHapticAtRef = useRef(0);
   const lastContactSeenAtRef = useRef(0);
   const noContactSessionFramesRef = useRef(0);
+  // Identidad de la continuidad óptica: pertenece a cada sesión de medición.
+  const acquisitionEpochRef = useRef<number | null>(null);
   const displayFilterRef = useRef(new VitalDisplayFilter());
   const displaySnapshotRef = useRef(vitalSigns);
   const lastHrFilterInputRef = useRef('');
@@ -268,6 +270,23 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
 
   const resetSessionRefs = useCallback(() => {
+    // Reset de sesión TOTAL; distinto del reset de un contacto aislado. La
+    // comparación de épocas y los latches no deben cruzar STOP -> START.
+    acquisitionEpochRef.current = null;
+    acqReadyLatchRef.current = false;
+    stabilizationRef.current = createStabilizationState();
+    contactStartedAtRef.current = 0;
+    lastContactSeenAtRef.current = 0;
+    pressureVerdictRef.current = 'NONE';
+    pressureNoneSinceRef.current = 0;
+    lastPressureHapticAtRef.current = 0;
+    lastHrPushRef.current = 0;
+    lastVitalsPushRef.current = 0;
+    lastRrPushRef.current = 0;
+    lastSignalPushRef.current = 0;
+    lastDiagPushRef.current = 0;
+    vitalSignsFrameCounter.current = 0;
+    setCurrentDiagnostics(null);
     displayFilterRef.current.reset();
     lastHrFilterInputRef.current = '';
     totalBeatsRef.current = 0;
@@ -297,7 +316,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
   }, [processVitalSigns, ppgMeterRef]);
 
-  const acquisitionEpochRef = useRef<number | null>(null);
   const handleSignalRealtime = useCallback((lastSignal: ProcessedSignal) => {
     if (!isMonitoringRef.current) return;
     const epoch = lastSignal.diagnostics?.continuity?.epoch;

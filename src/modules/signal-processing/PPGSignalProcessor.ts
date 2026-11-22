@@ -1645,6 +1645,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.resetSignalTrackingBuffers();
     this.lastAcquisitionTimestampMs = 0;
     this.frameIntervalBuffer.reset();
+    // Una nueva sesión es un nuevo flujo de cámara. No comparar su primera
+    // revisión ISP/ROI con los números del stream previo.
+    this.lastSpatialEpoch = null;
+    this.lastCameraRevision = null;
+    this.analysisValid = false;
+    this.analysisReason = 'INITIALIZING';
+    this.noContactHardStreak = 0;
     this.estimatedSampleRate = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE;
     this.fingerDetected = false;
     this.contactState = 'NO_CONTACT';
@@ -1656,6 +1663,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.resetMotionAcquisition();
     this.bandpassFilter.setSampleRate(this.estimatedSampleRate);
     this.morphBandpassFilter.setSampleRate(this.estimatedSampleRate);
+    // El banco especializado puede haber quedado a 24/35/60 Hz de la sesión
+    // anterior. reset() borra muestras pero NO reajusta sus coeficientes.
+    this.signalSplitter.setSampleRate(this.estimatedSampleRate);
     Object.assign(this.acquisitionState, createAcquisitionState());
   }
 

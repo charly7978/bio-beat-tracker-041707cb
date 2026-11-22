@@ -52,6 +52,9 @@ export const useSignalProcessor = () => {
   // Una imagen en proceso y, como máximo, la más reciente en espera.
   const frameInFlightRef = useRef(false);
   const pendingFrameRef = useRef<PendingPpgFrame | null>(null);
+  // Cada medición tiene su propia generación, incluso con el mismo Worker.
+  // Las respuestas de una sesión anterior nunca pueden contaminar la nueva.
+  const processingSessionRef = useRef(0);
   // Throttle del snapshot UI (lastSignal): ~10 Hz es suficiente para HUD.
   const lastUiPushRef = useRef<number>(0);
   const UI_SNAPSHOT_INTERVAL_MS = 100;
@@ -94,6 +97,7 @@ export const useSignalProcessor = () => {
               imageData: frame.imageData,
               timestamp: frame.timestamp,
               captureState: frame.captureState,
+              session: processingSessionRef.current,
             }
           }, [buffer]);
         } catch (error) {
@@ -116,8 +120,16 @@ export const useSignalProcessor = () => {
 
         if (type === 'initialized') {
           initializationState.current = 'READY';
+          // El usuario puede pulsar Iniciar antes de que termine la creación
+          // del Worker: honrar esa intención, sin exigir un segundo intento.
+          if (isProcessingRef.current) {
+            workerRef.current?.postMessage({
+              type: 'start', data: { session: processingSessionRef.current },
+            });
+          }
         } else if (type === 'signalReady') {
-          if (initializationState.current !== 'READY') return;
+          if (initializationState.current !== 'READY' || !isProcessingRef.current ||
+              data?.session !== processingSessionRef.current) return;
           const { signal, rgbStats, backpressureState } = data;
 
           // Actualizar las caches de telemetría.
@@ -156,8 +168,9 @@ export const useSignalProcessor = () => {
             setLastSignal(signal);
           }
         } else if (type === 'frameProcessed') {
-          // ACK separado del payload: libera exactamente una imagen por captura.
-          releaseFrameAndFlushLatest();
+          // ACK viejo después de un Reset no libera un frame nuevo.
+          if (data?.session === processingSessionRef.current && isProcessingRef.current)
+            releaseFrameAndFlushLatest();
         } else if (type === 'backpressureConfigChanged') {
           if (data) {
             backpressureStateRef.current.config = data;
@@ -166,8 +179,11 @@ export const useSignalProcessor = () => {
           const err = data as ProcessingError;
           console.error(`PPGSignalProcessor Web Worker error: ${err.code} ${err.message}`);
         } else if (type === 'stopped') {
-          pendingFrameRef.current = null;
-          frameInFlightRef.current = false;
+          // stop() anterior puede confirmarse después del siguiente start().
+          if (data?.session === processingSessionRef.current && !isProcessingRef.current) {
+            pendingFrameRef.current = null;
+            frameInFlightRef.current = false;
+          }
         }
       };
 
@@ -254,25 +270,31 @@ export const useSignalProcessor = () => {
   }, [isProcessing]);
 
   const startProcessing = useCallback(() => {
-    if (!workerRef.current || initializationState.current !== 'READY') {
-      return;
-    }
-    if (isProcessing) {
-      return;
-    }
+    if (!workerRef.current || initializationState.current === 'ERROR') return;
+    // La ref es síncrona; isProcessing (state) puede pertenecer al render
+    // previo si el usuario hace Resetear -> Iniciar en el mismo tick.
+    if (isProcessingRef.current) return;
+    processingSessionRef.current++;
+    frameInFlightRef.current = false;
     pendingFrameRef.current = null;
     isProcessingRef.current = true;
     setIsProcessing(true);
-    workerRef.current.postMessage({ type: 'start' });
-  }, [isProcessing]);
+    if (initializationState.current === 'READY') {
+      workerRef.current.postMessage({
+        type: 'start', data: { session: processingSessionRef.current },
+      });
+    }
+    // INITIALIZING: onmessage initialized iniciará esta misma sesión.
+  }, []);
 
   const stopProcessing = useCallback(() => {
-    if (!workerRef.current) {
-      return;
-    }
+    processingSessionRef.current++;
     isProcessingRef.current = false;
+    frameInFlightRef.current = false;
     pendingFrameRef.current = null;
-    workerRef.current.postMessage({ type: 'stop' });
+    workerRef.current?.postMessage({
+      type: 'stop', data: { session: processingSessionRef.current },
+    });
     setIsProcessing(false);
     setLastSignal(null);
     lastUiPushRef.current = 0;
@@ -304,7 +326,8 @@ export const useSignalProcessor = () => {
         data: {
           imageData,
           timestamp: frameTimestampMs,
-        captureState,
+          captureState,
+          session: processingSessionRef.current,
         }
       }, [buffer]);
     } catch (error) {

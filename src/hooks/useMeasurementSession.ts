@@ -216,7 +216,11 @@ export function useMeasurementSession({
     setElapsedTime(0);
     totalBeatsRef.current = 0;
     arrhythmiaBeatsRef.current = 0;
-    // arrhythmia se resetea desde VitalSignsProcessor; no hay propiedad plana
+    // Arranque idéntico tras Resetear, Detener o primera apertura: eliminar la
+    // identidad de época, los latches y la memoria de contacto ANTES de iniciar
+    // el Worker. Así un frame nuevo nunca hereda veredictos de otra sesión.
+    resetSessionRefs();
+    resetFingerContactSession();
 
     startProcessing();
     setIsCameraOn(true);
@@ -233,9 +237,8 @@ export function useMeasurementSession({
     setAuditProfile(sanityProfileId);
 
     startCalibration();
-    resetFingerContactSession();
     setHeartBeatRuntimeHints(inferCameraRuntimeHints());
-  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, requestWakeLock, sanityProfileId, setHeartBeatRuntimeHints, totalBeatsRef, arrhythmiaBeatsRef, resetFingerContactSession]);
+  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, requestWakeLock, sanityProfileId, setHeartBeatRuntimeHints, totalBeatsRef, arrhythmiaBeatsRef, resetFingerContactSession, resetSessionRefs]);
 
   // === CUANDO LA CÁMARA ESTÁ LISTA ===
   const handleStreamReady = useCallback((stream: MediaStream) => {

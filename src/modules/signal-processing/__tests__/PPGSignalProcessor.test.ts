@@ -119,6 +119,35 @@ describe('PPGSignalProcessor', () => {
     });
   });
 
+  it('restaura también el banco especializado de 5 canales al reiniciar', () => {
+    const state = proc as unknown as {
+      estimatedSampleRate: number;
+      signalSplitter: { fs: number; setSampleRate: (v: number) => void };
+      lastCameraRevision: number | null;
+      lastSpatialEpoch: number | null;
+      analysisValid: boolean;
+      analysisReason: string;
+      noContactHardStreak: number;
+    };
+    state.estimatedSampleRate = 45;
+    state.signalSplitter.setSampleRate(45);
+    state.lastCameraRevision = 15;
+    state.lastSpatialEpoch = 9;
+    state.analysisValid = true;
+    state.analysisReason = 'OBSERVED';
+    state.noContactHardStreak = 6;
+
+    proc.reset();
+
+    expect(state.estimatedSampleRate).toBe(30);
+    expect(state.signalSplitter.fs).toBe(30);
+    expect(state.lastCameraRevision).toBeNull();
+    expect(state.lastSpatialEpoch).toBeNull();
+    expect(state.analysisValid).toBe(false);
+    expect(state.analysisReason).toBe('INITIALIZING');
+    expect(state.noContactHardStreak).toBe(0);
+  });
+
   it('reports NO_CONTACT and quality=0 on dark/empty frames', () => {
     for (let i = 0; i < 10; i++) processFrameAt30Fps(makeFrame(64, 64, 5, 5, 5));
     expect(signals.length).toBeGreaterThan(0);
