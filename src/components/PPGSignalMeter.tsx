@@ -31,6 +31,7 @@ import {
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
+import { drawPpgGeometryDiagnostics } from '@/lib/ui/ppgGeometryDiagnostics';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
 import { ActionButtons } from './ActionButtons';
@@ -43,6 +44,10 @@ import { drawEstimatedEcg } from '@/lib/ui/estimatedEcgRenderer';
 import type { EcgEstimate } from '@/types/signal';
 import { Info } from 'lucide-react';
 import { EcgModelInfo } from './EcgModelInfo';
+
+// Opt-in, lectura pasiva: nunca cambia las muestras PPG ni el monitor normal.
+const PPG_GEOMETRY_DEBUG = typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('ppgGeometry') === '1';
 
 export interface PPGSignalMeterProps {
   value: number;
@@ -667,6 +672,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       //     instrucción no queda cubierta por la cresta y ningún degradado vuelve
       //     a oscurecer la señal. Es la única ruta de texto del monitor.
       drawPreviewWellText(ctx, wellScene);
+      // Diagnóstico geométrico SOLO con ?ppgGeometry=1; no altera captura ni ROI.
+      if (PPG_GEOMETRY_DEBUG && wellScene.hasVideo) {
+        drawPpgGeometryDiagnostics(ctx, renderState, wellScene, video);
+      }
       // Bucle visual cerrado con el háptico, también por encima de la onda.
       drawPressureGauge(ctx, renderState);
       if (!fullLayout.feedback) drawAcquisitionOverlay(ctx, renderState);
