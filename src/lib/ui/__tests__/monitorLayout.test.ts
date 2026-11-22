@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMonitorLayout, computeMonitorViewControls, hasInlineMonitorControls, monitorActionsTop, splitMorphologyPlot } from '../monitorLayout';
+import { compactVitalCardRects, computeMonitorLayout, computeMonitorViewControls, hasInlineMonitorControls, monitorActionsTop, splitMorphologyPlot } from '../monitorLayout';
 import { computeCapturePreviewLayout } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 
@@ -29,6 +29,30 @@ describe('monitor layout', () => {
       expect(plot.h, `${w}×${h} safeBottom=${sb}`).toBeGreaterThanOrEqual(h * .85);
     }
   });
+  it('dispone cuatro lecturas en dos filas claras sin solaparlas en móvil', () => {
+    for (const [width, height, safeBottom] of [
+      [320, 568, 24], [360, 640, 0], [375, 667, 20], [390, 844, 34], [768, 1024, 0],
+    ]) {
+      const layout = computeMonitorLayout(width, height, safeBottom);
+      const cards = compactVitalCardRects(layout.metrics);
+      const toolbarTop = layout.metrics.y + layout.metrics.h;
+      expect(cards).toHaveLength(4);
+      expect(cards[0].y).toBe(cards[1].y);
+      expect(cards[2].y).toBe(cards[3].y);
+      expect(cards[2].y).toBeGreaterThan(cards[0].y + cards[0].h);
+      expect(cards[1].x).toBeGreaterThan(cards[0].x + cards[0].w);
+      for (const card of cards) {
+        expect(card.w, `${width}×${height}`).toBeGreaterThanOrEqual(100);
+        expect(card.h, `${width}×${height}`).toBeGreaterThanOrEqual(40);
+        expect(card.x).toBeGreaterThanOrEqual(layout.metrics.x);
+        expect(card.x + card.w).toBeLessThanOrEqual(layout.metrics.x + layout.metrics.w);
+        expect(card.y + card.h).toBeLessThanOrEqual(toolbarTop);
+      }
+      expect(layout.captureLane!.y).toBeGreaterThanOrEqual(toolbarTop + 48);
+      expect(layout.captureLane!.y + layout.captureLane!.h).toBeLessThan(monitorActionsTop(height, safeBottom));
+    }
+  });
+
   it('reserva espacio para cámara y displays en escritorio', () => {
     const { plot, metrics, capturePreview, footer } = computeMonitorLayout(1366, 768);
     expect(capturePreview!.x).toBeGreaterThan(plot.x + plot.w);
