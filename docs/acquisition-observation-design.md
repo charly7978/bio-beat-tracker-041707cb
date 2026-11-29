@@ -52,25 +52,3 @@ Las pruebas de cámara cubren modos/valores ignorados, lectura antes del modo ma
 Los fixtures son evidencia de software, no capturas fisiológicas ni validación clínica. Una cámara RGB no distingue toda modulación de iluminación, presión y movimiento de un pulso; movimiento dentro de la banda cardíaca puede superar el umbral de amplitud. Este cambio no declara eliminación universal de artefactos. Señales por debajo del umbral existente quedan insuficientes; no se inventa pulso para acelerar adquisición.
 
 Falta probar Android de varias gamas, iOS/Safari y navegadores con capacidades parciales: tiempo hasta señal útil, pérdidas/recontacto, temperatura/torch, piel, presión, exposición y RR frente a una referencia externa. AE/AWB manual, valores expuestos y confirmación de torch dependen del navegador/driver; el tono adaptativo del ISP no es controlable mediante esta API. La ley logarítmica opera sobre bytes ya procesados, no intensidad lineal calibrada. No hay una nueva afirmación de exactitud para SpO₂, presión arterial o glucosa.
-
-
-## Confirmación del visor y transferencia espacial
-
-La guía «Correcto · Midiendo» exige una muestra vigente y un pico aceptado de la época óptica activa. La confirmación vence aunque el Worker se detenga. Durante la recuperación, el monitor conserva la posición de la última diana admisible y dibuja los tramos medidos con sus huecos. Un destello ya iniciado puede terminar durante un corte transitorio.
-
-El modo de prueba se habilita con `?ppgSpatialRecovery=1`. La ROI existente comprueba en paralelo cuatro grupos definidos al excluir un borde contiguo. Un grupo se puede usar si ya coincidía con la ROI completa en ambos canales y conserva soporte óptico contemporáneo cuando cae el solapamiento global. La diferencia entre el solapamiento local observado y el mínimo requerido es el margen registrado en `diagnostics.continuity.transferMargin`. El procesador exige contacto previo, señal cardíaca probada por el campo existente y la misma época de cámara. Los saltos fotométricos y el resto de las puertas de movimiento y señal conservan prioridad. El motivo `SPATIAL_TRANSFER` identifica un cuadro admitido por esta vía.
-
-Comparar en el mismo teléfono con y sin el parámetro usando apoyo fijo, inclinación, retirada y reentrada, y variaciones de exposición. Medir cuadros válidos, huecos, picos falsos, latencia y costo de procesamiento. Los cuadros construidos para las pruebas automatizadas verifican el código y no sustituyen esa comparación.
-
-
-## Coste de captura y render en Android
-
-La APK actual ejecuta el monitor Canvas y la adquisición `getUserMedia` en el WebView de Capacitor. El análisis PPG corre en su Worker y el permiso de cámara se solicita a Android. El contorno visual obtiene su máscara del mismo `ImageData` que recibe el Worker. Se conserva la cadencia de contorno de 90 o 180 ms y se elimina la segunda lectura Canvas. La máscara se muestrea en coordenadas normalizadas con la relación de aspecto del vídeo. El Worker calcula el histograma exacto de luminancia en una pasada y reutiliza sus 256 contadores.
-
-| Ruta | Ventaja medida o esperada | Qué verificar |
-| --- | --- | --- |
-| WebView + Worker | Comparte el monitor web. El contorno usa los mismos píxeles de adquisición. | Cadencia, pausas, tiempo de entrega al Worker y render p95 en 2D/3D. |
-| Kotlin + CameraX `ImageAnalysis` | Control del flujo nativo y acceso al cuadro de análisis y al timestamp. | Correspondencia con la vista previa y los valores de exposición. Comparar formatos YUV y RGBA en el mismo teléfono. |
-| Kotlin + Camera2 | Control fotométrico y metadatos de captura más detallados según el hardware. | Lente junto al flash, FPS efectivos, estados de AE/AWB y saltos de exposición tras reentrada. |
-
-Para una futura ruta nativa, comenzar con `ImageAnalysis` y limitar la cola con `KEEP_ONLY_LATEST` si la medición lo permite. El modo debe conservar marcas temporales y huecos. Medir si el dato de Camera2 y el cuadro pertenecen a la misma captura antes de atribuir cambios al ISP. Pasar al visor metadatos y muestras acotadas. El video crudo por el puente del WebView añade copia y latencia. Confirmar en un Android 15 con cámara trasera y flash antes de cambiar la ruta activa. [CameraX ImageAnalysis](https://developer.android.com/media/camera/camerax/analyze) · [Camera2 CaptureResult](https://developer.android.com/reference/android/hardware/camera2/CaptureResult).

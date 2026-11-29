@@ -1,0 +1,193 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  analyzeSilhouetteMask,
+  cleanSilhouetteMask,
+  createSilhouetteScratch,
+  tissueMaskFromFrame,
+  SILHOUETTE_MAX_SIDE,
+  SILHOUETTE_MIN_INTERVAL_MS,
+  SILHOUETTE_STABLE_INTERVAL_MS,
+  FingerSilhouetteTracker,
+} from '../fingerSilhouetteTracker';
+
+function ellipseMask(
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+): Uint8Array {
+  const mask = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const dx = (x - cx) / rx;
+      const dy = (y - cy) / ry;
+      if (dx * dx + dy * dy <= 1) mask[y * width + x] = 1;
+    }
+  }
+  return mask;
+}
+
+function rectMask(
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): Uint8Array {
+  const mask = new Uint8Array(width * height);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) mask[y * width + x] = 1;
+  }
+  return mask;
+}
+
+const W = 96;
+const H = 54;
+
+function analyze(mask: Uint8Array, width = W, height = H) {
+  const scratch = createSilhouetteScratch(width, height);
+  return analyzeSilhouetteMask(mask, width, height, scratch);
+}
+
+describe('tissueMaskFromFrame — misma definición física que el ROI', () => {
+  it('marca rojo dominante y descarta gris, subexpuesto y verde bajo', () => {
+    const data = new Uint8ClampedArray([
+      200, 50, 20, 255, // tejido: rojo dominante
+      128, 128, 128, 255, // gris: sin dominio
+      10, 5, 5, 255, // subexpuesto
+      100, 5, 5, 255, // verde bajo el mínimo
+    ]);
+    const mask = new Uint8Array(4);
+    tissueMaskFromFrame(data, mask, 4);
+    expect(Array.from(mask)).toEqual([1, 0, 0, 0]);
+  });
+});
+
+describe('analyzeSilhouetteMask — contorno por filas', () => {
+  it('detecta una elipse y expone su extensión y bordes reales', () => {
+    const mask = ellipseMask(W, H, W / 2, H / 2, 20, 14);
+    const a = analyze(mask);
+
+    expect(a.exact).toBe(true);
+    expect(a.coverage).toBeGreaterThan(0.12);
+    expect(a.coverage).toBeLessThan(0.22);
+    // La elipse vive entre las filas 13 y 41 (centro 27, radio 14).
+    expect(a.vTop).toBeGreaterThan(0.18);
+    expect(a.vTop).toBeLessThan(0.30);
+    expect(a.vBottom).toBeGreaterThan(0.70);
+    expect(a.vBottom).toBeLessThan(0.82);
+    // En la fila central el borde izquierdo ≈ 28/95 y el derecho ≈ 68/95.
+    const mid = Math.floor((a.vTop + a.vBottom) * 0.5 * (H - 1));
+    expect(a.left[mid]).toBeGreaterThan(0.25);
+    expect(a.left[mid]).toBeLessThan(0.35);
+    expect(a.right[mid]).toBeGreaterThan(0.65);
+    expect(a.right[mid]).toBeLessThan(0.75);
+    expect(a.left[mid]).toBeLessThan(a.right[mid]);
+    // Solidez alta: la elipse casi llena su caja.
+    expect(a.solidity).toBeGreaterThan(0.7);
+    expect(a.confidence).toBeGreaterThan(0.5);
+    expect(a.uLeft).toBeGreaterThan(0.2);
+    expect(a.uRight).toBeLessThan(0.8);
+  });
+
+  it('sin tejido no afirma silueta', () => {
+    const a = analyze(new Uint8Array(W * H));
+    expect(a.exact).toBe(false);
+    expect(a.coverage).toBe(0);
+    expect(a.vTop).toBe(0);
+    expect(a.vBottom).toBe(1);
+    for (let i = 0; i < a.rows; i++) {
+      expect(a.left[i]).toBe(0.5);
+      expect(a.right[i]).toBe(0.5);
+    }
+  });
+
+  it('si el tejido cubre todo el cuadro no hay contorno útil (cae al perfil anatómico)', () => {
+    const a = analyze(new Uint8Array(W * H).fill(1));
+    expect(a.coverage).toBe(1);
+    expect(a.exact).toBe(false);
+  });
+
+  it('un tejido de una sola fila no tiene extensión vertical suficiente', () => {
+    const mask = rectMask(W, H, 10, 20, 80, 20);
+    const a = analyze(mask);
+    expect(a.exact).toBe(false);
+  });
+
+  it('conserva el mayor componente conexo y descarta reflejos sueltos', () => {
+    const mask = ellipseMask(W, H, 40, 27, 18, 13);
+    // Dos destellos aislados lejos del dedo.
+    mask[3 * W + 3] = 1;
+    mask[3 * W + 4] = 1;
+    mask[(H - 4) * W + (W - 4)] = 1;
+    const a = analyze(mask);
+    expect(a.exact).toBe(true);
+    // El centroide del contorno sigue anclado al elipse, no a los destellos.
+    expect(a.uLeft).toBeGreaterThan(0.15);
+    expect(a.uRight).toBeLessThan(0.65);
+    expect(a.vTop).toBeGreaterThan(0.15);
+    expect(a.vBottom).toBeLessThan(0.85);
+  });
+});
+
+describe('cleanSilhouetteMask — apertura y cierre 3×3', () => {
+  it('elimina un píxel aislado', () => {
+    const mask = new Uint8Array(W * H);
+    mask[10 * W + 10] = 1;
+    const tmp = new Uint8Array(W * H);
+    cleanSilhouetteMask(mask, tmp, W, H);
+    expect(mask.reduce((acc, v) => acc + v, 0)).toBe(0);
+  });
+
+  it('conserva un bloque macizo', () => {
+    const mask = rectMask(W, H, 20, 15, 60, 40);
+    const before = mask.reduce((acc, v) => acc + v, 0);
+    const tmp = new Uint8Array(W * H);
+    cleanSilhouetteMask(mask, tmp, W, H);
+    const after = mask.reduce((acc, v) => acc + v, 0);
+    expect(after).toBeGreaterThan(before * 0.9);
+    expect(after).toBeLessThan(before * 1.1);
+  });
+});
+
+describe('SILHOUETTE_MAX_SIDE — contrato público', () => {
+  it('expone el lado mayor de trabajo', () => {
+    expect(SILHOUETTE_MAX_SIDE).toBeGreaterThanOrEqual(64);
+    expect(SILHOUETTE_MAX_SIDE).toBeLessThanOrEqual(128);
+  });
+});
+describe('FingerSilhouetteTracker — protección del rendimiento PPG', () => {
+  it('sólo reduce la lectura VISUAL de la imagen en estado estable, y vuelve enseguida al modo rápido', () => {
+    expect(SILHOUETTE_STABLE_INTERVAL_MS).toBeGreaterThan(SILHOUETTE_MIN_INTERVAL_MS);
+    let captures = 0;
+    const ctx = {
+      drawImage: () => { captures++; },
+      getImageData: () => ({
+        data: new Uint8ClampedArray(128 * 72 * 4),
+      }),
+    } as unknown as CanvasRenderingContext2D;
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockImplementation((() => ctx) as HTMLCanvasElement['getContext']);
+    try {
+      const tracker = new FingerSilhouetteTracker();
+      const video = { readyState: 4, videoWidth: 128, videoHeight: 72 } as HTMLVideoElement;
+      expect(tracker.update(video, 0, false)).not.toBeNull();
+      expect(captures).toBe(1);
+      // READY: no se repiten copias y segmentaciones cada 90 ms.
+      tracker.update(video, 100, true);
+      expect(captures).toBe(1);
+      tracker.update(video, 180, true);
+      expect(captures).toBe(2);
+      // Si el estado deja de ser fiable, recupera su intervalo original.
+      tracker.update(video, 280, false);
+      expect(captures).toBe(3);
+      tracker.update(video, 370, false);
+      expect(captures).toBe(4);
+    } finally {
+      getContext.mockRestore();
+    }
+  });
+});

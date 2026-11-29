@@ -1,24 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Bio Beat</string>
-    <string name="monitor_title">Onda de pulso</string>
-    <string name="monitor_scope">Medición referencial</string>
-    <string name="start">Iniciar</string>
-    <string name="stop">Detener</string>
-    <string name="retry">Reintentar</string>
-    <string name="settings">Permitir cámara</string>
-    <string name="intro">Sentate y apoyá la punta o la yema sobre la cámara trasera.</string>
-    <string name="starting">Encendiendo cámara y flash…</string>
-    <string name="waiting">Apoyá la punta o la yema sobre la cámara trasera.</string>
-    <string name="acquiring">Mantené el dedo así, con un apoyo suave.</string>
-    <string name="measuring">Midiendo · Mantené el dedo así.</string>
-    <string name="recovering">Recuperando señal · Mantené el dedo así.</string>
-    <string name="reconnecting">Reconectando la cámara…</string>
-    <string name="paused">Medición detenida.</string>
-    <string name="error_permission">Permití el acceso a la cámara para empezar.</string>
-    <string name="error_no_flash">No encontré una cámara trasera con flash.</string>
-    <string name="error_torch">El flash no respondió.</string>
-    <string name="error_camera">No se pudo abrir la cámara trasera.</string>
-    <string name="error_timeout">La cámara dejó de enviar imágenes.</string>
-    <string name="bpm_value">%1$d lpm</string>
-    <string name="bpm_waiting">— lpm</string>
+    <string name="app_name">Bio-Beat Tracker</string>
+    <string name="title_activity_main">Bio-Beat Tracker</string>
+    <string name="package_name">com.biobeat.tracker</string>
+    <string name="custom_url_scheme">com.biobeat.tracker</string>
 </resources>

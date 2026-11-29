@@ -1,0 +1,561 @@
+/**
+ * FINGER SILHOUETTE TRACKER — morfología REAL del dedo que ve la cámara.
+ *
+ * La ventana previsualizadora no debe dibujar un dedo genérico: debe adoptar el
+ * contorno real del tejido que cubre la lente. Este módulo deriva esa silueta del
+ * propio cuadro de vídeo, sin enviar píxeles por red y sin tocar la cadena de
+ * medición: es PRESENTACIÓN. La evidencia de colocación, el sellado y la presión
+ * siguen saliendo del Worker por `fingerPlacementEvidence` (fuente única).
+ *
+ * Método (ligero, apto para móvil):
+ *   1. Reduce el cuadro a un lado mayor ≤96 px y lee los píxeles una sola vez.
+ *   2. Marca "tejido" con los MISMOS umbrales canónicos del ROI
+ *      (`VITAL_THRESHOLDS.PIXEL_ROI`): rojo dominante y no subexpuesto. Así la
+ *      silueta y la medición comparten definición física de "dedo".
+ *   3. Limpia la máscara con apertura 3×3 (quita destellos aislados). El cierre
+ *      no hace falta: el contorno se extrae por bordes por fila, así que los
+ *      huecos internos no lo alteran.
+ *   4. Conserva el mayor componente conexo (el dedo; descarta reflejos).
+ *   5. Extrae el contorno por filas: borde izquierdo y derecho por fila.
+ *   6. Suaviza en el tiempo (EMA limitada por salto máximo).
+ *
+ * Coste: ≤12 k píxeles por actualización a ~11 Hz. El render del pozo sigue a
+ * 30–60 fps y sólo lee el perfil suavizado.
+ */
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+
+const P = VITAL_THRESHOLDS.PIXEL_ROI;
+
+/** Lado mayor del búfer de trabajo (px). 128×96 ≈ 12 k píxeles en 16:9. */
+export const SILHOUETTE_MAX_SIDE = 128;
+/** Intervalo mínimo entre lecturas del cuadro (ms). */
+export const SILHOUETTE_MIN_INTERVAL_MS = 90;
+/**
+ * Cuando la colocación, adquisición y calidad ya son estables, el detector de
+ * contorno (SÓLO VISUAL) lee menos imágenes. El Worker PPG sigue procesando
+ * cada frame de cámara; esta optimización nunca altera sus muestras ni gates.
+ */
+export const SILHOUETTE_STABLE_INTERVAL_MS = 180;
+/** Constante de tiempo del suavizado temporal (ms). */
+export const SILHOUETTE_SMOOTH_TAU_MS = 170;
+/** Si no hay silueta válida durante este tiempo, el siguiente frame válido arranca de cero. */
+const SILHOUETTE_HOLD_MS = 520;
+
+/** Cobertura mínima del encuadre para considerar que hay un dedo (2 %). */
+const MIN_COVERAGE = 0.02;
+/** Cobertura máxima: si el tejido ocupa casi todo el cuadro no hay contorno útil. */
+const MAX_COVERAGE = 0.94;
+/** Solidez mínima del componente (área / caja envolvente). */
+const MIN_SOLIDITY = 0.42;
+/** Fracción vertical mínima del encuadre que debe ocupar el dedo. */
+const MIN_VERTICAL_FRACTION = 0.12;
+/** Píxeles mínimos del componente mayor. */
+const MIN_COMPONENT_PIXELS = 24;
+
+/**
+ * Silueta medida de un cuadro. `left`/`right` son coordenadas `u` del encuadre
+ * [0..1] por fila `v` [0..1] (0 = borde superior del vídeo, 1 = inferior).
+ */
+export interface FingerSilhouette {
+  /** Borde izquierdo suavizado por fila. */
+  readonly left: Float32Array;
+  /** Borde derecho suavizado por fila. */
+  readonly right: Float32Array;
+  /** Número de filas de `left`/`right`. */
+  readonly size: number;
+  /** Extensión vertical del tejido [0..1]. */
+  readonly vTop: number;
+  readonly vBottom: number;
+  /** Fracción del encuadre cubierta por tejido [0..1]. */
+  readonly coverage: number;
+  /** Confianza de la silueta medida [0..1]. */
+  readonly confidence: number;
+  /** `true` si el contorno procede de la cámara (no del perfil anatómico). */
+  readonly exact: boolean;
+  /** Último contorno visible de este contacto, conservado mientras la lente queda cubierta. */
+  readonly retained?: boolean;
+  /** Límites horizontales del tejido [0..1]. */
+  readonly uLeft: number;
+  readonly uRight: number;
+  /** Revisión incremental (diagnóstico y depuración). */
+  readonly revision: number;
+}
+
+/** Análisis PURO de un frame: sin reloj, sin canvas, sin estado. */
+export interface SilhouetteAnalysis {
+  readonly left: Float32Array;
+  readonly right: Float32Array;
+  readonly rows: number;
+  readonly vTop: number;
+  readonly vBottom: number;
+  readonly coverage: number;
+  readonly solidity: number;
+  readonly exact: boolean;
+  readonly confidence: number;
+  readonly uLeft: number;
+  readonly uRight: number;
+}
+
+/** Búferes reutilizables del análisis (evitan asignar por frame). */
+export interface SilhouetteScratch {
+  readonly labels: Uint16Array;
+  readonly stack: Int32Array;
+  readonly tmp: Uint8Array;
+  readonly left: Float32Array;
+  readonly right: Float32Array;
+  readonly counts: Uint16Array;
+}
+
+export function createSilhouetteScratch(width: number, height: number): SilhouetteScratch {
+  const n = Math.max(1, width * height);
+  return {
+    labels: new Uint16Array(n),
+    stack: new Int32Array(n),
+    tmp: new Uint8Array(n),
+    left: new Float32Array(height),
+    right: new Float32Array(height),
+    counts: new Uint16Array(height),
+  };
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? clamp(v, 0, 1) : 0;
+}
+
+/** Suavizado C¹ (smoothstep) para convertir umbrales en confianza continua. */
+function smoothstep(v: number, lo: number, hi: number): number {
+  if (hi <= lo) return v >= hi ? 1 : 0;
+  const t = clamp01((v - lo) / (hi - lo));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Marca la máscara binaria de tejido con los umbrales canónicos del ROI.
+ * `mask[i] = 1` cuando el píxel es rojo dominante y no está subexpuesto.
+ */
+export function tissueMaskFromFrame(
+  data: Uint8ClampedArray,
+  mask: Uint8Array,
+  pixels: number,
+): void {
+  for (let i = 0, j = 0; i < pixels; i++, j += 4) {
+    const r = data[j];
+    const g = data[j + 1];
+    const b = data[j + 2];
+    mask[i] =
+      r >= P.TISSUE_RED_MIN &&
+      g >= P.TISSUE_GREEN_MIN &&
+      r - (g + b) * 0.5 >= P.TISSUE_DOMINANCE_MIN
+        ? 1
+        : 0;
+  }
+}
+
+/** Una pasada 3×3 (bordes replicados) de erosión o dilatación. */
+function morphPass(
+  src: Uint8Array,
+  dst: Uint8Array,
+  width: number,
+  height: number,
+  dilate: boolean,
+): void {
+  const lastX = width - 1;
+  const lastY = height - 1;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    const up = (y > 0 ? y - 1 : 0) * width;
+    const down = (y < lastY ? y + 1 : lastY) * width;
+    for (let x = 0; x < width; x++) {
+      const xl = x > 0 ? x - 1 : 0;
+      const xr = x < lastX ? x + 1 : lastX;
+      let v: number;
+      if (dilate) {
+        v =
+          src[up + xl] | src[up + x] | src[up + xr] |
+          src[row + xl] | src[row + x] | src[row + xr] |
+          src[down + xl] | src[down + x] | src[down + xr];
+      } else {
+        v =
+          src[up + xl] & src[up + x] & src[up + xr] &
+          src[row + xl] & src[row + x] & src[row + xr] &
+          src[down + xl] & src[down + x] & src[down + xr];
+      }
+      dst[row + x] = v;
+    }
+  }
+}
+
+/**
+ * Apertura 3×3 (erosión + dilatación): elimina píxeles y destellos aislados.
+ * No se aplica cierre porque el contorno se lee por bordes por fila y los huecos
+ * internos no lo modifican.
+ */
+export function cleanSilhouetteMask(
+  mask: Uint8Array,
+  tmp: Uint8Array,
+  width: number,
+  height: number,
+): void {
+  morphPass(mask, tmp, width, height, false);
+  morphPass(tmp, mask, width, height, true);
+}
+
+/**
+ * Analiza la máscara binaria y devuelve el contorno por filas del mayor
+ * componente conexo. Función PURA (sólo escribe en `scratch`).
+ */
+export function analyzeSilhouetteMask(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  scratch: SilhouetteScratch,
+): SilhouetteAnalysis {
+  const n = Math.max(1, width * height);
+  const { labels, stack, left, right, counts } = scratch;
+
+  labels.fill(0);
+  let label = 0;
+  let bestLabel = 0;
+  let bestSize = 0;
+
+  for (let start = 0; start < n; start++) {
+    if (mask[start] === 0 || labels[start] !== 0) continue;
+    label++;
+    let sp = 0;
+    stack[sp++] = start;
+    labels[start] = label;
+    let size = 0;
+    while (sp > 0) {
+      const p = stack[--sp];
+      size++;
+      const x = p % width;
+      const y = (p - x) / width;
+      if (x > 0) {
+        const q = p - 1;
+        if (mask[q] !== 0 && labels[q] === 0) { labels[q] = label; stack[sp++] = q; }
+      }
+      if (x < width - 1) {
+        const q = p + 1;
+        if (mask[q] !== 0 && labels[q] === 0) { labels[q] = label; stack[sp++] = q; }
+      }
+      if (y > 0) {
+        const q = p - width;
+        if (mask[q] !== 0 && labels[q] === 0) { labels[q] = label; stack[sp++] = q; }
+      }
+      if (y < height - 1) {
+        const q = p + width;
+        if (mask[q] !== 0 && labels[q] === 0) { labels[q] = label; stack[sp++] = q; }
+      }
+    }
+    if (size > bestSize) { bestSize = size; bestLabel = label; }
+  }
+
+  const coverage = bestSize / n;
+  const denom = Math.max(1, width - 1);
+  const empty = (): SilhouetteAnalysis => {
+    left.fill(0.5);
+    right.fill(0.5);
+    counts.fill(0);
+    return {
+      left, right, rows: height,
+      vTop: 0, vBottom: 1,
+      coverage, solidity: 0,
+      exact: false, confidence: 0,
+      uLeft: 0.5, uRight: 0.5,
+    };
+  };
+
+  if (bestLabel === 0 || bestSize < MIN_COMPONENT_PIXELS) {
+    return empty();
+  }
+
+  counts.fill(0);
+  let vTopRow = -1;
+  let vBottomRow = -1;
+  let minX = width;
+  let maxX = -1;
+
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    let rowMin = width;
+    let rowMax = -1;
+    for (let x = 0; x < width; x++) {
+      if (labels[row + x] !== bestLabel) continue;
+      if (x < rowMin) rowMin = x;
+      if (x > rowMax) rowMax = x;
+    }
+    if (rowMax >= 0) {
+      left[y] = rowMin / denom;
+      right[y] = rowMax / denom;
+      counts[y] = rowMax - rowMin + 1;
+      if (vTopRow < 0) vTopRow = y;
+      vBottomRow = y;
+      if (rowMin < minX) minX = rowMin;
+      if (rowMax > maxX) maxX = rowMax;
+    } else {
+      left[y] = 0.5;
+      right[y] = 0.5;
+    }
+  }
+
+  if (vTopRow < 0 || vBottomRow < 0) return empty();
+
+  // Rellena huecos verticales por interpolación entre las filas con tejido.
+  let y = vTopRow;
+  while (y <= vBottomRow) {
+    if (counts[y] === 0) {
+      let a = y - 1;
+      while (a >= vTopRow && counts[a] === 0) a--;
+      let b = y + 1;
+      while (b <= vBottomRow && counts[b] === 0) b++;
+      const la = a >= vTopRow ? left[a] : 0.5;
+      const ra = a >= vTopRow ? right[a] : 0.5;
+      const lb = b <= vBottomRow ? left[b] : 0.5;
+      const rb = b <= vBottomRow ? right[b] : 0.5;
+      const span = Math.max(1, b - a);
+      for (let k = a + 1; k < b; k++) {
+        const t = (k - a) / span;
+        left[k] = la + (lb - la) * t;
+        right[k] = ra + (rb - ra) * t;
+      }
+      y = b;
+    } else {
+      y++;
+    }
+  }
+
+  const boxW = Math.max(1, maxX - minX + 1);
+  const boxH = Math.max(1, vBottomRow - vTopRow + 1);
+  const solidity = bestSize / (boxW * boxH);
+  const verticalFraction = boxH / height;
+  const exact =
+    coverage >= MIN_COVERAGE &&
+    coverage <= MAX_COVERAGE &&
+    solidity >= MIN_SOLIDITY &&
+    verticalFraction >= MIN_VERTICAL_FRACTION;
+  const confidence = clamp01(
+    smoothstep(coverage, MIN_COVERAGE, MIN_COVERAGE * 2.6) *
+      (0.35 + 0.65 * smoothstep(solidity, MIN_SOLIDITY, 0.86)),
+  );
+
+  return {
+    left, right, rows: height,
+    vTop: vTopRow / Math.max(1, height - 1),
+    vBottom: vBottomRow / Math.max(1, height - 1),
+    coverage,
+    solidity,
+    exact,
+    confidence,
+    uLeft: minX / denom,
+    uRight: maxX / denom,
+  };
+}
+
+/** Objeto interno reutilizado (la interfaz pública lo expone como sólo lectura). */
+interface MutableSilhouette {
+  left: Float32Array;
+  right: Float32Array;
+  size: number;
+  vTop: number;
+  vBottom: number;
+  coverage: number;
+  confidence: number;
+  exact: boolean;
+  retained: boolean;
+  uLeft: number;
+  uRight: number;
+  revision: number;
+}
+
+export interface FingerSilhouetteTrackerOptions {
+  /** Lado mayor del búfer de trabajo (px). */
+  maxSide?: number;
+  /** Intervalo mínimo entre lecturas (ms). */
+  minIntervalMs?: number;
+  /** Constante de tiempo del suavizado (ms). */
+  smoothTauMs?: number;
+}
+
+/**
+ * Deriva la silueta del dedo del cuadro de vídeo, suavizada en el tiempo.
+ *
+ * No mide constantes fisiológicas ni inventa forma: cuando la cámara no ofrece
+ * un contorno fiable (`exact = false`) el render cae al perfil anatómico. La
+ * silueta nunca se usa para calcular BPM, SpO₂ ni presión.
+ */
+export class FingerSilhouetteTracker {
+  private canvas: HTMLCanvasElement | null = null;
+  private ctx: CanvasRenderingContext2D | null = null;
+  private width = 0;
+  private height = 0;
+  private mask = new Uint8Array(0);
+  private scratch: SilhouetteScratch | null = null;
+  private smoothLeft = new Float32Array(0);
+  private smoothRight = new Float32Array(0);
+  private initialized = false;
+  private lastUpdate = Number.NEGATIVE_INFINITY;
+  private lastExactAt = Number.NEGATIVE_INFINITY;
+  private lastVTop = 0;
+  private lastVBottom = 1;
+  private revision = 0;
+
+  private readonly maxSide: number;
+  private readonly minIntervalMs: number;
+  private readonly smoothTauMs: number;
+
+  private readonly silhouette: MutableSilhouette;
+
+  constructor(options: FingerSilhouetteTrackerOptions = {}) {
+    this.maxSide = Math.max(32, Math.round(options.maxSide ?? SILHOUETTE_MAX_SIDE));
+    this.minIntervalMs = Math.max(16, options.minIntervalMs ?? SILHOUETTE_MIN_INTERVAL_MS);
+    this.smoothTauMs = Math.max(30, options.smoothTauMs ?? SILHOUETTE_SMOOTH_TAU_MS);
+    this.silhouette = {
+      left: new Float32Array(0),
+      right: new Float32Array(0),
+      size: 0,
+      vTop: 0,
+      vBottom: 1,
+      coverage: 0,
+      confidence: 0,
+      exact: false,
+      retained: false,
+      uLeft: 0.5,
+      uRight: 0.5,
+      revision: 0,
+    };
+  }
+
+  /** Olvida el suavizado (cambio de cámara, nueva medición o caída de captura). */
+  reset(): void {
+    this.initialized = false;
+    this.lastUpdate = Number.NEGATIVE_INFINITY;
+    this.lastExactAt = Number.NEGATIVE_INFINITY;
+    this.silhouette.size = 0;
+  }
+
+  private ensureCanvas(width: number, height: number): boolean {
+    if (typeof document === 'undefined') return false;
+    if (!this.canvas) {
+      const canvas = document.createElement('canvas');
+      let ctx: CanvasRenderingContext2D | null = null;
+      try {
+        ctx = canvas.getContext('2d', { willReadFrequently: true });
+      } catch {
+        ctx = null;
+      }
+      if (!ctx) return false;
+      this.canvas = canvas;
+      this.ctx = ctx;
+    }
+    if (this.width !== width || this.height !== height) {
+      this.width = width;
+      this.height = height;
+      this.canvas.width = width;
+      this.canvas.height = height;
+      const n = width * height;
+      this.mask = new Uint8Array(n);
+      this.scratch = createSilhouetteScratch(width, height);
+      this.smoothLeft = new Float32Array(height);
+      this.smoothRight = new Float32Array(height);
+      this.initialized = false;
+    }
+    return true;
+  }
+
+  /**
+   * Actualiza la silueta con el cuadro actual del vídeo.
+   * Devuelve el objeto reutilizado (válido hasta la siguiente actualización) o
+   * `null` si todavía no hay vídeo/canvas.
+   */
+  update(
+    source: HTMLVideoElement | null,
+    nowMs: number,
+    stablePreview = false,
+  ): FingerSilhouette | null {
+    if (
+      !source ||
+      source.readyState < 2 ||
+      source.videoWidth <= 0 ||
+      source.videoHeight <= 0
+    ) {
+      return null;
+    }
+    const elapsed = nowMs - this.lastUpdate;
+    // No ralentizar SEARCH/ALIGN ni el momento de conseguir pulso; sólo
+    // reducir la carga principal cuando el diagnóstico confirmó estabilidad.
+    const intervalMs = stablePreview
+      ? Math.max(this.minIntervalMs, SILHOUETTE_STABLE_INTERVAL_MS)
+      : this.minIntervalMs;
+    if (elapsed < intervalMs) {
+      return this.silhouette.size > 0 ? this.silhouette : null;
+    }
+    this.lastUpdate = nowMs;
+
+    const vw = source.videoWidth;
+    const vh = source.videoHeight;
+    const scale = this.maxSide / Math.max(vw, vh);
+    const width = Math.max(16, Math.round(vw * scale));
+    const height = Math.max(16, Math.round(vh * scale));
+    if (!this.ensureCanvas(width, height)) return null;
+    const ctx = this.ctx;
+    const scratch = this.scratch;
+    if (!ctx || !scratch) return null;
+
+    ctx.drawImage(source, 0, 0, width, height);
+    const frame = ctx.getImageData(0, 0, width, height);
+    const pixels = width * height;
+
+    tissueMaskFromFrame(frame.data, this.mask, pixels);
+    cleanSilhouetteMask(this.mask, scratch.tmp, width, height);
+    const analysis = analyzeSilhouetteMask(this.mask, width, height, scratch);
+
+    const dt = Number.isFinite(elapsed) ? clamp(elapsed, 1, 1000) : 16;
+    const a = 1 - Math.exp(-dt / this.smoothTauMs);
+
+    const retained = this.initialized && analysis.coverage > MAX_COVERAGE;
+    if (analysis.exact) {
+      if (!this.initialized || nowMs - this.lastExactAt > SILHOUETTE_HOLD_MS) {
+        this.smoothLeft.set(analysis.left);
+        this.smoothRight.set(analysis.right);
+        this.initialized = true;
+      } else {
+        for (let i = 0; i < height; i++) {
+          this.smoothLeft[i] += a * (analysis.left[i] - this.smoothLeft[i]);
+          this.smoothRight[i] += a * (analysis.right[i] - this.smoothRight[i]);
+        }
+      }
+      this.lastExactAt = nowMs;
+      // Guarda la extensión vertical del último contorno fiable: si la cámara
+      // pierde el dedo, el perfil no colapsa de golpe (la morfología decae suave).
+      this.lastVTop = analysis.vTop;
+      this.lastVBottom = analysis.vBottom;
+    } else if (retained) {
+      this.lastExactAt = nowMs;
+    } else if (this.initialized && nowMs - this.lastExactAt > SILHOUETTE_HOLD_MS) {
+      // Sin contorno fiable durante un tiempo: el siguiente válido arranca limpio.
+      this.initialized = false;
+    }
+
+    this.revision++;
+    const sil = this.silhouette;
+    sil.left = this.smoothLeft;
+    sil.right = this.smoothRight;
+    sil.size = height;
+    sil.vTop = this.initialized ? this.lastVTop : 0;
+    sil.vBottom = this.initialized ? this.lastVBottom : 1;
+    sil.coverage = analysis.coverage;
+    sil.confidence = analysis.confidence;
+    sil.exact = analysis.exact && this.initialized;
+    sil.retained = retained;
+    if (!retained) {
+      sil.uLeft = analysis.uLeft;
+      sil.uRight = analysis.uRight;
+    }
+    sil.revision = this.revision;
+    return sil;
+  }
+}
