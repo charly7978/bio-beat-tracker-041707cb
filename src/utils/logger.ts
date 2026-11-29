@@ -135,6 +135,7 @@ export class PerfTracker {
   private frameDeltas = new Ring();
   private lastFrameT = 0;
   private lastMediaTime = 0;
+  private lastPresentedFrames = 0;
   private droppedEstimate = 0;
   private frames = 0;
 
@@ -157,13 +158,23 @@ export class PerfTracker {
    * `presentationTime`) para que los deltas midan la cadencia real del sensor y
    * no el ritmo del event loop.
    */
-  markFrame(metadata?: { mediaTime?: number; presentationTime?: number }, frameTs?: number) {
+  markFrame(metadata?: { mediaTime?: number; presentationTime?: number; presentedFrames?: number }, frameTs?: number) {
     this.frames++;
     const t = typeof frameTs === 'number' && frameTs > 0 ? frameTs : now();
     if (this.lastFrameT > 0) {
       this.frameDeltas.push(t - this.lastFrameT);
     }
     this.lastFrameT = t;
+
+    const presented = metadata?.presentedFrames;
+    if (typeof presented === 'number' && presented > 0) {
+      if (this.lastPresentedFrames > 0 && presented > this.lastPresentedFrames) {
+        this.droppedEstimate += presented - this.lastPresentedFrames - 1;
+      }
+      this.lastPresentedFrames = presented;
+      return;
+    }
+    this.lastPresentedFrames = 0;
 
     // Estimación de frames perdidos vía mediaTime (segundos del media stream).
     const mt = metadata?.mediaTime;
@@ -198,6 +209,7 @@ export class PerfTracker {
     this.frameDeltas.reset();
     this.lastFrameT = 0;
     this.lastMediaTime = 0;
+    this.lastPresentedFrames = 0;
     this.droppedEstimate = 0;
     this.frames = 0;
   }

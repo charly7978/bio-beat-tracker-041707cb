@@ -16,6 +16,8 @@ interface ExposureSettings {
   exposureCompensation?: number;
 }
 
+type ExposureTrack = Pick<MediaStreamTrack, 'readyState' | 'getCapabilities' | 'getSettings' | 'applyConstraints'>;
+
 type RecoveryStatus = 'idle' | 'waiting' | 'adjusting' | 'locked' | 'unsupported' | 'blocked';
 
 function isAutomatic(mode: string | undefined): boolean {
@@ -34,7 +36,7 @@ function validPhotometry(p: FingerExposurePhotometry): boolean {
  * impedir adquirir contacto antes de que optimizeForFinger tenga señal que fijar.
  */
 export class FingerExposureRecovery {
-  private track: MediaStreamTrack | null = null;
+  private track: ExposureTrack | null = null;
   private generation = 0;
   private pending: Promise<void> | null = null;
   // Keep the hardware queue even when a contact/track is invalidated: an
@@ -71,7 +73,7 @@ export class FingerExposureRecovery {
     this.reason = 'waiting-for-photometry';
   }
 
-  private bind(track: MediaStreamTrack): void {
+  private bind(track: ExposureTrack): void {
     if (this.track !== track) {
       this.clear();
       this.track = track;
@@ -87,7 +89,7 @@ export class FingerExposureRecovery {
   }
 
   private transition(
-    track: MediaStreamTrack,
+    track: ExposureTrack,
     generation: number,
     operation: (isCurrent: () => boolean, markChange: () => void) => Promise<void>,
   ): Promise<void> {
@@ -111,7 +113,7 @@ export class FingerExposureRecovery {
 
   /** Invalidate the old lock immediately, then restore AE/AWB after pending work. */
   resumeAcquisition(
-    track: MediaStreamTrack,
+    track: ExposureTrack,
     restore: (isCurrent: () => boolean, markChange: () => void) => Promise<void>,
   ): Promise<void> {
     this.bind(track);
@@ -135,7 +137,7 @@ export class FingerExposureRecovery {
 
   /** One lock per placement; every step must check the generation lease. */
   lockForFinger(
-    track: MediaStreamTrack,
+    track: ExposureTrack,
     lock: (isCurrent: () => boolean, markChange: () => void) => Promise<void>,
   ): Promise<void> {
     this.bind(track);
@@ -150,7 +152,7 @@ export class FingerExposureRecovery {
     });
   }
 
-  observe(track: MediaStreamTrack, p: FingerExposurePhotometry, timestampMs: number): Promise<void> {
+  observe(track: ExposureTrack, p: FingerExposurePhotometry, timestampMs: number): Promise<void> {
     this.bind(track);
     if (this.acquisitionRestoring || this.finalLockRequested || track.readyState !== 'live') {
       return Promise.resolve();
@@ -224,7 +226,7 @@ export class FingerExposureRecovery {
     return operation;
   }
 
-  private async apply(track: MediaStreamTrack, image: FingerExposurePhotometry, timestampMs: number, generation: number, markChange: () => void): Promise<void> {
+  private async apply(track: ExposureTrack, image: FingerExposurePhotometry, timestampMs: number, generation: number, markChange: () => void): Promise<void> {
     try {
       const caps = (track.getCapabilities?.() ?? {}) as ExposureCapabilities;
       const before = (track.getSettings?.() ?? {}) as ExposureSettings;

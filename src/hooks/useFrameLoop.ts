@@ -2,6 +2,7 @@ import type { CameraCaptureState } from '@/types/measurements';
 import { useRef, useCallback } from 'react';
 import type { CameraViewHandle } from '@/components/CameraView';
 import { acceptVideoFrame, createVideoFrameIdentityState, resolveFrameClock } from '@/lib/device/frameClock';
+import { getPlatform } from '@/lib/device/platform';
 import { ppgPerf, logWarn } from '@/utils/logger';
 
 interface UseFrameLoopInput {
@@ -19,6 +20,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, obser
   const frameIdentityRef = useRef(createVideoFrameIdentityState());
   const generationRef = useRef(0);
   const lastRafTsRef = useRef<number>(0);
+  const unsubscribeNativeRef = useRef<(() => void) | undefined>();
 
   const startFrameLoop = useCallback(() => {
     if (isProcessingRef.current) return;
@@ -27,9 +29,30 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, obser
     if (!canvas || !ctx) return;
     isProcessingRef.current = true;
     const generation = ++generationRef.current;
-    const spatialRecovery = new URLSearchParams(window.location.search).get('ppgSpatialRecovery') === '1';
+    const spatialRecovery = getPlatform() === 'android' ||
+      new URLSearchParams(window.location.search).get('ppgSpatialRecovery') === '1';
     frameIdentityRef.current = createVideoFrameIdentityState();
     lastRafTsRef.current = 0;
+
+    const deliverFrame = (image: ImageData, video: HTMLVideoElement, timestampMs?: number, state?: CameraCaptureState) => {
+      try {
+        observeFrame?.(image, video, timestampMs ?? performance.now());
+      } catch {
+        logWarn('useFrameLoop', 'No se pudo actualizar el contorno del visor');
+      }
+      if (state) processFrame(image, timestampMs, state);
+      else processFrame(image, timestampMs);
+    };
+    const camera = cameraRef.current;
+    const nativeVideo = camera?.getVideoElement();
+    if (nativeVideo) {
+      unsubscribeNativeRef.current = camera?.subscribeNativeFrames?.(frame => {
+        if (!isProcessingRef.current || generation !== generationRef.current) return;
+        ppgPerf.markFrame({ presentedFrames: frame.sequence }, frame.timestampMs);
+        deliverFrame(frame.image, nativeVideo, frame.timestampMs, frame.state);
+      });
+      if (unsubscribeNativeRef.current) return;
+    }
 
     const captureOneFrame = (frameTimestampMs?: number, metadata?: { presentedFrames?: number; mediaTime?: number }) => {
       if (!isProcessingRef.current || generation !== generationRef.current) return;
@@ -49,16 +72,9 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, obser
         }
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        // Consumidor visual síncrono: el ArrayBuffer pasa al Worker justo después.
-        try {
-          observeFrame?.(imageData, video, frameTimestampMs ?? performance.now());
-        } catch {
-          logWarn('useFrameLoop', 'No se pudo actualizar el contorno del visor');
-        }
         const captureState = cameraRef.current?.getAcquisitionState?.();
-        if (captureState) {
-          processFrame(imageData, frameTimestampMs, spatialRecovery ? { ...captureState, spatialRecovery } : { ...captureState });
-        } else processFrame(imageData, frameTimestampMs);
+        const state = captureState && (spatialRecovery ? { ...captureState, spatialRecovery } : { ...captureState });
+        deliverFrame(imageData, video, frameTimestampMs, state);
       } catch {
         logWarn('useFrameLoop', 'drawImage/getImageData failed (video teardown)');
       }
@@ -104,6 +120,8 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, obser
   const stopFrameLoop = useCallback(() => {
     isProcessingRef.current = false;
     generationRef.current++;
+    unsubscribeNativeRef.current?.();
+    unsubscribeNativeRef.current = undefined;
     const video = cameraRef.current?.getVideoElement() as (HTMLVideoElement & { cancelVideoFrameCallback?: (handle: number) => void }) | null;
     if (videoFrameLoopRef.current !== null && typeof video?.cancelVideoFrameCallback === 'function') {
       video.cancelVideoFrameCallback(videoFrameLoopRef.current);

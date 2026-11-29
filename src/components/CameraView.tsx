@@ -1,8 +1,10 @@
-import React, { useRef, useEffect, forwardRef, useImperativeHandle } from "react";
+import React, { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
 import { createLogger } from "@/utils/logger";
 import { clamp } from "@/utils/math";
 import { Camera } from '@capacitor/camera';
 import { isNative } from "@/lib/device/platform";
+import { NativePpgCamera, hasNativePpgCamera } from '@/lib/device/nativePpgCamera';
+import type { NativeCameraFrame } from '@/lib/device/nativePpgCamera';
 import { startLensCoLocationScan, type LensScanResult } from "@/lib/device/lensCoLocation";
 import { toast } from "@/hooks/use-toast";
 import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/device/exposureRecovery';
@@ -12,6 +14,7 @@ const log = createLogger("CameraView");
 
 export interface CameraViewHandle {
   getVideoElement: () => HTMLVideoElement | null;
+  subscribeNativeFrames?: (receiver: (frame: NativeCameraFrame) => void) => (() => void) | undefined;
   getDiagnostics: () => Record<string, unknown>;
   getAcquisitionState: () => CameraCaptureState;
   /**
@@ -198,8 +201,12 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   ref
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [nativeRestart, setNativeRestart] = useState(0);
+  const nativeWentToBackgroundRef = useRef(false);
+  const hasRetriedNativeRef = useRef(false);
 
   const streamRef = useRef<MediaStream | null>(null);
+  const nativeRef = useRef<NativePpgCamera | null>(null);
 
   const cameraGenerationRef = useRef(0);
   const retiringRef = useRef<Promise<void>>(Promise.resolve());
@@ -211,8 +218,10 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
   useImperativeHandle(ref, () => ({
     getVideoElement: () => videoRef.current,
+    subscribeNativeFrames: receiver => nativeRef.current?.subscribe(receiver),
     getAcquisitionState: () => exposureRecoveryRef.current.getAcquisitionState(),
     getDiagnostics: () => {
+      if (nativeRef.current) return nativeRef.current.getDiagnostics();
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (!track) return { active: false };
       try {
@@ -254,10 +263,17 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       }
     },
     recoverFingerExposure: (photometry, timestampMs) => {
-      const track = streamRef.current?.getVideoTracks?.()[0];
+      const track = nativeRef.current?.exposureTrack ?? streamRef.current?.getVideoTracks?.()[0];
       if (track) void exposureRecoveryRef.current.observe(track, photometry, timestampMs);
     },
     resumeFingerAcquisition: () => {
+      const native = nativeRef.current;
+      if (native) {
+        void exposureRecoveryRef.current.resumeAcquisition(native.exposureTrack, isCurrent =>
+          isCurrent() ? native.lock(false) : Promise.resolve(),
+        ).catch(error => log.warn('No se pudo restaurar AE/AWB nativo', error));
+        return;
+      }
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (track) {
         void exposureRecoveryRef.current.resumeAcquisition(track, (isCurrent, markChange) => restoreAutomatic(track, isCurrent, markChange))
@@ -265,12 +281,39 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       }
     },
     optimizeForFinger: (redLevel: number) => {
+      if (!Number.isFinite(redLevel) || redLevel <= 0) return;
+      const native = nativeRef.current;
+      if (native) {
+        void exposureRecoveryRef.current.lockForFinger(native.exposureTrack, isCurrent =>
+          isCurrent() ? native.lock(true) : Promise.resolve(),
+        ).catch(error => log.warn('No se pudo fijar AE/AWB nativo', error));
+        return;
+      }
       const track = streamRef.current?.getVideoTracks?.()[0];
-      if (!track || !Number.isFinite(redLevel) || redLevel <= 0) return;
+      if (!track) return;
       void exposureRecoveryRef.current.lockForFinger(track, (isCurrent, markChange) => lockConvergedTrack(track, isCurrent, markChange))
         .catch(error => log.warn('No se pudo fijar el ISP convergido', error));
     },
   }), []);
+
+  useEffect(() => {
+    if (!isMonitoring) {
+      hasRetriedNativeRef.current = false;
+      nativeWentToBackgroundRef.current = false;
+      return;
+    }
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        nativeWentToBackgroundRef.current = !!nativeRef.current;
+      } else if (nativeWentToBackgroundRef.current) {
+        nativeWentToBackgroundRef.current = false;
+        hasRetriedNativeRef.current = false;
+        setNativeRestart(count => count + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [isMonitoring]);
 
   useEffect(() => {
     const mountedVideo = videoRef.current;
@@ -282,10 +325,16 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       const recovery = exposureRecoveryRef.current;
       recovery.clear();
       const stream = streamRef.current;
+      const native = nativeRef.current;
+      nativeRef.current = null;
       // Detach synchronously. An older asynchronous teardown must never erase
       // the reference/video belonging to a later startup.
       streamRef.current = null;
       if (mountedVideo?.srcObject === stream) mountedVideo.srcObject = null;
+      if (native) {
+        retiringRef.current = native.stop().catch(error => log.warn('No se pudo cerrar CameraX', error));
+        return retiringRef.current;
+      }
       if (!stream) return retiringRef.current;
       const pending = recovery.whenIdle();
       const retirement = (async () => {
@@ -338,8 +387,10 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       return { active: false, verified: false };
     };
 
-    const waitForVideo = (video: HTMLVideoElement): Promise<boolean> => new Promise((resolve, reject) => {
+    const waitForVideo = (video: HTMLVideoElement, timeoutMs?: number): Promise<boolean> => new Promise((resolve, reject) => {
+      let timer: number | undefined;
       const cleanup = () => {
+        window.clearTimeout(timer);
         video.removeEventListener('loadeddata', onReady);
         video.removeEventListener('canplay', onReady);
         video.removeEventListener('error', onError);
@@ -356,6 +407,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       video.addEventListener('canplay', onReady);
       video.addEventListener('error', onError);
       abort.signal.addEventListener('abort', onAbort, { once: true });
+      if (timeoutMs !== undefined) timer = window.setTimeout(onError, timeoutMs);
       try { void video.play().catch(() => log.debug('Video play() rejected (autoplay policy)')); }
       catch { log.debug('Video play() unavailable'); }
       onReady();
@@ -373,6 +425,39 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           detail: { type: 'permission_denied', message: 'Permiso de cámara denegado' },
         }));
         return;
+      }
+
+      if (mountedVideo && hasNativePpgCamera()) {
+        try {
+          const native = new NativePpgCamera();
+          nativeRef.current = native;
+          streamRef.current = native.stream;
+          mountedVideo.srcObject = native.stream;
+          void mountedVideo.play().catch(() => undefined);
+          await native.start(() => {
+            if (!ownsCamera()) return;
+            if (document.hidden) {
+              nativeWentToBackgroundRef.current = true;
+              return;
+            }
+            if (!hasRetriedNativeRef.current) {
+              hasRetriedNativeRef.current = true;
+              setNativeRestart(count => count + 1);
+              return;
+            }
+            void stopCamera();
+            window.dispatchEvent(new CustomEvent('camera-error', { detail: { type: 'not_readable' } }));
+          });
+          if (!ownsCamera()) return;
+          if (!await waitForVideo(mountedVideo, 2500) || !ownsCamera()) return;
+          onStreamReady?.(native.stream);
+          return;
+        } catch (error) {
+          if (!ownsCamera()) return;
+          log.warn('CameraX no disponible; se usa la cámara compatible', error);
+          await stopCamera();
+          if (!ownsCamera()) return;
+        }
       }
 
       try {
@@ -463,7 +548,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       abort.abort();
       releaseCamera();
     };
-  }, [isMonitoring, onStreamReady]);
+  }, [isMonitoring, onStreamReady, nativeRestart]);
 
   return (
     <>

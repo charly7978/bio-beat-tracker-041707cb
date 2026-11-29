@@ -239,6 +239,7 @@ export function useMeasurementSession({
 
   // === CUANDO LA CÁMARA ESTÁ LISTA ===
   const handleStreamReady = useCallback((stream: MediaStream) => {
+    stopFrameLoop();
     setCameraStream(stream);
     syncCameraHints();
     const video = cameraRef.current?.getVideoElement();
@@ -253,7 +254,7 @@ export function useMeasurementSession({
       };
       video.addEventListener('canplay', onCanPlay, { once: true });
     }
-  }, [cameraRef, startFrameLoop, syncCameraHints]);
+  }, [cameraRef, startFrameLoop, stopFrameLoop, syncCameraHints]);
 
   // === FINALIZAR MEDICIÓN ===
   const finalizeMeasurement = useCallback(async () => {

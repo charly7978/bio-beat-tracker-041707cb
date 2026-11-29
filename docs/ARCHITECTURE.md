@@ -52,7 +52,17 @@ CI ejecuta `npm run check:architecture` para impedir procesadores paralelos y ru
 
 La medición **no asume** torch ni FPS solicitados: baja `confidence` o bloquea con estados técnicos (`TORCH_UNAVAILABLE`, `LOW_FPS`, etc.).
 
-### Fotometría y bloqueo del ISP
+### Captura Android con CameraX
+
+En Android, `PpgCameraPlugin` abre una cámara trasera con flash desde Kotlin y analiza en CameraX con cola `KEEP_ONLY_LATEST`. Entrega RGBA y un encabezado acotado por el canal binario de AndroidX WebKit, con autorización al origen local y al frame principal. El video de previsualización usa los mismos cuadros entregados. El DSP recibe el `ImageData` original del canal mediante `useFrameLoop`, con el timestamp de cámara. Un crédito pendiente por sesión limita la cola. Una discontinuidad de reloj, apertura nueva o revisión de exposición sigue las reglas de época óptica del procesador existente.
+
+Camera2 aporta ISO, tiempo de exposición, marcas de tiempo y estados de AE/AWB cuando el resultado coincide con el timestamp del cuadro. El flash debe aparecer encendido para habilitar la ruta nativa. El bloqueo AE/AWB se solicita con contacto estable, según capacidades. La compensación EV reutiliza el controlador de exposición existente. Si CameraX o el canal binario no pueden iniciar, la app cierra la sesión nativa y abre la ruta compatible. Ajustes → Perfil → Cámara de medición permite comparar ambas en el mismo APK. La recuperación espacial está habilitada en las dos rutas de Android para que la comparación no cambie también el procesamiento PPG.
+
+Android liga CameraX al ciclo de vida de la actividad, cierra la sesión y libera el flash al pausar. El regreso visible arranca una sesión nueva. Medir la latencia y los cuadros descartados bajo carga y confirmar con dedo y flash que el dispositivo detecta la posición y recupera el apoyo. El test de transporte y la compilación Android no validan sensores físicos.
+
+[CameraX ImageAnalysis](https://developer.android.com/media/camera/camerax/analyze) · [Camera2 CaptureResult](https://developer.android.com/reference/android/hardware/camera2/CaptureResult) · [WebMessageCompat](https://developer.android.com/reference/androidx/webkit/WebMessageCompat).
+
+### Fotometría y bloqueo del ISP en WebView y navegador
 
 - **Lock secuencial**: `stabilizeTrack` deja AE/AWB en `continuous` durante la colocación; al entrar en `STABLE_CONTACT`, `optimizeForFinger` aplica `focusMode`, `whiteBalanceMode` y `exposureMode` en llamadas `advanced` separadas (modo primero, valor después) porque Chrome ignora el valor de exposición enviado junto al cambio de modo y un entry fallido bloquea los siguientes. La verificación se hace leyendo `getSettings()`, no la constraint enviada.
 - **Recuperación antes del lock**: la fotometría incluye tejido y fracción recortada incluso cuando el ROI todavía no puede confirmar pulso. Si el recorte de un dedo sellado persiste, se reduce compensación EV sólo con AE automático y controles/rango/valor reales disponibles. Hay dwell, cooldown, límite de intentos y verificación de settings/respuesta de imagen. La operación termina antes de fijar el ISP; no convierte píxeles saturados en señal válida.

@@ -27,6 +27,9 @@ import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor
 
 const log = createLogger('SettingsModal');
 
+import { getPlatform } from '@/lib/device/platform';
+import { getAndroidCameraPreference, setAndroidCameraPreference } from '@/lib/device/nativePpgCamera';
+
 export interface HistoricalMeasurement {
   id: string;
   heart_rate: number;
@@ -57,6 +60,7 @@ export function SettingsModal({
   lastValidResults,
   onCalibrationUpdated,
 }: SettingsModalProps) {
+  const [cameraPreference, setCameraPreference] = useState(getAndroidCameraPreference);
   const [activeTab, setActiveTab] = useState<'profile' | 'calibration' | 'history' | 'account'>('profile');
 
   // Perfil antropométrico
@@ -549,6 +553,24 @@ export function SettingsModal({
           {/* TAB: PERFIL */}
           {activeTab === 'profile' && (
             <div className="space-y-4 animate-in fade-in duration-200">
+              {getPlatform() === 'android' && (
+                <label className="flex flex-col gap-2 rounded-xl border border-zinc-800 p-3 text-xs text-zinc-300">
+                  <span className="font-semibold text-white">Cámara de medición</span>
+                  <select
+                    className="rounded-lg border border-zinc-800 bg-black p-2 text-white"
+                    value={cameraPreference}
+                    onChange={event => {
+                      const preference = event.currentTarget.value === 'web' ? 'web' : 'native';
+                      if (setAndroidCameraPreference(preference)) setCameraPreference(preference);
+                      else toast({ title: 'No se pudo guardar la preferencia de cámara' });
+                    }}
+                  >
+                    <option value="native">Nativa · CameraX</option>
+                    <option value="web">Compatible · WebView</option>
+                  </select>
+                  <span>El cambio se aplica al iniciar una nueva medición.</span>
+                </label>
+              )}
               <div className="space-y-3">
                 <div className="flex items-center gap-1.5 text-zinc-400 text-[10px] font-bold uppercase tracking-wider">
                   <User className="w-3.5 h-3.5 text-emerald-400" />

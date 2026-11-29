@@ -7,6 +7,7 @@ import type { CameraViewHandle } from '@/components/CameraView';
 function setup(
   captureState?: { revision: number; settling: boolean },
   observeFrame?: Parameters<typeof useFrameLoop>[0]['observeFrame'],
+  subscribeNativeFrames?: CameraViewHandle['subscribeNativeFrames'],
 ) {
   let handle = 0;
   const callbacks = new Map<number, VideoFrameRequestCallback>();
@@ -19,7 +20,7 @@ function setup(
   const pixels = { data: new Uint8ClampedArray(48 * 48 * 4), width: 48, height: 48 } as ImageData;
   const ctx = { drawImage: vi.fn(), getImageData: vi.fn(() => pixels) };
   const processFrame = vi.fn();
-  const cameraRef = { current: { getVideoElement: () => video, getAcquisitionState: () => captureState } as unknown as CameraViewHandle };
+  const cameraRef = { current: { getVideoElement: () => video, getAcquisitionState: () => captureState, subscribeNativeFrames } as unknown as CameraViewHandle };
   const canvasRef = { current: { width: 48, height: 48 } as HTMLCanvasElement };
   const ctxRef = { current: ctx as unknown as CanvasRenderingContext2D };
   let loop!: ReturnType<typeof useFrameLoop>;
@@ -35,6 +36,27 @@ function setup(
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
+  it('entrega los cuadros nativos al Worker sin leer el canvas y descarta callbacks al cerrar', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const unsubscribe = vi.fn();
+    const subscribe = vi.fn<NonNullable<CameraViewHandle['subscribeNativeFrames']>>(() => unsubscribe);
+    const h = setup(undefined, undefined, subscribe);
+    try {
+      h.loop.startFrameLoop();
+      const deliver = subscribe.mock.calls[0][0];
+      const image = { data: new Uint8ClampedArray(16), width: 2, height: 2 } as ImageData;
+      const capture = { image, sequence: 1, timestampMs: 5000, state: { revision: 9, settling: false } };
+      deliver(capture);
+      expect(h.processFrame).toHaveBeenCalledExactlyOnceWith(image, 5000, capture.state);
+      expect(h.ctx.getImageData).not.toHaveBeenCalled();
+      expect(h.callbacks.size).toBe(0);
+      h.loop.stopFrameLoop();
+      deliver(capture);
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+      expect(h.processFrame).toHaveBeenCalledTimes(1);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
   it('conserva muestras nuevas con píxeles idénticos y omite sólo la misma identidad', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const h = setup();

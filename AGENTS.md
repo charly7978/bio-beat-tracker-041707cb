@@ -6,7 +6,7 @@ PPG por contacto (dedo sobre cámara trasera + flash) en Vite + React 18 + TS, c
 - Verificación completa (este orden exacto): `npm run check:all` = lint → typecheck → check:orphans → check:architecture → check:no-sim → test → build → check:no-sim:dist.
 - CI (`.github/workflows/ci.yml`) instala con **bun** (`bun install` / `bun run …`); en local usa npm. `bun.lock` y `package-lock.json` coexisten: no mezcles gestores en el mismo cambio.
 - Un solo test: `npx vitest run src/.../X.test.ts`. Vitest: jsdom, pool `threads` (por timeouts de forks en Windows — no cambiar a `forks` sin medir), timeout 30 s, alias `@` → `src/`.
-- APK: solo por workflow manual (`apk.yml`, `workflow_dispatch`), que aplica los `*.patch` de la raíz antes de compilar. No construyas el APK local sin pedido explícito.
+- APK: entregar un APK Android junto con los cambios de Bio Beat. Usar el workflow manual (`apk.yml`, `workflow_dispatch`) o compilar con JDK 21, Android SDK y `npx cap sync android`. Verificar firma y SHA-256. Mantener la clave de firma fuera del repositorio.
 
 ## Guardarraíles que impone CI (romperlos = build rojo)
 - `check:architecture` exige módulos canónicos únicos: prohibido crear procesadores "V2/Final/Advanced/New", la carpeta `src/lib/ppg/` o `CameraPreview.tsx`. Ante una mejora, REEMPLAZA el módulo canónico; nunca dupliques uno paralelo.
