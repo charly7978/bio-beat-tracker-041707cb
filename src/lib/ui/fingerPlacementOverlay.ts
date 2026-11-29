@@ -11,6 +11,7 @@
  * Las animaciones nunca avanzan modelos de presión, adquisición o medición.
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import type { PreviewAcquisitionPhase } from '@/lib/measurement/signalStabilization';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import type { FloorPreviewGeometry, ProjPoint } from './ppg3dProjection';
 
@@ -111,13 +112,13 @@ export type WellReadiness =
   | 'READY';
 
 /** Fase de la guía: lo que la app sabe y lo que le dice al usuario. */
-export type WellPhase = 'INACTIVE' | 'SEARCH' | 'ALIGN' | 'PRESSURE' | 'SETTLING' | 'LOCKED';
+export type WellPhase = 'INACTIVE' | 'SEARCH' | 'ALIGN' | 'PRESSURE' | 'SETTLING' | 'RECOVERING' | 'LOCKED';
 
 export interface WellGuideInput {
   /** Evidencia canónica del frame (undefined si el pipeline no entregó nada). */
   evidence?: FingerPlacementEvidence;
-  /** Estadio de adquisición del estabilizador (otra fuente canónica). */
-  acquisitionStage?: string;
+  acquisitionPhase?: PreviewAcquisitionPhase;
+  recoveryAnchor?: { x: number; y: number };
   /** ¿Hay imagen de cámara disponible? Sin ella no hay nada que alinear. */
   hasVideo: boolean;
   /** Reloj del render (ms) para la animación. */
@@ -189,13 +190,19 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+export const PREVIEW_ACQUISITION_COPY = {
+  MEASURING: { instruction: 'CORRECTO · MIDIENDO', detail: 'MANTÉN EL DEDO ASÍ' },
+  RECOVERING: { instruction: 'MANTÉN EL DEDO ASÍ', detail: 'RECUPERANDO SEÑAL' },
+} as const;
+
 const INSTRUCTION: Record<WellPhase, string> = {
   INACTIVE: 'SIN SEÑAL',
   SEARCH: 'APOYA PUNTA O YEMA',
   ALIGN: 'AJUSTA EL PUNTO DE APOYO',
   PRESSURE: 'AJUSTA LA PRESIÓN',
   SETTLING: 'MANTÉN UN APOYO CÓMODO',
-  LOCKED: 'SEÑAL ESTABLE',
+  RECOVERING: PREVIEW_ACQUISITION_COPY.RECOVERING.instruction,
+  LOCKED: PREVIEW_ACQUISITION_COPY.MEASURING.instruction,
 };
 
 /**
@@ -235,14 +242,16 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   }
 
   const alignment = clamp01(evidence.alignment);
-  const rawU = frameToCrop(evidence.centroid.x);
-  const rawV = frameToCrop(evidence.centroid.y);
+  const recovering = input.acquisitionPhase === 'RECOVERING';
+  const anchor = (recovering && input.recoveryAnchor) || evidence.centroid;
+  const rawU = frameToCrop(anchor.x);
+  const rawV = frameToCrop(anchor.y);
   const ghost = { u: clamp01(rawU), v: clamp01(rawV) };
   // Si el modelo NO pide corrección, registrar la diana sobre el tejido
   // (un apoyo inclinado de punta puede producir mejor pulso fuera del centro).
   const requestsCenter = evidence.guidance.action === 'CENTER' ||
     evidence.guidance.action === 'REPOSITION';
-  if (!requestsCenter && evidence.placement !== 'NO_FINGER') {
+  if (recovering || (!requestsCenter && evidence.placement !== 'NO_FINGER')) {
     target.u = ghost.u;
     target.v = ghost.v;
   }
@@ -254,8 +263,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     (evidence.seal - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN),
   );
 
-  const canonicalReady =
-    evidence.readiness === 'READY' && input.acquisitionStage === 'READY';
+  const canonicalReady = input.acquisitionPhase === 'MEASURING' && evidence.readiness === 'READY';
 
   const readiness: WellReadiness =
     evidence.placement === 'NO_FINGER'
@@ -271,6 +279,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   let phase: WellPhase;
   if (evidence.placement === 'NO_FINGER') phase = 'SEARCH';
   else if (readiness === 'READY') phase = 'LOCKED';
+  else if (recovering) phase = 'RECOVERING';
   else if (['MOTION', 'SATURATED', 'UNDEREXPOSED', 'LOW_FPS', 'VASOCONSTRICTION'].includes(evidence.etiology.cause)) phase = 'SETTLING';
   else if (evidence.pressure === 'LIGHT' || evidence.pressure === 'HEAVY') phase = 'PRESSURE';
   else if (
@@ -294,7 +303,9 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
           ? evidence.pressure === 'HEAVY' ? 'AFLOJA SIN RETIRAR EL DEDO' : 'PRUEBA PUNTA O YEMA SUAVEMENTE'
           : phase === 'SETTLING'
             ? 'REUNIENDO SEÑAL'
-          : 'MANTÉN EL DEDO ASÍ';
+            : phase === 'RECOVERING'
+              ? PREVIEW_ACQUISITION_COPY.RECOVERING.detail
+              : PREVIEW_ACQUISITION_COPY.MEASURING.detail;
 
   if (phase === 'SETTLING') {
     if (evidence.etiology.cause === 'MOTION') {
@@ -316,7 +327,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   }
 
   // Misma derivación que el anuncio accesible (fuente única, ver arriba).
-  const { secondary, rivalNote } = deriveCoachInsight(evidence);
+  const { secondary, rivalNote } = recovering || canonicalReady ? {} : deriveCoachInsight(evidence);
 
   return {
     phase,
@@ -896,6 +907,7 @@ export function drawWellFingerprintGuide(
   clipRidges?: () => void,
 ): void {
   const locked = view.phase === 'LOCKED';
+  const recovering = view.phase === 'RECOVERING';
   const searching = view.phase === 'SEARCH';
   // Sin evidencia no hay nada que alinear: no se pinta ni la diana ni el zócalo
   // (evita cualquier texto flotante cuando el monitor está parado).
@@ -922,10 +934,10 @@ export function drawWellFingerprintGuide(
   drawRidgeSet(ctx, geo, view.target.u, view.target.v, 1, {
     baseAlpha: view.targetAlpha * (searching ? 0.75 : 1) * view.breath,
     lineWidth: OV.RIDGE_WIDTH,
-    glow: locked ? view.lock : view.scan,
+    glow: locked || recovering ? view.lock : view.scan,
     tint: palette.tint,
     dashed: false,
-    contract: locked ? view.lock : 0,
+    contract: locked || recovering ? view.lock : 0,
     orientation,
   });
   ctx.restore();

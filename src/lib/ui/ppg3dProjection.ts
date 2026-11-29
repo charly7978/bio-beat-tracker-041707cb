@@ -19,6 +19,8 @@
  */
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
+import type { FingerPlacementEvidence } from '../finger/fingerPlacementEvidence';
+import type { PreviewAcquisitionPhase } from '../measurement/signalStabilization';
 import type { FingerSilhouette } from './fingerSilhouetteTracker';
 import {
   WELL_VEIL,
@@ -750,6 +752,10 @@ export function mapCapturePreviewRoi(
 
 /** Animación opcional del visor (opacidad y apertura suavizadas por el componente). */
 export interface PreviewWellAnim {
+  acquisitionPhase?: PreviewAcquisitionPhase;
+  placementEvidence?: FingerPlacementEvidence;
+  recoveryAnchor?: { x: number; y: number };
+  recoveryQuality?: number;
   /** Opacidad de entrada [0..1]. */
   alpha?: number;
   /** Expansión 3D hacia el observador y despliegue anatómico del dedo [0..1]. */
@@ -1610,19 +1616,21 @@ export function buildPreviewWellScene(
   const p = state.props;
   const hasVideo = p.isMonitoring && !!source && source.readyState >= 2
     && source.videoWidth > 0 && source.videoHeight > 0;
-  const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
+  const evidence = hasVideo ? anim?.placementEvidence ?? p.diagnostics?.placementEvidence : undefined;
   const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
   // Envolvente procedente del pico aceptado por el router, no del reloj del Canvas.
   const opticalStrength = clamp(state.signalStrength ?? 0, 0, 1);
-  const opticalQuality = clamp((p.quality ?? 0) / 100, 0, 1);
-  const validBeat = hasVideo && p.isFingerDetected === true &&
-    p.diagnostics?.acquisitionStage === 'READY' && state.reducedMotion !== true;
+  const quality = anim?.acquisitionPhase === 'RECOVERING' ? anim.recoveryQuality : p.quality;
+  const opticalQuality = clamp((quality ?? 0) / 100, 0, 1);
+  const validBeat = hasVideo && p.isFingerDetected === true && state.reducedMotion !== true &&
+    (anim?.acquisitionPhase === 'MEASURING' || anim?.acquisitionPhase === 'RECOVERING');
   const opticalBeat = validBeat
     ? clamp(anim?.beatPulse ?? 0, 0, 1) * opticalStrength * (0.4 + 0.6 * opticalQuality)
     : 0;
   const view = deriveWellGuide({
     evidence,
-    acquisitionStage: p.diagnostics?.acquisitionStage,
+    acquisitionPhase: anim?.acquisitionPhase,
+    recoveryAnchor: anim?.recoveryAnchor,
     hasVideo,
     nowMs: Number.isFinite(state.now) ? state.now : 0,
     beatPulse: opticalBeat,
@@ -1646,7 +1654,7 @@ export function buildPreviewWellScene(
   // Visor anatómico: el corazón NUNCA reemplaza el dedo; mismo pipeline de vídeo.
   // Se conserva temporalmente la API geométrica legada para no romper consumidores.
   const heartMorph = 0;
-  const beatPulse = view.phase === 'LOCKED' ? opticalBeat : 0;
+  const beatPulse = view.phase === 'LOCKED' || view.phase === 'RECOVERING' ? opticalBeat : 0;
   const beatScale = 1;
   const heartPolygon = computeHeartWindowPolygon(
     geo.proj, geo.quad.halfW, geo.quad.zn, geo.quad.zf,

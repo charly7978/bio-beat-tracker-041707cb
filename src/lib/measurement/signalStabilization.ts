@@ -172,3 +172,20 @@ export function updateStabilization(
     reason,
   };
 }
+
+export type PreviewAcquisitionPhase = 'ACQUIRING' | 'MEASURING' | 'RECOVERING';
+
+export interface PreviewAcquisition {
+  phase: PreviewAcquisitionPhase;
+  validUntilMs: number;
+}
+
+/** La vigencia también se comprueba si el Worker deja de emitir cuadros. */
+export function previewAcquisitionPhaseAt(
+  acquisition: PreviewAcquisition,
+  nowMs: number,
+): PreviewAcquisitionPhase {
+  return acquisition.phase === 'MEASURING' && nowMs >= acquisition.validUntilMs
+    ? 'RECOVERING'
+    : acquisition.phase;
+}

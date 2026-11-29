@@ -76,6 +76,14 @@ export interface SpatialChannelObservation {
   pulse: number;
 }
 
+interface SpatialTransfer {
+  overlap: number;
+  margin: number;
+  red: SpatialChannelObservation;
+  green: SpatialChannelObservation;
+  blue: SpatialChannelObservation;
+}
+
 export interface SpatialObservation {
   valid: boolean;
   epoch: number;
@@ -83,6 +91,7 @@ export interface SpatialObservation {
   matchedPixels: number;
   regionCount: number;
   regionAgreement: number;
+  transfer?: SpatialTransfer;
   registration: { dxPx: number; dyPx: number; correlation: number; applied: boolean };
   red: SpatialChannelObservation;
   green: SpatialChannelObservation;
@@ -224,6 +233,21 @@ export class AdaptivePixelRoi {
   // RGB current, previous, log change and baseline-relative absorbance.
   private readonly regionValues = new Float64Array(this.regionSize * 12);
   private readonly medianScratch = new Float64Array(this.regionSize);
+  // Cada grupo excluye un borde contiguo de la grilla existente.
+  private readonly transferGroups = [
+    (column: number) => column > 0,
+    (column: number) => column < S.regionColumns - 1,
+    (_column: number, row: number) => row > 0,
+    (_column: number, row: number) => row < S.regionRows - 1,
+  ].map(includes => ({
+    regions: Array.from({ length: this.regionSize }, (_, region) => region)
+      .filter(region => includes(region % S.regionColumns, Math.floor(region / S.regionColumns))),
+    since: Infinity,
+    lastVerifiedAt: -Infinity,
+  }));
+  private readonly regionObservable = new Uint32Array(this.regionSize);
+  private readonly previousRegionObservable = new Uint32Array(this.regionSize);
+  private activeTransferGroup: (typeof this.transferGroups)[number] | undefined;
 
   reset(): void {
     this.clearHistory();
@@ -242,6 +266,12 @@ export class AdaptivePixelRoi {
     this.prevMask.fill(0);
     this.frameNumber = 0;
     this.previousObservablePixels = 0;
+    this.previousRegionObservable.fill(0);
+    this.activeTransferGroup = undefined;
+    for (const group of this.transferGroups) {
+      group.since = Infinity;
+      group.lastVerifiedAt = -Infinity;
+    }
     this.hasPrevMask = false;
     this.prevPixels = 0;
     this.prevCx = 0;
@@ -249,7 +279,7 @@ export class AdaptivePixelRoi {
     this.penaltyEma = 0;
   }
 
-  processFrame(imageData: ImageData, stride = 3, timestampMs?: number): AdaptivePixelRoiFrame {
+  processFrame(imageData: ImageData, stride = 3, timestampMs?: number, allowTransfer = false): AdaptivePixelRoiFrame {
     const width = imageData.width;
     const height = imageData.height;
     const s = clamp(Math.round(stride), 1, 16);
@@ -297,6 +327,7 @@ export class AdaptivePixelRoi {
       this.shiftPreviousHistory(registration.dx, registration.dy);
     }
     this.regionCounts.fill(0);
+    this.regionObservable.fill(0);
     this.regionBlueCounts.fill(0);
     this.regionValues.fill(0);
     let sampled = 0, exposed = 0, saturated = 0, underexposed = 0;
@@ -347,9 +378,10 @@ export class AdaptivePixelRoi {
         if (!observable) continue;
         observablePixels++;
         tissueEvaluated++;
+        const region = Math.min(S.regionRows - 1, Math.floor(y * S.regionRows / height)) * S.regionColumns + Math.min(S.regionColumns - 1, Math.floor(x * S.regionColumns / width));
+        if (allowTransfer) this.regionObservable[region]++;
         if (consecutive) {
           matchedPixels++;
-          const region = Math.min(S.regionRows - 1, Math.floor(y * S.regionRows / height)) * S.regionColumns + Math.min(S.regionColumns - 1, Math.floor(x * S.regionColumns / width));
           this.regionCounts[region]++;
           const offset = region * 12;
           this.regionValues[offset] += r;
@@ -398,17 +430,9 @@ export class AdaptivePixelRoi {
         if (channelCount > 0) this.regionValues[region * 12 + c] /= channelCount;
       }
     }
-    const channel = (c: number): SpatialChannelObservation => {
-      const count = c === 2 ? blueMatchedPixels : matchedPixels;
-      return {
-        valid: count >= S.minMatchedPixels && (c === 2 ? blueRegionCount : regionCount) >= S.minRegions,
-        current: count > 0 ? matchedCurrent[c] / count : 0,
-        previous: count > 0 ? matchedPrevious[c] / count : 0,
-        fractionalChange: this.regionMedian(6 + c),
-        pulse: this.regionMedian(9 + c),
-      };
-    };
-    const red = channel(0), green = channel(1), blue = channel(2);
+    const red = this.observeChannel(0, matchedPixels, regionCount, matchedCurrent, matchedPrevious);
+    const green = this.observeChannel(1, matchedPixels, regionCount, matchedCurrent, matchedPrevious);
+    const blue = this.observeChannel(2, blueMatchedPixels, blueRegionCount, matchedCurrent, matchedPrevious);
     let coherentRegions = 0;
     for (let region = 0; region < this.regionSize; region++) {
       if (this.regionCounts[region] < S.minRegionPixels) continue;
@@ -434,6 +458,17 @@ export class AdaptivePixelRoi {
       },
       red, green, blue,
     };
+    if (allowTransfer && timestampMs !== undefined && Number.isFinite(timestampMs)) {
+      spatialObservation.transfer = this.findTransfer(spatialObservation, timestampMs);
+      this.previousRegionObservable.set(this.regionObservable);
+    } else {
+      this.previousRegionObservable.fill(0);
+      this.activeTransferGroup = undefined;
+      for (const group of this.transferGroups) {
+        group.since = Infinity;
+        group.lastVerifiedAt = -Infinity;
+      }
+    }
 
     let correlation = 1, shiftPx = 0;
     if (this.hasPrevMask) {
@@ -585,9 +620,89 @@ export class AdaptivePixelRoi {
     }
   }
 
-  private regionMedian(column: number): number {
+  private observeChannel(
+    channel: number, pixels: number, regions: number, current: number[], previous: number[],
+    subset?: readonly number[],
+  ): SpatialChannelObservation {
+    return {
+      valid: pixels >= S.minMatchedPixels && regions >= S.minRegions,
+      current: pixels > 0 ? current[channel] / pixels : 0,
+      previous: pixels > 0 ? previous[channel] / pixels : 0,
+      fractionalChange: this.regionMedian(6 + channel, subset),
+      pulse: this.regionMedian(9 + channel, subset),
+    };
+  }
+
+  /** Certifica un grupo mientras ambas vistas observan el mismo tejido. */
+  private findTransfer(observation: SpatialObservation, now: number): SpatialTransfer | undefined {
+    let candidate: SpatialTransfer | undefined;
+    let selectedGroup: (typeof this.transferGroups)[number] | undefined;
+    for (const group of this.transferGroups) {
+      let matched = 0, visible = 0, previous = 0, regions = 0, blueMatched = 0, blueRegions = 0;
+      const currentRgb = [0, 0, 0], previousRgb = [0, 0, 0];
+      for (const region of group.regions) {
+        visible += this.regionObservable[region];
+        previous += this.previousRegionObservable[region];
+        const count = this.regionCounts[region];
+        if (count < S.minRegionPixels) continue;
+        matched += count;
+        regions++;
+        const offset = region * 12;
+        for (let c = 0; c < 2; c++) {
+          currentRgb[c] += this.regionValues[offset + c] * count;
+          previousRgb[c] += this.regionValues[offset + 3 + c] * count;
+        }
+        const blueCount = this.regionBlueCounts[region];
+        if (blueCount < S.minRegionPixels) continue;
+        blueMatched += blueCount;
+        blueRegions++;
+        currentRgb[2] += this.regionValues[offset + 2] * blueCount;
+        previousRgb[2] += this.regionValues[offset + 5] * blueCount;
+      }
+      const overlap = matched / Math.max(1, visible, previous);
+      if (regions < S.minRegions || matched < S.minMatchedPixels || overlap < S.minOverlapRatio) {
+        group.since = Infinity;
+        continue;
+      }
+      const red = this.observeChannel(0, matched, regions, currentRgb, previousRgb, group.regions);
+      const green = this.observeChannel(1, matched, regions, currentRgb, previousRgb, group.regions);
+      const residual = Math.max(Math.abs(red.pulse - observation.red.pulse), Math.abs(green.pulse - observation.green.pulse));
+      const tolerance = S.regionNoiseFloor + S.regionDisagreementFraction *
+        Math.min(Math.abs(observation.red.pulse), Math.abs(observation.green.pulse));
+      if (observation.valid) {
+        if (residual > tolerance) {
+          group.since = Infinity;
+          group.lastVerifiedAt = -Infinity;
+        } else {
+          group.since = Math.min(group.since, now);
+          if (now - group.since >= S.transferAgreementMs) group.lastVerifiedAt = now;
+        }
+        continue;
+      }
+
+      group.since = Infinity;
+      if (now - group.lastVerifiedAt > S.transferMemoryMs || observation.overlapRatio < S.transferMinGlobalOverlap ||
+          residual > tolerance) continue;
+      const coherent = group.regions.filter(region => this.regionCounts[region] >= S.minRegionPixels &&
+        Math.abs(this.regionValues[region * 12 + 6] - red.fractionalChange) <= S.regionNoiseFloor + S.regionDisagreementFraction * Math.abs(red.fractionalChange) &&
+        Math.abs(this.regionValues[region * 12 + 7] - green.fractionalChange) <= S.regionNoiseFloor + S.regionDisagreementFraction * Math.abs(green.fractionalChange)).length;
+      if (coherent < S.minRegions || coherent * 3 < regions * 2) continue;
+      const margin = overlap - S.minOverlapRatio;
+      if (!candidate || margin > candidate.margin || group === this.activeTransferGroup) {
+        candidate = { overlap, margin, red, green,
+          blue: this.observeChannel(2, blueMatched, blueRegions, currentRgb, previousRgb, group.regions) };
+        selectedGroup = group;
+      }
+      if (group === this.activeTransferGroup) break;
+    }
+    this.activeTransferGroup = selectedGroup;
+    return candidate;
+  }
+
+  private regionMedian(column: number, subset?: readonly number[]): number {
     let n = 0;
-    for (let region = 0; region < this.regionSize; region++) {
+    for (let index = 0; index < (subset?.length ?? this.regionSize); index++) {
+      const region = subset ? subset[index] : index;
       const count = column % 3 === 2 ? this.regionBlueCounts[region] : this.regionCounts[region];
       if (count < S.minRegionPixels) continue;
       const value = this.regionValues[region * 12 + column];

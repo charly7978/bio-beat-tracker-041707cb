@@ -19,6 +19,7 @@ import {
 } from '@/lib/measurement/signalStabilization';
 import { VitalDisplayFilter } from '@/lib/measurement/displaySmoothing';
 import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsResult';
+import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { VitalsSanityChecker } from '@/lib/sanity/vitalsSanity';
 import {
@@ -225,7 +226,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     return shown;
   }, []);
 
-  const resetFingerContactSession = useCallback(() => {
+  const resetFingerContactSession = useCallback((preserveTrace = false) => {
     processHeartBeat.reset();
     measurementLatchRef.current = createMeasurementSessionLatch();
     lastGoodBpmRef.current = 0;
@@ -262,7 +263,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     morphologyStreamActiveRef.current = false;
     processVitalSigns.resetMorphologyWindow();
     processVitalSigns.resetRespirationWindow();
-    ppgMeterRef?.current?.clearBuffer();
+    if (preserveTrace) ppgMeterRef?.current?.markSignalGap(true);
+    else ppgMeterRef?.current?.clearBuffer();
 
   }, [processHeartBeat, processVitalSigns, ppgMeterRef]);
 
@@ -302,7 +304,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     if (!isMonitoringRef.current) return;
     const epoch = lastSignal.diagnostics?.continuity?.epoch;
     if (epoch !== undefined) {
-      if (acquisitionEpochRef.current !== null && acquisitionEpochRef.current !== epoch) resetFingerContactSession();
+      if (acquisitionEpochRef.current !== null && acquisitionEpochRef.current !== epoch) resetFingerContactSession(true);
       acquisitionEpochRef.current = epoch;
     }
     const signalValue = lastSignal.filteredValue;
@@ -327,7 +329,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       !prevHasUsableContactRef.current &&
       noContactSessionFramesRef.current >= CONTACT_REGAIN_RESET_MIN_FRAMES
     ) {
-      resetFingerContactSession();
+      resetFingerContactSession(true);
     }
     if (hasUsableContact) {
       lastContactSeenAtRef.current = nowT;
@@ -342,7 +344,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     if (!hasUsableContact) {
       noContactSessionFramesRef.current += 1;
       if (noContactSessionFramesRef.current === NO_CONTACT_SESSION_RESET_FRAMES) {
-        resetFingerContactSession();
+        resetFingerContactSession(true);
       }
     } else {
       noContactSessionFramesRef.current = 0;
@@ -758,18 +760,29 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       lastRrSnapshotRef.current = null;
     }
 
-    const emittedPeak = hasUsableContact && heartBeatResult.isPeak;
+    const emittedPeak = sampleValid && heartBeatResult.isPeak;
     const previewPlacementReady = pressureEvidence?.readiness === 'READY';
     const previewQualityReady =
       rawSqi >= VITAL_THRESHOLDS.STABILIZATION.MIN_SQI &&
       (lastSignal.perfusionIndex ?? 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PI &&
       (typeof sqm.periodicity === 'number' ? sqm.periodicity : 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PERIODICITY &&
       (typeof sqm.motionScore === 'number' ? sqm.motionScore : Infinity) <= VITAL_THRESHOLDS.STABILIZATION.MAX_MOTION;
+    const lastPreviewPeakMs = heartBeatResult.rrData?.lastPeakTime ?? 0;
+    const peakAgeLimitMs = bpmLive > 0
+      ? Math.min(SESSION_LATCH.MAX_PEAK_GAP_MS, 2 * (60_000 / bpmLive))
+      : SESSION_LATCH.MAX_PEAK_GAP_MS;
+    const fps = typeof sqm.fpsEffective === 'number' && sqm.fpsEffective > 0 ? sqm.fpsEffective : 0;
+    const frameAgeLimitMs = fps > 0 ? Math.min(CAPTURE_TIMING_DEFAULTS.maxFrameGapMs, 3000 / fps)
+      : CAPTURE_TIMING_DEFAULTS.maxFrameGapMs;
+    const validUntilMs = Math.min(frameTimeMs + frameAgeLimitMs, lastPreviewPeakMs + peakAgeLimitMs);
+    const previewMeasuring = sampleValid && !staleStatus && contactState === 'STABLE_CONTACT' &&
+      stab.stage === 'READY' && previewPlacementReady && previewQualityReady &&
+      lastPreviewPeakMs > 0 && validUntilMs > nowT;
+    const recovering = hasUsableContact && acqStabilized && (previewPlacementReady ||
+      status === 'MOTION_ARTIFACT' || diag?.continuity?.reason === 'TRANSIENT_OPTICAL_GAP');
     ppgMeterRef?.current?.updatePreviewSignal(
-      sampleValid && !staleStatus && contactState === 'STABLE_CONTACT' &&
-        stab.stage === 'READY' && previewPlacementReady && previewQualityReady,
-      emittedPeak,
-      nowT,
+      { phase: previewMeasuring ? 'MEASURING' : recovering ? 'RECOVERING' : 'ACQUIRING', validUntilMs },
+      hasUsableContact, emittedPeak ? nowT : undefined, pressureEvidence,
     );
 
     if (emittedPeak) {

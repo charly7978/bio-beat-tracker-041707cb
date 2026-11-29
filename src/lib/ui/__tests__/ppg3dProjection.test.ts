@@ -338,7 +338,7 @@ describe('visor de captura frontal', () => {
 
     it('pozo y texto consumen la misma escena canónica sin recalcularla', () => {
       const state = monitoringState();
-      const anim = { alpha: 1, expansion: 1 };
+      const anim = { alpha: 1, expansion: 1, acquisitionPhase: 'MEASURING' as const };
       const scene = buildPreviewWellScene(state, source(), anim);
       const well = recordingContext();
       const text = recordingContext();
@@ -349,7 +349,7 @@ describe('visor de captura frontal', () => {
 
       // Si el texto recalculara la escena con un expansion distinto, anclas
       // distintas: se comprueba que obedece a la escena que recibió.
-      const partial = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.6 });
+      const partial = buildPreviewWellScene(state, source(), { ...anim, expansion: 0.6 });
       const partialText = recordingContext();
       drawPreviewWellText(partialText.ctx, partial);
       expect(partialText.texts[0].text).toBe(text.texts[0].text);
@@ -889,7 +889,7 @@ describe('visor de captura frontal', () => {
       state.signalStrength = 1;
       state.reducedMotion = false;
       const video = { readyState: 4, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
-      const anim = { alpha: 1, expansion: 0.9, heartMorph: 1 };
+      const anim = { alpha: 1, expansion: 0.9, heartMorph: 1, acquisitionPhase: 'MEASURING' as const };
 
       const idle = buildPreviewWellScene(state, video, anim);
       expect(idle.heartMorph).toBe(0);
@@ -907,6 +907,14 @@ describe('visor de captura frontal', () => {
       const tail = buildPreviewWellScene(state, video, { ...anim, beatPulse: 0.5 });
       expect(tail.beatPulse).toBeCloseTo(0.44, 6);
       expect(tail.beatScale).toBe(1);
+
+      const recovering = buildPreviewWellScene(state, video, {
+        ...anim, acquisitionPhase: 'RECOVERING', recoveryQuality: 80,
+        recoveryAnchor: { x: 0.70, y: 0.45 }, beatPulse: 0.5,
+      });
+      expect(recovering.view.phase).toBe('RECOVERING');
+      expect(recovering.beatPulse).toBeCloseTo(tail.beatPulse, 6);
+      expect(recovering.view.target).toEqual(idle.view.target);
 
       const noImage = buildPreviewWellScene(state, null, { ...anim, beatPulse: 1 });
       expect(noImage.beatPulse).toBe(0);

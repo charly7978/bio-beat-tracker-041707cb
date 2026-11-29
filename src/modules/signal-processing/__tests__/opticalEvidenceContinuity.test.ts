@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PPGSignalProcessor } from '../PPGSignalProcessor';
 import { AdaptivePixelRoi } from '../../../lib/signal/adaptivePixelRoi';
+import { CardiacModeLockIn } from '../../../lib/finger/cardiacModeLockIn';
 import type { ProcessedSignal } from '../../../types/signal';
 
 const ImageDataCtor: typeof ImageData = globalThis.ImageData ?? class {
@@ -30,7 +31,7 @@ function fingerFrame(timeMs: number): ImageData {
   return new ImageDataCtor(data, width, width);
 }
 
-function establishedScene() {
+function establishedScene(spatialRecovery = false) {
   const signals: ProcessedSignal[] = [];
   const processor = new PPGSignalProcessor(s => signals.push(s));
   processor.start();
@@ -38,7 +39,7 @@ function establishedScene() {
   let frame = 0;
   const capture = () => {
     const timestamp = startMs + frame++ * (1000 / 30);
-    processor.processFrame(fingerFrame(timestamp), timestamp);
+    processor.processFrame(fingerFrame(timestamp), timestamp, spatialRecovery ? { revision: 1, settling: false, spatialRecovery } : undefined);
     return signals.at(-1)!;
   };
   for (let i = 0; i < 210; i++) capture();
@@ -78,6 +79,44 @@ describe('optical evidence continuity uses one physical regime', () => {
       vi.restoreAllMocks();
       const resumed = scene.capture();
       expect(resumed.diagnostics?.continuity?.epoch).toBe(previousEpoch);
+    } finally {
+      scene.processor.stop();
+    }
+  });
+
+  it('routes measured neighboring R/G only with confirmed contact and a compatible camera revision', () => {
+    const scene = establishedScene(true);
+    try {
+      const observe = CardiacModeLockIn.prototype.observe;
+      vi.spyOn(CardiacModeLockIn.prototype, 'observe').mockImplementation(function (this: CardiacModeLockIn, ...args) {
+        return { ...observe.apply(this, args), proven: true };
+      });
+      const original = AdaptivePixelRoi.prototype.processFrame;
+      vi.spyOn(AdaptivePixelRoi.prototype, 'processFrame').mockImplementation(function (this: AdaptivePixelRoi, ...args) {
+        const roi = original.apply(this, args);
+        const { red, green, blue } = roi.spatialObservation;
+        return {
+          ...roi,
+          spatialObservation: {
+            ...roi.spatialObservation,
+            valid: false,
+            transfer: { overlap: 0.9, margin: 0.3, red, green, blue },
+          },
+        };
+      });
+
+      const epoch = scene.latest.diagnostics?.continuity?.epoch;
+      const continued = scene.capture();
+      expect(continued.diagnostics?.continuity).toMatchObject({ epoch, valid: true, reason: 'SPATIAL_TRANSFER' });
+      expect(continued.filteredValue).not.toBe(0);
+
+      const nextTimestamp = continued.timestamp + 1000 / 30;
+      scene.processor.processFrame(fingerFrame(nextTimestamp), nextTimestamp, {
+        revision: 2, settling: true, spatialRecovery: true,
+      });
+      expect(scene.signals.at(-1)?.diagnostics?.continuity).toMatchObject({
+        valid: false, reason: 'CAMERA_SETTLING',
+      });
     } finally {
       scene.processor.stop();
     }

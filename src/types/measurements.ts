@@ -124,4 +124,4 @@ export interface PeakDetectionResult {
 
 
 /** Estado de adquisición ISP asociado al cuadro observado. */
-export interface CameraCaptureState { revision: number; settling: boolean }
+export interface CameraCaptureState { revision: number; settling: boolean; spatialRecovery?: boolean }

@@ -26,6 +26,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
     if (!canvas || !ctx) return;
     isProcessingRef.current = true;
     const generation = ++generationRef.current;
+    const spatialRecovery = new URLSearchParams(window.location.search).get('ppgSpatialRecovery') === '1';
     frameIdentityRef.current = createVideoFrameIdentityState();
     lastRafTsRef.current = 0;
 
@@ -48,8 +49,9 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const captureState = cameraRef.current?.getAcquisitionState?.();
-        if (captureState) processFrame(imageData, frameTimestampMs, { ...captureState });
-        else processFrame(imageData, frameTimestampMs);
+        if (captureState) {
+          processFrame(imageData, frameTimestampMs, spatialRecovery ? { ...captureState, spatialRecovery } : { ...captureState });
+        } else processFrame(imageData, frameTimestampMs);
       } catch {
         logWarn('useFrameLoop', 'drawImage/getImageData failed (video teardown)');
       }

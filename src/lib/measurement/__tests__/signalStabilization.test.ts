@@ -1,3 +1,4 @@
+import { previewAcquisitionPhaseAt } from '../signalStabilization';
 import { describe, it, expect } from 'vitest';
 import {
   createStabilizationState,
@@ -131,5 +132,14 @@ describe('signalStabilization (convergencia, no timer)', () => {
     }));
     expect(r.stabilized).toBe(true);
     expect(r.stage).toBe('READY');
+  });
+});
+
+describe('vigencia de la confirmación visible', () => {
+  it('expira sin cuadros nuevos y vuelve al recuperar una observación vigente', () => {
+    expect(previewAcquisitionPhaseAt({ phase: 'MEASURING', validUntilMs: 725 }, 724)).toBe('MEASURING');
+    expect(previewAcquisitionPhaseAt({ phase: 'MEASURING', validUntilMs: 725 }, 725)).toBe('RECOVERING');
+    expect(previewAcquisitionPhaseAt({ phase: 'MEASURING', validUntilMs: 850 }, 740)).toBe('MEASURING');
+    expect(previewAcquisitionPhaseAt({ phase: 'ACQUIRING', validUntilMs: 0 }, 900)).toBe('ACQUIRING');
   });
 });

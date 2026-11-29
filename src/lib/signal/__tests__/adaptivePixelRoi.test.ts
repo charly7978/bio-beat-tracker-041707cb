@@ -388,6 +388,41 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
     });
   });
 
+  describe('transferencia espacial con apoyo corroborado', () => {
+    const frame = (pulse: number, edgeLost = false) => makeFrame(150, 150, (x) =>
+      edgeLost && x < 77 ? [0, 0, 0] : [182 + pulse, 98 + pulse, 75 + pulse]);
+
+    it('aprovecha el tejido vecino que ya se observaba y conserva R/G medidos', () => {
+      const roi = new AdaptivePixelRoi();
+      const control = new AdaptivePixelRoi();
+      for (let index = 0; index < 40; index++) {
+        const input = frame(index % 8 - 4);
+        roi.processFrame(input, 3, 1000 + index * 33, true);
+        control.processFrame(input, 3, 1000 + index * 33);
+      }
+
+      const time = 1000 + 40 * 33;
+      const partial = roi.processFrame(frame(-3, true), 3, time, true).spatialObservation;
+      const full = control.processFrame(frame(-3), 3, time).spatialObservation;
+      expect(partial.valid).toBe(false);
+      expect(partial.transfer?.margin).toBeGreaterThan(0);
+      expect(partial.transfer?.red.pulse).toBeCloseTo(full.red.pulse, 5);
+      expect(partial.transfer?.green.pulse).toBeCloseTo(full.green.pulse, 5);
+    });
+
+    it('rechaza al retirar el dedo y descarta la memoria tras un hueco', () => {
+      const roi = new AdaptivePixelRoi();
+      for (let index = 0; index < 40; index++) {
+        roi.processFrame(frame(index % 8 - 4), 3, 1000 + index * 33, true);
+      }
+
+      const removed = roi.processFrame(makeFrame(150, 150, () => [0, 0, 0]), 3, 2320, true);
+      expect(removed.spatialObservation.transfer).toBeUndefined();
+      const returned = roi.processFrame(frame(2, true), 3, 2700, true);
+      expect(returned.spatialObservation.transfer).toBeUndefined();
+    });
+  });
+
   describe('sellado óptico por tejido (robustez numérica)', () => {
     it('tissueRatio y perfusionRatio son finitos y están en [0,1] en todo frame', () => {
       // El sellado se calcula con contadores LOCALES que se reinician en cada

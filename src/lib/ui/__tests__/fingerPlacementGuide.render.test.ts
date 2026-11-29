@@ -114,7 +114,7 @@ function paint(overrides: Partial<WellGuideInput>): { ctx: RecordingContext; geo
   const geo = computeFloorPreviewGeometry(makeState(), 1);
   const input: WellGuideInput = {
     evidence: evidence({}),
-    acquisitionStage: 'READY',
+    acquisitionPhase: 'MEASURING',
     hasVideo: true,
     nowMs: 1600,
     beatPulse: 0.4,
@@ -158,7 +158,7 @@ describe('contrato de pintado de la guía', () => {
   it('la instrucción principal es la primera línea y el detalle la segunda', () => {
     const { ctx } = paint({});
     const texts = textCalls(ctx);
-    expect(texts[0].text).toMatch(/ESTABLE/);
+    expect(texts[0].text).toMatch(/CORRECTO/);
     expect(texts[1].text).toMatch(/MANTÉN/);
   });
 
@@ -189,7 +189,7 @@ describe('contrato de pintado de la guía', () => {
     });
     const input: WellGuideInput = {
       evidence: evidenceValue,
-      acquisitionStage: 'STABILIZING',
+      acquisitionPhase: 'ACQUIRING',
       hasVideo: true,
       nowMs: 1600,
       beatPulse: 0.4,
@@ -240,7 +240,7 @@ describe('contrato de pintado de la guía', () => {
     const { ctx } = paint({});
     expect(ctx.calls.some((c) => c.op === 'S' && c.dash?.length === 2)).toBe(false);
     const texts = textCalls(ctx);
-    expect(texts[0].text).toMatch(/ESTABLE/);
+    expect(texts[0].text).toMatch(/CORRECTO/);
   });
 
   it('la pista secundaria y la ambigüedad dejan de ser sr-only y se pintan en el canvas', () => {
@@ -254,7 +254,7 @@ describe('contrato de pintado de la guía', () => {
           explanation: 'Apoya más superficie', headline: '', action: 'PRESS_MORE', evidence: [],
         },
       }),
-      acquisitionStage: 'STABILIZING',
+      acquisitionPhase: 'ACQUIRING',
       hasVideo: true, nowMs: 1600, beatPulse: 0.4, reducedMotion: false,
     };
     const view = deriveWellGuide(input);

@@ -355,7 +355,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.maybeAdaptBackpressure(timestamp);
 
     const endRoi = ppgPerf.start('roi');
-    const roi = this.extractROI(imageData, timestamp);
+    const roi = this.extractROI(imageData, timestamp, captureState?.spatialRecovery === true && !captureState.settling);
     endRoi();
     this.cardiacModeReading = this.cardiacMode.observe(
       imageData.data,
@@ -373,13 +373,25 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     );
 
     const observation = roi.spatialObservation;
-    const photometricStep = observation.valid && [observation.red, observation.green]
-      .some(channel => Math.abs(channel.fractionalChange) > OPTICAL_ANALYSIS_DEFAULTS.maxLogStep);
-    const observationValid = observation.valid && !captureState?.settling && !photometricStep;
+    const maxLogStep = OPTICAL_ANALYSIS_DEFAULTS.maxLogStep;
+    const photometricStep =
+      ((observation.valid || !!observation.transfer) &&
+        (Math.abs(observation.red.fractionalChange) > maxLogStep ||
+          Math.abs(observation.green.fractionalChange) > maxLogStep)) ||
+      (!!observation.transfer && (Math.abs(observation.transfer.red.fractionalChange) > maxLogStep ||
+        Math.abs(observation.transfer.green.fractionalChange) > maxLogStep));
     const cameraChanged = !!captureState && this.lastCameraRevision !== null && captureState.revision !== this.lastCameraRevision;
     const spatialChanged =
       this.lastSpatialEpoch !== observation.epoch && !this.nextSpatialEpochAlreadyRebased;
     this.nextSpatialEpochAlreadyRebased = false;
+
+    const transfer = captureState?.spatialRecovery && !observation.valid &&
+      !cameraChanged && !spatialChanged && !captureState.settling && !photometricStep &&
+      this.analysisAnchor !== null && this.filteredBuffer.length > 0 &&
+      this.cardiacModeReading?.proven === true && this.shouldHoldFingerContinuity(roi, timestamp)
+      ? observation.transfer : undefined;
+    const observed = transfer ?? observation;
+    const observationValid = (observation.valid || !!transfer) && !captureState?.settling && !photometricStep;
 
     // La falta de una muestra NO equivale por sí sola a un dedo retirado.
     // Conservamos la memoria del filtro solo mientras existe tejido compatible,
@@ -431,6 +443,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.analysisReason = opticallyRecoverable ? 'TRANSIENT_OPTICAL_GAP'
       : captureState?.settling ? 'CAMERA_SETTLING'
       : photometricStep ? 'PHOTOMETRIC_STEP'
+      : transfer ? 'SPATIAL_TRANSFER'
       : observation.valid ? 'OBSERVED' : 'SPATIAL_SUPPORT';
 
     this.roiRedPulseRing.push(roi.rawRed);
@@ -598,9 +611,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
 
     this.analysisAnchor ??= { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue };
-    const measuredRed = this.analysisAnchor.red * Math.exp(-observation.red.pulse);
-    const measuredGreen = this.analysisAnchor.green * Math.exp(-observation.green.pulse);
-    const measuredBlue = observation.blue.valid === false ? 0 : this.analysisAnchor.blue * Math.exp(-observation.blue.pulse);
+    const measuredRed = this.analysisAnchor.red * Math.exp(-observed.red.pulse);
+    const measuredGreen = this.analysisAnchor.green * Math.exp(-observed.green.pulse);
+    const measuredBlue = observed.blue.valid === false ? 0 : this.analysisAnchor.blue * Math.exp(-observed.blue.pulse);
     this.redBuffer.push(measuredRed);
     this.greenBuffer.push(measuredGreen);
     this.blueBuffer.push(measuredBlue);
@@ -630,8 +643,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
     // Observaciones normalizadas en soporte común. La mezcla queda fija: no
     // cambia escala/offset en función de la fase ni de la colocación.
-    const observedPulse = (observation.red.pulse * (1 - OPTICAL_ANALYSIS_DEFAULTS.greenWeight) +
-      observation.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.greenWeight);
+    const observedPulse = (observed.red.pulse * (1 - OPTICAL_ANALYSIS_DEFAULTS.greenWeight) +
+      observed.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.greenWeight);
     // El pulso R/G observado conserva exactamente el mismo origen y amplitud.
     // CardiacModeLockIn aporta evidencia independiente de contacto; su salida
     // no sustituye este canal ni altera una medición sin validación específica.
@@ -1302,7 +1315,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     return {
       continuity: { epoch: this.analysisEpoch, valid: this.analysisValid, reason: this.analysisReason,
         overlap: roi.spatialObservation.overlapRatio, agreement: roi.spatialObservation.regionAgreement,
-        registration: roi.spatialObservation.registration },
+        registration: roi.spatialObservation.registration,
+        transferMargin: roi.spatialObservation.transfer?.margin },
       placementEvidence: this.lastPlacementEvidence ?? undefined,
       cardiacMode: field
         ? {
@@ -1408,8 +1422,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.signalSplitter.setSampleRate(this.estimatedSampleRate);
   }
 
-  private extractROI(imageData: ImageData, timestamp: number): ROIMetrics {
-    const frame = this.pixelRoi.processFrame(imageData, this.pixelStride, timestamp);
+  private extractROI(imageData: ImageData, timestamp: number, spatialRecovery: boolean): ROIMetrics {
+    const frame = this.pixelRoi.processFrame(imageData, this.pixelStride, timestamp, spatialRecovery);
     return {
       spatialObservation: frame.spatialObservation,
       rawRed: frame.rawRed,

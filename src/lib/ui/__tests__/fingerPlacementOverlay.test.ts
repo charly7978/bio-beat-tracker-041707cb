@@ -76,7 +76,7 @@ function evidence(
 function view(overrides: Partial<WellGuideInput> = {}) {
   const base: WellGuideInput = {
     evidence: evidence(),
-    acquisitionStage: 'READY',
+    acquisitionPhase: 'MEASURING',
     hasVideo: true,
     nowMs: 1000,
     beatPulse: 0,
@@ -100,12 +100,12 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
     expect(v.readiness).toBe('READY');
     expect(v.phase).toBe('LOCKED');
     expect(v.ghostVisible).toBe(false);
-    expect(v.instruction).toMatch(/ESTABLE/);
+    expect(v.instruction).toMatch(/CORRECTO/);
     expect(v.alignment).toBe(1);
   });
 
   it('colocación perfecta pero adquisición aún buscando → NO dice READY', () => {
-    const v = view({ acquisitionStage: 'SEARCHING' });
+    const v = view({ acquisitionPhase: 'ACQUIRING' });
     expect(v.readiness).not.toBe('READY');
     expect(v.phase).not.toBe('LOCKED');
     expect(v.phase).toBe('SETTLING');
@@ -119,12 +119,26 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
         readiness: 'ALIGNING', placement: 'OFF_CENTER', centroid: { x: 0.8, y: 0.5 },
         etiology: { ...evidence().etiology, cause: 'MOTION', action: 'WAIT' },
       }),
-      acquisitionStage: 'STABILIZING',
+      acquisitionPhase: 'ACQUIRING',
     });
     expect(v.phase).toBe('SETTLING');
     expect(v.instruction).toBe('APOYA LA MANO');
     expect(v.detail).toBe('RECUPERANDO SEÑAL');
     expect(v.ghostVisible).toBe(false);
+  });
+
+  it('conserva la diana observada y anuncia recuperación durante un corte', () => {
+    const v = view({
+      evidence: evidence({ centroid: { x: 0.8, y: 0.4 } }),
+      acquisitionPhase: 'RECOVERING',
+      recoveryAnchor: { x: 0.31, y: 0.67 },
+      beatPulse: 0.4,
+    });
+    expect(v.phase).toBe('RECOVERING');
+    expect(v.detail).toBe('RECUPERANDO SEÑAL');
+    expect(v.target).toEqual({ u: 0.31, v: 0.67 });
+    expect(v.ghostVisible).toBe(false);
+    expect(v.lock).toBe(0.4);
   });
 
   it('la presión excesiva se corrige antes de pedir un ajuste geométrico', () => {
@@ -299,12 +313,12 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
     expect(v.phase).toBe('LOCKED');
     expect(v.ghostVisible).toBe(false);
     expect(v.target).toEqual(v.ghost);
-    expect(v.instruction).toContain('ESTABLE');
+    expect(v.instruction).toContain('CORRECTO');
   });
 
   it('con contacto parcial sin fallo de centrado no solicita cubrir más lente', () => {
     const v = view({
-      acquisitionStage: 'STABILIZING',
+      acquisitionPhase: 'ACQUIRING',
       evidence: evidence({
         placement: 'EDGE', readiness: 'ALIGNING',
         seal: 0.14, pulsatility: 0.82,
@@ -318,7 +332,7 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
 
   it('con recomendación canónica CENTER conserva el vector y el fantasma de ajuste', () => {
     const v = view({
-      acquisitionStage: 'STABILIZING',
+      acquisitionPhase: 'ACQUIRING',
       evidence: evidence({
         placement: 'EDGE', readiness: 'ALIGNING', seal: 0.14,
         centroid: { x: 0.8, y: 0.5 },
