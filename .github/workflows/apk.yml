@@ -11,26 +11,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - name: Compilar y verificar la aplicación web
-        run: npm run check:all
-        env:
-          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - name: Instalar el SDK
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0"
-      - run: npx cap sync android
-      - name: Compilar APK
+      - name: Verificar Android y compilar APK
         working-directory: android
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
       - name: Verificar firma y generar SHA-256
         working-directory: android/app/build/outputs/apk/debug
         run: |
@@ -38,7 +27,7 @@ jobs:
           sha256sum app-debug.apk > app-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: bio-beat-tracker-debug-apk
+          name: bio-beat-nativo-debug
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/debug/app-debug.apk.sha256

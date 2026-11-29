@@ -1,51 +1,15 @@
-# Logs
-logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-
-node_modules
-dist
-dist-ssr
-*.local
-
-# Editor directories and files
-.vscode
-.idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-bio-beat-tracker/
-.env
-!.env.example
-dev_output.html
-
-# Android build artifacts
-android/app/build/
-android/capacitor-cordova-android-plugins/build/
-android/capacitor-cordova-android-plugins/cordova.variables.gradle
-android/.gradle/
-android/build/
-android/local.properties
-android/capacitor-cordova-android-plugins/.gradle/
-
-# Build artifacts
 *.apk
 *.aab
-*.patch
-.andromity/
-
-# Task scratch data and Python caches
-work/
+*.jks
+*.keystore
+.DS_Store
+.idea/
+.vscode/
+android/.gradle/
+android/**/build/
+android/local.properties
 __pycache__/
-
-# Estado de herramientas externas (no es código del proyecto ni se versiona)
 .refact/
 .kilo/
 .agent-cache/
@@ -53,5 +17,4 @@ __pycache__/
 .cursor/
 .claude/
 .run/
-
 .qodo/
