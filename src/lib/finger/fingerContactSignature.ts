@@ -41,25 +41,25 @@ export function getZlo(): { r: number; g: number; b: number; calibrated: boolean
   return { r: zloR, g: zloG, b: zloB, calibrated: zloCalibrated };
 }
 
-export function computeHistogramStats(grayPixels: Uint8ClampedArray): HistogramStats {
-  const hist = new Uint32Array(256);
-  for (let i = 0; i < grayPixels.length; i++) {
-    hist[grayPixels[i]]++;
+/** Histograma de luminancia del mismo cuadro RGBA, sin materializar una imagen gris. */
+export function computeFrameHistogramStats(pixels: Uint8ClampedArray, bins: Uint32Array): HistogramStats {
+  bins.fill(0);
+  for (let i = 0; i < pixels.length; i += 4) {
+    const luminance = (pixels[i] * 77 + pixels[i + 1] * 150 + pixels[i + 2] * 29) >> 8;
+    bins[luminance]++;
   }
   let binsOccupied = 0;
-  let peakHeight = 0;
-  const total = grayPixels.length;
-  for (let i = 0; i < 256; i++) {
-    if (hist[i] > 0) binsOccupied++;
-    const h = hist[i] / total;
-    if (h > peakHeight) peakHeight = h;
+  let peakCount = 0;
+  for (const count of bins) {
+    if (count > 0) binsOccupied++;
+    if (count > peakCount) peakCount = count;
   }
-  return { binsOccupied, peakHeight };
+  return { binsOccupied, peakHeight: pixels.length > 0 ? peakCount / (pixels.length / 4) : 0 };
 }
 
 export function computeFingerEnsemble(
   snapshot: FingerRgbSnapshot,
-  grayPixels: Uint8ClampedArray | null,
+  histogram: HistogramStats,
   temporalVariance: number,
 ): FingerEnsembleMetrics {
   const total = snapshot.red + snapshot.green + snapshot.blue;
@@ -70,13 +70,10 @@ export function computeFingerEnsemble(
   const covScore = snapshot.coverage > 0.7 ? 1.0 : snapshot.coverage > 0.4 ? 0.7 : snapshot.coverage / 0.4 * 0.4;
 
   let histScore = 0.3;
-  if (grayPixels) {
-    const h = computeHistogramStats(grayPixels);
-    if (h.binsOccupied < 60 && h.peakHeight > 0.12) {
-      histScore = 1.0;
-    } else if (h.binsOccupied < 100 && h.peakHeight > 0.08) {
-      histScore = 0.6;
-    }
+  if (histogram.binsOccupied < 60 && histogram.peakHeight > 0.12) {
+    histScore = 1.0;
+  } else if (histogram.binsOccupied < 100 && histogram.peakHeight > 0.08) {
+    histScore = 0.6;
   }
 
   const tempScore = temporalVariance < 0.015 ? 1.0 : temporalVariance < 0.03 ? 0.6 : temporalVariance < 0.05 ? 0.3 : 0.1;
@@ -95,10 +92,6 @@ export function computeFingerEnsemble(
     temporalScore: tempScore,
     ensembleScore: ensemble,
   };
-}
-
-export function isFingerPresentByEnsemble(metrics: FingerEnsembleMetrics): boolean {
-  return metrics.ensembleScore > VITAL_THRESHOLDS.FINGER.ENSEMBLE_FINGER_THRESHOLD;
 }
 
 export function hasFingerHemoglobinSignature(s: FingerRgbSnapshot): boolean {

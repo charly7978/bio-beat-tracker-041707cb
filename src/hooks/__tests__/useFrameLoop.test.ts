@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useFrameLoop } from '../useFrameLoop';
 import type { CameraViewHandle } from '@/components/CameraView';
 
-function setup(captureState?: { revision: number; settling: boolean }) {
+function setup(
+  captureState?: { revision: number; settling: boolean },
+  observeFrame?: Parameters<typeof useFrameLoop>[0]['observeFrame'],
+) {
   let handle = 0;
   const callbacks = new Map<number, VideoFrameRequestCallback>();
   const video = {
@@ -14,13 +17,13 @@ function setup(captureState?: { revision: number; settling: boolean }) {
     cancelVideoFrameCallback: vi.fn(),
   };
   const pixels = { data: new Uint8ClampedArray(48 * 48 * 4), width: 48, height: 48 } as ImageData;
-  const ctx = { drawImage: vi.fn(), getImageData: () => pixels };
+  const ctx = { drawImage: vi.fn(), getImageData: vi.fn(() => pixels) };
   const processFrame = vi.fn();
   const cameraRef = { current: { getVideoElement: () => video, getAcquisitionState: () => captureState } as unknown as CameraViewHandle };
   const canvasRef = { current: { width: 48, height: 48 } as HTMLCanvasElement };
   const ctxRef = { current: ctx as unknown as CanvasRenderingContext2D };
   let loop!: ReturnType<typeof useFrameLoop>;
-  function Harness() { loop = useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }); return null; }
+  function Harness() { loop = useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, observeFrame }); return null; }
   const root = createRoot(document.createElement('div'));
   act(() => root.render(createElement(Harness)));
   const fire = (id: number, frame: number, time: number) => callbacks.get(id)!(time, {
@@ -45,6 +48,25 @@ describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
       h.fire(92, 91, 13_036);
       expect(h.processFrame).toHaveBeenLastCalledWith(expect.objectContaining({ width: 48 }), 13_036);
       expect(h.processFrame).toHaveBeenCalledTimes(91);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
+  it('el visor comparte la lectura de píxeles sin detener el envío al Worker', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const observeFrame = vi.fn();
+    const h = setup(undefined, observeFrame);
+    try {
+      h.loop.startFrameLoop();
+      h.processFrame.mockClear();
+      h.ctx.getImageData.mockClear();
+      observeFrame.mockClear();
+      observeFrame.mockImplementationOnce(() => { throw new Error('Fallo del visor'); });
+      h.fire(1, 1, 5000);
+      expect(h.ctx.getImageData).toHaveBeenCalledTimes(1);
+      expect(observeFrame).toHaveBeenCalledTimes(1);
+      expect(h.processFrame).toHaveBeenCalledTimes(1);
+      expect(observeFrame.mock.calls[0][0]).toBe(h.processFrame.mock.calls[0][0]);
+      expect(observeFrame.mock.calls[0][2]).toBe(5000);
     } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
   });
 

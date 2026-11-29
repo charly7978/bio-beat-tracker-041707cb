@@ -8,10 +8,11 @@ interface UseFrameLoopInput {
   cameraRef: React.RefObject<CameraViewHandle>;
   canvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
   ctxRef: React.MutableRefObject<CanvasRenderingContext2D | null>;
+  observeFrame?: (imageData: ImageData, video: HTMLVideoElement, timestampMs: number) => void;
   processFrame: (imageData: ImageData, timestamp?: number, captureState?: CameraCaptureState) => void;
 }
 
-export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: UseFrameLoopInput) {
+export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, observeFrame }: UseFrameLoopInput) {
   const frameLoopRef = useRef<number | null>(null);
   const videoFrameLoopRef = useRef<number | null>(null);
   const isProcessingRef = useRef(false);
@@ -48,6 +49,12 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
         }
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        // Consumidor visual síncrono: el ArrayBuffer pasa al Worker justo después.
+        try {
+          observeFrame?.(imageData, video, frameTimestampMs ?? performance.now());
+        } catch {
+          logWarn('useFrameLoop', 'No se pudo actualizar el contorno del visor');
+        }
         const captureState = cameraRef.current?.getAcquisitionState?.();
         if (captureState) {
           processFrame(imageData, frameTimestampMs, spatialRecovery ? { ...captureState, spatialRecovery } : { ...captureState });
@@ -92,7 +99,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
     };
 
     captureOneFrame(performance.now());
-  }, [cameraRef, canvasRef, ctxRef, processFrame]);
+  }, [cameraRef, canvasRef, ctxRef, processFrame, observeFrame]);
 
   const stopFrameLoop = useCallback(() => {
     isProcessingRef.current = false;

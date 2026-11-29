@@ -116,12 +116,17 @@ const Index = () => {
     ppgMeterRef,
   });
 
+  const observePreviewFrame = useCallback((frame: ImageData, video: HTMLVideoElement, timestampMs: number) => {
+    ppgMeterRef.current?.observeCameraFrame(frame, video, timestampMs);
+  }, []);
+
   // Frame loop
   const { startFrameLoop, stopFrameLoop } = useFrameLoop({
     cameraRef,
     canvasRef,
     ctxRef,
     processFrame,
+    observeFrame: observePreviewFrame,
   });
 
   // Session management

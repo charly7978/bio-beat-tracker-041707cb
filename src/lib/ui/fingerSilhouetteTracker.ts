@@ -8,7 +8,7 @@
  * siguen saliendo del Worker por `fingerPlacementEvidence` (fuente única).
  *
  * Método (ligero, apto para móvil):
- *   1. Reduce el cuadro a un lado mayor ≤96 px y lee los píxeles una sola vez.
+ *   1. Muestrea el cuadro de adquisición ya leído, con un lado de hasta 128 px.
  *   2. Marca "tejido" con los MISMOS umbrales canónicos del ROI
  *      (`VITAL_THRESHOLDS.PIXEL_ROI`): rojo dominante y no subexpuesto. Así la
  *      silueta y la medición comparten definición física de "dedo".
@@ -138,20 +138,28 @@ function smoothstep(v: number, lo: number, hi: number): number {
  * `mask[i] = 1` cuando el píxel es rojo dominante y no está subexpuesto.
  */
 export function tissueMaskFromFrame(
-  data: Uint8ClampedArray,
+  frame: ImageData,
   mask: Uint8Array,
-  pixels: number,
+  width: number,
+  height: number,
 ): void {
-  for (let i = 0, j = 0; i < pixels; i++, j += 4) {
-    const r = data[j];
-    const g = data[j + 1];
-    const b = data[j + 2];
-    mask[i] =
-      r >= P.TISSUE_RED_MIN &&
-      g >= P.TISSUE_GREEN_MIN &&
-      r - (g + b) * 0.5 >= P.TISSUE_DOMINANCE_MIN
-        ? 1
-        : 0;
+  const { data, width: sourceWidth, height: sourceHeight } = frame;
+  const stepX = sourceWidth / width;
+  const stepY = sourceHeight / height;
+  for (let y = 0; y < height; y++) {
+    const row = Math.floor((y + 0.5) * stepY) * sourceWidth;
+    for (let x = 0; x < width; x++) {
+      const pixel = (row + Math.floor((x + 0.5) * stepX)) * 4;
+      const r = data[pixel];
+      const g = data[pixel + 1];
+      const b = data[pixel + 2];
+      mask[y * width + x] =
+        r >= P.TISSUE_RED_MIN &&
+        g >= P.TISSUE_GREEN_MIN &&
+        r - (g + b) * 0.5 >= P.TISSUE_DOMINANCE_MIN
+          ? 1
+          : 0;
+    }
   }
 }
 
@@ -388,8 +396,6 @@ export interface FingerSilhouetteTrackerOptions {
  * silueta nunca se usa para calcular BPM, SpO₂ ni presión.
  */
 export class FingerSilhouetteTracker {
-  private canvas: HTMLCanvasElement | null = null;
-  private ctx: CanvasRenderingContext2D | null = null;
   private width = 0;
   private height = 0;
   private mask = new Uint8Array(0);
@@ -437,79 +443,34 @@ export class FingerSilhouetteTracker {
     this.silhouette.size = 0;
   }
 
-  private ensureCanvas(width: number, height: number): boolean {
-    if (typeof document === 'undefined') return false;
-    if (!this.canvas) {
-      const canvas = document.createElement('canvas');
-      let ctx: CanvasRenderingContext2D | null = null;
-      try {
-        ctx = canvas.getContext('2d', { willReadFrequently: true });
-      } catch {
-        ctx = null;
-      }
-      if (!ctx) return false;
-      this.canvas = canvas;
-      this.ctx = ctx;
-    }
-    if (this.width !== width || this.height !== height) {
-      this.width = width;
-      this.height = height;
-      this.canvas.width = width;
-      this.canvas.height = height;
-      const n = width * height;
-      this.mask = new Uint8Array(n);
-      this.scratch = createSilhouetteScratch(width, height);
-      this.smoothLeft = new Float32Array(height);
-      this.smoothRight = new Float32Array(height);
-      this.initialized = false;
-    }
-    return true;
+  get current(): FingerSilhouette | null {
+    return this.silhouette.size > 0 ? this.silhouette : null;
   }
 
-  /**
-   * Actualiza la silueta con el cuadro actual del vídeo.
-   * Devuelve el objeto reutilizado (válido hasta la siguiente actualización) o
-   * `null` si todavía no hay vídeo/canvas.
-   */
-  update(
-    source: HTMLVideoElement | null,
-    nowMs: number,
-    stablePreview = false,
-  ): FingerSilhouette | null {
-    if (
-      !source ||
-      source.readyState < 2 ||
-      source.videoWidth <= 0 ||
-      source.videoHeight <= 0
-    ) {
-      return null;
-    }
+  /** Actualiza el contorno usando solo el cuadro entregado por la adquisición. */
+  update(frame: ImageData, nowMs: number, stablePreview: boolean, videoAspect: number): void {
     const elapsed = nowMs - this.lastUpdate;
     // No ralentizar SEARCH/ALIGN ni el momento de conseguir pulso; sólo
     // reducir la carga principal cuando el diagnóstico confirmó estabilidad.
     const intervalMs = stablePreview
       ? Math.max(this.minIntervalMs, SILHOUETTE_STABLE_INTERVAL_MS)
       : this.minIntervalMs;
-    if (elapsed < intervalMs) {
-      return this.silhouette.size > 0 ? this.silhouette : null;
-    }
+    if (elapsed < intervalMs) return;
     this.lastUpdate = nowMs;
 
-    const vw = source.videoWidth;
-    const vh = source.videoHeight;
-    const scale = this.maxSide / Math.max(vw, vh);
-    const width = Math.max(16, Math.round(vw * scale));
-    const height = Math.max(16, Math.round(vh * scale));
-    if (!this.ensureCanvas(width, height)) return null;
-    const ctx = this.ctx;
+    const width = Math.max(16, Math.round(this.maxSide * Math.min(1, videoAspect)));
+    const height = Math.max(16, Math.round(this.maxSide * Math.min(1, 1 / videoAspect)));
+    if (this.width !== width || this.height !== height || !this.scratch) {
+      this.width = width;
+      this.height = height;
+      this.mask = new Uint8Array(width * height);
+      this.scratch = createSilhouetteScratch(width, height);
+      this.smoothLeft = new Float32Array(height);
+      this.smoothRight = new Float32Array(height);
+      this.initialized = false;
+    }
     const scratch = this.scratch;
-    if (!ctx || !scratch) return null;
-
-    ctx.drawImage(source, 0, 0, width, height);
-    const frame = ctx.getImageData(0, 0, width, height);
-    const pixels = width * height;
-
-    tissueMaskFromFrame(frame.data, this.mask, pixels);
+    tissueMaskFromFrame(frame, this.mask, width, height);
     cleanSilhouetteMask(this.mask, scratch.tmp, width, height);
     const analysis = analyzeSilhouetteMask(this.mask, width, height, scratch);
 
@@ -556,6 +517,5 @@ export class FingerSilhouetteTracker {
       sil.uRight = analysis.uRight;
     }
     sil.revision = this.revision;
-    return sil;
   }
 }

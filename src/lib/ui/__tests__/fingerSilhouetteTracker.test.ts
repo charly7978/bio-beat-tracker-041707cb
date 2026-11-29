@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
   analyzeSilhouetteMask,
   cleanSilhouetteMask,
@@ -61,7 +61,7 @@ describe('tissueMaskFromFrame — misma definición física que el ROI', () => {
       100, 5, 5, 255, // verde bajo el mínimo
     ]);
     const mask = new Uint8Array(4);
-    tissueMaskFromFrame(data, mask, 4);
+    tissueMaskFromFrame({ data, width: 4, height: 1 } as ImageData, mask, 4, 1);
     expect(Array.from(mask)).toEqual([1, 0, 0, 0]);
   });
 });
@@ -162,32 +162,21 @@ describe('SILHOUETTE_MAX_SIDE — contrato público', () => {
 describe('FingerSilhouetteTracker — protección del rendimiento PPG', () => {
   it('sólo reduce la lectura VISUAL de la imagen en estado estable, y vuelve enseguida al modo rápido', () => {
     expect(SILHOUETTE_STABLE_INTERVAL_MS).toBeGreaterThan(SILHOUETTE_MIN_INTERVAL_MS);
-    let captures = 0;
-    const ctx = {
-      drawImage: () => { captures++; },
-      getImageData: () => ({
-        data: new Uint8ClampedArray(128 * 72 * 4),
-      }),
-    } as unknown as CanvasRenderingContext2D;
-    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockImplementation((() => ctx) as HTMLCanvasElement['getContext']);
-    try {
-      const tracker = new FingerSilhouetteTracker();
-      const video = { readyState: 4, videoWidth: 128, videoHeight: 72 } as HTMLVideoElement;
-      expect(tracker.update(video, 0, false)).not.toBeNull();
-      expect(captures).toBe(1);
-      // READY: no se repiten copias y segmentaciones cada 90 ms.
-      tracker.update(video, 100, true);
-      expect(captures).toBe(1);
-      tracker.update(video, 180, true);
-      expect(captures).toBe(2);
-      // Si el estado deja de ser fiable, recupera su intervalo original.
-      tracker.update(video, 280, false);
-      expect(captures).toBe(3);
-      tracker.update(video, 370, false);
-      expect(captures).toBe(4);
-    } finally {
-      getContext.mockRestore();
-    }
+    const tracker = new FingerSilhouetteTracker();
+    const frame = { data: new Uint8ClampedArray(320 * 240 * 4), width: 320, height: 240 } as ImageData;
+    const aspect = 16 / 9;
+    tracker.update(frame, 0, false, aspect);
+    expect(tracker.current?.revision).toBe(1);
+    expect(tracker.current?.size).toBe(72);
+    tracker.update(frame, 100, true, aspect);
+    expect(tracker.current?.revision).toBe(1);
+    tracker.update(frame, 180, true, aspect);
+    expect(tracker.current?.revision).toBe(2);
+    tracker.update(frame, 280, false, aspect);
+    expect(tracker.current?.revision).toBe(3);
+    tracker.update(frame, 370, false, aspect);
+    expect(tracker.current?.revision).toBe(4);
+    tracker.reset();
+    expect(tracker.current).toBeNull();
   });
 });

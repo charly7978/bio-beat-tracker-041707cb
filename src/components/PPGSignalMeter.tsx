@@ -93,6 +93,7 @@ export interface PPGSignalMeterHandle {
   /** Informar hueco óptico, sin añadir ninguna muestra al buffer de onda. */
   markSignalGap: (resetPreview?: boolean) => void;
   pushEcgEstimate: (estimate: EcgEstimate) => void;
+  observeCameraFrame: (frame: ImageData, video: HTMLVideoElement, timestampMs: number) => void;
   clearBuffer: () => void;
   updatePreviewSignal: (acquisition: PreviewAcquisition, hasContact: boolean,
     beatAtMs?: number, evidence?: FingerPlacementEvidence) => void;
@@ -146,6 +147,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ecgInspectionRef = useRef<{ buffer: CircularBuffer; estimate?: EcgEstimate }>();
   const previewSourceRef = useRef<MediaProvider | null>(null);
   const silhouetteTrackerRef = useRef<FingerSilhouetteTracker | null>(null);
+  const silhouetteSourceRef = useRef<MediaProvider | null>(null);
   const previewAnimRef = useRef({ alpha: 0, expansion: 0.16, morph: 0, heartMorph: 0, init: false });
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({
@@ -275,6 +277,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           isArrhythmia: false,
         });
       }
+    },
+    observeCameraFrame: (frame, video, timestampMs) => {
+      if (!video.srcObject || video.videoWidth <= 0 || video.videoHeight <= 0) return;
+      silhouetteTrackerRef.current ??= new FingerSilhouetteTracker();
+      const tracker = silhouetteTrackerRef.current;
+      if (silhouetteSourceRef.current !== video.srcObject) {
+        tracker.reset();
+        silhouetteSourceRef.current = video.srcObject;
+      }
+      const stable = previewAcquisitionPhaseAt(previewSignalRef.current.acquisition, timestampMs) === 'MEASURING' &&
+        propsRef.current.quality >= 70;
+      tracker.update(frame, timestampMs, stable, video.videoWidth / video.videoHeight);
     },
     updatePreviewSignal: (acquisition, hasContact, beatAtMs, evidence) => {
       if (!hasContact) {
@@ -629,19 +643,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const hasContact = p.isMonitoring && hasVideo && p.contactState !== 'NO_CONTACT' &&
         ((ev?.seal ?? 0) > 0.05 || p.isFingerDetected);
 
-      silhouetteTrackerRef.current ??= new FingerSilhouetteTracker();
-      const tracker = silhouetteTrackerRef.current;
       if (source !== previewSourceRef.current) {
-        tracker.reset();
         previewSourceRef.current = source;
         clearPreviewSignal();
       }
-      // Recoge el borde durante la aproximación. Al sellarse la lente, el borde
-      // puede desaparecer del encuadre y el tracker conserva el último perfil
-      // fiable de este mismo stream para la salida visual.
-      // Al completar una medición estable y de buena calidad, el trazado
-      // decorativo baja su frecuencia de lectura de imagen; el Worker PPG no.
-      // Al perder señal/posición vuelve al intervalo rápido de inmediato.
       const preview = previewSignalRef.current;
       const acquisitionPhase = hasContact
         ? previewAcquisitionPhaseAt(preview.acquisition, rafTimestamp)
@@ -653,8 +658,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
       const recovering = acquisitionPhase === 'RECOVERING';
       if (recovering) renderState.signalStrength = preview.strength;
-      const silhouette = p.isMonitoring && hasVideo
-        ? tracker.update(video, rafTimestamp, ready && p.quality >= 70)
+      const silhouette = p.isMonitoring && hasVideo && source === silhouetteSourceRef.current
+        ? silhouetteTrackerRef.current?.current ?? null
         : null;
       const targetExpansion = previewAdaptiveExpansion(
         hasContact, silhouette, renderState.signalStrength,

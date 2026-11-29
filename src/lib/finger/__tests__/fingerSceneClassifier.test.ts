@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { computeFrameHistogramStats } from '../fingerContactSignature';
 import {
   isOpenFlashWithoutContact,
   isExposureFlickerNotFingerPulse,
@@ -90,5 +91,19 @@ describe('fingerSceneClassifier', () => {
       const whitish = { red: 160, green: 150, blue: 156, coverage: 0.2, fingerScore: 0.3 };
       expect(passesPulsatileAcquire(whitish, whitish, spatialFinger, 0.06)).toBe(false);
     });
+  });
+});
+
+describe('luminancia del cuadro RGBA', () => {
+  it('conserva el histograma exacto y reutiliza el búfer entre cuadros', () => {
+    const bins = new Uint32Array(256);
+    bins.fill(99);
+    const pixels = new Uint8ClampedArray([255, 0, 0, 0, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]);
+    expect(computeFrameHistogramStats(pixels, bins)).toEqual({ binsOccupied: 3, peakHeight: 0.5 });
+    expect(bins[76]).toBe(2);
+    expect(bins[149]).toBe(1);
+    expect(bins[28]).toBe(1);
+    expect(computeFrameHistogramStats(pixels.subarray(8, 12), bins)).toEqual({ binsOccupied: 1, peakHeight: 1 });
+    expect(bins[76]).toBe(0);
   });
 });

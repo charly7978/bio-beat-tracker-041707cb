@@ -25,6 +25,8 @@ import {
 import { CardiacModeLockIn, type CardiacModeReading } from '../../lib/finger/cardiacModeLockIn';
 import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '../../lib/finger/fingerMotionContinuity';
 import {
+  computeFingerEnsemble,
+  computeFrameHistogramStats,
   hasFingerHemoglobinSignature,
   calibrateZlo,
   getZlo,
@@ -43,7 +45,6 @@ import {
   passesFingerMaintain,
   passesLiveFingerContact,
   passesPulsatileAcquire,
-  updateFingerDetection,
 } from '../../lib/finger/fingerSceneClassifier';
 import {
   classifyFingerPlacement,
@@ -218,8 +219,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private lastOpticalContactMs = 0;
   private readonly FINGER_CONFIRM_FRAMES = VITAL_THRESHOLDS.FINGER.FINGER_CONFIRM_FRAMES;
 
-  // Ensemble de detecciÃ³n universal: gray buffer + temporal variance + ZLO
-  private grayBuffer: Uint8ClampedArray | null = null;
+  private readonly luminanceHistogram = new Uint32Array(256);
   private lastEnsembleScore = 0;
   private zloFrameCount = 0;
   private readonly ZLO_CALIBRATION_FRAMES = 10;
@@ -463,14 +463,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.zloFrameCount++;
     }
 
-    // Gray buffer para histograma + varianza temporal (ensemble detection)
     const endGray = ppgPerf.start('gray');
-    if (!this.grayBuffer || this.grayBuffer.length !== imageData.width * imageData.height) {
-      this.grayBuffer = new Uint8ClampedArray(imageData.width * imageData.height);
-    }
-    for (let i = 0; i < imageData.data.length; i += 4) {
-      this.grayBuffer[i / 4] = (imageData.data[i] * 77 + imageData.data[i + 1] * 150 + imageData.data[i + 2] * 29) >> 8;
-    }
+    const histogram = computeFrameHistogramStats(imageData.data, this.luminanceHistogram);
     endGray();
 
     this.updateContactState(roi, timestamp);
@@ -484,14 +478,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // hace falta cuando NO hay señal válida. Si la evidencia se anulara en cada
     // rechazo, el usuario no recibiría ninguna instrucción al colocar el dedo.
     this.updatePlacementEvidence(roi, motionArtifact);
-    const fingerEnsemble = updateFingerDetection(
+    const fingerEnsemble = computeFingerEnsemble(
       { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue, coverage: roi.coverageRatio, fingerScore: roi.fingerScore },
-      { red: this.smoothedRed, green: this.smoothedGreen, blue: this.smoothedBlue, coverage: this.smoothedCoverage, fingerScore: this.smoothedFingerScore },
-      { coverageRatio: roi.coverageRatio, fingerScore: roi.fingerScore, fingerTileCount: roi.fingerTileCount },
-      this.grayBuffer,
+      histogram,
       this.lastEnsembleScore,
     );
-    this.lastEnsembleScore = fingerEnsemble.ensemble.ensembleScore;
+    this.lastEnsembleScore = fingerEnsemble.ensembleScore;
     const liveFinger = this.isLiveFingerFrame(roi, this.lastEnsembleScore);
 
     if (this.contactState !== 'NO_CONTACT' && !liveFinger) {
