@@ -1,12 +1,9 @@
-interface Point { x: number; y: number; breakBefore?: boolean }
+interface Point { x: number; y: number }
 
 function tangent(points: readonly Point[], index: number, from: number, to: number): number {
+  const left = points[Math.max(from, index - 1)];
   const mid = points[index];
-  // No estimar derivadas a través de un hueco de adquisición.
-  const prev = points[Math.max(from, index - 1)];
-  const next = points[Math.min(to, index + 1)];
-  const left = mid.breakBefore ? mid : prev;
-  const right = next.breakBefore ? mid : next;
+  const right = points[Math.min(to, index + 1)];
   const h0 = mid.x - left.x;
   const h1 = right.x - mid.x;
   const d0 = h0 > 0 ? (mid.y - left.y) / h0 : 0;
@@ -27,12 +24,6 @@ export function traceMeasuredPath(ctx: CanvasRenderingContext2D, points: readonl
     const next = i + direction;
     const a = points[i];
     const b = points[next];
-    // El segmento entre estos dos puntos no ha sido observado.
-    // moveTo rompe la trayectoria sin rellenarlo con una curva.
-    if (reverse ? a.breakBefore : b.breakBefore) {
-      ctx.moveTo(b.x, b.y);
-      continue;
-    }
     const h = b.x - a.x;
     if (h === 0 || typeof ctx.bezierCurveTo !== 'function') { ctx.lineTo(b.x, b.y); continue; }
     const m0 = tangent(points, i, from, to);

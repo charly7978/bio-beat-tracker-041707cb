@@ -747,7 +747,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ? (observedStrength < 0 ? 0 : observedStrength > 1 ? 1 : observedStrength)
     : 0.5; // Default amplitude during warmup so we can see finger contact immediately
   const midValue = (stats.max + stats.min) / 2;
-  const coords: { x: number; y: number; isArr: boolean; val: number; breakBefore?: boolean }[] = [];
+  const coords: { x: number; y: number; isArr: boolean; val: number }[] = [];
   for (let i = 0; i < points.length; i++) {
     const pt = points[i];
     const age = endMs - pt.time - VISUAL_DELAY_MS;
@@ -761,22 +761,10 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const transformedPct = Math.pow(pct, CARDIAC_WAVE_CONFIG.WAVE_SHARPNESS_EXPONENT);
     const y = plot.y + wavePadTop + (1 - transformedPct) * waveH;
     
-    coords.push({ x, y, isArr: pt.isArrhythmia, val: pt.value, breakBefore: pt.breakBefore });
+    coords.push({ x, y, isArr: pt.isArrhythmia, val: pt.value });
   }
 
   if (coords.length < 2) return;
-
-  // Muestras válidas que rodean un hueco pertenecen a trazos independientes.
-  // En 3D también segmentamos el área extruida (no basta cortar el stroke).
-  const observedRuns: typeof coords[] = [];
-  let runStart = 0;
-  for (let i = 1; i < coords.length; i++) {
-    if (coords[i].breakBefore) {
-      observedRuns.push(coords.slice(runStart, i));
-      runStart = i;
-    }
-  }
-  observedRuns.push(coords.slice(runStart));
 
   ctx.save();
   ctx.beginPath();
@@ -789,19 +777,14 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   if (state.threeD?.enabled) {
     // ── MODO 3D: onda como cinta extruida sobre el piso en perspectiva. ──
     // Reusa las MISMAS coords honestas → forma, amplitud y tiempo idénticos al 2D.
-    for (let i = 0; i < observedRuns.length; i++) {
-      const run = observedRuns[i];
-      if (run.length < 2) continue;
-      drawWaveRibbon3D(ctx, state, run, { waveBaseY, waveH, midValue }, i === observedRuns.length - 1);
-    }
+    drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue });
   } else {
   // Background areas for arrhythmia
   let seg = 0;
   while (seg < coords.length) {
     if (!coords[seg].isArr) { seg++; continue; }
     let end = seg;
-    while (end < coords.length && coords[end].isArr &&
-      (end === seg || !coords[end].breakBefore)) end++;
+    while (end < coords.length && coords[end].isArr) end++;
     const x0 = coords[seg].x;
     const x1 = coords[end - 1].x;
     ctx.fillStyle = 'rgba(127, 29, 29, 0.26)';
@@ -832,11 +815,11 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   };
 
   let fi = 0;
-  while (fi < coords.length) {
+  while (fi < coords.length - 1) {
     const arrSeg = coords[fi].isArr;
-    let fj = fi + 1;
-    while (fj < coords.length && coords[fj].isArr === arrSeg && !coords[fj].breakBefore) fj++;
-    fillSegment(fi, fj, arrSeg);
+    let fj = fi;
+    while (fj < coords.length - 1 && coords[fj].isArr === arrSeg) fj++;
+    fillSegment(fi, fj + 1, arrSeg);
     fi = fj;
   }
 
@@ -850,23 +833,6 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   };
 
   const totalLen = coords.length;
-  const forEachVisibleStroke = (
-    start: number,
-    draw: (from: number, to: number, arrhythmia: boolean) => void,
-  ) => {
-    let from = start;
-    while (from < totalLen) {
-      const arrhythmia = coords[from].isArr;
-      let end = from + 1;
-      while (end < totalLen && !coords[end].breakBefore && coords[end].isArr === arrhythmia) {
-        end++;
-      }
-      // No unir puntos en lados opuestos de un hueco ni dibujar puntos aislados
-      // como latidos adicionales.
-      if (end - from > 1) draw(from, end - 1, arrhythmia);
-      from = end;
-    }
-  };
   const recentCut = Math.max(0, totalLen - Math.floor(totalLen * 0.35));
   const leadingCut = Math.max(0, totalLen - Math.floor(totalLen * 0.10));
 
@@ -878,51 +844,72 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.save();
     ctx.strokeStyle = `rgba(3, 5, 4, ${(0.10 + 0.26 * wellOcclusion).toFixed(3)})`;
     ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH + 1.4 * wellOcclusion;
-    forEachVisibleStroke(0, (from, to) => {
-      drawDirectSegment(from, to);
+    seg = 0;
+    while (seg < totalLen - 1) {
+      const isArr = coords[seg].isArr;
+      let segEnd = seg;
+      while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
+      drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
       ctx.stroke();
-    });
+      seg = segEnd;
+    }
     ctx.restore();
   }
 
   // Base stroke
-  forEachVisibleStroke(0, (from, to, isArr) => {
-    drawDirectSegment(from, to);
+  seg = 0;
+  while (seg < totalLen - 1) {
+    const isArr = coords[seg].isArr;
+    let segEnd = seg;
+    while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
+    drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
     ctx.strokeStyle = revealed
       ? (isArr ? 'rgba(239, 68, 68, 0.4)' : 'rgba(126, 224, 180, 0.45)')
-      : 'rgba(148, 163, 184, 0.25)';
+      : 'rgba(148, 163, 184, 0.25)'; // Low opacity zinc when stabilizing
     ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH;
     ctx.stroke();
-  });
+    seg = segEnd;
+  }
 
   if (revealed) {
     // Glow and leading strokes
     ctx.shadowColor = COLORS.SIGNAL_GLOW;
     ctx.shadowBlur = CARDIAC_WAVE_CONFIG.SHADOW_BLUR_BASE;
-    forEachVisibleStroke(Math.max(recentCut, 0), (from, to, isArr) => {
-      drawDirectSegment(from, to);
+    seg = Math.max(recentCut, 0);
+    while (seg < totalLen - 1) {
+      const isArr = coords[seg].isArr;
+      let segEnd = seg;
+      while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
+      drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
       ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.65)' : 'rgba(126, 224, 180, 0.68)';
       ctx.lineWidth = CARDIAC_WAVE_CONFIG.GLOW_STROKE_WIDTH;
       ctx.stroke();
-    });
+      seg = segEnd;
+    }
 
     ctx.shadowBlur = CARDIAC_WAVE_CONFIG.SHADOW_BLUR_LEADING;
-    forEachVisibleStroke(Math.max(leadingCut, 0), (from, to, isArr) => {
-      drawDirectSegment(from, to);
+    seg = Math.max(leadingCut, 0);
+    while (seg < totalLen - 1) {
+      const isArr = coords[seg].isArr;
+      let segEnd = seg;
+      while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
+      drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
       ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.85)' : '#b2f0ca';
       ctx.lineWidth = CARDIAC_WAVE_CONFIG.LEADING_STROKE_WIDTH;
       ctx.shadowColor = isArr ? COLORS.SIGNAL_ARR_GLOW : COLORS.SIGNAL_GLOW;
       ctx.stroke();
-    });
+      seg = segEnd;
+    }
     ctx.shadowBlur = 0;
   } else {
-    // Trazo inicial, también cortado ante pérdida real de observaciones.
-    forEachVisibleStroke(Math.max(leadingCut, 0), (from, to) => {
-      drawDirectSegment(from, to);
+    // Simple slightly clearer leading stroke for current signal without glow when stabilizing
+    seg = Math.max(leadingCut, 0);
+    if (seg < totalLen - 1) {
+      drawDirectSegment(seg, totalLen);
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
       ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH;
       ctx.stroke();
-    });
+    }
   }
 
   // Head Pulse
@@ -958,8 +945,6 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   if (revealed && state.showAnnotations !== false) {
     ctx.font = `bold 8px ${FONT_MONO}`;
     for (let i = 2; i < coords.length - 2; i++) {
-      if (coords[i - 1].breakBefore || coords[i].breakBefore ||
-          coords[i + 1].breakBefore || coords[i + 2].breakBefore) continue;
       const v = coords[i].val;
       const isArr = coords[i].isArr;
       const prev2 = coords[i - 2].val;

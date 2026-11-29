@@ -10,14 +10,6 @@ export const CAPTURE_TIMING_DEFAULTS = {
   maxSampleRateHz: 120,
   maxFrameGapMs: 250,
   motionRecoveryMs: 650,
-  /** Cambios de FPS dentro de esta banda NO reconfiguran ni reinician el IIR. */
-  filterRateMinDeltaHz: 2,
-  /** Saltos evidentes de cámara (p. ej. 30 a 60 Hz) se aplican de inmediato. */
-  filterRateMajorDeltaHz: 12,
-  /** Para desviaciones moderadas exigimos varias medianas consistentes. */
-  filterRateConfirmations: 3,
-  /** Tolerancia entre las estimaciones consecutivas que confirman el cambio. */
-  filterRateCandidateToleranceHz: 1.5,
 };
 
 export const SPATIAL_OBSERVATION_DEFAULTS = {

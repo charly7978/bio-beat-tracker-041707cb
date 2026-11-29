@@ -181,11 +181,6 @@ describe('contrato de pintado de la guía', () => {
       centroid,
       offset: { x: -0.32, y: -0.18 },
       seal: 0.28,
-      // El modelo canónico emite CENTER para OFF_CENTER/EDGE descentrado
-      // (signalEtiology OFF_CENTER -> action 'CENTER'); sin esa señal
-      // deriveWellGuide no entra en fase ALIGN y no hay fantasma que pintar.
-      guidance: { action: 'CENTER', headline: '', detail: '', progress: 0, confidence: 0 },
-      etiology: { cause: 'OFF_CENTER', confidence: 0.45, alternatives: [], explanation: '', headline: '', action: 'CENTER', evidence: [] },
     });
     const input: WellGuideInput = {
       evidence: evidenceValue,

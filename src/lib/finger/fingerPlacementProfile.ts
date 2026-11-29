@@ -94,10 +94,10 @@ export function placementHintText(mode: FingerPlacementMode): string {
   // transmural). Aquí solo se orienta sobre la colocación (punta/almohadilla).
   switch (mode) {
     case 'tip':
-      return 'Punta: mantenga apoyo suave; ajuste sólo si la señal falla';
+      return 'Cubra la yema con presión media (no solo la punta)';
     case 'pad':
-      return 'Yema: mantenga contacto cómodo, sin apretar demasiado';
+      return 'Buen apoyo; mantenga presión media sin aplastar del todo';
     default:
-      return 'Punta o yema inclinada: busque pulso estable, sin apretar';
+      return 'Apoye la yema cubriendo la lente, presión media y constante';
   }
 }

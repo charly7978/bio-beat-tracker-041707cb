@@ -196,6 +196,7 @@ export class AdaptivePixelRoi {
   private frameNumber = 0;
   private lastTimestamp: number | null = null;
   private epoch = 1;
+  private observationWasValid = false;
   private previousObservablePixels = 0;
 
   private meanOd = new Float32Array(0);
@@ -242,6 +243,7 @@ export class AdaptivePixelRoi {
     this.prevMask.fill(0);
     this.frameNumber = 0;
     this.previousObservablePixels = 0;
+    this.observationWasValid = false;
     this.hasPrevMask = false;
     this.prevPixels = 0;
     this.prevCx = 0;
@@ -419,10 +421,8 @@ export class AdaptivePixelRoi {
     }
     const overlapRatio = matchedPixels / Math.max(1, observablePixels, this.previousObservablePixels);
     const valid = matchedPixels >= S.minMatchedPixels && regionCount >= S.minRegions && overlapRatio >= S.minOverlapRatio;
-    // La pérdida de validez de UNA muestra no cambia la época geométrica.
-    // PPGSignalProcessor es el único responsable de decidir si la falta de
-    // evidencia óptica justifica una nueva época cardíaca, con memoria de dedo.
-    // Aquí solo avanzan las épocas por cambio de malla, reloj o reset explícito.
+    if (!valid && this.observationWasValid) this.epoch++;
+    this.observationWasValid = valid;
     this.previousObservablePixels = observablePixels;
     const spatialObservation: SpatialObservation = {
       valid, epoch: this.epoch, overlapRatio, matchedPixels, regionCount,

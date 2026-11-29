@@ -204,7 +204,7 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
     expect(v.ghostVisible).toBe(false);
   });
 
-  it('muestra un índice de acoplamiento óptico y no finge medir área de lente', () => {
+  it('expone un índice óptico relativo sin llamarlo superficie real de lente', () => {
     const v = view({
       evidence: evidence({
         placement: 'EDGE',
@@ -215,7 +215,7 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
         guidance: { ...evidence().guidance, action: 'CENTER' },
       }),
     });
-    expect(v.detail).toMatch(/ACOPLAMIENTO ÓPTICO \d+%/);
+    expect(v.detail).toMatch(/ÍNDICE DE CONTACTO \d+%/);
     expect(v.detail).not.toContain('LENTE CUBIERTA');
     expect(v.coverage).toBeGreaterThan(0.4);
     expect(v.coverage).toBeLessThan(0.7);
@@ -290,44 +290,49 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
     expect(v.severity).toBeLessThan(0.2);
   });
 
-  it('un apoyo inclinado de punta con READY sigue su tejido, sin ordenar recentrarlo', () => {
-    const v = view({ evidence: evidence({
-      placement: 'EDGE', readiness: 'READY', seal: 0.18,
-      alignment: 0.25, centroid: { x: 0.78, y: 0.42 },
-      guidance: { ...evidence().guidance, action: 'HOLD' },
-    }) });
+  it('apoyo inclinado o de punta con pulso confirmado no exige centrado ni cobertura total', () => {
+    const v = view({
+      evidence: evidence({
+        placement: 'EDGE',
+        readiness: 'READY',
+        seal: 0.18,
+        alignment: 0.28,
+        centroid: { x: 0.73, y: 0.42 },
+        guidance: { ...evidence().guidance, action: 'HOLD' },
+      }),
+    });
+    expect(v.readiness).toBe('READY');
     expect(v.phase).toBe('LOCKED');
     expect(v.ghostVisible).toBe(false);
-    expect(v.target).toEqual(v.ghost);
-    expect(v.instruction).toContain('ESTABLE');
+    expect(v.instruction).toBe('SEÑAL ESTABLE');
   });
 
-  it('con contacto parcial sin fallo de centrado no solicita cubrir más lente', () => {
+  it('área pequeña con pulso presente y sin orden de recentrar no impone más cobertura', () => {
     const v = view({
       acquisitionStage: 'STABILIZING',
       evidence: evidence({
         placement: 'EDGE', readiness: 'ALIGNING',
-        seal: 0.14, pulsatility: 0.82,
+        seal: 0.16, pulsatility: 0.83,
         guidance: { ...evidence().guidance, action: 'HOLD' },
       }),
     });
     expect(v.phase).toBe('SETTLING');
+    expect(v.instruction).not.toMatch(/CUBRE|CENTRA|DESPLAZÁ/);
     expect(v.ghostVisible).toBe(false);
-    expect(v.instruction).not.toMatch(/CUBRE|CENTRA/);
   });
 
-  it('con recomendación canónica CENTER conserva el vector y el fantasma de ajuste', () => {
+  it('sólo al pedirlo el diagnóstico se muestra el vector de corrección', () => {
     const v = view({
       acquisitionStage: 'STABILIZING',
       evidence: evidence({
-        placement: 'EDGE', readiness: 'ALIGNING', seal: 0.14,
+        placement: 'EDGE', readiness: 'ALIGNING', seal: 0.16,
         centroid: { x: 0.8, y: 0.5 },
         guidance: { ...evidence().guidance, action: 'CENTER' },
       }),
     });
     expect(v.phase).toBe('ALIGN');
     expect(v.ghostVisible).toBe(true);
-    expect(v.correction.u).toBeLessThan(0);
+    expect(v.instruction).toMatch(/APOYO/);
   });
 
   it('presión no óptima se declara PRESSURE, no READY', () => {

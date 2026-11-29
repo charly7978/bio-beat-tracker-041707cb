@@ -26,21 +26,6 @@ describe('CircularBuffer recent visible window', () => {
     ]);
   });
 
-  it('preserves real optical segment breaks even when the ring wraps', () => {
-    const buffer = new CircularBuffer(4);
-    for (const time of [100, 133, 166, 200]) {
-      buffer.push({ time, value: time, isArrhythmia: false });
-    }
-    buffer.push({ time: 300, value: 300, isArrhythmia: false, breakBefore: true });
-    buffer.push({ time: 333, value: 333, isArrhythmia: false });
-    expect(buffer.getRecentPointsSince(160).map(point => [point.time, !!point.breakBefore])).toEqual([
-      [166, false],
-      [200, false],
-      [300, true],
-      [333, false],
-    ]);
-  });
-
   it('returns an empty array when no sample is inside the visible window', () => {
     const buffer = new CircularBuffer(4);
     buffer.push({ time: 100, value: 1, isArrhythmia: false });
