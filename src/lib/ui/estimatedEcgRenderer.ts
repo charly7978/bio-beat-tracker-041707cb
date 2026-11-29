@@ -2,6 +2,7 @@ import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import type { EcgEstimate } from '@/types/signal';
 import type { CircularBuffer, PPGDataPoint } from '@/utils/CircularBuffer';
 import type { PpgRenderState } from './ppgCanvasRenderer';
+import { drawAnalysisRibbon } from './ppg3dProjection';
 import { MONITOR_VIEW } from './monitorViewport';
 
 const TRACE_COLOR = '#e8c080';
@@ -119,15 +120,10 @@ export function drawEstimatedEcg(
     ctx.lineWidth = 1.4;
     ctx.lineJoin = 'round';
     for (const segment of segments) {
-      ctx.beginPath();
-      segment.forEach((point, index) => {
-        const x = plot.x + (point.time - startMs) / windowMs * plot.w;
-        const y = baseline - (extent > 0 ? point.value / extent : 0) * amplitudePx;
-        if (index === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-        if (segment.length === 1) ctx.fillRect(x - 0.75, y - 0.75, 1.5, 1.5);
-      });
-      ctx.stroke();
+      drawAnalysisRibbon(ctx, segment.map(point => ({
+        x: plot.x + (point.time - startMs) / windowMs * plot.w,
+        y: baseline - (extent > 0 ? point.value / extent : 0) * amplitudePx,
+      })), TRACE_COLOR);
     }
 
     const scale = `±${formatScale(extent)} u.r.`;

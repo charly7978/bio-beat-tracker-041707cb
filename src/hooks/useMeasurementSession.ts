@@ -103,21 +103,7 @@ export function useMeasurementSession({
 
   const monitoringStartedAtRef = useRef<number>(0);
 
-  // Fullscreen
-  const [isFullscreen, setIsFullscreen] = useState(false);
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const doc = document as Document & { webkitFullscreenElement?: Element };
-      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
-    };
-  }, []);
+  const [hasOpenedMonitor, setHasOpenedMonitor] = useState(false);
 
   // Wake lock
   const requestWakeLock = useCallback(async () => {
@@ -178,10 +164,9 @@ export function useMeasurementSession({
 
   // Fullscreen
   const enterFullScreen = useCallback(async () => {
-    if (isFullscreen) return;
-    // Ocultar splash INMEDIATAMENTE (primera instrucción, sin condiciones)
-    setIsFullscreen(true);
-    // Intento best-effort de fullscreen nativo + orientación
+    setHasOpenedMonitor(true);
+    if (document.fullscreenElement) return;
+    // Android ya abre el monitor inmersivo desde la actividad. En web lo pide el gesto.
     try {
       const docEl = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
       if (docEl.requestFullscreen) await docEl.requestFullscreen();
@@ -189,13 +174,8 @@ export function useMeasurementSession({
     } catch {
       logWarn('useMeasurementSession', 'Fullscreen request failed');
     }
-    try {
-      const orient = screen.orientation as ScreenOrientation & { lock?: (o: OrientationLockType) => Promise<void> };
-      if (orient?.lock) await orient.lock('portrait').catch(() => undefined);
-    } catch {
-      logWarn('useMeasurementSession', 'Screen orientation lock failed');
-    }
-  }, [isFullscreen]);
+
+  }, []);
 
 
 
@@ -407,7 +387,7 @@ export function useMeasurementSession({
     setCameraStream,
     measurementSummary,
     showResults,
-    isFullscreen,
+    hasOpenedMonitor,
     startMonitoring,
     handleStreamReady,
     finalizeMeasurement,

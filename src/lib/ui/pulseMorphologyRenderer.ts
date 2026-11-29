@@ -1,5 +1,6 @@
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import type { PpgRenderState } from './ppgCanvasRenderer';
+import { drawAnalysisRibbon } from './ppg3dProjection';
 import { MONITOR_VIEW } from './monitorViewport';
 import { derivePulseMorphology } from './pulseMorphology';
 import type { PulseMorphologySegment } from './pulseMorphology';
@@ -32,7 +33,7 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  ctx.fillStyle = 'rgba(18, 14, 10, 0.94)';
+  ctx.fillStyle = 'rgba(17, 22, 23, 0.94)';
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
 
   const compact = plot.w < 520;
@@ -75,7 +76,7 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
     if (segments.length) {
       drawChannel(ctx, segments, channel.key, channel.color, extent, amplitudePx, baseline, plot.x, plot.w, startMs, windowMs);
     } else if (index === 0) {
-      ctx.fillStyle = '#c8b9a5';
+      ctx.fillStyle = '#c0d0ca';
       ctx.font = `${compact ? 10 : 11}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText(canShowData ? 'Esperando muestras continuas' : 'Esperando señal del dedo', plot.x + plot.w / 2, baseline + 3);
@@ -85,11 +86,11 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
     // legibles y su fondo evita que una muestra pase por encima del número.
     const scaleY = scaleBelow ? top + channelHeight - 3 : top + 13;
     if (scaleBelow) {
-      ctx.fillStyle = 'rgba(18, 14, 10, 0.96)';
+      ctx.fillStyle = 'rgba(17, 22, 23, 0.96)';
       ctx.fillRect(plot.x + plot.w - scaleWidth - 11, scaleY - 10, scaleWidth + 5, 13);
     }
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#c8b9a5';
+    ctx.fillStyle = '#c0d0ca';
     ctx.font = scaleFont;
     ctx.fillText(scaleText, plot.x + plot.w - 8, scaleY);
 
@@ -121,14 +122,9 @@ function drawChannel(
   ctx.lineWidth = 1.25;
   ctx.lineJoin = 'round';
   for (const segment of segments) {
-    ctx.beginPath();
-    segment.forEach((point, index) => {
-      const px = x + (point.time - startMs) / windowMs * width;
-      const py = baseline - (extent > 0 ? point[key] / extent : 0) * amplitudePx;
-      if (index === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-      if (segment.length === 1) ctx.fillRect(px - 0.75, py - 0.75, 1.5, 1.5);
-    });
-    ctx.stroke();
+    drawAnalysisRibbon(ctx, segment.map(point => ({
+      x: x + (point.time - startMs) / windowMs * width,
+      y: baseline - (extent > 0 ? point[key] / extent : 0) * amplitudePx,
+    })), color);
   }
 }

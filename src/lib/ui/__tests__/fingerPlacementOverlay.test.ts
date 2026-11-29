@@ -27,7 +27,6 @@ function makeState(): PpgRenderState {
       trend: { x: 12, y: 677, w: 366, h: 80 },
       footer: { x: 0, y: 754, w: 390, h: 42 },
     },
-    threeD: { enabled: true, intensity: 1 },
   } as unknown as PpgRenderState;
 }
 

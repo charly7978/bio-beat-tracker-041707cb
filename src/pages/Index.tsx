@@ -328,7 +328,9 @@ const Index = () => {
     return () => clearInterval(interval);
   }, [router.vitalSigns.isCalibrating, getCalibrationProgress]);
 
-  // Toasts de error de cámara
+  const [cameraIssue, setCameraIssue] = useState<string>();
+
+  // La ayuda permanece junto al visor cuando vence el aviso.
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail;
@@ -347,6 +349,7 @@ const Index = () => {
         overconstrained: "Usando configuración compatible por defecto.",
         abort: "Intenta nuevamente.",
       };
+      setCameraIssue(titles[errType] || "Cámara trasera no disponible");
       toast({
         title: titles[errType] || "Cámara trasera no disponible",
         description: descriptions[errType] || "Verifica los permisos de cámara e intenta nuevamente.",
@@ -358,6 +361,7 @@ const Index = () => {
   }, []);
 
   const handleToggleMonitoring = () => {
+    setCameraIssue(undefined);
     if (session.isMonitoring) {
       void session.finalizeMeasurement().catch(err => {
         log.error('Error finalizing measurement:', err);
@@ -368,6 +372,7 @@ const Index = () => {
   };
 
   const handleReset = () => {
+    setCameraIssue(undefined);
     session.handleReset();
   };
 
@@ -380,10 +385,10 @@ const Index = () => {
 
   return (
     <div className="fixed inset-0 flex flex-col bg-black" style={{ 
-      height: '100svh',
+      height: '100dvh',
       width: '100vw',
       maxWidth: '100vw',
-      maxHeight: '100svh',
+      maxHeight: '100dvh',
       overflow: 'hidden',
       touchAction: 'pan-y pinch-zoom',
       overscrollBehavior: 'none',
@@ -392,14 +397,14 @@ const Index = () => {
       WebkitUserSelect: 'none'
     }}>
       {/* SPLASH / BOOT SCREEN — Portada de inicio limpia y profesional */}
-      {!session.isFullscreen && (
+      {!session.hasOpenedMonitor && (
         <div className="welcome-screen fixed inset-0 z-[100]">
           <div className="welcome-content">
             <div className="welcome-brand"><span className="brand-mark" aria-hidden="true"><i/><i/><i/><i/></span>BIO / BEAT</div>
             <div className="welcome-instrument" aria-hidden="true"><div/><div/><div/><span>PPG</span></div>
             <p className="welcome-kicker">FOTOPLETISMOGRAFÍA POR CÁMARA</p>
             <h1>Monitor óptico <span>de pulso</span></h1>
-            <p className="welcome-description">Registra la señal de tu pulso y explora su forma en 2D o 3D. La guía de captura te ayuda a ajustar el contacto con la cámara.</p>
+            <p className="welcome-description">Observá tu pulso en perspectiva 3D. La guía óptica te ayuda a ubicar el dedo sobre la cámara trasera.</p>
             <div className="welcome-steps">
               <p><b>01</b><span>Apoya el teléfono y la mano en una superficie cómoda.</span></p>
               <p><b>02</b><span>Cubre suavemente la cámara trasera y el flash con la yema, sin apretar.</span></p>
@@ -427,7 +432,7 @@ const Index = () => {
           type="button"
           onClick={() => setShowSettings(true)}
           aria-label="Ajustes y Calibración"
-          className="app-top-action absolute top-1.5 right-3 z-30"
+          className="app-top-action app-settings-action absolute z-30"
         >
           <Sliders className="h-4 w-4" />
         </button>
@@ -437,7 +442,7 @@ const Index = () => {
           type="button"
           onClick={() => setShowTelemedicine(true)}
           aria-label="Telemedicina WebRTC"
-          className="app-top-action absolute top-1.5 right-[64px] z-30"
+          className="app-top-action app-results-action absolute z-30"
         >
           <Activity className="h-4 w-4" />
         </button>
@@ -448,6 +453,7 @@ const Index = () => {
             <PPGSignalMeter 
               ref={ppgMeterRef}
               getPreviewVideo={getPreviewVideo}
+              cameraIssue={cameraIssue}
               value={router.heartbeatSignal}
               quality={lastSignal?.quality || 0}
               isFingerDetected={
@@ -535,14 +541,10 @@ const Index = () => {
             onClose={() => setShowTelemedicine(false)}
           />
 
-          {/* MODAL: DESCARGO DE RESPONSABILIDAD MÉDICA */}
-          <DisclaimerModal
-            isOpen={!disclaimerAccepted}
-            onAccept={handleAcceptDisclaimer}
-          />
 
         </div>
       </div>
+      <DisclaimerModal isOpen={!disclaimerAccepted} onAccept={handleAcceptDisclaimer} />
     </div>
   );
 };

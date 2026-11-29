@@ -12,14 +12,13 @@ export function ActionButtons({ isMonitoring, onStartMeasurement, onReset }: Act
     <div
       className="monitor-actions fixed bottom-0 left-0 right-0 z-10"
       style={{
-        height: 'calc(64px + env(safe-area-inset-bottom, 0px))',
+        height: 'calc(54px + env(safe-area-inset-bottom, 0px))',
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
       }}
     >
-      <div className="monitor-session-state" aria-hidden="true"><span className={isMonitoring ? 'signal-dot active' : 'signal-dot'} /><div><strong>{isMonitoring ? 'SESIÓN EN CURSO' : 'TODO EMPIEZA CON UNA BUENA SEÑAL'}</strong><span>{isMonitoring ? 'Mantén un apoyo suave y estable' : 'Captura óptica · análisis de morfología'}</span></div></div>
       <button
         type="button"
-        aria-label={isMonitoring ? 'Detener y guardar medición' : 'Iniciar medición'}
+        aria-label={isMonitoring ? 'Finalizar medición' : 'Iniciar medición'}
         onClick={onStartMeasurement}
         className={`group flex items-center justify-center gap-2 font-bold text-xs tracking-widest uppercase transition-all duration-200 border-r border-white/5 active:scale-[0.98] ${
           isMonitoring
@@ -30,7 +29,7 @@ export function ActionButtons({ isMonitoring, onStartMeasurement, onReset }: Act
         {isMonitoring ? (
           <>
             <Square className="w-3.5 h-3.5 fill-current text-red-400" />
-            <span>DETENER</span>
+            <span>FINALIZAR</span>
           </>
         ) : (
           <>

@@ -1,118 +1,54 @@
 import { describe, expect, it } from 'vitest';
-import { computeMonitorLayout, computeMonitorViewControls, hasInlineMonitorControls, monitorActionsTop, splitMorphologyPlot } from '../monitorLayout';
-import { computeCapturePreviewLayout } from '../ppg3dProjection';
+import { computeMonitorLayout, monitorActionsTop, splitMorphologyPlot } from '../monitorLayout';
+import { computeFloorPreviewGeometry, makeProjector } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 
-describe('monitor layout', () => {
-  for (const [w, h] of [[320, 568], [390, 844], [844, 390], [1440, 900], [2560, 1440]]) {
-    it(`keeps the plot, controls and metrics within ${w}×${h}`, () => {
-      const layout = computeMonitorLayout(w, h, 24);
-      const { main, morphology } = splitMorphologyPlot(layout.plot, true);
-      expect(main.h).toBeGreaterThan(60);
-      expect(main.x + main.w).toBeLessThanOrEqual(w);
-      expect(layout.plot.y + layout.plot.h).toBeLessThanOrEqual(h);
-      expect(layout.footer.y + layout.footer.h).toBeLessThanOrEqual(h);
-      expect(morphology.y + morphology.h).toBeLessThanOrEqual(layout.plot.y + layout.plot.h);
-      if (w >= 1024) expect(main.x + main.w).toBeLessThan(layout.metrics.x);
-      else if (hasInlineMonitorControls(w, h)) {
-        expect(layout.metrics.y + layout.metrics.h).toBeLessThanOrEqual(main.y);
-      } else {
-        // En vertical los displays quedan ABSORBIDOS dentro del monitor.
-        expect(layout.metrics.y).toBeGreaterThanOrEqual(layout.plot.y);
-        expect(layout.metrics.y + layout.metrics.h).toBeLessThan(layout.plot.y + layout.plot.h);
-      }
-    });
-  }
-  it('da al monitor móvil al menos el 85 % de la altura CON safe-area real', () => {
-    for (const [w, h, sb] of [[320, 568, 0], [320, 568, 24], [375, 667, 20], [360, 640, 0], [390, 844, 0], [390, 844, 34]]) {
-      const plot = computeMonitorLayout(w, h, sb).plot;
-      expect(plot.h, `${w}×${h} safeBottom=${sb}`).toBeGreaterThanOrEqual(h * .85);
-    }
-  });
-  it('reserva espacio para cámara y displays en escritorio', () => {
-    const { plot, metrics, capturePreview, footer } = computeMonitorLayout(1366, 768);
-    expect(capturePreview!.x).toBeGreaterThan(plot.x + plot.w);
-    expect(capturePreview!.y).toBeGreaterThanOrEqual(metrics.y + metrics.h);
-    expect(capturePreview!.y + capturePreview!.h).toBeLessThanOrEqual(footer.y);
-  });
-  it('preserves the complete plot when the hybrid view is disabled', () => {
-    const plot = computeMonitorLayout(1440, 900).plot;
-    expect(splitMorphologyPlot(plot, false).main).toEqual(plot);
-    expect(splitMorphologyPlot(plot, false).morphology.h).toBe(0);
-  });
-  it('expands the signal on a phone and keeps hybrid channels in landscape', () => {
-    expect(computeMonitorLayout(390, 844, 0, true).plot.h).toBeGreaterThan(computeMonitorLayout(390, 844).plot.h);
-    expect(splitMorphologyPlot(computeMonitorLayout(844, 390, 24).plot, true).morphology.h).toBeGreaterThan(0);
-  });
-  it('retains a legible capture guide beside the channels in short landscape', () => {
-    const layout = computeMonitorLayout(844, 390, 24);
-    const capture = layout.capturePreview!;
-    expect(capture.x).toBeGreaterThanOrEqual(layout.plot.x + layout.plot.w);
-    const { card } = computeCapturePreviewLayout({ layout: { ...layout, plot: { ...capture, centerY: capture.y + capture.h / 2 } } } as PpgRenderState);
-    expect(card.h).toBeGreaterThanOrEqual(120);
-    expect(card.x + card.w).toBeLessThanOrEqual(layout.width);
+describe('monitor inmersivo', () => {
+  it.each([
+    [320, 568, 0, 0], [360, 640, 24, 24], [390, 844, 47, 34],
+    [768, 360, 0, 0], [844, 390, 0, 0], [1440, 900, 0, 0], [2560, 1440, 0, 0],
+  ])('conserva la óptica, las lecturas y los mandos a %d × %d', (w, h, top, bottom) => {
+    const layout = computeMonitorLayout(w, h, { top, right: 0, bottom, left: 0 });
+    const { captureWell: well, feedback, metrics, footer, plot } = layout;
+    const actionsTop = monitorActionsTop(h, bottom);
+    expect(well!.y).toBeGreaterThan(metrics.y + metrics.h);
+    expect(well!.x + well!.w).toBeLessThan(feedback!.x);
+    expect(feedback!.x + feedback!.w).toBeLessThanOrEqual(w);
+    expect(footer.y + footer.h).toBe(actionsTop);
+    expect(plot.h / (h - top - bottom)).toBeGreaterThanOrEqual(.72);
+    const projectedCrestTop = makeProjector({ layout } as PpgRenderState).project(.5, .014, 1);
+    expect(projectedCrestTop.y).toBeGreaterThan(well!.y + well!.h);
   });
 
-  it('mantiene los controles de vista dentro del viewport en vertical (HUD, no bajo el plot)', () => {
-    for (const [w, h, sb] of [[320, 568, 0], [320, 568, 24], [375, 667, 20], [390, 844, 34], [768, 1024, 0]]) {
-      const layout = computeMonitorLayout(w, h, sb);
-      const c = computeMonitorViewControls(layout);
-      expect(c.top, `${w}×${h}`).toBeGreaterThanOrEqual(layout.plot.y);
-      // 46 px de altura real del grupo de controles.
-      expect(c.top + 46, `${w}×${h}`).toBeLessThanOrEqual(h);
-      expect(c.left, `${w}×${h}`).toBeGreaterThanOrEqual(layout.plot.x);
-      expect(c.left + c.width, `${w}×${h}`).toBeLessThanOrEqual(layout.plot.x + layout.plot.w);
-      // La barra de acciones es fixed bottom-0: los controles no deben caer bajo ella.
-      expect(c.top + 46, `${w}×${h}`).toBeLessThanOrEqual(monitorActionsTop(h, sb));
+  it('usa al menos tres cuartos del área en retrato y escritorio sin recortes del sistema', () => {
+    for (const [w, h] of [[320, 568], [390, 844], [844, 390], [1440, 900]]) {
+      const { plot } = computeMonitorLayout(w, h);
+      expect(plot.w * plot.h / (w * h)).toBeGreaterThanOrEqual(.74);
     }
   });
 
-  it('no oculta bajo la barra de acciones el footer, el gauge ni la banda morfológica', () => {
-    for (const [w, h, sb] of [[320, 568, 0], [320, 568, 24], [375, 667, 20], [390, 844, 0], [390, 844, 34]]) {
-      const layout = computeMonitorLayout(w, h, sb);
-      const actionsTop = monitorActionsTop(h, sb);
-      expect(layout.contentBottom!, `${w}×${h}`).toBeLessThanOrEqual(actionsTop);
-      expect(layout.footer.y + layout.footer.h, `${w}×${h}`).toBeLessThanOrEqual(actionsTop);
-      const { main, morphology } = splitMorphologyPlot(layout.plot, true, layout.contentBottom);
-      expect(main.y + main.h, `${w}×${h}`).toBeLessThanOrEqual(actionsTop);
-      if (morphology.h > 0) expect(morphology.y + morphology.h, `${w}×${h}`).toBeLessThanOrEqual(actionsTop);
-    }
+  it('mantiene el visor completo y centrado al cambiar la apertura', () => {
+    const layout = computeMonitorLayout(320, 568);
+    const well = layout.captureWell!;
+    const frame = { layout } as PpgRenderState;
+    const closed = computeFloorPreviewGeometry(frame, .55);
+    const open = computeFloorPreviewGeometry(frame, 1);
+    expect(closed.farY).toBeCloseTo(open.farY);
+    expect(open.nearY).toBeLessThan(well.y + well.h);
+    expect(open.quad.nearLeft.x).toBeGreaterThan(well.x);
+    expect(open.quad.nearRight.x).toBeLessThan(well.x + well.w);
+    expect((open.quad.nearLeft.x + open.quad.nearRight.x) / 2).toBeCloseTo(well.x + well.w / 2);
   });
 
-  it('reserva un carril de captura por encima de la onda en vertical', () => {
-    for (const [w, h] of [[320, 568], [390, 844], [768, 1024]]) {
-      const layout = computeMonitorLayout(w, h);
-      expect(layout.captureLane).toBeDefined();
-      expect(layout.capturePreview).toBeUndefined();
-      const lane = layout.captureLane!;
-      expect(lane.w).toBeGreaterThan(200);
-      expect(lane.h).toBeGreaterThanOrEqual(44);
-      // El carril nace DESPUÉS del toolbar DOM (48 px) para no quedar solapado.
-      expect(lane.y).toBeGreaterThanOrEqual(layout.metrics.y + layout.metrics.h + 48);
-      // El carril queda absorbido dentro del monitor, no roba altura a la onda.
-      expect(lane.y + lane.h).toBeLessThanOrEqual(layout.plot.y + layout.plot.h);
-      expect(lane.x).toBeGreaterThanOrEqual(0);
-      expect(lane.x + lane.w).toBeLessThanOrEqual(w);
-    }
-  });
-
-  it('conserva la columna lateral en horizontal y no crea carril', () => {
-    const layout = computeMonitorLayout(844, 390, 24);
-    expect(layout.captureLane).toBeUndefined();
-    expect(layout.capturePreview).toBeDefined();
-  });
-
-  it('desliza y encoge la guía dentro del carril al mejorar la colocación', () => {
+  it('conserva todo el espacio para PPG hasta que se abre el canal de análisis', () => {
     const layout = computeMonitorLayout(390, 844);
-    const lane = layout.captureLane!;
-    const state = { layout: { ...layout, plot: { ...lane, centerY: lane.y + lane.h / 2 } } } as PpgRenderState;
-    const left = computeCapturePreviewLayout(state, { dock: 0 });
-    const right = computeCapturePreviewLayout(state, { dock: 1 });
-    expect(left.horizontal).toBe(true);
-    expect(right.horizontal).toBe(true);
-    expect(right.card.x).toBeGreaterThan(left.card.x);
-    expect(right.card.w).toBeLessThan(left.card.w);
-    expect(left.card.x).toBeGreaterThanOrEqual(lane.x);
-    expect(right.card.x + right.card.w).toBeLessThanOrEqual(lane.x + lane.w);
+    const normal = splitMorphologyPlot(layout, false);
+    const analysis = splitMorphologyPlot(layout, true);
+    expect(normal.morphology.h).toBe(0);
+    expect(normal.main.y + normal.main.h).toBe(layout.contentBottom);
+    expect(analysis.morphology.h).toBeGreaterThan(0);
+    expect(analysis.main.y + analysis.main.h).toBeLessThan(analysis.morphology.y);
+    expect(analysis.morphology.y + analysis.morphology.h).toBe(layout.contentBottom);
+    expect(splitMorphologyPlot(computeMonitorLayout(640, 300), true).morphology.h).toBe(0);
   });
 });

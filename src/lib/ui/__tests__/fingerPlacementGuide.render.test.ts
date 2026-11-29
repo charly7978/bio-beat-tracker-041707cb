@@ -94,7 +94,6 @@ function makeState(): PpgRenderState {
       trend: { x: 12, y: 677, w: 366, h: 80 },
       footer: { x: 0, y: 754, w: 390, h: 42 },
     },
-    threeD: { enabled: true, intensity: 1 },
   } as unknown as PpgRenderState;
 }
 
@@ -261,7 +260,9 @@ describe('contrato de pintado de la guía', () => {
     expect(view.secondary).toMatch(/quieto/);
     expect(view.rivalNote).toMatch(/movimiento \(32%\)/);
 
-    const geo = computeFloorPreviewGeometry(makeState(), 1);
+    const state = makeState();
+    state.layout.plot = { ...state.layout.plot, h: 840 };
+    const geo = computeFloorPreviewGeometry(state, 1);
     const ctx = new RecordingContext();
     drawWellGuideText(ctx as unknown as CanvasRenderingContext2D, geo, view,
       { tint: '34,197,94', accent: '125,211,252' }, 'monospace');

@@ -10,9 +10,8 @@ type Inspection = NonNullable<PpgRenderState['inspection']>;
 export function useMonitorViewport(buffer: MutableRefObject<CircularBuffer | null>, stats: MutableRefObject<AmplitudeStats>, layout: MutableRefObject<PpgLayout>, visibility: MutableRefObject<{ strength: number; traceRevealed: boolean }>) {
   const [windowMs, setWindowMs] = useState<number>(MONITOR_VIEW.defaultWindowMs);
   const [inspecting, setInspecting] = useState(false);
-  const [annotations, setAnnotations] = useState(true);
-  const [focus, setFocus] = useState(false);
-  const view = useRef({ windowMs: MONITOR_VIEW.defaultWindowMs as number, inspection: undefined as Inspection | undefined, focus: false, annotations: true });
+  const [annotations, setAnnotations] = useState(false);
+  const view = useRef({ windowMs: MONITOR_VIEW.defaultWindowMs as number, inspection: undefined as Inspection | undefined, annotations: false });
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef({ x: 0, endMs: 0, distance: 0, windowMs: 4000, moved: false });
 
@@ -42,10 +41,6 @@ export function useMonitorViewport(buffer: MutableRefObject<CircularBuffer | nul
     i.endMs = clampInspectionEnd(i.endMs + deltaMs, points[0].time, points[points.length - 1].time, view.current.windowMs);
   }, []);
   const toggleAnnotations = useCallback(() => { view.current.annotations = !view.current.annotations; setAnnotations(view.current.annotations); }, []);
-  const toggleFocus = useCallback(() => {
-    view.current.focus = !view.current.focus;
-    setFocus(view.current.focus);
-  }, []);
   const pointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -96,6 +91,6 @@ export function useMonitorViewport(buffer: MutableRefObject<CircularBuffer | nul
     if (e.key === 'Escape') returnLive();
     if (e.key === 'Enter') { e.preventDefault(); if (view.current.inspection) returnLive(); else inspect(); }
   };
-  return { windowMs, inspecting, focus, annotations, toggleAnnotations, view, changeWindow, inspect, returnLive, pan, toggleFocus,
+  return { windowMs, inspecting, annotations, toggleAnnotations, view, changeWindow, inspect, returnLive, pan,
     canvasHandlers: { onPointerDown: pointerDown, onPointerMove: pointerMove, onPointerUp: pointerUp, onPointerCancel: cancelPointer, onLostPointerCapture: cancelPointer, onKeyDown: keyDown } };
 }

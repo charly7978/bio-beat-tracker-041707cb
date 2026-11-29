@@ -1,19 +1,16 @@
-import { traceMeasuredPath } from './measuredTrace';
 import { CircularBuffer } from '../../utils/CircularBuffer';
 import { isPhysiologicalRR } from '../../utils/physio';
 import { buildRhythmPanel } from './ppgMonitorClinical';
-import { drawWaveRibbon3D } from './ppg3dProjection';
+import { drawAnalysisRibbon, drawWaveRibbon3D } from './ppg3dProjection';
 
 export const FONT_MONO = '"SF Mono", Consolas, "Roboto Mono", monospace';
 
 export const COLORS = {
-  // Paleta REDISEÑADA: grafito cálido + papel milimetrado ámbar. El verde sigue
-  // siendo el canal de la señal (identidad clínica); el azul deja de dominar.
-  BG_TOP: '#0b0908',
-  BG_BOTTOM: '#050403',
-  PANEL_BG: 'rgba(24, 18, 14, 0.88)',
-  PANEL_BORDER: 'rgba(214, 178, 124, 0.28)',
-  PANEL_BORDER_DIM: 'rgba(190, 172, 150, 0.16)',
+  BG_TOP: '#101214',
+  BG_BOTTOM: '#08090a',
+  PANEL_BG: 'rgba(23, 25, 28, 0.88)',
+  PANEL_BORDER: 'rgba(142, 173, 165, 0.28)',
+  PANEL_BORDER_DIM: 'rgba(173, 179, 185, 0.16)',
   GRID_MINOR: 'rgba(196, 172, 140, 0.12)',
   GRID_MAJOR: 'rgba(222, 196, 154, 0.24)',
   GRID_SEC: 'rgba(230, 170, 110, 0.28)',
@@ -27,8 +24,8 @@ export const COLORS = {
   PEAK_ARR: '#ef4444',
   VALLEY: '#64748b',
   TEXT_PRIMARY: '#9de6bd',
-  TEXT_SECONDARY: '#b9ac9c',
-  TEXT_DIM: 'rgba(255, 246, 232, 0.6)',
+  TEXT_SECONDARY: '#b8c3c0',
+  TEXT_DIM: 'rgba(230, 237, 235, 0.6)',
   TEXT_WARN: '#f0b15c',
   TEXT_DANGER: '#ef5c48',
   TEXT_INFO: '#e8c98a',
@@ -268,6 +265,7 @@ export const RR_TACHO_H = 34;
 
 export interface PpgLayout {
   /** En horizontal, la captura tiene su propio espacio junto a los canales. */
+  captureWell?: { x: number; y: number; w: number; h: number };
   capturePreview?: { x: number; y: number; w: number; h: number };
   /**
    * En vertical, carril reservado entre la barra de métricas y la onda. La guía
@@ -396,18 +394,7 @@ export interface PpgRenderState {
   traceRevealed: boolean;
   /** Fuerza pulsátil real [0..1]: comprime la altura de la onda (objeto inerte → plana). */
   signalStrength: number;
-  /**
-   * Presencia del pozo previsualizador [0..1]. No altera la señal: sólo gradúa
-   * el contraste de presentación de la onda cuando la imagen del dedo ocupa el
-   * monitor, para que la cresta no se pierda sobre el fondo cálido y ocupado.
-   */
-  wellPresence?: number;
-  /**
-   * Capa de presentación 3D (perspectiva pura en canvas 2D). Si `enabled`, la grilla
-   * se dibuja como piso en perspectiva y la onda como cinta extruida. La onda reusa
-   * las MISMAS coords honestas → misma forma/amplitud/tiempo que el modo 2D.
-   */
-  threeD?: { enabled: boolean; intensity?: number };
+
 }
 
 /** Reduce sólo el tamaño tipográfico: nunca recorta una lectura ni sus unidades. */
@@ -419,55 +406,50 @@ function fitLabel(ctx: CanvasRenderingContext2D, text: string, width: number, si
 
 export function drawBackground(ctx: CanvasRenderingContext2D, W: number, H: number): void {
   const background = ctx.createLinearGradient(0, 0, W, H);
-  background.addColorStop(0, '#1a1510');
-  background.addColorStop(0.45, '#100d0b');
-  background.addColorStop(1, '#070505');
+  background.addColorStop(0, '#181b1d');
+  background.addColorStop(0.45, '#101314');
+  background.addColorStop(1, '#090b0c');
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, W, H);
   // Iluminación estática de la superficie: no introduce actividad fisiológica.
-  // Ámbar apagado en vez de cian: calienta el instrumento sin teñir la señal.
   const light = ctx.createRadialGradient(W * .28, H * .35, 0, W * .28, H * .35, Math.max(W, H) * .7);
-  light.addColorStop(0, 'rgba(198, 132, 76, 0.13)');
-  light.addColorStop(1, 'rgba(150, 96, 52, 0)');
+  light.addColorStop(0, 'rgba(75, 158, 134, 0.13)');
+  light.addColorStop(1, 'rgba(75, 158, 134, 0)');
   ctx.fillStyle = light;
   ctx.fillRect(0, 0, W, H);
 }
 
 export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const { header } = state.layout;
-  const wide = header.w >= 1024;
-  const brandY = wide ? 29 : 23;
+  const wide = header.h > 46;
+  const brandY = header.y + (wide ? 29 : 21);
   ctx.save();
-  ctx.fillStyle = 'rgba(12, 9, 7, 0.82)';
-  ctx.fillRect(0, 0, header.w, header.h);
-  ctx.strokeStyle = 'rgba(198, 172, 140, 0.13)';
-  ctx.beginPath(); ctx.moveTo(16, header.h - .5); ctx.lineTo(header.w - 16, header.h - .5); ctx.stroke();
+  ctx.fillStyle = 'rgba(13, 15, 17, 0.82)';
+  ctx.fillRect(header.x, header.y, header.w, header.h);
+  ctx.strokeStyle = 'rgba(168, 188, 183, 0.13)';
+  ctx.beginPath(); ctx.moveTo(header.x + 16, header.y + header.h - .5); ctx.lineTo(header.x + header.w - 16, header.y + header.h - .5); ctx.stroke();
   ctx.fillStyle = COLORS.TEXT_PRIMARY;
   for (let i = 0; i < 4; i++) {
     const h = [8, 20, 13, 8][i];
-    ctx.fillRect(18 + i * 5, brandY - h + 2, 2, h);
+    ctx.fillRect(header.x + 15 + i * 5, brandY - h + 2, 2, h);
   }
   ctx.textAlign = 'left';
   ctx.font = `600 ${wide ? 17 : 14}px system-ui, sans-serif`;
-  ctx.fillStyle = '#f5efe4';
-  ctx.fillText('BIO / BEAT', 46, brandY);
+  ctx.fillStyle = '#eef3f1';
+  ctx.fillText('BIO / BEAT', header.x + 40, brandY);
   ctx.font = `10px ${FONT_MONO}`;
-  ctx.fillStyle = '#b8ab99';
-  ctx.fillText('MONITOR ÓPTICO', 46, brandY + 16);
+  ctx.fillStyle = '#b0bfbb';
+  ctx.fillText('MONITOR 3D', header.x + 40, brandY + 15);
   if (state.layout.metrics.h > 0) {
     const t = Math.max(0, Math.floor(state.props.elapsedTime || 0));
     const time = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
     const status = state.props.isMonitoring ? time : state.props.preserveResults ? 'REGISTRO' : 'LISTO';
-    const x = Math.min(header.w - 112, wide ? header.w * .5 : header.w * .57);
+    const x = header.x + Math.max(132, Math.min(header.w - 150, header.w * .52));
     ctx.textAlign = 'center';
-    ctx.fillStyle = state.props.isMonitoring ? COLORS.TEXT_PRIMARY : '#b8ab99';
+    ctx.fillStyle = state.props.isMonitoring ? COLORS.TEXT_PRIMARY : '#b0bfbb';
     ctx.font = `500 ${wide ? 14 : 11}px ${FONT_MONO}`;
-    ctx.fillText(status, x, wide ? 30 : 30);
-    if (wide) {
-      ctx.font = `10px ${FONT_MONO}`;
-      ctx.fillStyle = '#8ca4b7';
-      ctx.fillText(state.props.isMonitoring ? 'SESIÓN EN CURSO' : 'CAPTURA POR CÁMARA', x, 48);
-    }
+    ctx.fillText(status, x, header.y + 27);
+
   }
   ctx.restore();
 }
@@ -486,17 +468,17 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   ctx.textAlign = 'left';
   if (metrics.h === 0) {
     // En horizontal bajo, las lecturas comparten cabecera con marca y acciones.
-    const start = 190;
-    const available = Math.max(240, metrics.w - start - 108);
+    const start = metrics.x + 150;
+    const available = Math.max(240, metrics.w - 150 - 148);
     const width = available / 4;
     readings.forEach((r, i) => {
       const x = start + i * width;
-      ctx.fillStyle = '#c8b9a5';
+      ctx.fillStyle = '#bfc8c6';
       fitLabel(ctx, r.short, width - 8, 10);
-      ctx.fillText(r.short, x, 17);
+      ctx.fillText(r.short, x, metrics.y + 15);
       ctx.fillStyle = r.value.startsWith('—') ? '#7f96aa' : r.color;
       fitLabel(ctx, `${r.value} ${r.unit}`, width - 8, i === 2 ? 15 : 17);
-      ctx.fillText(`${r.value} ${r.unit}`, x, 39);
+      ctx.fillText(`${r.value} ${r.unit}`, x, metrics.y + 36);
     });
     ctx.restore();
     return;
@@ -510,13 +492,13 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const y = metrics.y + (stacked ? i * (cardH + gap) : 4);
     const pad = stacked ? 14 : 5;
     const glass = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
-    glass.addColorStop(0, i === 0 ? '#2b2417' : '#241f1a');
-    glass.addColorStop(1, '#14100d');
+    glass.addColorStop(0, i === 0 ? '#233734' : '#27292e');
+    glass.addColorStop(1, '#15171a');
     ctx.fillStyle = glass;
     ctx.beginPath();
     ctx.roundRect(x, y, cardW, cardH, 10);
     ctx.fill();
-    ctx.strokeStyle = i === 0 ? '#9a8151' : '#4a4034';
+    ctx.strokeStyle = i === 0 ? '#527166' : '#41444a';
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -524,109 +506,20 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const label = stacked ? r.label : r.short;
     const maxWidth = cardW - pad * 2;
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#f0e6d6';
+    ctx.fillStyle = '#ecf2f0';
     fitLabel(ctx, label, maxWidth, stacked ? 12 : 11, '600');
     ctx.fillText(label, center, y + (stacked ? 17 : 13));
 
     const valueSize = stacked ? Math.min(i === 2 ? 29 : 36, cardH * .44) : Math.min(i === 2 ? 23 : 29, cardH * .42);
     fitLabel(ctx, r.value, maxWidth, valueSize, '600');
-    ctx.fillStyle = r.value.startsWith('—') ? '#9c8f7d' : r.color;
+    ctx.fillStyle = r.value.startsWith('—') ? '#a6aeab' : r.color;
     ctx.fillText(r.value, center, y + cardH * .72);
 
     ctx.font = `10px ${FONT_MONO}`;
-    ctx.fillStyle = '#c8b9a5';
+    ctx.fillStyle = '#bfc8c6';
     ctx.fillText(r.unit, center, y + cardH - 6);
   });
   ctx.restore();
-}
-
-export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  const { plot } = state.layout;
-  // SIN relleno opaco: `drawBackground` ya aporta la superficie. El pozo se
-  // pinta ANTES de esta grilla, así que cualquier relleno aquí lo borraría y
-  // rompería la ilusión de que la imagen viene desde el dorso del teléfono.
-  ctx.strokeStyle = '#5a4a3a';
-  ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
-
-  const pxPerMm = Math.max(5, Math.min(10, plot.h / 25));
-  const minor = pxPerMm;
-  const major = pxPerMm * 5;
-
-  ctx.strokeStyle = COLORS.GRID_MINOR;
-  ctx.lineWidth = 0.5;
-  ctx.beginPath();
-  for (let x = plot.x; x <= plot.x + plot.w; x += minor) {
-    ctx.moveTo(x, plot.y);
-    ctx.lineTo(x, plot.y + plot.h);
-  }
-  for (let y = plot.y; y <= plot.y + plot.h; y += minor) {
-    ctx.moveTo(plot.x, y);
-    ctx.lineTo(plot.x + plot.w, y);
-  }
-  ctx.stroke();
-
-  ctx.strokeStyle = COLORS.GRID_MAJOR;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = plot.x; x <= plot.x + plot.w; x += major) {
-    ctx.moveTo(x, plot.y);
-    ctx.lineTo(x, plot.y + plot.h);
-  }
-  for (let y = plot.y; y <= plot.y + plot.h; y += major) {
-    ctx.moveTo(plot.x, y);
-    ctx.lineTo(plot.x + plot.w, y);
-  }
-  ctx.stroke();
-
-  const windowMs = state.windowMs ?? WINDOW_MS;
-  const oneSec = plot.w * 1000 / windowMs;
-  ctx.strokeStyle = COLORS.GRID_SEC;
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  for (let x = plot.x + plot.w; x >= plot.x; x -= oneSec) {
-    ctx.moveTo(x, plot.y);
-    ctx.lineTo(x, plot.y + plot.h);
-  }
-  ctx.stroke();
-
-  ctx.strokeStyle = COLORS.BASELINE;
-  ctx.lineWidth = 1;
-  ctx.setLineDash([8, 6]);
-  ctx.beginPath();
-  ctx.moveTo(plot.x, plot.centerY);
-  ctx.lineTo(plot.x + plot.w, plot.centerY);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  ctx.strokeStyle = COLORS.PANEL_BORDER;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(plot.x, plot.y, plot.w, plot.h);
-
-  const seconds = Math.floor(windowMs / 1000);
-  ctx.font = `bold 10px ${FONT_MONO}`;
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  for (let s = 0; s <= seconds; s++) {
-    const x = plot.x + plot.w - (s * 1000 / windowMs) * plot.w;
-    ctx.textAlign = s === 0 ? 'right' : s === seconds ? 'left' : 'center';
-    ctx.fillText(s === 0 ? '0 s' : `−${s} s`, x, plot.y + plot.h - 6);
-  }
-
-  const stats = state.amplitudeStats;
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `bold 10px ${FONT_MONO}`;
-  ctx.textAlign = 'left';
-  for (let i = 0; i <= 4; i++) {
-    const y = plot.y + (i / 4) * plot.h;
-    const val = stats.max - (i / 4) * stats.range;
-    ctx.fillText(val.toFixed(0), plot.x + 8, Math.max(plot.y + 12, Math.min(y + 4, plot.y + plot.h - 19)));
-  }
-
-  ctx.textAlign = 'right';
-  ctx.fillStyle = COLORS.TEXT_DIM;
-  ctx.font = `10px ${FONT_MONO}`;
-  ctx.fillText('Amplitud relativa', plot.x + plot.w - 9, plot.y + 14);
-
 }
 
 /**
@@ -660,7 +553,7 @@ export function drawPressureGauge(ctx: CanvasRenderingContext2D, state: PpgRende
   const barY = (state.layout.contentBottom ?? plot.y + plot.h) - 6;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(18, 14, 10, 0.6)';
+  ctx.fillStyle = 'rgba(16, 20, 21, 0.6)';
   ctx.fillRect(barX, barY, barW, barH);
 
   // Zona objetivo
@@ -684,7 +577,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 
   const revealed = state.inspection?.traceRevealed ?? state.traceRevealed;
   const observedStrength = state.inspection?.strength ?? state.signalStrength;
-  if (p.preserveResults && !p.isFingerDetected && !state.inspection) return;
+  if (!p.isMonitoring && !state.inspection) return;
   if (p.isPeak) state.sweepPulse = 1;
 
   if (p.isPeak) {
@@ -783,283 +676,12 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
 
-  // El halo de la punta se amortigua una vez por frame; ambos modos (2D/3D) lo leen.
   state.sweepPulse *= CARDIAC_WAVE_CONFIG.SWEEP_PULSE_DECAY;
-
-  if (state.threeD?.enabled) {
-    // ── MODO 3D: onda como cinta extruida sobre el piso en perspectiva. ──
-    // Reusa las MISMAS coords honestas → forma, amplitud y tiempo idénticos al 2D.
-    for (let i = 0; i < observedRuns.length; i++) {
-      const run = observedRuns[i];
-      if (run.length < 2) continue;
-      drawWaveRibbon3D(ctx, state, run, { waveBaseY, waveH, midValue }, i === observedRuns.length - 1);
-    }
-  } else {
-  // Background areas for arrhythmia
-  let seg = 0;
-  while (seg < coords.length) {
-    if (!coords[seg].isArr) { seg++; continue; }
-    let end = seg;
-    while (end < coords.length && coords[end].isArr &&
-      (end === seg || !coords[end].breakBefore)) end++;
-    const x0 = coords[seg].x;
-    const x1 = coords[end - 1].x;
-    ctx.fillStyle = 'rgba(127, 29, 29, 0.26)';
-    ctx.fillRect(x0, plot.y + wavePadTop, Math.max(3, x1 - x0 + 1), waveH);
-    seg = end;
+  for (let i = 0; i < observedRuns.length; i++) {
+    const run = observedRuns[i];
+    if (run.length < 2) continue;
+    drawWaveRibbon3D(ctx, state, run, { waveBaseY, waveH, midValue }, i === observedRuns.length - 1);
   }
-
-  // Waveform Fill
-  const fillSegment = (startIdx: number, endIdx: number, arrhythmia: boolean) => {
-    if (!revealed) return; // Do not draw background fills when stabilizing
-    if (endIdx <= startIdx) return;
-    ctx.beginPath();
-    ctx.moveTo(coords[startIdx].x, waveBaseY);
-    ctx.lineTo(coords[startIdx].x, coords[startIdx].y);
-    traceMeasuredPath(ctx, coords, startIdx, endIdx - 1);
-    ctx.lineTo(coords[endIdx - 1].x, waveBaseY);
-    ctx.closePath();
-    const fillGrad = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
-    if (arrhythmia) {
-      fillGrad.addColorStop(0, 'rgba(248, 113, 113, 0.12)');
-      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.02)');
-    } else {
-      fillGrad.addColorStop(0, 'rgba(126, 224, 180, 0.10)');
-      fillGrad.addColorStop(1, 'rgba(126, 224, 180, 0.01)');
-    }
-    ctx.fillStyle = fillGrad;
-    ctx.fill();
-  };
-
-  let fi = 0;
-  while (fi < coords.length) {
-    const arrSeg = coords[fi].isArr;
-    let fj = fi + 1;
-    while (fj < coords.length && coords[fj].isArr === arrSeg && !coords[fj].breakBefore) fj++;
-    fillSegment(fi, fj, arrSeg);
-    fi = fj;
-  }
-
-  // Waveform Stroke
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  const drawDirectSegment = (startIdx: number, endIdx: number) => {
-    ctx.beginPath();
-    ctx.moveTo(coords[startIdx].x, coords[startIdx].y);
-    traceMeasuredPath(ctx, coords, startIdx, endIdx - 1);
-  };
-
-  const totalLen = coords.length;
-  const forEachVisibleStroke = (
-    start: number,
-    draw: (from: number, to: number, arrhythmia: boolean) => void,
-  ) => {
-    let from = start;
-    while (from < totalLen) {
-      const arrhythmia = coords[from].isArr;
-      let end = from + 1;
-      while (end < totalLen && !coords[end].breakBefore && coords[end].isArr === arrhythmia) {
-        end++;
-      }
-      // No unir puntos en lados opuestos de un hueco ni dibujar puntos aislados
-      // como latidos adicionales.
-      if (end - from > 1) draw(from, end - 1, arrhythmia);
-      from = end;
-    }
-  };
-  const recentCut = Math.max(0, totalLen - Math.floor(totalLen * 0.35));
-  const leadingCut = Math.max(0, totalLen - Math.floor(totalLen * 0.10));
-
-  // Contraste consciente del pozo (modo 2D): subtrazo oscuro adaptativo sobre la
-  // MISMA trayectoria medida. No suaviza ni inventa muestras; sólo separa la
-  // cresta del fondo cálido cuando la previsualización ocupa el monitor.
-  const wellOcclusion = Math.max(0, Math.min(1, state.wellPresence ?? 0));
-  if (revealed && wellOcclusion > 0.02) {
-    ctx.save();
-    ctx.strokeStyle = `rgba(3, 5, 4, ${(0.10 + 0.26 * wellOcclusion).toFixed(3)})`;
-    ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH + 1.4 * wellOcclusion;
-    forEachVisibleStroke(0, (from, to) => {
-      drawDirectSegment(from, to);
-      ctx.stroke();
-    });
-    ctx.restore();
-  }
-
-  // Base stroke
-  forEachVisibleStroke(0, (from, to, isArr) => {
-    drawDirectSegment(from, to);
-    ctx.strokeStyle = revealed
-      ? (isArr ? 'rgba(239, 68, 68, 0.4)' : 'rgba(126, 224, 180, 0.45)')
-      : 'rgba(148, 163, 184, 0.25)';
-    ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH;
-    ctx.stroke();
-  });
-
-  if (revealed) {
-    // Glow and leading strokes
-    ctx.shadowColor = COLORS.SIGNAL_GLOW;
-    ctx.shadowBlur = CARDIAC_WAVE_CONFIG.SHADOW_BLUR_BASE;
-    forEachVisibleStroke(Math.max(recentCut, 0), (from, to, isArr) => {
-      drawDirectSegment(from, to);
-      ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.65)' : 'rgba(126, 224, 180, 0.68)';
-      ctx.lineWidth = CARDIAC_WAVE_CONFIG.GLOW_STROKE_WIDTH;
-      ctx.stroke();
-    });
-
-    ctx.shadowBlur = CARDIAC_WAVE_CONFIG.SHADOW_BLUR_LEADING;
-    forEachVisibleStroke(Math.max(leadingCut, 0), (from, to, isArr) => {
-      drawDirectSegment(from, to);
-      ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.85)' : '#b2f0ca';
-      ctx.lineWidth = CARDIAC_WAVE_CONFIG.LEADING_STROKE_WIDTH;
-      ctx.shadowColor = isArr ? COLORS.SIGNAL_ARR_GLOW : COLORS.SIGNAL_GLOW;
-      ctx.stroke();
-    });
-    ctx.shadowBlur = 0;
-  } else {
-    // Trazo inicial, también cortado ante pérdida real de observaciones.
-    forEachVisibleStroke(Math.max(leadingCut, 0), (from, to) => {
-      drawDirectSegment(from, to);
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
-      ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH;
-      ctx.stroke();
-    });
-  }
-
-  // Head Pulse
-  const head = coords[coords.length - 1];
-  if (head) {
-    const pulse = state.reducedMotion || state.inspection ? 0.04 : Math.max(state.sweepPulse, 0.04);
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, CARDIAC_WAVE_CONFIG.HEAD_PULSE_BASE_RADIUS + pulse * 8, 0, Math.PI * 2);
-    ctx.fillStyle = revealed
-      ? (head.isArr ? 'rgba(248, 113, 113, 0.3)' : 'rgba(131, 204, 228, 0.3)')
-      : 'rgba(148, 163, 184, 0.18)'; // Dimmer when stabilizing
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, CARDIAC_WAVE_CONFIG.HEAD_PULSE_INNER_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-  }
-
-  if (state.inspection?.cursorFraction !== undefined && coords.length > 0) {
-    const x = plot.x + state.inspection.cursorFraction * plot.w;
-    const nearest = coords.reduce((a, b) => Math.abs(a.x - x) < Math.abs(b.x - x) ? a : b);
-    ctx.setLineDash([3, 5]);
-    ctx.strokeStyle = '#a9c4d5';
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(nearest.x, plot.y); ctx.lineTo(nearest.x, plot.y + plot.h); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.beginPath(); ctx.arc(nearest.x, nearest.y, 4, 0, Math.PI * 2); ctx.fillStyle = '#edf5f9'; ctx.fill();
-    ctx.font = `11px ${FONT_MONO}`; ctx.fillStyle = '#edf5f9'; ctx.textAlign = 'left';
-    ctx.fillText(`${nearest.val.toFixed(1)} u.a.`, Math.min(nearest.x + 10, plot.x + plot.w - 90), plot.y + 28);
-  }
-
-  // ─── FIDUCIAL MARKERS: INSTRUMENTATION GRADE (Annotated) ───────────
-  if (revealed && state.showAnnotations !== false) {
-    ctx.font = `bold 8px ${FONT_MONO}`;
-    for (let i = 2; i < coords.length - 2; i++) {
-      if (coords[i - 1].breakBefore || coords[i].breakBefore ||
-          coords[i + 1].breakBefore || coords[i + 2].breakBefore) continue;
-      const v = coords[i].val;
-      const isArr = coords[i].isArr;
-      const prev2 = coords[i - 2].val;
-      const prev = coords[i - 1].val;
-      const next = coords[i + 1].val;
-      const next2 = coords[i + 2].val;
-
-      // Systolic Peak (Max Local)
-      if (v > prev && v > next && v > prev2 && v > next2 && v > midValue) {
-        ctx.beginPath();
-        ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.SYS_PEAK_RADIUS, 0, Math.PI * 2);
-        ctx.fillStyle = isArr ? COLORS.PEAK_ARR : '#ffffff';
-        ctx.shadowBlur = 10;
-        ctx.shadowColor = isArr ? COLORS.PEAK_ARR : '#e8c98a';
-        ctx.fill();
-        ctx.shadowBlur = 0;
-
-        // Numerical Annotation (Magnitude)
-        ctx.fillStyle = isArr ? COLORS.PEAK_ARR : '#e8c98a';
-        ctx.textAlign = 'center';
-        ctx.fillText(v.toFixed(1), coords[i].x, coords[i].y - 12);
-
-        // Marker label (SYS or ARR)
-        ctx.font = `7px ${FONT_MONO}`;
-        ctx.fillStyle = isArr ? '#fecaca' : 'rgba(255, 255, 255, 0.7)';
-        ctx.fillText(isArr ? 'ARR' : 'SYS', coords[i].x, coords[i].y - 22);
-        ctx.font = `bold 8px ${FONT_MONO}`;
-
-        // Red Warning Ring for Arrhythmia
-        if (isArr) {
-          ctx.beginPath();
-          ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.ARR_WARNING_RADIUS, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(239, 68, 68, 0.65)';
-          ctx.lineWidth = CARDIAC_WAVE_CONFIG.ARR_WARNING_WIDTH;
-          ctx.stroke();
-        }
-      }
-
-      // Diastolic Valley (Min Local)
-      if (v < prev && v < next && v < prev2 && v < next2 && v < midValue) {
-        ctx.beginPath();
-        ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.DIA_VALLEY_RADIUS, 0, Math.PI * 2);
-        ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
-        // Numerical Annotation
-        ctx.fillStyle = '#94a3b8';
-        ctx.textAlign = 'center';
-        ctx.fillText(v.toFixed(1), coords[i].x, coords[i].y + 16);
-        ctx.font = `7px ${FONT_MONO}`;
-        ctx.fillText('DIA', coords[i].x, coords[i].y + 24);
-        ctx.font = `bold 8px ${FONT_MONO}`;
-      }
-
-      // Dicrotic Notch Detection
-      const d1_curr = v - prev;
-      const d1_next = next - v;
-      if (d1_curr < 0 && d1_next > d1_curr && d1_next < 0 && v > midValue) {
-         ctx.beginPath();
-         ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.DIC_NOTCH_RADIUS, 0, Math.PI * 2);
-         ctx.fillStyle = 'rgba(232, 186, 112, 0.6)';
-         ctx.fill();
-
-         if (state.props.quality > 70) {
-           ctx.font = `7px ${FONT_MONO}`;
-           ctx.fillStyle = 'rgba(232, 186, 112, 0.8)';
-           ctx.fillText('DIC', coords[i].x, coords[i].y - 8);
-           ctx.font = `bold 8px ${FONT_MONO}`;
-         }
-      }
-    }
-
-  }
-  }
-
-  ctx.restore();
-}
-
-export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  const p = state.props;
-  const diag = p.diagnostics;
-  if (!p.isFingerDetected || p.preserveResults) return;
-  if (state.traceRevealed) return;
-
-  const { plot } = state.layout;
-  const progress = Math.max(0, Math.min(1, diag?.acquisitionProgress ?? 0));
-  const barX = plot.x + 12;
-  const barW = plot.w - 24;
-  const barH = 4;
-  const barY = plot.y + 4;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
-  ctx.fillRect(barX, barY, barW, barH);
-  const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-  grad.addColorStop(0, 'rgba(126, 224, 180, 0.9)');
-  grad.addColorStop(1, 'rgba(232, 186, 112, 0.95)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(barX, barY, barW * progress, barH);
   ctx.restore();
 }
 
@@ -1223,19 +845,8 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const isArr = coords[seg].isArr;
     let end = seg;
     while (end < coords.length - 1 && coords[end + 1].isArr === isArr) end++;
-    ctx.beginPath();
-    ctx.moveTo(coords[seg].x, coords[seg].y);
-    for (let k = seg; k < end; k++) {
-      const xc = (coords[k].x + coords[k + 1].x) / 2;
-      const yc = (coords[k].y + coords[k + 1].y) / 2;
-      ctx.quadraticCurveTo(coords[k].x, coords[k].y, xc, yc);
-    }
-    ctx.lineTo(coords[end].x, coords[end].y);
-    ctx.strokeStyle = isArr ? COLORS.SIGNAL_ARR : COLORS.SIGNAL;
     ctx.lineWidth = isArr ? 2.4 : 2;
-    ctx.shadowColor = isArr ? COLORS.SIGNAL_ARR_GLOW : COLORS.SIGNAL_GLOW;
-    ctx.shadowBlur = isArr ? 8 : 5;
-    ctx.stroke();
+    drawAnalysisRibbon(ctx, coords.slice(seg, end + 1), isArr ? COLORS.SIGNAL_ARR : COLORS.SIGNAL);
     seg = end + 1;
   }
   ctx.shadowBlur = 0;
@@ -1287,18 +898,18 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const { footer } = state.layout;
   if (footer.h < 28) return;
   ctx.save();
-  ctx.fillStyle = 'rgba(18, 14, 10, 0.96)';
+  ctx.fillStyle = 'rgba(16, 20, 21, 0.96)';
   ctx.fillRect(footer.x, footer.y, footer.w, footer.h);
-  ctx.strokeStyle = 'rgba(198, 172, 140, 0.18)';
+  ctx.strokeStyle = 'rgba(168, 188, 183, 0.18)';
   ctx.beginPath(); ctx.moveTo(footer.x + 12, footer.y); ctx.lineTo(footer.x + footer.w - 12, footer.y); ctx.stroke();
   const hrv = state.hrv;
   const enough = state.props.rrIntervals.filter(isPhysiologicalRR).length >= 3;
   const cells = [
     { label: 'IBI', value: state.ibiDisplay > 0 ? `${state.ibiDisplay} ms` : '—', color: '#e8c98a' },
-    { label: 'SDNN', value: enough ? `${hrv.sdnn} ms` : '—', color: '#d4c4b0' },
-    { label: 'RMSSD', value: enough ? `${hrv.rmssd} ms` : '—', color: '#d4c4b0' },
-    { label: 'pNN50', value: enough ? `${hrv.pnn50}%` : '—', color: '#d4c4b0' },
-    { label: 'CV', value: enough ? hrv.cv.toFixed(2) : '—', color: '#d4c4b0' },
+    { label: 'SDNN', value: enough ? `${hrv.sdnn} ms` : '—', color: '#c7d2cf' },
+    { label: 'RMSSD', value: enough ? `${hrv.rmssd} ms` : '—', color: '#c7d2cf' },
+    { label: 'pNN50', value: enough ? `${hrv.pnn50}%` : '—', color: '#c7d2cf' },
+    { label: 'CV', value: enough ? hrv.cv.toFixed(2) : '—', color: '#c7d2cf' },
   ];
   const wide = footer.w >= 800;
   const cellW = (wide ? Math.min(660, footer.w * .62) : footer.w - 24) / cells.length;
@@ -1306,7 +917,7 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const x = footer.x + 12 + i * cellW;
     ctx.textAlign = 'left';
     ctx.font = `9px ${FONT_MONO}`;
-    ctx.fillStyle = '#c8b9a5';
+    ctx.fillStyle = '#bfc8c6';
     ctx.fillText(c.label, x, footer.y + 12);
     fitLabel(ctx, c.value, cellW - 6, 11);
     ctx.fillStyle = c.color;
@@ -1316,10 +927,10 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const rhythm = buildRhythmPanel(state.props.arrhythmiaStatus, state.props.arrhythmiaCount, state.props.rrIntervals, state.hrv);
     ctx.textAlign = 'right';
     ctx.font = `10px ${FONT_MONO}`;
-    ctx.fillStyle = rhythm.level === 'danger' ? '#fca5a5' : '#c8b9a5';
+    ctx.fillStyle = rhythm.level === 'danger' ? '#fca5a5' : '#bfc8c6';
     ctx.fillText(rhythm.title, footer.x + footer.w - 20, footer.y + 14);
     ctx.font = '10px system-ui, sans-serif';
-    ctx.fillStyle = '#b8ab99';
+    ctx.fillStyle = '#b0bfbb';
     ctx.fillText('Variabilidad del pulso · sin diagnóstico ECG', footer.x + footer.w - 20, footer.y + 30);
   }
   ctx.restore();
