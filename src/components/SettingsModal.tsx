@@ -110,8 +110,8 @@ export function SettingsModal({
     let cloudData: HistoricalMeasurement[] = [];
     let cloudFetchFailed = false;
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
+      const user = (await supabase?.auth.getUser())?.data.user;
+      if (user && supabase) {
         const { data, error } = await supabase
           .from('measurements')
           .select('id,heart_rate,spo2,systolic,diastolic,arrhythmia_count,quality,measured_at')
@@ -139,6 +139,7 @@ export function SettingsModal({
   }, []);
 
   useEffect(() => {
+    if (!supabase || !isOpen) return;
     supabase.auth.getSession().then(({ data: { session } }) => {
       setCurrentUser(session?.user ?? null);
     });
@@ -444,6 +445,7 @@ export function SettingsModal({
 
   const handleAuth = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!supabase) return;
     if (!email || !password) {
       toast({ title: 'Campos requeridos', description: 'Ingresa correo y contraseña.' });
       return;
@@ -477,6 +479,7 @@ export function SettingsModal({
   }, [email, password, authMode]);
 
   const handleSignOut = useCallback(async () => {
+    if (!supabase) return;
     try {
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
@@ -805,7 +808,12 @@ export function SettingsModal({
           {/* TAB: CUENTA Y SINCRONIZACIÓN */}
           {activeTab === 'account' && (
             <div className="space-y-4 animate-in fade-in duration-200">
-              {currentUser ? (
+              {!supabase ? (
+                <div className="rounded-xl border border-zinc-800 p-4 text-sm text-zinc-300">
+                  <p className="font-semibold text-white">Modo local</p>
+                  <p>La sincronización está deshabilitada en esta versión. Podés medir y consultar el historial de este dispositivo.</p>
+                </div>
+              ) : currentUser ? (
                 <div className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-4 space-y-4 text-center">
                   <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mx-auto">
                     <Check className="w-6 h-6 text-emerald-400" />

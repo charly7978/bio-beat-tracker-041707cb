@@ -17,6 +17,13 @@ export const useHealthAnalysis = () => {
 
   const analyzeVitals = useCallback(async (data: AnalysisInput) => {
     if (isAnalyzing) return;
+    if (!supabase) {
+      toast({
+        title: 'Análisis en la nube no disponible',
+        description: 'Podés seguir usando el monitor y el historial de este dispositivo.',
+      });
+      return;
+    }
 
     const { vitalSigns, quality } = data;
     const hr = vitalSigns.heartRate.value;

@@ -152,6 +152,7 @@ async function insertMeasurementAttempt(
   signalQuality: number,
   diagnostics: Record<string, unknown>
 ): Promise<void> {
+  if (!supabase) return;
   const row: TablesInsert<'measurement_attempts'> = {
     user_id: userId,
     outcome,
@@ -183,7 +184,7 @@ export const useSaveMeasurement = () => {
       if (!canSaveFinal) {
         // Guardar intento si el usuario tiene sesión (auditoría en la nube)
         try {
-          const { data: { user } } = await supabase.auth.getUser();
+          const user = (await supabase?.auth.getUser())?.data.user;
           if (user) {
             await insertMeasurementAttempt(user.id, outcome, sq, diagnostics);
           }
@@ -239,9 +240,9 @@ export const useSaveMeasurement = () => {
       let user = null;
       let authError = null;
       try {
-        const authRes = await supabase.auth.getUser();
-        user = authRes.data.user;
-        authError = authRes.error;
+        const authRes = await supabase?.auth.getUser();
+        user = authRes?.data.user ?? null;
+        authError = authRes?.error ?? null;
       } catch (e) {
         authError = e;
       }
@@ -264,7 +265,7 @@ export const useSaveMeasurement = () => {
         });
       }
 
-      if (!savedLocally && user) {
+      if (!savedLocally && user && supabase) {
         const measurementRecord = {
           user_id: user.id,
           heart_rate: hr,

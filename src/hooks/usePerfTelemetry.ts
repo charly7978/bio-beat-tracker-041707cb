@@ -52,7 +52,7 @@ export function usePerfTelemetry(opts: {
   const flushingRef = useRef<boolean>(false);
 
   const flush = useCallback(async () => {
-    if (flushingRef.current) return;
+    if (flushingRef.current || !supabase) return;
     flushingRef.current = true;
     try {
       const consent = getPerfConsent();
