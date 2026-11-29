@@ -27,7 +27,6 @@ import {
   drawPreviewWell3D,
   drawPreviewWellText,
   previewBeatEnvelope,
-  previewAdaptiveExpansion,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
@@ -99,6 +98,12 @@ function clamp01(v: number): number {
   return Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0;
 }
 
+/** Suavizado C¹ para el despliegue de la ventana (sin aristas perceptibles). */
+function smoothstep01(t: number): number {
+  const x = clamp01(t);
+  return x * x * (3 - 2 * x);
+}
+
 const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProps>(({
   value,
   quality,
@@ -134,7 +139,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ecgInspectionRef = useRef<{ buffer: CircularBuffer; estimate?: EcgEstimate }>();
   const previewSourceRef = useRef<MediaProvider | null>(null);
   const silhouetteTrackerRef = useRef<FingerSilhouetteTracker | null>(null);
-  const previewAnimRef = useRef({ alpha: 0, expansion: 0.14, morph: 0, init: false });
+  const previewAnimRef = useRef({ alpha: 0, expansion: 0.16, morph: 0, heartMorph: 0, init: false });
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({ readyAt: -Infinity, beatAt: -Infinity });
 
@@ -230,9 +235,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ecgEstimateRef.current = undefined;
       clockOffsetRef.current = null;
       silhouetteTrackerRef.current?.reset();
-      // El nuevo contacto vuelve al contorno reducido, sin eventos luminosos.
-      previewAnimRef.current.expansion = 0.14;
-      previewAnimRef.current.morph = 0;
+      // Reinicia el estado del corazón: nueva captura → vuelve al dedo, sin latido.
+      previewAnimRef.current.heartMorph = 0;
       previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
       hasSamplesRef.current = false; setHasSamples(false);
     }
@@ -575,14 +579,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // puede desaparecer del encuadre y el tracker conserva el último perfil
       // fiable de este mismo stream para la salida visual.
       const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, rafTimestamp) : null;
-      const targetMorph = hasContact && silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.retained) ? 1 : 0;
+      const coverage = silhouette?.coverage ?? 0;
+      const contactExpansion = silhouette
+        ? 0.42 + 0.58 * smoothstep01(clamp01((coverage - 0.04) / 0.42))
+        : 1;
+      const targetExpansion = hasContact ? contactExpansion : 0.16;
+      const targetMorph = hasContact && silhouette && (silhouette.exact || silhouette.retained) ? 1 : 0;
       const preview = previewSignalRef.current;
       const ready = hasContact && p.isFingerDetected && rafTimestamp - preview.readyAt < 500;
+      const targetHeart = ready ? 1 : 0;
       const beatPulse = ready ? previewBeatEnvelope(rafTimestamp, preview.beatAt) : 0;
-      // La escala progresa con cobertura y calidad reales, jamás con el latido.
-      const targetExpansion = previewAdaptiveExpansion(
-        hasContact, silhouette, signalStrengthNow, p.quality ?? 0, ready,
-      );
 
       const anim = previewAnimRef.current;
       const dt = previewAnimAtRef.current === null
@@ -594,16 +600,22 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         anim.alpha = p.isMonitoring ? 1 : 0;
         anim.expansion = targetExpansion;
         anim.morph = targetMorph;
+        anim.heartMorph = targetHeart;
       } else {
         if (!anim.init) {
           anim.alpha = p.isMonitoring ? 1 : 0;
           anim.expansion = targetExpansion;
           anim.morph = targetMorph;
+          anim.heartMorph = targetHeart;
           anim.init = true;
         }
         anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 200));
         anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 150));
         anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 220));
+        // Despliegue del corazón: aparición suave y deliberada (~700 ms), retirada
+        // más rápida (~380 ms) para que no persiga un veredicto que ya cambió.
+        const heartTau = targetHeart > anim.heartMorph ? 700 : 380;
+        anim.heartMorph += (targetHeart - anim.heartMorph) * (1 - Math.exp(-dt / heartTau));
       }
 
       // Escena ÚNICA: la misma evidencia → vista → geometría alimentan el pozo y
@@ -614,6 +626,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         expansion: anim.expansion,
         morph: anim.morph,
         silhouette,
+        heartMorph: anim.heartMorph,
         beatPulse,
       };
       const wellScene = buildPreviewWellScene(renderState, video, wellAnim);
@@ -692,9 +705,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     ecgInspectionRef.current = undefined;
     clockOffsetRef.current = null;
     silhouetteTrackerRef.current?.reset();
-    // Nuevo registro óptico: la ventana retorna a la posición de reposo.
-    previewAnimRef.current.expansion = 0.14;
-    previewAnimRef.current.morph = 0;
+    // Reinicia el estado del corazón: nueva medición → vuelve al dedo, sin latido.
+    previewAnimRef.current.heartMorph = 0;
     previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
     hasSamplesRef.current = false; setHasSamples(false);
     amplitudeStatsRef.current = { min: -50, max: 50, range: 100 };
