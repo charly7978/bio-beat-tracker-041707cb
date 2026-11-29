@@ -613,8 +613,10 @@ function drawRidgeSet(
     const a = clamp01(opts.baseAlpha * (0.62 + 0.38 * ridgeGlow(opts.glow, k, ridges.length)));
     if (a <= 0.01) continue;
     ctx.beginPath();
-    traceRidge(ctx, geo, cu, cv, scale * shrink, ridges[k], opts.orientation ?? 0);
+    // setLineDash antes de trazar: el contrato de dibujo (y el renderizado) no
+    // puede depender de que el discontinuo se active después de emitir M/L.
     ctx.setLineDash(opts.dashed ? [5, 5] : []);
+    traceRidge(ctx, geo, cu, cv, scale * shrink, ridges[k], opts.orientation ?? 0);
     ctx.lineWidth = opts.lineWidth * (0.82 + 0.30 * (k / Math.max(1, ridges.length - 1)));
     ctx.strokeStyle = `rgba(${opts.tint}, ${a.toFixed(3)})`;
     ctx.stroke();

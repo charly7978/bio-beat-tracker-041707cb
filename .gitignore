@@ -13,9 +13,7 @@ dist-ssr
 *.local
 
 # Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-!.vscode/settings.json
+.vscode
 .idea
 .DS_Store
 *.suo
@@ -46,3 +44,14 @@ android/capacitor-cordova-android-plugins/.gradle/
 # Task scratch data and Python caches
 work/
 __pycache__/
+
+# Estado de herramientas externas (no es código del proyecto ni se versiona)
+.refact/
+.kilo/
+.agent-cache/
+.lovable/
+.cursor/
+.claude/
+.run/
+
+.qodo/
