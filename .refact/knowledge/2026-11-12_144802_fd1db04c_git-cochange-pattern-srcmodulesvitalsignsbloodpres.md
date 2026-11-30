@@ -6,7 +6,7 @@ tags:
 - git
 - pattern
 created: 2026-11-12
-updated: 2026-11-13
+updated: 2026-11-29
 filenames:
 - src/modules/vital-signs/BloodPressureProcessor.ts
 - src/modules/vital-signs/VitalSignsProcessor.ts
@@ -15,7 +15,7 @@ kind: pattern
 status: proposed
 superseded_by: null
 deprecated_at: null
-review_after: 2026-11-13
+review_after: 2026-11-30
 source_chat_id: null
 created_at: 2026-11-12T17:48:02.785632800+00:00
 summary: null

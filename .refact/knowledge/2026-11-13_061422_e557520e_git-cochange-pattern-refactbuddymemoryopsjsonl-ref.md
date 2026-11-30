@@ -6,7 +6,7 @@ tags:
 - git
 - pattern
 created: 2026-11-13
-updated: 2026-11-13
+updated: 2026-11-29
 filenames:
 - .refact/buddy/memory_ops.jsonl
 - .refact/buddy/state.json
@@ -15,7 +15,7 @@ kind: pattern
 status: proposed
 superseded_by: null
 deprecated_at: null
-review_after: 2026-11-13
+review_after: 2026-11-14
 source_chat_id: null
 created_at: 2026-11-13T09:14:22.772380800+00:00
 summary: null
