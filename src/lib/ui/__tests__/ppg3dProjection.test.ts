@@ -212,6 +212,7 @@ describe('visor de captura frontal', () => {
       texts: TextCall[];
       gradients: number;
       solidFills: number;
+      solidColors: string[];
       areaFills: number;
       stops: ColorStop[][];
     } {
@@ -220,6 +221,7 @@ describe('visor de captura frontal', () => {
       const stops: ColorStop[][] = [];
       let gradients = 0;
       let solidFills = 0;
+      const solidColors: string[] = [];
       let areaFills = 0;
       let currentAlpha = 1;
       const recordGradient = () => {
@@ -234,7 +236,8 @@ describe('visor de captura frontal', () => {
         fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
         shadowColor: '', shadowBlur: 0, lineCap: '', lineJoin: '', lineDashOffset: 0,
         save() { /* noop */ }, restore() { /* noop */ }, beginPath() { /* noop */ },
-        closePath() { /* noop */ }, clip() { /* noop */ }, fill() { solidFills++; },
+        closePath() { /* noop */ }, clip() { /* noop */ },
+        fill() { solidFills++; solidColors.push(this.fillStyle); },
         stroke() { /* noop */ }, fillRect() { areaFills++; }, strokeRect() { /* noop */ },
         rect() { /* noop */ }, moveTo() { /* noop */ }, lineTo() { /* noop */ },
         arc() { /* noop */ }, ellipse() { /* noop */ }, setLineDash() { /* noop */ },
@@ -252,6 +255,7 @@ describe('visor de captura frontal', () => {
         ctx: ctx as unknown as CanvasRenderingContext2D,
         draws,
         texts,
+        solidColors,
         get gradients() { return gradients; },
         get solidFills() { return solidFills; },
         get areaFills() { return areaFills; },
@@ -260,6 +264,17 @@ describe('visor de captura frontal', () => {
     }
 
     const source = () => ({ readyState: 4, videoWidth: 1920, videoHeight: 1080 }) as HTMLVideoElement;
+
+    it.each([
+      { reducedMotion: false, now: 0, color: 'rgba(22, 36, 52, 0.180)' },
+      { reducedMotion: false, now: 200 * Math.PI, color: 'rgba(22, 36, 52, 0.260)' },
+      { reducedMotion: true, now: 200 * Math.PI, color: 'rgba(22, 36, 52, 0.25)' },
+    ])('dibuja el visor activo sin vídeo ($reducedMotion, $now)', ({ reducedMotion, now, color }) => {
+      const { ctx, draws, solidColors } = recordingContext();
+      drawPreviewWell3D(ctx, { ...monitoringState(), reducedMotion, now }, null);
+      expect(draws).toHaveLength(0);
+      expect(solidColors).toContain(color);
+    });
 
     it('dibuja el cuadro completo, sin recorte, con transparencia y pocas franjas', () => {
       const { ctx, draws } = recordingContext();

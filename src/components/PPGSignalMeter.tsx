@@ -95,10 +95,6 @@ function getSafeAreaBottom(): number {
   return offset;
 }
 
-function clamp01(v: number): number {
-  return Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0;
-}
-
 const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProps>(({
   value,
   quality,

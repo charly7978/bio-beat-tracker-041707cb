@@ -1526,7 +1526,8 @@ export function drawPreviewWell3D(
     ctx.save();
     traceFinger();
     clipFinger();
-    ctx.fillStyle = reduced
+    const nowMs = Number.isFinite(state.now) ? state.now : 0;
+    ctx.fillStyle = state.reducedMotion
       ? 'rgba(22, 36, 52, 0.25)'
       : `rgba(22, 36, 52, ${(0.18 + 0.08 * Math.sin(nowMs / 400)).toFixed(3)})`;
     fillFinger();
