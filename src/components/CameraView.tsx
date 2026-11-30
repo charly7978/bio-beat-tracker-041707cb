@@ -470,23 +470,27 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
   return (
     <>
-      {/* Cámara trasera principal (fondo completo) */}
-      <video
-        ref={videoRef}
-        playsInline
-        muted
-        autoPlay
-        style={{
-          position: "absolute",
-          inset: 0,
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          imageRendering: "pixelated",
-          opacity: 1,
-          pointerEvents: "none",
-        }}
-      />
+      {/* Cámara trasera principal (fondo completo). Solo se monta mientras hay
+           monitoreo activo para evitar un frame negro a pantalla completa al
+           abrir la app antes de que el usuario inicie la medición. */}
+      {isMonitoring && (
+        <video
+          ref={videoRef}
+          playsInline
+          muted
+          autoPlay
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            imageRendering: "pixelated",
+            opacity: 1,
+            pointerEvents: "none",
+          }}
+        />
+      )}
     </>
   );
 });
