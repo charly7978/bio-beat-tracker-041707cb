@@ -32,6 +32,7 @@ export class HeartBeatProcessor {
 
   private lastPeakTime = 0;
   private rrIntervals: number[] = [];
+  private rrGapThroughMs: number | null = null;
 
   private audioContext: AudioContext | null = null;
   private audioUnlocked = false;
@@ -209,6 +210,10 @@ export class HeartBeatProcessor {
     }
 
     if (!validObservation) {
+      if (!sampleValid) {
+        const previousGap = this.rrGapThroughMs ?? -Infinity;
+        this.rrGapThroughMs = Number.isFinite(now) ? Math.max(previousGap, now) : previousGap;
+      }
       const peakAgeMs = this.lastPeakTime > 0 ? now - this.lastPeakTime : Infinity;
       const heldBpm =
         this.fingerContactConfirmed && peakAgeMs >= 0 && peakAgeMs < this.BPM_PUBLISH_HOLD_MS
@@ -333,7 +338,11 @@ export class HeartBeatProcessor {
         this.reacquireModeUntilMs = 0;
         this.gateRelaxUntilMs = 0;
 
-        if (prevEmitted > 0) {
+        const rrGap = this.rrGapThroughMs;
+        // El primer pico posterior al hueco abre un intervalo RR nuevo.
+        // Un pico detectado con retraso en la ventana anterior conserva el corte.
+        if (rrGap !== null && decision.peakTimeMs > rrGap) this.rrGapThroughMs = null;
+        if (prevEmitted > 0 && rrGap === null) {
           const rrMs = decision.peakTimeMs - prevEmitted;
           if (rrMs >= this.MIN_PEAK_INTERVAL_MS && rrMs <= this.MAX_PEAK_INTERVAL_MS) {
             this.rrIntervals.push(rrMs);
@@ -577,6 +586,7 @@ export class HeartBeatProcessor {
     this.signalBuffer = [];
     this.timestampBuffer = [];
     this.rrIntervals = [];
+    this.rrGapThroughMs = null;
     this.lastPeakTime = 0;
     this.lastEmittedPeakTime = 0;
     this.consecutivePeaks = 0;

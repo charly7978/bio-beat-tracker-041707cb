@@ -347,6 +347,8 @@ export interface PpgRenderProps {
     status?: string;
     message?: string;
     placementHint?: string;
+    continuity?: { valid?: boolean; transferActive?: boolean; opticalSource?: string;
+      model?: { learnedPairs: number; selectedScore: number | null } };
     /** Modelo único de presión (presión transmural): gauge, guía y hápticos. */
     placementEvidence?: import('../finger/fingerPlacementEvidence').FingerPlacementEvidence;
     hasPulsatility?: boolean;
@@ -747,7 +749,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ? (observedStrength < 0 ? 0 : observedStrength > 1 ? 1 : observedStrength)
     : 0.5; // Default amplitude during warmup so we can see finger contact immediately
   const midValue = (stats.max + stats.min) / 2;
-  const coords: { x: number; y: number; isArr: boolean; val: number }[] = [];
+  const coords: { x: number; y: number; isArr: boolean; val: number; breakBefore?: boolean }[] = [];
   for (let i = 0; i < points.length; i++) {
     const pt = points[i];
     const age = endMs - pt.time - VISUAL_DELAY_MS;
@@ -761,7 +763,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const transformedPct = Math.pow(pct, CARDIAC_WAVE_CONFIG.WAVE_SHARPNESS_EXPONENT);
     const y = plot.y + wavePadTop + (1 - transformedPct) * waveH;
     
-    coords.push({ x, y, isArr: pt.isArrhythmia, val: pt.value });
+    coords.push({ x, y, isArr: pt.isArrhythmia, val: pt.value, breakBefore: pt.breakBefore });
   }
 
   if (coords.length < 2) return;
@@ -777,14 +779,32 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   if (state.threeD?.enabled) {
     // ── MODO 3D: onda como cinta extruida sobre el piso en perspectiva. ──
     // Reusa las MISMAS coords honestas → forma, amplitud y tiempo idénticos al 2D.
-    drawWaveRibbon3D(ctx, state, coords, { waveBaseY, waveH, midValue });
+    let runStart = 0;
+    for (let end = 1; end <= coords.length; end++) {
+      if (end < coords.length && !coords[end].breakBefore) continue;
+      if (end - runStart >= 2) {
+        drawWaveRibbon3D(ctx, state, coords.slice(runStart, end),
+          { waveBaseY, waveH, midValue }, end === coords.length);
+      }
+      runStart = end;
+    }
   } else {
+  const segmentEnd = (start: number): { end: number; next: number } => {
+    let boundary = start + 1;
+    while (boundary < coords.length && !coords[boundary].breakBefore &&
+      coords[boundary].isArr === coords[start].isArr) boundary++;
+    // Al cambiar el color, compartir el punto de frontera conserva el enlace
+    // medido. Un breakBefore sí corta ambos trazos.
+    return boundary < coords.length && !coords[boundary].breakBefore
+      ? { end: boundary + 1, next: boundary }
+      : { end: boundary, next: boundary };
+  };
   // Background areas for arrhythmia
   let seg = 0;
   while (seg < coords.length) {
     if (!coords[seg].isArr) { seg++; continue; }
-    let end = seg;
-    while (end < coords.length && coords[end].isArr) end++;
+    let end = seg + 1;
+    while (end < coords.length && coords[end].isArr && !coords[end].breakBefore) end++;
     const x0 = coords[seg].x;
     const x1 = coords[end - 1].x;
     ctx.fillStyle = 'rgba(127, 29, 29, 0.26)';
@@ -814,13 +834,10 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.fill();
   };
 
-  let fi = 0;
-  while (fi < coords.length - 1) {
-    const arrSeg = coords[fi].isArr;
-    let fj = fi;
-    while (fj < coords.length - 1 && coords[fj].isArr === arrSeg) fj++;
-    fillSegment(fi, fj + 1, arrSeg);
-    fi = fj;
+  for (let fi = 0; fi < coords.length;) {
+    const { end, next } = segmentEnd(fi);
+    fillSegment(fi, end, coords[fi].isArr);
+    fi = next;
   }
 
   // Waveform Stroke
@@ -845,30 +862,27 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.strokeStyle = `rgba(3, 5, 4, ${(0.10 + 0.26 * wellOcclusion).toFixed(3)})`;
     ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH + 1.4 * wellOcclusion;
     seg = 0;
-    while (seg < totalLen - 1) {
-      const isArr = coords[seg].isArr;
-      let segEnd = seg;
-      while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
-      drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
-      ctx.stroke();
-      seg = segEnd;
+    while (seg < totalLen) {
+      const { end, next } = segmentEnd(seg);
+      if (end - seg >= 2) { drawDirectSegment(seg, end); ctx.stroke(); }
+      seg = next;
     }
     ctx.restore();
   }
 
   // Base stroke
   seg = 0;
-  while (seg < totalLen - 1) {
+  while (seg < totalLen) {
     const isArr = coords[seg].isArr;
-    let segEnd = seg;
-    while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
-    drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
+    const { end, next } = segmentEnd(seg);
+    if (end - seg < 2) { seg = next; continue; }
+    drawDirectSegment(seg, end);
     ctx.strokeStyle = revealed
       ? (isArr ? 'rgba(239, 68, 68, 0.4)' : 'rgba(126, 224, 180, 0.45)')
       : 'rgba(148, 163, 184, 0.25)'; // Low opacity zinc when stabilizing
     ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH;
     ctx.stroke();
-    seg = segEnd;
+    seg = next;
   }
 
   if (revealed) {
@@ -876,39 +890,42 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.shadowColor = COLORS.SIGNAL_GLOW;
     ctx.shadowBlur = CARDIAC_WAVE_CONFIG.SHADOW_BLUR_BASE;
     seg = Math.max(recentCut, 0);
-    while (seg < totalLen - 1) {
+    while (seg < totalLen) {
       const isArr = coords[seg].isArr;
-      let segEnd = seg;
-      while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
-      drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
+      const { end, next } = segmentEnd(seg);
+      if (end - seg < 2) { seg = next; continue; }
+      drawDirectSegment(seg, end);
       ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.65)' : 'rgba(126, 224, 180, 0.68)';
       ctx.lineWidth = CARDIAC_WAVE_CONFIG.GLOW_STROKE_WIDTH;
       ctx.stroke();
-      seg = segEnd;
+      seg = next;
     }
 
     ctx.shadowBlur = CARDIAC_WAVE_CONFIG.SHADOW_BLUR_LEADING;
     seg = Math.max(leadingCut, 0);
-    while (seg < totalLen - 1) {
+    while (seg < totalLen) {
       const isArr = coords[seg].isArr;
-      let segEnd = seg;
-      while (segEnd < totalLen - 1 && coords[segEnd].isArr === isArr) segEnd++;
-      drawDirectSegment(seg, segEnd + 1 > totalLen ? segEnd : segEnd + 1);
+      const { end, next } = segmentEnd(seg);
+      if (end - seg < 2) { seg = next; continue; }
+      drawDirectSegment(seg, end);
       ctx.strokeStyle = isArr ? 'rgba(239, 68, 68, 0.85)' : '#b2f0ca';
       ctx.lineWidth = CARDIAC_WAVE_CONFIG.LEADING_STROKE_WIDTH;
       ctx.shadowColor = isArr ? COLORS.SIGNAL_ARR_GLOW : COLORS.SIGNAL_GLOW;
       ctx.stroke();
-      seg = segEnd;
+      seg = next;
     }
     ctx.shadowBlur = 0;
   } else {
     // Simple slightly clearer leading stroke for current signal without glow when stabilizing
     seg = Math.max(leadingCut, 0);
-    if (seg < totalLen - 1) {
-      drawDirectSegment(seg, totalLen);
+    while (seg < totalLen) {
+      const { end, next } = segmentEnd(seg);
+      if (end - seg < 2) { seg = next; continue; }
+      drawDirectSegment(seg, end);
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
       ctx.lineWidth = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH;
       ctx.stroke();
+      seg = next;
     }
   }
 
@@ -945,6 +962,9 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   if (revealed && state.showAnnotations !== false) {
     ctx.font = `bold 8px ${FONT_MONO}`;
     for (let i = 2; i < coords.length - 2; i++) {
+      // El primer punto del intervalo puede iniciar un tramo. Sus cuatro uniones deben ser continuas.
+      if (coords[i - 1].breakBefore || coords[i].breakBefore ||
+          coords[i + 1].breakBefore || coords[i + 2].breakBefore) continue;
       const v = coords[i].val;
       const isArr = coords[i].isArr;
       const prev2 = coords[i - 2].val;

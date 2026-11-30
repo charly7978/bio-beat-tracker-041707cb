@@ -562,7 +562,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     // reducida de VitalSignsProcessor. Los timestamps provienen del frame real.
     const morphologyValue = lastSignal.morphologyFiltered;
     const morphologyFrame = {
-      vitalsDspReady,
+      vitalsDspReady: vitalsDspReady && !diag?.continuity?.transferActive,
       hasUsableContact,
       contactState,
       motionArtifact: !!lastSignal.motionArtifact,
@@ -587,14 +587,16 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       processVitalSigns.resetRespirationWindow();
     }
 
-    const showWaveform = hasUsableContact;
-
     if (ppgMeterRef?.current) {
-      ppgMeterRef.current.pushSignal(
-        showWaveform ? (lastSignal.displayValue ?? signalValue) : 0,
-        lastSignal.timestamp,
-        sampleValid ? (lastSignal.morphologyFiltered ?? signalValue) : Number.NaN,
-      );
+      if (sampleValid) {
+        ppgMeterRef.current.pushSignal(
+          lastSignal.displayValue ?? signalValue,
+          lastSignal.timestamp,
+          lastSignal.morphologyFiltered ?? signalValue,
+        );
+      } else {
+        ppgMeterRef.current.markSignalGap();
+      }
       if (lastSignal.ecgEstimate) ppgMeterRef.current.pushEcgEstimate(lastSignal.ecgEstimate);
     }
 
@@ -791,7 +793,9 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       setRRIntervals(heartBeatResult.rrData.intervals.slice(-5));
     }
 
-    if (!vitalsDspReady) {
+    // Un traspaso regional prueba pulso R/G, pero no certifica que sus
+    // coeficientes cromáticos sean comparables para SpO2/PA/glucosa.
+    if (!vitalsDspReady || diag?.continuity?.transferActive) {
       if (
         hasUsableContact &&
         (vitalSignsRef.current.spo2.value ?? 0) > 0 &&

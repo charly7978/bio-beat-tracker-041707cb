@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AdaptivePixelRoi,
+  TransferQualityModel,
   displacementPenaltyFrom,
   maskTemporalCorrelation,
   opticalDensity,
@@ -69,6 +70,35 @@ describe('Beer-Lambert diferencial — utilidades', () => {
     const hard = displacementPenaltyFrom(0.1, 20, 100);
     expect(hard).toBeGreaterThan(soft);
     expect(hard).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('Modelo causal de continuidad', () => {
+  it('aprende sólo de acuerdos observados después del horizonte y reinicia por sesión', () => {
+    const model = new TransferQualityModel();
+    const features = [1, 0.65, 0.8, 0.2, 0.8];
+    const before = model.score(features);
+    model.observeVerified(0, 1000, features, true);
+    model.observeVerified(0, 1100, features, false);
+    expect(model.learnedPairs).toBe(0);
+    model.observeVerified(0, 1200, features, true);
+    expect(model.learnedPairs).toBe(1);
+    expect(model.score(features)).toBeGreaterThan(before);
+    model.observeVerified(0, 1400, features, false);
+    expect(model.learnedPairs).toBe(2);
+    model.reset(true);
+    expect(model.learnedPairs).toBe(0);
+    expect(model.score(features)).toBeCloseTo(before, 5);
+  });
+
+  it('rechaza ventanas temporales vencidas y mantiene puntuaciones finitas', () => {
+    const model = new TransferQualityModel();
+    const features = [1, 1, 1, 0, 1];
+    model.observeVerified(0, 100, features, true);
+    model.observeVerified(0, 800, features, false);
+    expect(model.learnedPairs).toBe(0);
+    expect(model.score(features)).toBeGreaterThan(0);
+    expect(model.score(features)).toBeLessThan(1);
   });
 });
 
@@ -198,7 +228,9 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
     expect(after.spatialObservation.red.fractionalChange).toBe(0);
     expect(after.spatialObservation.red.pulse).toBe(0);
     expect(after.spatialObservation.valid).toBe(false);
-    expect(after.spatialObservation.epoch).toBeGreaterThan(before.spatialObservation.epoch);
+    // Un solo soporte inválido no equivale a una nueva época espacial; la
+    // decisión de perder el dedo pertenece al PPGSignalProcessor canónico.
+    expect(after.spatialObservation.epoch).toBe(before.spatialObservation.epoch);
     const returned = roi.processFrame(both);
     expect(returned.spatialObservation.red.fractionalChange).toBe(0);
     expect(returned.spatialObservation.red.pulse).toBe(0);
@@ -383,6 +415,41 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
       expect(afterGap.spatialObservation.registration.applied).toBe(false);
       expect(afterGap.spatialObservation.valid).toBe(false);
       expect(afterGap.spatialObservation.matchedPixels).toBe(0);
+    });
+  });
+
+  describe('transferencia espacial con apoyo corroborado', () => {
+    const frame = (pulse: number, edgeLost = false) => makeFrame(150, 150, (x) =>
+      edgeLost && x < 77 ? [0, 0, 0] : [182 + pulse, 98 + pulse, 75 + pulse]);
+
+    it('aprovecha el tejido vecino que ya se observaba y conserva R/G medidos', () => {
+      const roi = new AdaptivePixelRoi();
+      const control = new AdaptivePixelRoi();
+      for (let index = 0; index < 40; index++) {
+        const input = frame(index % 8 - 4);
+        roi.processFrame(input, 3, 1000 + index * 33, true);
+        control.processFrame(input, 3, 1000 + index * 33);
+      }
+
+      const time = 1000 + 40 * 33;
+      const partial = roi.processFrame(frame(-3, true), 3, time, true).spatialObservation;
+      const full = control.processFrame(frame(-3), 3, time).spatialObservation;
+      expect(partial.valid).toBe(false);
+      expect(partial.transfer?.margin).toBeGreaterThan(0);
+      expect(partial.transfer?.red.pulse).toBeCloseTo(full.red.pulse, 5);
+      expect(partial.transfer?.green.pulse).toBeCloseTo(full.green.pulse, 5);
+    });
+
+    it('rechaza al retirar el dedo y descarta la memoria tras un hueco', () => {
+      const roi = new AdaptivePixelRoi();
+      for (let index = 0; index < 40; index++) {
+        roi.processFrame(frame(index % 8 - 4), 3, 1000 + index * 33, true);
+      }
+
+      const removed = roi.processFrame(makeFrame(150, 150, () => [0, 0, 0]), 3, 2320, true);
+      expect(removed.spatialObservation.transfer).toBeUndefined();
+      const returned = roi.processFrame(frame(2, true), 3, 2700, true);
+      expect(returned.spatialObservation.transfer).toBeUndefined();
     });
   });
 

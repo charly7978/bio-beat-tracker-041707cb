@@ -17,6 +17,7 @@ export const SPATIAL_OBSERVATION_DEFAULTS = {
   minRegions: 3, minOverlapRatio: 0.6, nominalFrameIntervalMs: 1000 / 30,
   statisticsTimeConstantMs: 459.3, baselineTimeConstantMs: 2500,
   maxFrameGapMs: 250, regionNoiseFloor: 0.0015, regionDisagreementFraction: 0.75,
+  transferAgreementMs: 850, transferMemoryMs: 250, transferMinGlobalOverlap: 0.4,
 };
 
 export const OPTICAL_ANALYSIS_DEFAULTS = {

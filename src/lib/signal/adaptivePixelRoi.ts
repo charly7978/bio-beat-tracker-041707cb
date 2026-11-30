@@ -1,5 +1,5 @@
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { SPATIAL_OBSERVATION_DEFAULTS as S } from '@/config/signalProcessing';
+import { OPTICAL_ANALYSIS_DEFAULTS, SPATIAL_OBSERVATION_DEFAULTS as S } from '@/config/signalProcessing';
 import { clamp } from '@/utils/math';
 
 /**
@@ -76,6 +76,16 @@ export interface SpatialChannelObservation {
   pulse: number;
 }
 
+interface SpatialTransfer {
+  groupId: number;
+  overlap: number;
+  margin: number;
+  modelScore: number;
+  red: SpatialChannelObservation;
+  green: SpatialChannelObservation;
+  blue: SpatialChannelObservation;
+}
+
 export interface SpatialObservation {
   valid: boolean;
   epoch: number;
@@ -83,10 +93,62 @@ export interface SpatialObservation {
   matchedPixels: number;
   regionCount: number;
   regionAgreement: number;
+  transfer?: SpatialTransfer;
+  continuityModel: { learnedPairs: number; selectedScore: number | null };
   registration: { dxPx: number; dyPx: number; correlation: number; applied: boolean };
   red: SpatialChannelObservation;
   green: SpatialChannelObservation;
   blue: SpatialChannelObservation;
+}
+
+/**
+ * Five-parameter causal quality predictor. The supervision is delayed, observed
+ * optical agreement, never a pulse inferred from its own previous prediction.
+ * It only ranks transfer groups that have already passed the optical gates.
+ */
+export class TransferQualityModel {
+  private readonly initial = [-1.2, 2.4, 0.8, -1.6, 0.6];
+  private readonly weights = Float32Array.from(this.initial);
+  private readonly pending = Array.from({ length: 4 }, () => ({ at: -Infinity, features: new Float32Array(5) }));
+  private pairs = 0;
+
+  get learnedPairs(): number { return this.pairs; }
+
+  reset(clearLearning = false): void {
+    for (const item of this.pending) item.at = -Infinity;
+    if (clearLearning) {
+      this.weights.set(this.initial);
+      this.pairs = 0;
+    }
+  }
+
+  score(features: ArrayLike<number>): number {
+    let logit = 0;
+    for (let i = 0; i < this.weights.length; i++) {
+      const value = features[i];
+      if (!Number.isFinite(value)) return 0;
+      logit += this.weights[i] * value;
+    }
+    return 1 / (1 + Math.exp(-Math.max(-8, Math.min(8, logit))));
+  }
+
+  observeVerified(group: number, nowMs: number, features: ArrayLike<number>, accepted: boolean): void {
+    const item = this.pending[group];
+    if (!item || !Number.isFinite(nowMs)) return;
+    const age = nowMs - item.at;
+    if (age >= 150 && age <= 350) {
+      const error = (accepted ? 1 : 0) - this.score(item.features);
+      for (let i = 0; i < this.weights.length; i++) {
+        this.weights[i] = Math.max(-4, Math.min(4, this.weights[i] + 0.018 * error * item.features[i]));
+      }
+      this.pairs++;
+      item.at = -Infinity;
+    } else if (age > 350) item.at = -Infinity;
+    if (item.at === -Infinity) {
+      item.features.set(features);
+      item.at = nowMs;
+    }
+  }
 }
 
 /** LUT de densidad óptica para las 256 intensidades del sensor. */
@@ -196,7 +258,6 @@ export class AdaptivePixelRoi {
   private frameNumber = 0;
   private lastTimestamp: number | null = null;
   private epoch = 1;
-  private observationWasValid = false;
   private previousObservablePixels = 0;
 
   private meanOd = new Float32Array(0);
@@ -225,9 +286,27 @@ export class AdaptivePixelRoi {
   // RGB current, previous, log change and baseline-relative absorbance.
   private readonly regionValues = new Float64Array(this.regionSize * 12);
   private readonly medianScratch = new Float64Array(this.regionSize);
+  // Cada grupo excluye un borde contiguo de la grilla existente.
+  private readonly transferGroups = [
+    (column: number) => column > 0,
+    (column: number) => column < S.regionColumns - 1,
+    (_column: number, row: number) => row > 0,
+    (_column: number, row: number) => row < S.regionRows - 1,
+  ].map(includes => ({
+    regions: Array.from({ length: this.regionSize }, (_, region) => region)
+      .filter(region => includes(region % S.regionColumns, Math.floor(region / S.regionColumns))),
+    since: Infinity,
+    lastVerifiedAt: -Infinity,
+    features: new Float32Array(5),
+  }));
+  private readonly regionObservable = new Uint32Array(this.regionSize);
+  private readonly previousRegionObservable = new Uint32Array(this.regionSize);
+  private activeTransferGroup: (typeof this.transferGroups)[number] | undefined;
+  private readonly transferModel = new TransferQualityModel();
 
   reset(): void {
     this.clearHistory();
+    this.transferModel.reset(true);
     this.trackedX = 0.5;
     this.trackedY = 0.5;
     this.lastTimestamp = null;
@@ -235,6 +314,7 @@ export class AdaptivePixelRoi {
   }
 
   private clearHistory(): void {
+    this.transferModel.reset();
     this.meanOd.fill(0);
     this.varOd.fill(0);
     this.samples.fill(0);
@@ -243,7 +323,12 @@ export class AdaptivePixelRoi {
     this.prevMask.fill(0);
     this.frameNumber = 0;
     this.previousObservablePixels = 0;
-    this.observationWasValid = false;
+    this.previousRegionObservable.fill(0);
+    this.activeTransferGroup = undefined;
+    for (const group of this.transferGroups) {
+      group.since = Infinity;
+      group.lastVerifiedAt = -Infinity;
+    }
     this.hasPrevMask = false;
     this.prevPixels = 0;
     this.prevCx = 0;
@@ -251,7 +336,7 @@ export class AdaptivePixelRoi {
     this.penaltyEma = 0;
   }
 
-  processFrame(imageData: ImageData, stride = 3, timestampMs?: number): AdaptivePixelRoiFrame {
+  processFrame(imageData: ImageData, stride = 3, timestampMs?: number, allowTransfer = false): AdaptivePixelRoiFrame {
     const width = imageData.width;
     const height = imageData.height;
     const s = clamp(Math.round(stride), 1, 16);
@@ -299,6 +384,7 @@ export class AdaptivePixelRoi {
       this.shiftPreviousHistory(registration.dx, registration.dy);
     }
     this.regionCounts.fill(0);
+    this.regionObservable.fill(0);
     this.regionBlueCounts.fill(0);
     this.regionValues.fill(0);
     let sampled = 0, exposed = 0, saturated = 0, underexposed = 0;
@@ -349,9 +435,10 @@ export class AdaptivePixelRoi {
         if (!observable) continue;
         observablePixels++;
         tissueEvaluated++;
+        const region = Math.min(S.regionRows - 1, Math.floor(y * S.regionRows / height)) * S.regionColumns + Math.min(S.regionColumns - 1, Math.floor(x * S.regionColumns / width));
+        if (allowTransfer) this.regionObservable[region]++;
         if (consecutive) {
           matchedPixels++;
-          const region = Math.min(S.regionRows - 1, Math.floor(y * S.regionRows / height)) * S.regionColumns + Math.min(S.regionColumns - 1, Math.floor(x * S.regionColumns / width));
           this.regionCounts[region]++;
           const offset = region * 12;
           this.regionValues[offset] += r;
@@ -400,17 +487,9 @@ export class AdaptivePixelRoi {
         if (channelCount > 0) this.regionValues[region * 12 + c] /= channelCount;
       }
     }
-    const channel = (c: number): SpatialChannelObservation => {
-      const count = c === 2 ? blueMatchedPixels : matchedPixels;
-      return {
-        valid: count >= S.minMatchedPixels && (c === 2 ? blueRegionCount : regionCount) >= S.minRegions,
-        current: count > 0 ? matchedCurrent[c] / count : 0,
-        previous: count > 0 ? matchedPrevious[c] / count : 0,
-        fractionalChange: this.regionMedian(6 + c),
-        pulse: this.regionMedian(9 + c),
-      };
-    };
-    const red = channel(0), green = channel(1), blue = channel(2);
+    const red = this.observeChannel(0, matchedPixels, regionCount, matchedCurrent, matchedPrevious);
+    const green = this.observeChannel(1, matchedPixels, regionCount, matchedCurrent, matchedPrevious);
+    const blue = this.observeChannel(2, blueMatchedPixels, blueRegionCount, matchedCurrent, matchedPrevious);
     let coherentRegions = 0;
     for (let region = 0; region < this.regionSize; region++) {
       if (this.regionCounts[region] < S.minRegionPixels) continue;
@@ -421,11 +500,14 @@ export class AdaptivePixelRoi {
     }
     const overlapRatio = matchedPixels / Math.max(1, observablePixels, this.previousObservablePixels);
     const valid = matchedPixels >= S.minMatchedPixels && regionCount >= S.minRegions && overlapRatio >= S.minOverlapRatio;
-    if (!valid && this.observationWasValid) this.epoch++;
-    this.observationWasValid = valid;
+    // La pérdida de validez de UNA muestra no cambia la época geométrica.
+    // PPGSignalProcessor es el único responsable de decidir si la falta de
+    // evidencia óptica justifica una nueva época cardíaca, con memoria de dedo.
+    // Aquí solo avanzan las épocas por cambio de malla, reloj o reset explícito.
     this.previousObservablePixels = observablePixels;
     const spatialObservation: SpatialObservation = {
       valid, epoch: this.epoch, overlapRatio, matchedPixels, regionCount,
+      continuityModel: { learnedPairs: this.transferModel.learnedPairs, selectedScore: null },
       regionAgreement: regionCount > 0 ? coherentRegions / regionCount : 0,
       registration: {
         dxPx: registration.dx * s, dyPx: registration.dy * s,
@@ -434,6 +516,22 @@ export class AdaptivePixelRoi {
       },
       red, green, blue,
     };
+    const photometricStep = [red, green].some(channel =>
+      Math.abs(channel.fractionalChange) > OPTICAL_ANALYSIS_DEFAULTS.maxLogStep);
+    if (allowTransfer && !photometricStep && timestampMs !== undefined && Number.isFinite(timestampMs)) {
+      spatialObservation.transfer = this.findTransfer(spatialObservation, timestampMs);
+      spatialObservation.continuityModel.learnedPairs = this.transferModel.learnedPairs;
+      spatialObservation.continuityModel.selectedScore = spatialObservation.transfer?.modelScore ?? null;
+      this.previousRegionObservable.set(this.regionObservable);
+    } else {
+      this.transferModel.reset();
+      this.previousRegionObservable.fill(0);
+      this.activeTransferGroup = undefined;
+      for (const group of this.transferGroups) {
+        group.since = Infinity;
+        group.lastVerifiedAt = -Infinity;
+      }
+    }
 
     let correlation = 1, shiftPx = 0;
     if (this.hasPrevMask) {
@@ -585,9 +683,102 @@ export class AdaptivePixelRoi {
     }
   }
 
-  private regionMedian(column: number): number {
+  private observeChannel(
+    channel: number, pixels: number, regions: number, current: number[], previous: number[],
+    subset?: readonly number[],
+  ): SpatialChannelObservation {
+    return {
+      valid: pixels >= S.minMatchedPixels && regions >= S.minRegions,
+      current: pixels > 0 ? current[channel] / pixels : 0,
+      previous: pixels > 0 ? previous[channel] / pixels : 0,
+      fractionalChange: this.regionMedian(6 + channel, subset),
+      pulse: this.regionMedian(9 + channel, subset),
+    };
+  }
+
+  /** Certifica un grupo mientras ambas vistas observan el mismo tejido. */
+  private findTransfer(observation: SpatialObservation, now: number): SpatialTransfer | undefined {
+    let candidate: SpatialTransfer | undefined;
+    let selectedGroup: (typeof this.transferGroups)[number] | undefined;
+    let selectedRank = -Infinity;
+    for (const [groupIndex, group] of this.transferGroups.entries()) {
+      let matched = 0, visible = 0, previous = 0, regions = 0, blueMatched = 0, blueRegions = 0;
+      const currentRgb = [0, 0, 0], previousRgb = [0, 0, 0];
+      for (const region of group.regions) {
+        visible += this.regionObservable[region];
+        previous += this.previousRegionObservable[region];
+        const count = this.regionCounts[region];
+        if (count < S.minRegionPixels) continue;
+        matched += count;
+        regions++;
+        const offset = region * 12;
+        for (let c = 0; c < 2; c++) {
+          currentRgb[c] += this.regionValues[offset + c] * count;
+          previousRgb[c] += this.regionValues[offset + 3 + c] * count;
+        }
+        const blueCount = this.regionBlueCounts[region];
+        if (blueCount < S.minRegionPixels) continue;
+        blueMatched += blueCount;
+        blueRegions++;
+        currentRgb[2] += this.regionValues[offset + 2] * blueCount;
+        previousRgb[2] += this.regionValues[offset + 5] * blueCount;
+      }
+      const overlap = matched / Math.max(1, visible, previous);
+      const enough = regions >= S.minRegions && matched >= S.minMatchedPixels && overlap >= S.minOverlapRatio;
+      const red = enough ? this.observeChannel(0, matched, regions, currentRgb, previousRgb, group.regions) : observation.red;
+      const green = enough ? this.observeChannel(1, matched, regions, currentRgb, previousRgb, group.regions) : observation.green;
+      const residual = Math.max(Math.abs(red.pulse - observation.red.pulse), Math.abs(green.pulse - observation.green.pulse));
+      const tolerance = S.regionNoiseFloor + S.regionDisagreementFraction *
+        Math.min(Math.abs(observation.red.pulse), Math.abs(observation.green.pulse));
+      const features = group.features;
+      features[0] = 1;
+      features[1] = Math.min(1, overlap);
+      features[2] = Math.min(1, regions / Math.max(1, this.regionSize * 0.7));
+      features[3] = Math.min(2, residual / Math.max(1e-8, tolerance));
+      features[4] = Math.min(1, matched / Math.max(1, S.minMatchedPixels * 3));
+      const accepted = enough && residual <= tolerance;
+      if (observation.valid) {
+        this.transferModel.observeVerified(groupIndex, now, features, accepted);
+        if (!accepted) {
+          group.since = Infinity;
+          group.lastVerifiedAt = -Infinity;
+        } else {
+          group.since = Math.min(group.since, now);
+          if (now - group.since >= S.transferAgreementMs) group.lastVerifiedAt = now;
+        }
+        continue;
+      }
+
+      group.since = Infinity;
+      // Durante un episodio de traspaso no saltamos a otra región sin una
+      // nueva comparación global válida entre ambas fuentes.
+      if (this.activeTransferGroup && group !== this.activeTransferGroup) continue;
+      if (!enough) continue;
+      if (now - group.lastVerifiedAt > S.transferMemoryMs || observation.overlapRatio < S.transferMinGlobalOverlap ||
+          residual > tolerance) continue;
+      const coherent = group.regions.filter(region => this.regionCounts[region] >= S.minRegionPixels &&
+        Math.abs(this.regionValues[region * 12 + 6] - red.fractionalChange) <= S.regionNoiseFloor + S.regionDisagreementFraction * Math.abs(red.fractionalChange) &&
+        Math.abs(this.regionValues[region * 12 + 7] - green.fractionalChange) <= S.regionNoiseFloor + S.regionDisagreementFraction * Math.abs(green.fractionalChange)).length;
+      if (coherent < S.minRegions || coherent * 3 < regions * 2) continue;
+      const margin = overlap - S.minOverlapRatio;
+      const modelScore = this.transferModel.score(features);
+      const rank = overlap + 0.08 * (modelScore - 0.5) + (group === this.activeTransferGroup ? 0.01 : 0);
+      if (!candidate || rank > selectedRank) {
+        candidate = { groupId: groupIndex, overlap, margin, modelScore, red, green,
+          blue: this.observeChannel(2, blueMatched, blueRegions, currentRgb, previousRgb, group.regions) };
+        selectedGroup = group;
+        selectedRank = rank;
+      }
+    }
+    if (observation.valid) this.activeTransferGroup = undefined;
+    else if (selectedGroup) this.activeTransferGroup = selectedGroup;
+    return candidate;
+  }
+
+  private regionMedian(column: number, subset?: readonly number[]): number {
     let n = 0;
-    for (let region = 0; region < this.regionSize; region++) {
+    for (let index = 0; index < (subset?.length ?? this.regionSize); index++) {
+      const region = subset ? subset[index] : index;
       const count = column % 3 === 2 ? this.regionBlueCounts[region] : this.regionCounts[region];
       if (count < S.minRegionPixels) continue;
       const value = this.regionValues[region * 12 + column];

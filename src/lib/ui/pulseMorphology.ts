@@ -4,6 +4,8 @@ export interface PulseMorphologyInput {
   /** Reloj de adquisición convertido a milisegundos de la vista. */
   time: number;
   value: number;
+  /** Inicio de un tramo observado nuevo, aunque la cadencia siga cerca de la nominal. */
+  breakBefore?: boolean;
   /** Canal PPG lineal filtrado, previo al AGC y a la ganancia visual. */
   sourceValue?: number;
 }
@@ -42,7 +44,7 @@ export function derivePulseMorphology(points: readonly PulseMorphologyInput[]): 
     const right = { time: point.time, value };
     if (center) {
       const intervalMs = right.time - center.time;
-      if (intervalMs <= 0 || intervalMs > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs) {
+      if (point.breakBefore || intervalMs <= 0 || intervalMs > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs) {
         left = undefined;
         center = right;
         active = undefined;

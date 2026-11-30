@@ -2,6 +2,8 @@ interface PPGDataPoint {
   time: number;
   value: number;
   isArrhythmia: boolean;
+  /** Este punto inicia un tramo observado nuevo; no unirlo con el anterior. */
+  breakBefore?: boolean;
   /** Canal óptico lineal anterior al AGC, para representar derivadas observadas. */
   sourceValue?: number;
 }

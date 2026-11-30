@@ -78,6 +78,7 @@ export interface PPGSignalMeterProps {
 
 export interface PPGSignalMeterHandle {
   pushSignal: (value: number, timestamp: number, sourceValue?: number) => void;
+  markSignalGap: () => void;
   pushEcgEstimate: (estimate: EcgEstimate) => void;
   clearBuffer: () => void;
   updatePreviewSignal: (ready: boolean, isBeat: boolean, nowMs: number) => void;
@@ -125,6 +126,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const animationRef = useRef<number | null>(null);
   const isRunningRef = useRef(false);
   const dataBufferRef = useRef<CircularBuffer | null>(null);
+  const waveGapPendingRef = useRef(false);
   const ecgBufferRef = useRef<CircularBuffer | null>(null);
   const ecgEstimateRef = useRef<EcgEstimate>();
   const ecgInspectionRef = useRef<{ buffer: CircularBuffer; estimate?: EcgEstimate }>();
@@ -188,12 +190,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           : timestampMs + clockOffsetRef.current)
         : now;
       const isArrhythmia = now < arrActiveUntilRef.current;
+      const breakBefore = waveGapPendingRef.current && dataBufferRef.current.getPointsCount() > 0;
+      waveGapPendingRef.current = false;
       dataBufferRef.current.push({
         time: sampleTime,
         value: scaledValue,
         sourceValue,
-        isArrhythmia
+        isArrhythmia,
+        ...(breakBefore ? { breakBefore: true } : {}),
       });
+    },
+    markSignalGap: () => {
+      if (dataBufferRef.current?.getPointsCount()) waveGapPendingRef.current = true;
     },
     pushEcgEstimate: (estimate: EcgEstimate) => {
       ecgEstimateRef.current = estimate;
@@ -222,6 +230,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     },
     clearBuffer: () => {
       dataBufferRef.current?.clear();
+      waveGapPendingRef.current = false;
       ecgBufferRef.current?.clear();
       ecgEstimateRef.current = undefined;
       clockOffsetRef.current = null;
@@ -721,6 +730,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     : stage === 'STABILIZING' ? 'Estabilizando' : 'Buscando señal';
   const sessionHint = viewport.inspecting ? (isMonitoring ? 'La captura continúa' : 'Registro de la sesión')
     : !isMonitoring ? (preserveResults ? 'Puedes inspeccionar la onda' : 'Inicia la medición para activar la cámara')
+    : ready && diagnostics?.continuity?.valid && diagnostics.continuity.transferActive
+      ? 'La app sostiene la señal desde otra zona observada del dedo'
     : guidance?.headline || (ready ? 'Mantén la mano quieta' : 'Cubre cámara y flash con la yema');
   const feedback = layoutUi.feedback;
   const { main: mainPlot, morphology } = splitMorphologyPlot(layoutUi.plot, hybrid, layoutUi.contentBottom);

@@ -23,7 +23,7 @@ import {
   redSeriesCoefficientOfVariation,
 } from '../../lib/signal/adaptivePixelRoi';
 import { CardiacModeLockIn, type CardiacModeReading } from '../../lib/finger/cardiacModeLockIn';
-import { shouldPreserveFingerContinuity } from '../../lib/finger/fingerMotionContinuity';
+import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '../../lib/finger/fingerMotionContinuity';
 import {
   hasFingerHemoglobinSignature,
   calibrateZlo,
@@ -186,6 +186,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private lastCameraRevision: number | null = null;
   private analysisValid = false;
   private analysisReason = 'INITIALIZING';
+  private invalidOpticalSinceMs = 0;
+  private invalidOpticalEpochClosed = false;
+  private colorPathSuspended = false;
   private frameCount = 0;
   private lastLogTime = 0;
 
@@ -286,8 +289,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private pulseFieldBlend = 0;
   private pulseFieldBlendTs = 0;
 
-  // Continuidad e inercia fisiológica anti-ringing y micro-bridging
-  private invalidObservationStreak = 0;
+  // La memoria óptica no genera muestras nuevas durante un hueco.
   private lastRawPulseValue = 0;
   private hasLastRawPulse = false;
   private lastRawMorphValue = 0;
@@ -350,8 +352,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.updateSampleRate(timestamp);
     this.maybeAdaptBackpressure(timestamp);
 
+    const cameraChanged = !!captureState && this.lastCameraRevision !== null &&
+      captureState.revision !== this.lastCameraRevision;
+    // La revisión de cámara pertenece al cuadro entrante. Invalidar la historia
+    // antes de comparar píxeles evita mezclar dos regímenes fotométricos.
+    if (cameraChanged) this.pixelRoi.reset();
     const endRoi = ppgPerf.start('roi');
-    const roi = this.extractROI(imageData, timestamp);
+    const roi = this.extractROI(imageData, timestamp, captureState?.settling !== true);
     endRoi();
     this.cardiacModeReading = this.cardiacMode.observe(
       imageData.data,
@@ -369,18 +376,50 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     );
 
     const observation = roi.spatialObservation;
-    const photometricStep = observation.valid && [observation.red, observation.green]
-      .some(channel => Math.abs(channel.fractionalChange) > OPTICAL_ANALYSIS_DEFAULTS.maxLogStep);
-    const observationValid = observation.valid && !captureState?.settling && !photometricStep;
-    const cameraChanged = captureState && this.lastCameraRevision !== null && captureState.revision !== this.lastCameraRevision;
-    if (this.lastSpatialEpoch !== observation.epoch || cameraChanged || photometricStep || (this.analysisValid && !observationValid)) {
-      this.beginAnalysisEpoch();
+    const maxLogStep = OPTICAL_ANALYSIS_DEFAULTS.maxLogStep;
+    const photometricStep =
+      ((observation.valid || !!observation.transfer) &&
+        (Math.abs(observation.red.fractionalChange) > maxLogStep ||
+          Math.abs(observation.green.fractionalChange) > maxLogStep)) ||
+      (!!observation.transfer &&
+        (Math.abs(observation.transfer.red.fractionalChange) > maxLogStep ||
+          Math.abs(observation.transfer.green.fractionalChange) > maxLogStep));
+    const spatialChanged = this.lastSpatialEpoch !== observation.epoch;
+    const transfer = !observation.valid && !cameraChanged && !spatialChanged &&
+      !captureState?.settling && !photometricStep &&
+      this.motionScore <= this.MOTION_THRESHOLD &&
+      this.analysisAnchor !== null && this.filteredBuffer.length > 0 &&
+      this.cardiacModeReading?.proven === true && this.shouldHoldFingerContinuity(roi, timestamp)
+      ? observation.transfer : undefined;
+    const observed = transfer ?? observation;
+    const observationValid = (observation.valid || !!transfer) && !captureState?.settling && !photometricStep;
+    if (observationValid) {
+      this.invalidOpticalSinceMs = 0;
+      this.invalidOpticalEpochClosed = false;
+    } else if (this.invalidOpticalSinceMs === 0) {
+      this.invalidOpticalSinceMs = timestamp;
     }
-    if (cameraChanged) this.pixelRoi.reset();
+    const opticallyRecoverable = !observationValid && !photometricStep &&
+      !cameraChanged && !captureState?.settling && !spatialChanged &&
+      this.analysisAnchor !== null && this.filteredBuffer.length > 0 && this.fingerDetected &&
+      timestamp - this.invalidOpticalSinceMs <= MICRO_MOTION_CONTACT_HOLD_MS &&
+      this.shouldHoldFingerContinuity(roi, timestamp);
+    const hardRegimeChanged = spatialChanged || cameraChanged ||
+      ((photometricStep || captureState?.settling) && this.analysisValid);
+    const lostRecoverableContext = !observationValid && !opticallyRecoverable &&
+      !this.invalidOpticalEpochClosed && this.analysisAnchor !== null;
+    if (hardRegimeChanged || lostRecoverableContext) {
+      this.beginAnalysisEpoch();
+      if (!observationValid) this.invalidOpticalEpochClosed = true;
+    }
     this.lastSpatialEpoch = observation.epoch;
     if (captureState) this.lastCameraRevision = captureState.revision;
     this.analysisValid = observationValid;
-    this.analysisReason = captureState?.settling ? 'CAMERA_SETTLING' : photometricStep ? 'PHOTOMETRIC_STEP' : observation.valid ? 'OBSERVED' : 'SPATIAL_SUPPORT';
+    this.analysisReason = opticallyRecoverable ? 'TRANSIENT_OPTICAL_GAP'
+      : captureState?.settling ? 'CAMERA_SETTLING'
+      : photometricStep ? 'PHOTOMETRIC_STEP'
+      : transfer ? 'SPATIAL_TRANSFER'
+      : observation.valid ? 'OBSERVED' : 'SPATIAL_SUPPORT';
 
     this.roiRedPulseRing.push(roi.rawRed);
     const Fpulse = VITAL_THRESHOLDS.FINGER;
@@ -411,15 +450,16 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
     this.updateContactState(roi, timestamp);
 
-    const motionArtifact =
-      this.motionScore > this.MOTION_THRESHOLD ||
-      roi.displacementPenalty >= 0.85;
+    // Un desplazamiento de la vista global no invalida por sí solo una región
+    // vecina cuya señal óptica quedó comprobada. El movimiento del teléfono sí.
+    const motionArtifact = this.motionScore > this.MOTION_THRESHOLD ||
+      (roi.displacementPenalty >= 0.85 && !transfer);
 
     // ── Evidencia de colocación: se calcula ANTES de las puertas de rechazo ──
     // La guía más importante ("apoya el dedo en la lente") es precisamente la que
     // hace falta cuando NO hay señal válida. Si la evidencia se anulara en cada
     // rechazo, el usuario no recibiría ninguna instrucción al colocar el dedo.
-    this.updatePlacementEvidence(roi, motionArtifact);
+    this.updatePlacementEvidence(roi, motionArtifact, !!transfer);
     const fingerEnsemble = updateFingerDetection(
       { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue, coverage: roi.coverageRatio, fingerScore: roi.fingerScore },
       { red: this.smoothedRed, green: this.smoothedGreen, blue: this.smoothedBlue, coverage: this.smoothedCoverage, fingerScore: this.smoothedFingerScore },
@@ -518,56 +558,40 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
 
     if (!observationValid) {
-      this.invalidObservationStreak++;
-      if (
-        this.fingerDetected &&
-        this.invalidObservationStreak <= 3 &&
-        this.filteredBuffer.length >= 20
-      ) {
-        // Micro-bridging: amortiguación inercial que preserva la onda ante jitter transitorio
-        const decay = Math.pow(0.88, this.invalidObservationStreak);
-        const lastTail = this.filteredBuffer.tail(1)[0] ?? 0;
-        const bridgedFiltered = lastTail * decay;
-        const bridgedQuality = Math.round(this.signalQuality * decay);
-        this.onSignalReady({
-          timestamp,
-          rawValue: bridgedFiltered,
-          filteredValue: bridgedFiltered,
-          displayValue: bridgedFiltered,
-          quality: bridgedQuality,
-          fingerDetected: true,
-          contactState: this.contactState,
-          motionArtifact,
-          roi: this.signalRoiFromMetrics(roi),
-          perfusionIndex: this.cachedPI,
-          rawRed: roi.rawRed,
-          rawGreen: roi.rawGreen,
-          rawBlue: roi.rawBlue,
-          diagnostics: this.buildFingerDiagnostics(roi, motionArtifact, 'WARMUP', {
-            message: 'CALIBRANDO FOTOMETRÍA',
-          }),
-        });
-        return;
+      // La memoria de contacto sobrevive al micromovimiento; este cuadro no
+      // alimenta la onda, los intervalos RR ni los signos vitales.
+      if (!opticallyRecoverable) {
+        this.signalQuality = 0;
+        this.stepAcquisition(false);
       }
-
-      this.signalQuality = 0;
-      this.stepAcquisition(false);
       this.onSignalReady({ timestamp, rawValue: 0, filteredValue: 0, displayValue: 0, quality: 0,
-        fingerDetected: false, contactState: this.contactState, motionArtifact,
+        fingerDetected: opticallyRecoverable, contactState: opticallyRecoverable ? 'UNSTABLE_CONTACT' : this.contactState, motionArtifact,
         roi: this.signalRoiFromMetrics(roi), perfusionIndex: 0,
         rawRed: roi.rawRed, rawGreen: roi.rawGreen, rawBlue: roi.rawBlue,
         diagnostics: this.buildFingerDiagnostics(roi, motionArtifact, 'NO_VALID_SIGNAL') });
       return;
     }
-    this.invalidObservationStreak = 0;
 
     this.analysisAnchor ??= { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue };
-    const measuredRed = this.analysisAnchor.red * Math.exp(-observation.red.pulse);
-    const measuredGreen = this.analysisAnchor.green * Math.exp(-observation.green.pulse);
-    const measuredBlue = observation.blue.valid === false ? 0 : this.analysisAnchor.blue * Math.exp(-observation.blue.pulse);
-    this.redBuffer.push(measuredRed);
-    this.greenBuffer.push(measuredGreen);
-    this.blueBuffer.push(measuredBlue);
+    const measuredRed = this.analysisAnchor.red * Math.exp(-observed.red.pulse);
+    const measuredGreen = this.analysisAnchor.green * Math.exp(-observed.green.pulse);
+    const measuredBlue = observed.blue.valid === false ? 0 : this.analysisAnchor.blue * Math.exp(-observed.blue.pulse);
+    if (transfer) {
+      // FC/onda usan el pulso observado, pero ningún estimador cromático mezcla
+      // coeficientes de una región vecina con la ventana global previa.
+      if (!this.colorPathSuspended) {
+        this.redBuffer.reset(); this.greenBuffer.reset(); this.blueBuffer.reset();
+        this.signalSplitter.reset();
+        this.redAC = 0; this.greenAC = 0; this.blueAC = 0;
+        this.redDC = 0; this.greenDC = 0; this.blueDC = 0;
+        this.colorPathSuspended = true;
+      }
+    } else {
+      this.colorPathSuspended = false;
+      this.redBuffer.push(measuredRed);
+      this.greenBuffer.push(measuredGreen);
+      this.blueBuffer.push(measuredBlue);
+    }
 
     this.updateSignalMotion(
       roi.rawRed,
@@ -575,7 +599,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     );
 
     // ACDC: mÃ¡s frecuente con dedo para que PI/SQI no queden en 0 varios segundos
-    if (this.redBuffer.length >= 36 && this.frameCount % 2 === 0) {
+    if (!transfer && this.redBuffer.length >= 36 && this.frameCount % 2 === 0) {
       this.calculateACDCPrecise();
     }
 
@@ -594,15 +618,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
     // Observaciones normalizadas en soporte común. La mezcla queda fija: no
     // cambia escala/offset en función de la fase ni de la colocación.
-    const observedPulse = (observation.red.pulse * (1 - OPTICAL_ANALYSIS_DEFAULTS.greenWeight) +
-      observation.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.greenWeight);
+    const observedPulse = (observed.red.pulse * (1 - OPTICAL_ANALYSIS_DEFAULTS.greenWeight) +
+      observed.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.greenWeight);
     // Con pulso coherente DEMOSTRADO, el filtro espacial adaptado del campo
     // sustituye (mezcla gradual, sin escalón de fuente) a la mediana por región:
     // los saltos/rampas de AE por debajo de maxLogStep no se cuelan en el pulso.
     const pulse = this.blendFieldPulse(observedPulse, timestamp);
     const pulseSource = { value: pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain,
       label: 'SPATIAL_RG', strength: Math.abs(pulse) * 1000 };
-    const morphSource = observation.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain;
+    const morphSource = observed.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain;
 
     const jitterScale =
       1 -
@@ -660,7 +684,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
     // === BANCO DE FILTROS POR CANAL VITAL (PPGSignalSplitter) ===
     // Cada signo vital recibe la seÃ±al pre-procesada con los requisitos DSP de su canal.
-    const splitOut = this.signalSplitter.process(
+    const splitOut = transfer ? null : this.signalSplitter.process(
       measuredRed,
       measuredGreen,
       measuredBlue,
@@ -711,7 +735,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       perfusionIndex: this.cachedPI,
       snr: pulseSource.strength,
       periodicity: this.cachedPeriodicity,
-      motionScore: Math.max(this.motionScore, this.signalMotionScore),
+      motionScore: transfer ? this.motionScore : Math.max(this.motionScore, this.signalMotionScore),
       saturationRatio: roi.rawRed > 250 ? 1 : 0,
       underexposureRatio: this.underexposureEma,
       frameDropRatio: snapPerf.droppedEstimate / Math.max(1, this.frameCount),
@@ -770,7 +794,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       : 0;
     const rawSqiOut = signalPathActive ? this.signalQuality : 0;
 
-    this.stepAcquisition(fingerUi);
+    this.stepAcquisition(fingerUi, !!transfer);
 
     const now = timestamp;
     if (now - this.lastLogTime >= 2000) {
@@ -817,10 +841,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       displayValue: signalPathActive ? enhanced : 0,
       morphologyValue: signalPathActive ? morphFiltered : 0,
       // Canales del banco de filtros especializado por signo vital
-      morphologyFiltered: signalPathActive ? splitOut.morphology : 0,
-      respirationFiltered: signalPathActive ? splitOut.respiration : 0,
-      arrhythmiaFiltered: signalPathActive ? splitOut.arrhythmia : 0,
-      spo2Channels: signalPathActive ? splitOut.spo2 : undefined,
+      morphologyFiltered: signalPathActive && splitOut ? splitOut.morphology : 0,
+      respirationFiltered: signalPathActive && splitOut ? splitOut.respiration : 0,
+      arrhythmiaFiltered: signalPathActive && splitOut ? splitOut.arrhythmia : 0,
+      spo2Channels: signalPathActive && splitOut ? splitOut.spo2 : undefined,
       placementMode: this.placementMode,
       quality: displayQuality,
       fingerDetected: fingerUi,
@@ -840,7 +864,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           snr: pulseSource.strength,
           periodicity: this.cachedPeriodicity,
           // Movimiento efectivo = max(IMU, micro-movimiento del dedo desde la seÃ±al).
-          motionScore: Math.max(this.motionScore, this.signalMotionScore),
+          motionScore: transfer ? this.motionScore : Math.max(this.motionScore, this.signalMotionScore),
           saturationRatio: (roi.rawRed > 250 ? 1 : 0),
           underexposureRatio: this.underexposureEma,
           fpsEffective: this.estimatedSampleRate,
@@ -875,14 +899,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
    * Avanza la estabilizaciÃ³n de adquisiciÃ³n un frame con las mÃ©tricas ya
    * calculadas. Cuando no hay contacto usable, la confianza decae sola.
    */
-  private stepAcquisition(fingerDetected: boolean): void {
+  private stepAcquisition(fingerDetected: boolean, opticalTransfer = false): void {
     updateAcquisition(this.acquisitionState, {
       fingerDetected,
       contactState: this.contactState,
       perfusionIndex: this.cachedPI,
       periodicity: this.cachedPeriodicity,
       sqi: this.signalQuality,
-      motionScore: Math.max(this.motionScore, this.signalMotionScore),
+      motionScore: opticalTransfer ? this.motionScore : Math.max(this.motionScore, this.signalMotionScore),
       coverageRatio: this.smoothedCoverage,
     });
   }
@@ -897,13 +921,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
    * se anulara en cada rechazo, el usuario no recibiría la instrucción "apoya el
    * dedo en la lente" justo cuando más la necesita.
    */
-  private updatePlacementEvidence(roi: ROIMetrics, motionArtifact: boolean): void {
+  private updatePlacementEvidence(roi: ROIMetrics, motionArtifact: boolean, opticalTransfer = false): void {
     // `sealRatio` es sellado por tejido (dominancia roja), NO la máscara AC/DC:
     // con el flash encendido el rojo satura y la máscara fisiológica colapsa, lo
     // que hacía que el modelo leyera "poco dedo" con el dedo bien apoyado.
     const motionScore = motionArtifact
       ? 1
-      : Math.max(this.motionScore, this.signalMotionScore);
+      : opticalTransfer ? this.motionScore : Math.max(this.motionScore, this.signalMotionScore);
     // Condición de captura: el motor de etiología la usa como precondición. Un
     // sensor saturado o subexpuesto no aporta evidencia fisiológica, así que
     // ninguna causa de presión puede sostenerse con esos datos.
@@ -1282,7 +1306,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     return {
       continuity: { epoch: this.analysisEpoch, valid: this.analysisValid, reason: this.analysisReason,
         overlap: roi.spatialObservation.overlapRatio, agreement: roi.spatialObservation.regionAgreement,
-        registration: roi.spatialObservation.registration },
+        registration: roi.spatialObservation.registration,
+        transferMargin: roi.spatialObservation.transfer?.margin,
+        transferActive: this.analysisReason === 'SPATIAL_TRANSFER',
+        opticalSource: this.analysisReason === 'SPATIAL_TRANSFER'
+          ? `region:${roi.spatialObservation.transfer?.groupId ?? 'unknown'}` : 'global',
+        model: roi.spatialObservation.continuityModel },
       placementEvidence: this.lastPlacementEvidence ?? undefined,
       cardiacMode: field
         ? {
@@ -1363,8 +1392,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
   }
 
-  private extractROI(imageData: ImageData, timestamp: number): ROIMetrics {
-    const frame = this.pixelRoi.processFrame(imageData, this.pixelStride, timestamp);
+  private extractROI(imageData: ImageData, timestamp: number, allowTransfer: boolean): ROIMetrics {
+    const frame = this.pixelRoi.processFrame(imageData, this.pixelStride, timestamp, allowTransfer);
     return {
       spatialObservation: frame.spatialObservation,
       rawRed: frame.rawRed,
@@ -1393,9 +1422,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private beginAnalysisEpoch(): void {
     this.analysisEpoch++;
     this.analysisAnchor = null;
+    this.hasLastRawPulse = false;
+    this.lastRawPulseValue = 0;
+    this.hasLastRawMorph = false;
+    this.lastRawMorphValue = 0;
     this.rawBuffer.reset(); this.filteredBuffer.reset();
     this.filteredTimestampBuffer.reset();
     this.redBuffer.reset(); this.greenBuffer.reset(); this.blueBuffer.reset();
+    this.colorPathSuspended = false;
     this.bandpassFilter.reset(); this.morphBandpassFilter.reset(); this.signalSplitter.reset();
     resetPulseAgc(this.pulseAgcState);
     this.cachedPI = 0; this.cachedPeriodicity = 0; this.periodicityEma = 0;
@@ -1531,7 +1565,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastRawPulseValue = 0;
     this.hasLastRawMorph = false;
     this.lastRawMorphValue = 0;
-    this.invalidObservationStreak = 0;
+    this.invalidOpticalSinceMs = 0;
+    this.invalidOpticalEpochClosed = false;
+    this.colorPathSuspended = false;
     this.rawBuffer.reset();
     this.filteredBuffer.reset();
     this.filteredTimestampBuffer.reset();

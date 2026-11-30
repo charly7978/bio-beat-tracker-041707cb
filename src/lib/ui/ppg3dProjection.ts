@@ -304,6 +304,7 @@ export function drawWaveRibbon3D(
   state: PpgRenderState,
   coords: WaveCoord[],
   geom: WaveGeom,
+  drawHead = true,
 ): void {
   if (coords.length < 2 || geom.waveH <= 0) return;
   const proj = makeProjector(state);
@@ -544,19 +545,21 @@ export function drawWaveRibbon3D(
   }
 
   // 7) Halo pulsátil en la punta conductora (cresta más reciente).
-  const head = Pf[n - 1];
-  const headArr = coords[n - 1].isArr;
-  const pulse = state.reducedMotion ? 0.04 : Math.max(state.sweepPulse, 0.04);
-  ctx.beginPath();
-  ctx.arc(head.x, head.y, (6 + pulse * 8) * (0.7 + 0.3 * head.scale), 0, Math.PI * 2);
-  ctx.fillStyle = revealed
-    ? headArr ? `rgba(${C.arr}, 0.3)` : `rgba(${C.cyan}, 0.3)`
-    : 'rgba(148, 163, 184, 0.18)';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(head.x, head.y, 3, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
+  if (drawHead) {
+    const head = Pf[n - 1];
+    const headArr = coords[n - 1].isArr;
+    const pulse = state.reducedMotion ? 0.04 : Math.max(state.sweepPulse, 0.04);
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, (6 + pulse * 8) * (0.7 + 0.3 * head.scale), 0, Math.PI * 2);
+    ctx.fillStyle = revealed
+      ? headArr ? `rgba(${C.arr}, 0.3)` : `rgba(${C.cyan}, 0.3)`
+      : 'rgba(148, 163, 184, 0.18)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  }
 
   ctx.restore();
 }

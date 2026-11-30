@@ -57,6 +57,19 @@ describe('morfología diferencial de observaciones PPG', () => {
     for (const point of result.flat()) expect(point.velocity).toBeCloseTo(20);
   });
 
+  it('reinicia las derivadas cuando la captura marca un solo cuadro perdido', () => {
+    const result = derivePulseMorphology([
+      sample(0, 0), sample(40, 1), sample(80, 2),
+      { ...sample(160, 50), breakBefore: true }, sample(200, 51), sample(240, 52),
+    ]);
+
+    expect(result.map(segment => segment.map(point => point.time))).toEqual([[40], [200]]);
+    for (const point of result.flat()) {
+      expect(point.velocity).toBeCloseTo(25);
+      expect(point.acceleration).toBe(0);
+    }
+  });
+
   it.each([NaN, Infinity])('un canal original inválido %s corta la continuidad aunque el display tenga un número', invalid => {
     const result = derivePulseMorphology([
       sample(0, 0, 0), sample(50, 1, 1), sample(100, 2, 2),

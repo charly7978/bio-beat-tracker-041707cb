@@ -24,6 +24,7 @@ interface Call {
   args: number[];
   text?: string;
   dash?: number[];
+  path?: [number, number][];
 }
 
 class RecordingContext {
@@ -31,6 +32,8 @@ class RecordingContext {
   private m = [1, 0, 0, 1, 0, 0];
   private stack: number[][] = [];
   private dash: number[] = [];
+  private path: [number, number][] = [];
+  globalAlpha = 1;
   fillStyle: unknown = '';
   strokeStyle: unknown = '';
   lineWidth = 1;
@@ -61,15 +64,17 @@ class RecordingContext {
     const si = Math.sin(r);
     this.m = [a * co + c * si, b * co + d * si, -a * si + c * co, -b * si + d * co, e, f];
   }
-  beginPath(): void {}
-  moveTo(x: number, y: number): void { const p = this.apply(x, y); this.push('M', p[0], p[1]); }
-  lineTo(x: number, y: number): void { const p = this.apply(x, y); this.push('L', p[0], p[1]); }
+  beginPath(): void { this.path = []; }
+  moveTo(x: number, y: number): void { this.path.push(this.apply(x, y)); }
+  lineTo(x: number, y: number): void { this.path.push(this.apply(x, y)); }
   closePath(): void {}
   arc(x: number, y: number, r: number, s: number, e: number): void { this.push('A', x, y, r, s, e); }
   rect(): void {}
   clip(): void {}
   fill(): void {}
-  stroke(): void { this.calls.push({ op: 'S', args: [this.lineWidth], dash: [...this.dash] }); }
+  stroke(): void {
+    this.calls.push({ op: 'S', args: [this.lineWidth], dash: [...this.dash], path: [...this.path] });
+  }
   strokeRect(): void {}
   fillRect(): void {}
   fillText(text: string, x: number, y: number): void { this.calls.push({ op: 'T', args: [x, y], text }); }
@@ -83,16 +88,16 @@ class RecordingContext {
   drawImage(): void {}
 }
 
-function makeState(): PpgRenderState {
+function makeState(width = 390): PpgRenderState {
   return {
     layout: {
-      width: 390,
+      width,
       height: 844,
-      header: { x: 0, y: 0, w: 390, h: 36 },
-      metrics: { x: 0, y: 36, w: 390, h: 93 },
-      plot: { x: 12, y: 132, w: 366, h: 542, centerY: 403 },
-      trend: { x: 12, y: 677, w: 366, h: 80 },
-      footer: { x: 0, y: 754, w: 390, h: 42 },
+      header: { x: 0, y: 0, w: width, h: 36 },
+      metrics: { x: 0, y: 36, w: width, h: 93 },
+      plot: { x: 12, y: 132, w: width - 24, h: 542, centerY: 403 },
+      trend: { x: 12, y: 677, w: width - 24, h: 80 },
+      footer: { x: 0, y: 754, w: width, h: 42 },
     },
     threeD: { enabled: true, intensity: 1 },
   } as unknown as PpgRenderState;
@@ -110,8 +115,8 @@ function evidence(o: Partial<FingerPlacementEvidence>): FingerPlacementEvidence 
   } as unknown as FingerPlacementEvidence;
 }
 
-function paint(overrides: Partial<WellGuideInput>): { ctx: RecordingContext; geo: ReturnType<typeof computeFloorPreviewGeometry> } {
-  const geo = computeFloorPreviewGeometry(makeState(), 1);
+function paint(overrides: Partial<WellGuideInput>, width = 390): { ctx: RecordingContext; geo: ReturnType<typeof computeFloorPreviewGeometry> } {
+  const geo = computeFloorPreviewGeometry(makeState(width), 1);
   const input: WellGuideInput = {
     evidence: evidence({}),
     acquisitionStage: 'READY',
@@ -167,7 +172,7 @@ describe('contrato de pintado de la guía', () => {
       evidence: evidence({ placement: 'NO_FINGER', readiness: 'NO_CONTACT', seal: 0.02, alignment: 0 }),
     });
     const texts = textCalls(ctx);
-    expect(texts[0].text).toMatch(/APOYA/);
+    expect(texts[0].text).toBe('APOYÁ PUNTA O YEMA');
     // Sin línea discontinua: el fantasma (que se dibuja con [5,5]) no existe.
     expect(ctx.calls.some((c) => c.op === 'S' && c.dash?.length === 2)).toBe(false);
   });
@@ -181,6 +186,7 @@ describe('contrato de pintado de la guía', () => {
       centroid,
       offset: { x: -0.32, y: -0.18 },
       seal: 0.28,
+      guidance: { ...evidence({}).guidance, action: 'CENTER' },
     });
     const input: WellGuideInput = {
       evidence: evidenceValue,
@@ -191,6 +197,8 @@ describe('contrato de pintado de la guía', () => {
       reducedMotion: false,
     };
     const view = deriveWellGuide(input);
+    expect(view.phase).toBe('ALIGN');
+    expect(view.ghostVisible).toBe(true);
     const geo = computeFloorPreviewGeometry(makeState(), 1);
     const ctx = new RecordingContext();
     drawWellFingerprintGuide(
@@ -201,13 +209,14 @@ describe('contrato de pintado de la guía', () => {
       'monospace',
     );
 
-    // El fantasma es el ÚNICO trazo discontinuo [5,5]. Todos sus puntos deben
+    // El fantasma usa el patrón [5,5]. Los puntos de sus trazos deben
     // caer dentro del radio de la huella centrada en el centroide MEDIDO: eso
     // demuestra el registro sin depender del orden interno de las crestas.
-    const dashed = ctx.calls.filter(
-      (c) => (c.op === 'M' || c.op === 'L') && c.dash?.length === 2 && c.dash[0] === 5,
-    );
+    const dashed = ctx.calls
+      .filter((c) => c.op === 'S' && c.dash?.[0] === 5 && c.dash[1] === 5)
+      .flatMap((c) => c.path ?? []);
     expect(dashed.length).toBeGreaterThan(20);
+    expect(ctx.calls.find((c) => c.op === 'S' && c.dash?.[0] === 3 && c.dash[1] === 7)?.path).toHaveLength(2);
 
     const centre = projectWellUV(geo, view.ghost.u, view.ghost.v);
     const rimU = projectWellUV(
@@ -222,8 +231,8 @@ describe('contrato de pintado de la guía', () => {
     );
     const radius =
       Math.max(Math.abs(rimU.x - centre.x), Math.abs(rimV.y - centre.y)) * 1.35 + 2;
-    for (const p of dashed) {
-      expect(Math.hypot(p.args[0] - centre.x, p.args[1] - centre.y)).toBeLessThan(radius);
+    for (const [x, y] of dashed) {
+      expect(Math.hypot(x - centre.x, y - centre.y)).toBeLessThan(radius);
     }
     // Y el fantasma está claramente fuera del centro: si estuviera centrado, la
     // prueba no distinguiría "registrado" de "dibujado en el centro".
@@ -238,7 +247,7 @@ describe('contrato de pintado de la guía', () => {
     expect(texts[0].text).toMatch(/ESTABLE/);
   });
 
-  it('la pista secundaria y la ambigüedad dejan de ser sr-only y se pintan en el canvas', () => {
+  it('pinta la pista secundaria y la ambigüedad si caben en el zócalo', () => {
     const input: WellGuideInput = {
       evidence: evidence({
         failing: ['Sostén el dedo quieto'],
@@ -256,13 +265,18 @@ describe('contrato de pintado de la guía', () => {
     expect(view.secondary).toMatch(/quieto/);
     expect(view.rivalNote).toMatch(/movimiento \(32%\)/);
 
-    const geo = computeFloorPreviewGeometry(makeState(), 1);
-    const ctx = new RecordingContext();
-    drawWellGuideText(ctx as unknown as CanvasRenderingContext2D, geo, view,
-      { tint: '34,197,94', accent: '125,211,252' }, 'monospace');
-    const texts = textCalls(ctx).map((t) => t.text ?? '');
-    expect(texts.some((t) => t.includes('También encaja'))).toBe(true);
-    expect(texts.some((t) => t.includes('quieto'))).toBe(true);
+    const mobileTexts = textCalls(paint(input).ctx).map((t) => t.text);
+    expect(mobileTexts).toContain('→ Sostén el dedo quieto');
+    expect(mobileTexts).not.toContain(view.rivalNote);
+
+    const { ctx, geo } = paint(input, 560);
+    const meta = textCalls(ctx).filter((t) => t.text === view.rivalNote || t.text === '→ Sostén el dedo quieto');
+    expect(meta.map((t) => t.text)).toEqual([view.rivalNote, '→ Sostén el dedo quieto']);
+    const scrimTop = projectWellUV(geo, 0.5, VITAL_THRESHOLDS.PLACEMENT.OVERLAY.SCRIM_V).y;
+    for (const t of meta) {
+      expect(t.args[1]).toBeGreaterThan(scrimTop);
+      expect(t.args[1]).toBeLessThan(geo.nearY);
+    }
   });
 
   it('el texto vive dentro de la banda del zócalo, no por encima de la ventana', () => {

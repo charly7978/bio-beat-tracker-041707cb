@@ -58,7 +58,9 @@ export interface ProcessedSignal {
    */
   accelRespiration?: { rpm: number; quality: number };
   diagnostics?: {
-    continuity?: { epoch: number; valid: boolean; reason: string; overlap: number; agreement: number };
+    continuity?: { epoch: number; valid: boolean; reason: string; overlap: number; agreement: number;
+      transferMargin?: number; transferActive?: boolean; opticalSource?: string;
+      model?: { learnedPairs: number; selectedScore: number | null } };
     message: string;
     hasPulsatility: boolean;
     pulsatilityValue: number;

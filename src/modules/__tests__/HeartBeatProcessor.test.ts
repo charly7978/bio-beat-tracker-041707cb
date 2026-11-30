@@ -115,6 +115,41 @@ describe('HeartBeatProcessor', () => {
     expect(hbp.getLastPeakTime()).toBe(0);
   });
 
+  it('emits a beat after rejected frames without recording an RR across the gap', () => {
+    hbp.setFingerContactConfirmed(true);
+    const { filtered, times } = makeSignal(72, 30, 8, 0, 350);
+    let gapStart = -1;
+    for (let i = 0; i < 200; i++) {
+      if (hbp.processSignal(filtered[i], times[i]).isPeak && hbp.getRRIntervals().length >= 3) {
+        gapStart = i + 1;
+        break;
+      }
+    }
+    expect(gapStart).toBeGreaterThan(0);
+    const before = hbp.getRRIntervals().slice();
+    for (let i = gapStart; i < gapStart + 2; i++) {
+      const rejected = hbp.processSignal(filtered[i], times[i], false);
+      expect(rejected.isPeak).toBe(false);
+      expect(rejected.rrData?.intervals).toEqual(before);
+    }
+
+    const resumedPeaks: number[] = [];
+    for (let i = gapStart + 2; i < times.length; i++) {
+      const result = hbp.processSignal(filtered[i], times[i]);
+      if (!result.isPeak) continue;
+      const peakTime = hbp.getLastPeakTime();
+      resumedPeaks.push(peakTime);
+      if (resumedPeaks.length === 1) {
+        expect(peakTime).toBeGreaterThan(times[gapStart + 1]);
+        expect(result.rrData?.intervals).toEqual(before);
+      } else {
+        expect(result.rrData?.intervals).toEqual([...before, peakTime - resumedPeaks[0]]);
+        break;
+      }
+    }
+    expect(resumedPeaks).toHaveLength(2);
+  });
+
   it('does not emit beats from a flat frame stream even with confirmed contact', () => {
     hbp.setFingerContactConfirmed(true);
     let peaks = 0;

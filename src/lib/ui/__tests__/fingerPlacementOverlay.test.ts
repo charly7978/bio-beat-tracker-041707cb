@@ -176,7 +176,7 @@ describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
     expect(v.readiness).toBe('NO_CONTACT');
     expect(v.phase).toBe('SEARCH');
     expect(v.ghostVisible).toBe(false);
-    expect(v.instruction).toMatch(/APOYA/);
+    expect(v.instruction).toBe('APOYÁ PUNTA O YEMA');
     expect(v.detail).toMatch(/CÁMARA TRASERA/);
   });
 
