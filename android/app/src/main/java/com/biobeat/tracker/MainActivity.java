@@ -3,6 +3,8 @@ package com.biobeat.tracker;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
+import androidx.annotation.OptIn;
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -10,6 +12,7 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     @Override
+    @OptIn(markerClass = ExperimentalCamera2Interop.class)
     public void onCreate(android.os.Bundle savedInstanceState) {
         registerPlugin(PpgCameraPlugin.class);
         super.onCreate(savedInstanceState);

@@ -345,6 +345,7 @@ export interface PpgRenderProps {
     status?: string;
     message?: string;
     placementHint?: string;
+    continuity?: { valid?: boolean; transferActive?: boolean; model?: { learnedPairs: number; selectedScore: number | null } };
     /** Modelo único de presión (presión transmural): gauge, guía y hápticos. */
     placementEvidence?: import('../finger/fingerPlacementEvidence').FingerPlacementEvidence;
     hasPulsatility?: boolean;

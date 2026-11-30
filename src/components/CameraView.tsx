@@ -550,26 +550,25 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     };
   }, [isMonitoring, onStreamReady, nativeRestart]);
 
+  if (!isMonitoring) return null;
+
   return (
-    <>
-      {/* Cámara trasera principal (fondo completo) */}
-      <video
-        ref={videoRef}
-        playsInline
-        muted
-        autoPlay
-        style={{
-          position: "absolute",
-          inset: 0,
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          imageRendering: "pixelated",
-          opacity: 1,
-          pointerEvents: "none",
-        }}
-      />
-    </>
+    <video
+      ref={videoRef}
+      playsInline
+      muted
+      autoPlay
+      style={{
+        position: "absolute",
+        inset: 0,
+        width: "100%",
+        height: "100%",
+        objectFit: "cover",
+        imageRendering: "pixelated",
+        opacity: 1,
+        pointerEvents: "none",
+      }}
+    />
   );
 });
 

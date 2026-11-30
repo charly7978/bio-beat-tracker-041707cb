@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AdaptivePixelRoi,
+  TransferQualityModel,
   displacementPenaltyFrom,
   maskTemporalCorrelation,
   opticalDensity,
@@ -69,6 +70,35 @@ describe('Beer-Lambert diferencial — utilidades', () => {
     const hard = displacementPenaltyFrom(0.1, 20, 100);
     expect(hard).toBeGreaterThan(soft);
     expect(hard).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('Modelo causal de continuidad', () => {
+  it('aprende sólo de acuerdos observados después del horizonte y reinicia por sesión', () => {
+    const model = new TransferQualityModel();
+    const features = [1, 0.65, 0.8, 0.2, 0.8];
+    const before = model.score(features);
+    model.observeVerified(0, 1000, features, true);
+    model.observeVerified(0, 1100, features, false);
+    expect(model.learnedPairs).toBe(0);
+    model.observeVerified(0, 1200, features, true);
+    expect(model.learnedPairs).toBe(1);
+    expect(model.score(features)).toBeGreaterThan(before);
+    model.observeVerified(0, 1400, features, false);
+    expect(model.learnedPairs).toBe(2);
+    model.reset(true);
+    expect(model.learnedPairs).toBe(0);
+    expect(model.score(features)).toBeCloseTo(before, 5);
+  });
+
+  it('rechaza ventanas temporales vencidas y mantiene puntuaciones finitas', () => {
+    const model = new TransferQualityModel();
+    const features = [1, 1, 1, 0, 1];
+    model.observeVerified(0, 100, features, true);
+    model.observeVerified(0, 800, features, false);
+    expect(model.learnedPairs).toBe(0);
+    expect(model.score(features)).toBeGreaterThan(0);
+    expect(model.score(features)).toBeLessThan(1);
   });
 });
 

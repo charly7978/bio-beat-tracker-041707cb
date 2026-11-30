@@ -782,6 +782,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const sessionHint = !isMonitoring
     ? preserveResults ? 'Podés inspeccionar la onda' : 'Iniciá para activar cámara y flash'
     : cameraIssue ? 'Revisá la cámara. Reiniciá y volvé a iniciar la medición'
+    : ready && diagnostics?.continuity?.valid && diagnostics.continuity.transferActive
+      ? 'La app sostiene la señal con otra zona observada del dedo'
     : previewCopy?.detail ?? (restoreContact ? 'Apoyalo suavemente para retomar la señal'
       : guidance?.headline ?? 'Apoyá la punta o la yema sobre la lente junto al flash');
   const feedback = layoutUi.feedback;

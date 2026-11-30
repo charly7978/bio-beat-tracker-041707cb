@@ -1308,7 +1308,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       continuity: { epoch: this.analysisEpoch, valid: this.analysisValid, reason: this.analysisReason,
         overlap: roi.spatialObservation.overlapRatio, agreement: roi.spatialObservation.regionAgreement,
         registration: roi.spatialObservation.registration,
-        transferMargin: roi.spatialObservation.transfer?.margin },
+        transferMargin: roi.spatialObservation.transfer?.margin,
+        transferActive: !!roi.spatialObservation.transfer,
+        model: roi.spatialObservation.continuityModel },
       placementEvidence: this.lastPlacementEvidence ?? undefined,
       cardiacMode: field
         ? {
