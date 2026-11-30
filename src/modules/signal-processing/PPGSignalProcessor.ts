@@ -16,7 +16,7 @@ import {
   type DiagnosticStatusState,
 } from '../signal-quality/SignalQualityIndex';
 import { VITAL_THRESHOLDS } from '../../config/vitalThresholds';
-import { CAMERA_EXPOSURE_RECOVERY_DEFAULTS, CAPTURE_TIMING_DEFAULTS, OPTICAL_ANALYSIS_DEFAULTS, DSP_CONSTANTS } from '../../config/signalProcessing';
+import { CAMERA_EXPOSURE_RECOVERY_DEFAULTS, CAPTURE_TIMING_DEFAULTS, OPTICAL_ANALYSIS_DEFAULTS, SPATIAL_OBSERVATION_DEFAULTS, DSP_CONSTANTS } from '../../config/signalProcessing';
 import {
   AdaptivePixelRoi,
   type AdaptivePixelRoiFrame,
@@ -189,6 +189,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private invalidOpticalSinceMs = 0;
   private invalidOpticalEpochClosed = false;
   private colorPathSuspended = false;
+  private lastAcceptedGlobalPulseMs: number | null = null;
   private frameCount = 0;
   private lastLogTime = 0;
 
@@ -385,11 +386,18 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         (Math.abs(observation.transfer.red.fractionalChange) > maxLogStep ||
           Math.abs(observation.transfer.green.fractionalChange) > maxLogStep));
     const spatialChanged = this.lastSpatialEpoch !== observation.epoch;
+    // La vía global puede confirmar pulso sin que CardiacMode lo corrobore.
+    // Esa salida ya aceptada permite el relevo sólo durante la misma memoria
+    // corta que exige la región. El relevo no renueva esta referencia global.
+    const recentGlobalPulse = this.lastAcceptedGlobalPulseMs !== null &&
+      timestamp >= this.lastAcceptedGlobalPulseMs &&
+      timestamp - this.lastAcceptedGlobalPulseMs <= SPATIAL_OBSERVATION_DEFAULTS.transferMemoryMs;
     const transfer = !observation.valid && !cameraChanged && !spatialChanged &&
       !captureState?.settling && !photometricStep &&
       this.motionScore <= this.MOTION_THRESHOLD &&
       this.analysisAnchor !== null && this.filteredBuffer.length > 0 &&
-      this.cardiacModeReading?.proven === true && this.shouldHoldFingerContinuity(roi, timestamp)
+      (this.cardiacModeReading?.proven === true || recentGlobalPulse) &&
+      this.shouldHoldFingerContinuity(roi, timestamp)
       ? observation.transfer : undefined;
     const observed = transfer ?? observation;
     const observationValid = (observation.valid || !!transfer) && !captureState?.settling && !photometricStep;
@@ -834,6 +842,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     });
     diagnostics.continuity.valid = this.analysisValid && signalPathActive;
     if (!signalPathActive && this.analysisValid) diagnostics.continuity.reason = 'NO_CARDIAC_EVIDENCE';
+    if (!transfer && diagnostics.continuity.valid && fingerUi &&
+      this.acquisitionState.stage === 'READY' && diagnostics.hasPulsatility) {
+      this.lastAcceptedGlobalPulseMs = timestamp;
+    }
     this.onSignalReady({
       timestamp,
       rawValue: signalPathActive ? pulseSource.value : 0,
@@ -1421,6 +1433,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   /** Segmento nuevo sin borrar evidencia óptica ni volver a exigir centrado. */
   private beginAnalysisEpoch(): void {
     this.analysisEpoch++;
+    this.lastAcceptedGlobalPulseMs = null;
     this.analysisAnchor = null;
     this.hasLastRawPulse = false;
     this.lastRawPulseValue = 0;
@@ -1560,6 +1573,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   }
 
   private resetSignalTrackingBuffers(): void {
+    this.lastAcceptedGlobalPulseMs = null;
     this.analysisAnchor = null;
     this.hasLastRawPulse = false;
     this.lastRawPulseValue = 0;

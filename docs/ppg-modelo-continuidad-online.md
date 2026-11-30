@@ -45,6 +45,21 @@ no puede declarar contacto, validar un pulso ni rellenar cuadros por sí mismo.
   que atravesarían el hueco. La sesión puede seguir abierta sin inventar pulso.
 - El movimiento del teléfono sigue rechazando el cuadro. Un desplazamiento de
   la imagen global no bloquea una transferencia regional ya verificada.
+- El relevo admite la confirmación auxiliar de `CardiacMode` o una salida
+  global válida, con contacto confirmado, adquisición `READY` y pulsatilidad,
+  emitida hace como máximo 250 ms. Antes se exigía siempre `CardiacMode.proven`,
+  aunque la vía global ya aceptara pulso: ese veto descartaba regiones útiles.
+  Las muestras regionales no renuevan la referencia global; un cambio de
+  régimen óptico o reinicio la borra. Los controles de la región siguen vigentes.
+
+## Regresión verificada en software
+
+Un replay determinista de cuadros RGB recorre `PPGSignalProcessor` y
+`AdaptivePixelRoi` sin sustituir sus resultados. Tras adquirir señal, una
+pérdida parcial de cobertura deja una región concordante disponible mientras
+`CardiacMode` no confirma. Antes se emitía `TRANSIENT_OPTICAL_GAP`; ahora se
+emite la muestra observada como `SPATIAL_TRANSFER`. Esta prueba comprueba el
+enrutamiento y los rechazos, no la mejora de captura en un teléfono real.
 
 ## Qué falta demostrar en teléfono
 
