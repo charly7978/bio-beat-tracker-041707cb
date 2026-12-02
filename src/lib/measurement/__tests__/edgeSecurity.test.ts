@@ -64,4 +64,38 @@ describe('proxy authorization and isolation', () => {
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain('private diagnostic');
   });
+  it.each([
+    'measurements?user_id=neq.x',
+    'measurements?select=*,profiles(*)',
+    'measurements?select=secret_column',
+    'measurements?or=(id.gt.0)',
+    'measurements?id=gt.0',
+    'measurements?order=heart_rate.desc.nullsfirst',
+    'measurements?limit=100000',
+    'measurements?limit=5&limit=6',
+    'profiles?select=full_name&and=(id.not.is.null)',
+  ])('rejects caller-shaped queries before any data access: %s', async (path) => {
+    const { handler, forward } = setup();
+    const response = await handler(request(path, 'test-session'));
+    expect(response.status).toBe(400);
+    expect(forward).not.toHaveBeenCalled();
+  });
+  it('rebuilds the lookup from allowlisted columns, a row id and bounded paging', async () => {
+    const { handler, forward } = setup();
+    const id = '3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+    await handler(request(`measurements?select=id,heart_rate&order=measured_at.desc&limit=20&id=${id}`, 'test-session'));
+    const sent = new URL(String(forward.mock.calls[0]?.[0]));
+    expect(sent.pathname).toBe('/rest/v1/measurements');
+    expect(Object.fromEntries(sent.searchParams)).toEqual({ select: 'id,heart_rate', id: `eq.${id}`, order: 'measured_at.desc', limit: '20' });
+  });
+  it('caps unpaged reads and requires a row id to change or delete', async () => {
+    const { handler, forward } = setup();
+    await handler(request('measurements', 'test-session'));
+    expect(new URL(String(forward.mock.calls[0]?.[0])).searchParams.get('limit')).toBe('100');
+    const response = await handler(new Request('https://example.test/functions/v1/secure-proxy/measurements', {
+      method: 'DELETE', headers: { Authorization: 'Bearer test-session' },
+    }));
+    expect(response.status).toBe(400);
+    expect(forward).toHaveBeenCalledTimes(1);
+  });
 });
