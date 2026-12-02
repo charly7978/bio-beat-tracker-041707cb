@@ -111,6 +111,8 @@ export interface ProcessedSignal {
       guidance?: { dx: number; dy: number; cover: number; confidence: number };
       tileWeights?: Float32Array;
     };
+    /** Competencia entre fuentes de pulso: cuál está activa y por qué. */
+    sourceRanking?: import('../modules/signal-processing/PulseSourceRanker').PulseSourceSnapshot;
     status?: import('./measurements').MeasurementStatus;
     sqm?: Partial<import('./measurements').SignalQualityMetrics>;
     /** Estado de la estabilizaciÃ³n de adquisiciÃ³n (fase inicial de colocaciÃ³n). */

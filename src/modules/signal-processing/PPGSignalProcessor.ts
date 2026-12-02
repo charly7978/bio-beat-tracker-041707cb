@@ -18,13 +18,14 @@ import {
   type DiagnosticStatusState,
 } from '../signal-quality/SignalQualityIndex';
 import { VITAL_THRESHOLDS } from '../../config/vitalThresholds';
-import { CAMERA_EXPOSURE_RECOVERY_DEFAULTS, CAPTURE_TIMING_DEFAULTS, OPTICAL_ANALYSIS_DEFAULTS, SPATIAL_OBSERVATION_DEFAULTS, DSP_CONSTANTS } from '../../config/signalProcessing';
+import { CAMERA_EXPOSURE_RECOVERY_DEFAULTS, CAPTURE_TIMING_DEFAULTS, OPTICAL_ANALYSIS_DEFAULTS, PULSE_SOURCE_RANKING, SPATIAL_OBSERVATION_DEFAULTS, DSP_CONSTANTS } from '../../config/signalProcessing';
 import {
   AdaptivePixelRoi,
   type AdaptivePixelRoiFrame,
   redSeriesCoefficientOfVariation,
 } from '../../lib/signal/adaptivePixelRoi';
 import { FrameCadence } from '../../lib/device/frameCadence';
+import { PulseSourceRanker, type PulseSourceContext } from './PulseSourceRanker';
 import { CardiacModeLockIn, type CardiacModeReading } from '../../lib/finger/cardiacModeLockIn';
 import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '../../lib/finger/fingerMotionContinuity';
 import {
@@ -98,6 +99,8 @@ interface ROIMetrics {
   /** DC rojo de los píxeles de tejido. */
   tissueRed: number;
   clippedRatio: number;
+  /** Fracción de píxeles del cuadro bajo el corte oscuro. */
+  darkRatio: number;
   roiX: number;
   roiY: number;
   roiH: number;
@@ -149,6 +152,18 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private readonly rawBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
   private readonly filteredBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
   private readonly filteredTimestampBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
+  /**
+   * Mezcla FIJA rojo/verde filtrada: referencia de amplitud. La perfusión (y
+   * con ella el modelo de presión y las puertas de PI) se mide siempre aquí,
+   * para que un cambio de fuente de pulso no altere su escala.
+   */
+  private readonly referenceFilteredBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
+  private referenceBandpass: BandpassFilter;
+  private lastRawReferenceValue = 0;
+  private hasLastRawReference = false;
+  /** Competencia entre fuentes de pulso (rojo, verde, mezcla fija). */
+  private readonly sourceRanker = new PulseSourceRanker();
+  private readonly sourceContext: PulseSourceContext = { redClip: 0, greenClip: 0, motion: 0, frozen: false };
   private readonly redBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
   private readonly greenBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
   private readonly blueBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
@@ -309,6 +324,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   ) {
     // Pulso (HR): 0.5-4.5Hz â€” rango cardÃ­aco estÃ¡ndar, 4Âº orden para mejor rechazo
     this.bandpassFilter = new BandpassFilter(this.estimatedSampleRate, 4.5);
+    this.referenceBandpass = new BandpassFilter(this.estimatedSampleRate, 4.5);
     // MorfologÃ­a (BP): 0.5-8Hz â€” preserva escotadura dicrÃ³tica y forma completa del pulso
     this.morphBandpassFilter = new BandpassFilter(this.estimatedSampleRate, 8.0);
   }
@@ -633,14 +649,26 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
     // Observaciones normalizadas en soporte común. La mezcla queda fija: no
     // cambia escala/offset en función de la fase ni de la colocación.
-    const observedPulse = (observed.red.pulse * (1 - OPTICAL_ANALYSIS_DEFAULTS.greenWeight) +
+    const referencePulse = (observed.red.pulse * (1 - OPTICAL_ANALYSIS_DEFAULTS.greenWeight) +
       observed.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.greenWeight);
+    // Competencia de fuentes: el peso del verde sigue a la candidata con mejor
+    // SQI, con histéresis y fundido. Durante un relevo regional no se puntúa
+    // (la observación viene de otra región) y se conserva la fuente elegida.
+    const greenWeight = transfer
+      ? this.sourceRanker.greenWeight
+      : this.sourceRanker.observe(
+          observed.red.pulse, observed.green.pulse, timestamp,
+          this.updateSourceContext(roi, motionArtifact),
+        );
+    const observedPulse = greenWeight === OPTICAL_ANALYSIS_DEFAULTS.greenWeight
+      ? referencePulse
+      : observed.red.pulse * (1 - greenWeight) + observed.green.pulse * greenWeight;
     // Con pulso coherente DEMOSTRADO, el filtro espacial adaptado del campo
     // sustituye (mezcla gradual, sin escalón de fuente) a la mediana por región:
     // los saltos/rampas de AE por debajo de maxLogStep no se cuelan en el pulso.
     const pulse = this.blendFieldPulse(observedPulse, timestamp);
     const pulseSource = { value: pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain,
-      label: 'SPATIAL_RG', strength: Math.abs(pulse) * 1000 };
+      label: `SPATIAL_${this.sourceRanker.active}`, strength: Math.abs(pulse) * 1000 };
     const morphSource = observed.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain;
 
     const jitterScale =
@@ -663,6 +691,19 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
     this.lastRawPulseValue = boundedPulse;
     this.hasLastRawPulse = true;
+
+    // Referencia de amplitud: misma cadena (ganancia, atenuación y límite de
+    // pendiente) sobre la mezcla fija.
+    const referenceValue = referencePulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain * jitterScale;
+    let boundedReference = referenceValue;
+    if (this.hasLastRawReference) {
+      const dR = referenceValue - this.lastRawReferenceValue;
+      if (Math.abs(dR) > maxDelta) {
+        boundedReference = this.lastRawReferenceValue + Math.sign(dR) * (maxDelta + Math.log1p(Math.abs(dR) - maxDelta));
+      }
+    }
+    this.lastRawReferenceValue = boundedReference;
+    this.hasLastRawReference = true;
 
     let boundedMorph = morphValue;
     if (this.hasLastRawMorph) {
@@ -692,6 +733,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     endFilt();
     this.filteredBuffer.push(filtered);
     this.filteredTimestampBuffer.push(timestamp);
+    this.referenceFilteredBuffer.push(this.referenceBandpass.filter(boundedReference));
     // Fractional cardiac-band AC, before display AGC. Unfiltered channel drift
     // and raw scene CV cannot establish pulsatile perfusion.
     this.cachedPI = this.calculateCardiacPerfusion(timestamp);
@@ -757,6 +799,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       timestampJitterMs: this.cadence.jitterMs,
       skewness: this.cachedSkewness,
       relativePower: this.cachedRelativePower,
+      clipLowRatio: roi.darkRatio,
+      pressureState: this.lastPlacementEvidence?.pressure ?? 'NONE',
+      pressureDeviation: this.pressureDeviation(),
     };
 
     this.cachedSqi = SignalQualityIndex.calculate(metrics);
@@ -821,7 +866,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         `roi=${(snap.stages.roi?.p95 ?? 0).toFixed(2)}ms ` +
         `filt=${(snap.stages.bandpass?.p95 ?? 0).toFixed(2)}ms ` +
         `sqi=${(snap.stages.sqi?.p95 ?? 0).toFixed(2)}ms ` +
-        `missed=${this.cadence.missedFrames} drop=${(this.cadence.dropRatio * 100).toFixed(1)}%`
+        `missed=${this.cadence.missedFrames} drop=${(this.cadence.dropRatio * 100).toFixed(1)}% ` +
+        `src=${this.sourceRanker.active}/${this.sourceRanker.reason} w=${this.sourceRanker.greenWeight.toFixed(2)} ` +
+        `clipHi=${(roi.clippedRatio * 100).toFixed(0)}% clipLo=${(roi.darkRatio * 100).toFixed(0)}% P=${metrics.pressureState}`
       );
     }
 
@@ -846,6 +893,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         SignalQualityIndex.isAdequateForLiveVitals(rawSqiOut, perfusionIndex)),
       pulsatilityValue: this.contactState === 'STABLE_CONTACT' ? perfusionIndex : 0,
     });
+    const sourceRanking = this.sourceRanker.snapshot();
     diagnostics.continuity.valid = this.analysisValid && signalPathActive;
     if (!signalPathActive && this.analysisValid) diagnostics.continuity.reason = 'NO_CARDIAC_EVIDENCE';
     if (!transfer && diagnostics.continuity.valid && fingerUi &&
@@ -876,6 +924,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       accelRespiration: accelRespiration ?? undefined,
       diagnostics: {
         ...diagnostics,
+        sourceRanking,
         sqm: {
           sqi: rawSqiOut,
           perfusionIndex: perfusionIndex,
@@ -888,6 +937,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           fpsEffective: this.estimatedSampleRate,
           frameDropRatio: this.cadence.dropRatio,
           timestampJitterMs: this.cadence.jitterMs,
+          clipLowRatio: roi.darkRatio,
+          pressureState: metrics.pressureState,
+          pressureDeviation: metrics.pressureDeviation,
+          activeSource: sourceRanking.active,
+          sqiBySource: sourceRanking.sqiBySource,
         } as SignalQualityMetrics,
       },
     });
@@ -907,6 +961,33 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const step = dt / (up ? P.BLEND_IN_MS : P.BLEND_OUT_MS);
     this.pulseFieldBlend = clamp(this.pulseFieldBlend + (up ? step : -step), 0, 1);
     return observed;
+  }
+
+  /** Distancia [0..1] del cursor de presión al punto óptimo (0.5). */
+  private pressureDeviation(): number {
+    const evidence = this.lastPlacementEvidence;
+    if (!evidence || evidence.pressure === 'NONE') return 0;
+    return clamp(Math.abs(evidence.pressureScore - 0.5) * 2, 0, 1);
+  }
+
+  /**
+   * Evidencia por canal para el ranking de fuentes. Rojo: recorte del cuadro y
+   * tejido cerca del techo (respuesta comprimida). Verde: nivel cerca del piso
+   * de cuantización. Con artefacto o presión excesiva no se cambia de fuente:
+   * los puntajes no describen el pulso.
+   */
+  private updateSourceContext(roi: ROIMetrics, motionArtifact: boolean): PulseSourceContext {
+    const C = PULSE_SOURCE_RANKING;
+    const clip = 1 - SignalQualityIndex.clipHighFactor(roi.clippedRatio);
+    const headroom = clamp(
+      (roi.tissueRed - C.redHeadroomStart) / (VITAL_THRESHOLDS.PIXEL_ROI.SATURATION_RED - C.redHeadroomStart), 0, 1);
+    const dark = clamp((C.greenDarkOk - roi.rawGreen) / (C.greenDarkOk - C.greenDarkFloor), 0, 1);
+    const ctx = this.sourceContext;
+    ctx.redClip = Math.max(clip, headroom);
+    ctx.greenClip = Math.max(clip * 0.5, dark);
+    ctx.motion = Math.max(this.motionScore, this.signalMotionScore);
+    ctx.frozen = motionArtifact || this.lastPlacementEvidence?.pressure === 'HEAVY';
+    return ctx;
   }
 
   private getFingerConfirmFrames(): number {
@@ -1391,6 +1472,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     if (Math.abs(estimatedFps - this.estimatedSampleRate) > 2) {
       this.estimatedSampleRate = estimatedFps;
       this.bandpassFilter.setSampleRate(this.estimatedSampleRate);
+      this.referenceBandpass.setSampleRate(this.estimatedSampleRate);
+      this.sourceRanker.setSampleRate(this.estimatedSampleRate);
       this.morphBandpassFilter.setSampleRate(this.estimatedSampleRate);
       this.signalSplitter.setSampleRate(this.estimatedSampleRate);
     }
@@ -1410,6 +1493,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       perfusedFraction: frame.perfusionRatio,
       tissueRed: frame.tissueRed,
       clippedRatio: frame.excludedSaturated / Math.max(1, frame.sampledPixels),
+      darkRatio: frame.excludedUnderexposed / Math.max(1, frame.sampledPixels),
       roiX: frame.roiX,
       roiY: frame.roiY,
       roiW: frame.roiW,
@@ -1433,6 +1517,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastRawMorphValue = 0;
     this.rawBuffer.reset(); this.filteredBuffer.reset();
     this.filteredTimestampBuffer.reset();
+    this.referenceFilteredBuffer.reset(); this.referenceBandpass.reset();
+    this.hasLastRawReference = false; this.lastRawReferenceValue = 0;
+    this.sourceRanker.breakSegment();
     this.redBuffer.reset(); this.greenBuffer.reset(); this.blueBuffer.reset();
     this.colorPathSuspended = false;
     this.bandpassFilter.reset(); this.morphBandpassFilter.reset(); this.signalSplitter.reset();
@@ -1541,7 +1628,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private calculateCardiacPerfusion(timestamp: number): number {
     const values = this.perfusionValueScratch;
     const times = this.perfusionTimeScratch;
-    const length = this.filteredBuffer.copyTailInto(values, this.filteredBuffer.length);
+    const length = this.referenceFilteredBuffer.copyTailInto(values, this.referenceFilteredBuffer.length);
     this.filteredTimestampBuffer.copyTailInto(times, length);
     const cutoff = timestamp - OPTICAL_ANALYSIS_DEFAULTS.perfusionWindowMs;
     let first = length - 1;
@@ -1577,6 +1664,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.rawBuffer.reset();
     this.filteredBuffer.reset();
     this.filteredTimestampBuffer.reset();
+    this.referenceFilteredBuffer.reset();
+    this.referenceBandpass.reset();
+    this.hasLastRawReference = false;
+    this.lastRawReferenceValue = 0;
+    this.sourceRanker.reset();
     this.redBuffer.reset();
     this.greenBuffer.reset();
     this.blueBuffer.reset();
@@ -1644,6 +1736,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastOpticalContactMs = 0;
     this.resetMotionAcquisition();
     this.bandpassFilter.setSampleRate(this.estimatedSampleRate);
+    this.referenceBandpass.setSampleRate(this.estimatedSampleRate);
+    this.sourceRanker.setSampleRate(this.estimatedSampleRate);
     this.morphBandpassFilter.setSampleRate(this.estimatedSampleRate);
     Object.assign(this.acquisitionState, createAcquisitionState());
   }
@@ -1944,7 +2038,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     return {
       pixelStride: this.pixelStride,
       estimatedSampleRate: this.estimatedSampleRate,
-      activeSource: 'SPATIAL_RG',
+      activeSource: `SPATIAL_${this.sourceRanker.active}`,
       config: { ...this.backpressureConfig },
     };
   }

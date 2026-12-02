@@ -8,4 +8,10 @@
 
 # Pendiente (fuera de Fase 1)
 - [ ] Telemetría `perf_snapshots.stages`: los tiempos por etapa se miden en el Worker y el flush lee el hilo principal.
-- [ ] Fase 2: modelo de presión en SQI, ranking multicanal y penalización graduada de clipping.
+- [ ] Panel técnico en vivo (fuente activa, puntaje por fuente, recorte, presión): los datos ya salen en `diagnostics`, falta mostrarlos.
+
+# Fase 2: presión, ranking de fuentes y recorte graduado
+- [x] Presión del modelo transmural dentro del SQI (graduada; excesiva con tope bajo el umbral clínico).
+- [x] Ranking de fuentes de pulso (rojo, verde, mezcla) con histéresis y fundido.
+- [x] Penalización graduada del recorte alto y bajo en el SQI.
+- [ ] Validación en dispositivo físico de los umbrales nuevos.

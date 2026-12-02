@@ -211,4 +211,45 @@ describe('PPGSignalProcessor', () => {
       expect(proc.getBackpressureState().pixelStride).toBeGreaterThan(3);
     });
   });
+
+  describe('ranking de fuentes y presión en la calidad', () => {
+    const feed = (frames: number, green: (i: number) => number) => {
+      for (let i = 0; i < frames; i++) {
+        const red = Math.round(180 + 8 * Math.sin(2 * Math.PI * 1.2 * (i / 30)));
+        processFrameAt30Fps(makeFrame(64, 64, red, green(i), 70));
+      }
+    };
+
+    it('publica la fuente activa, el puntaje por fuente y el estado de presión', () => {
+      feed(240, (i) => Math.round(90 + 4 * Math.sin(2 * Math.PI * 1.2 * (i / 30))));
+      const last = signals[signals.length - 1];
+      const ranking = last.diagnostics?.sourceRanking;
+      expect(ranking).toBeDefined();
+      expect(['RED', 'GREEN', 'RG']).toContain(ranking!.active);
+      expect(Object.keys(ranking!.sqiBySource).sort()).toEqual(['GREEN', 'RED', 'RG']);
+      expect(last.diagnostics?.sqm?.activeSource).toBe(ranking!.active);
+      expect(['NONE', 'LIGHT', 'IDEAL', 'HEAVY']).toContain(last.diagnostics?.sqm?.pressureState);
+      expect(last.diagnostics?.sqm?.clipLowRatio).toBe(0);
+    });
+
+    it('si el verde es ruido, el rojo releva a la mezcla sin escalón en la perfusión', () => {
+      // Ruido determinista de ±3 cuentas en el verde (sin componente cardíaca).
+      let state = 2024;
+      feed(600, () => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return 90 + Math.round((state / 0xffffffff - 0.5) * 6);
+      });
+      const ranked = signals.filter((s) => s.diagnostics?.sourceRanking);
+      const last = ranked[ranked.length - 1];
+      expect(last.diagnostics!.sourceRanking!.active).toBe('RED');
+      expect(last.diagnostics!.sourceRanking!.greenWeight).toBe(0);
+
+      // La perfusión se mide sobre la mezcla fija: el cambio de fuente no la mueve.
+      const switchAt = ranked.findIndex((s) => s.diagnostics!.sourceRanking!.active === 'RED');
+      const before = ranked[switchAt - 30].perfusionIndex ?? 0;
+      const after = last.perfusionIndex ?? 0;
+      expect(before).toBeGreaterThan(0);
+      expect(Math.abs(after - before) / before).toBeLessThan(0.15);
+    });
+  });
 });

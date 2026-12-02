@@ -25,6 +25,34 @@ export const OPTICAL_ANALYSIS_DEFAULTS = {
   perfusionWindowMs: 2500, minObservedPerfusionMs: 1000,
 };
 
+/**
+ * Competencia entre fuentes de pulso (rojo, verde, mezcla fija). Los márgenes
+ * y tiempos son la histéresis: una ventaja pequeña o breve no cambia la fuente.
+ */
+export const PULSE_SOURCE_RANKING = {
+  bandHighHz: 4.5,
+  windowMs: 4_000, minWindowMs: 2_500, settleMs: 1_000, segmentGapMs: 1_000,
+  refreshEveryFrames: 8,
+  minBpm: 40, maxBpm: 200,
+  /** Puntaje: periodicidad, fracción de potencia en banda y amplitud pulsátil. */
+  periodicityWeight: 0.5, periodicityFloor: 0.2, periodicitySpan: 0.6,
+  bandWeight: 0.3, bandRatioGood: 0.6,
+  amplitudeWeight: 0.2, perfusionFloor: 0.00012, perfusionSpan: 0.002,
+  minRms: 1e-7,
+  /** Penalizaciones multiplicativas. */
+  minCrossingsPerSecond: 1, maxCrossingsPerSecond: 7, zeroCrossWeight: 0.7,
+  driftFree: 2, driftSpan: 8, driftWeight: 0.6,
+  motionFree: 0.22, motionSpan: 0.55, motionWeight: 0.5,
+  stabilitySpan: 0.5, stabilityFloor: 0.7, scoreAlpha: 0.35,
+  /** Histéresis del cambio de fuente. */
+  minSwitchSqi: 0.3, switchMargin: 0.1, switchRatio: 1.25,
+  dwellMs: 3_000, holdMs: 6_000,
+  /** Fundido entre mezclas. */
+  crossfadeMs: 1_500, maxStepMs: 100,
+  /** Recorte por canal: rojo cerca del techo, verde cerca del piso de cuantización. */
+  redHeadroomStart: 238, greenDarkFloor: 4, greenDarkOk: 16,
+};
+
 /** Recuperación óptica previa al bloqueo manual, sin presuponer marca de cámara. */
 export const CAMERA_EXPOSURE_RECOVERY_DEFAULTS = {
   clippingDwellMs: 600,

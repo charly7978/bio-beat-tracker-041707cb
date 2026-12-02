@@ -235,6 +235,31 @@ export const VITAL_THRESHOLDS = {
     STABLE_MAX_NO_PULSE_FRAMES: 30,
     MAX_MOTION: 0.75,
     MAX_JITTER_MS: 55,
+    /**
+     * Recorte en el SQI, graduado. Los píxeles recortados ya están excluidos de
+     * la señal, pero cada uno es área útil perdida y vecindad comprimida: el
+     * factor baja en rampa desde FREE hasta SEVERE y sigue hasta HARD.
+     * Con SEVERE (misma fracción que declara la captura SATURADA) el SQI ya no
+     * puede alcanzar MIN_FOR_CLINICAL.
+     */
+    CLIP_HIGH_FREE: 0.10,
+    CLIP_HIGH_SEVERE: 0.50,
+    CLIP_HIGH_SEVERE_FACTOR: 0.40,
+    CLIP_HIGH_HARD: 0.80,
+    CLIP_HIGH_HARD_FACTOR: 0.10,
+    /** Píxeles por debajo del corte oscuro: lente a medio cubrir. Más suave. */
+    CLIP_LOW_FREE: 0.30,
+    CLIP_LOW_SEVERE: 0.80,
+    CLIP_LOW_SEVERE_FACTOR: 0.60,
+    /**
+     * Presión en el SQI (veredicto del modelo transmural, nunca uno paralelo).
+     * Excesiva: el lecho capilar está colapsado, la onda no es representativa →
+     * penalización fuerte y tope por debajo de MIN_FOR_CLINICAL. Insuficiente:
+     * acoplamiento pobre → penalización leve, sin tope.
+     */
+    PRESSURE_HEAVY_MAX_PENALTY: 0.60,
+    PRESSURE_HEAVY_SQI_CAP: 45,
+    PRESSURE_LIGHT_MAX_PENALTY: 0.20,
     /** Frames con dedo candidato antes de STABLE (≈0,53 s @ 30 fps) */
     STABLE_FRAMES_REQ: 16,
     /** EMA del SQI mostrado en UI (0–1 por frame) */

@@ -57,6 +57,15 @@ export interface SignalQualityMetrics {
   hjorthComplexity?: number;
   /** Potencia relativa en banda cardíaca 0.5-4Hz (0-1) */
   relativePower?: number;
+  /** Fracción de píxeles del cuadro por debajo del corte oscuro [0..1]. */
+  clipLowRatio?: number;
+  /** Veredicto de presión del modelo transmural. */
+  pressureState?: 'NONE' | 'LIGHT' | 'IDEAL' | 'HEAVY';
+  /** Distancia al punto óptimo de presión [0..1] (0 = óptimo). */
+  pressureDeviation?: number;
+  /** Fuente de pulso activa y puntaje [0..1] de cada candidata. */
+  activeSource?: 'RED' | 'GREEN' | 'RG';
+  sqiBySource?: { RED: number; GREEN: number; RG: number };
 }
 
 export interface CalibrationInfo {

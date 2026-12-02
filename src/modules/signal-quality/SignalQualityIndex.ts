@@ -34,6 +34,38 @@ export function createDiagnosticStatusState(): DiagnosticStatusState {
  */
 export class SignalQualityIndex {
   /**
+   * Factor [0..1] por recorte alto: 1 hasta CLIP_HIGH_FREE, rampa hasta
+   * CLIP_HIGH_SEVERE y continúa hasta CLIP_HIGH_HARD. Monótono y continuo.
+   */
+  static clipHighFactor(ratio: number): number {
+    const Q = VITAL_THRESHOLDS.QUALITY;
+    if (!(ratio > Q.CLIP_HIGH_FREE)) return 1;
+    if (ratio <= Q.CLIP_HIGH_SEVERE) {
+      const t = (ratio - Q.CLIP_HIGH_FREE) / (Q.CLIP_HIGH_SEVERE - Q.CLIP_HIGH_FREE);
+      return 1 - t * (1 - Q.CLIP_HIGH_SEVERE_FACTOR);
+    }
+    const t = clamp((ratio - Q.CLIP_HIGH_SEVERE) / (Q.CLIP_HIGH_HARD - Q.CLIP_HIGH_SEVERE), 0, 1);
+    return Q.CLIP_HIGH_SEVERE_FACTOR - t * (Q.CLIP_HIGH_SEVERE_FACTOR - Q.CLIP_HIGH_HARD_FACTOR);
+  }
+
+  /** Factor [0..1] por píxeles bajo el corte oscuro (lente a medio cubrir). */
+  static clipLowFactor(ratio: number): number {
+    const Q = VITAL_THRESHOLDS.QUALITY;
+    if (!(ratio > Q.CLIP_LOW_FREE)) return 1;
+    const t = clamp((ratio - Q.CLIP_LOW_FREE) / (Q.CLIP_LOW_SEVERE - Q.CLIP_LOW_FREE), 0, 1);
+    return 1 - t * (1 - Q.CLIP_LOW_SEVERE_FACTOR);
+  }
+
+  /** Factor [0..1] por presión, graduado por la distancia al punto óptimo. */
+  static pressureFactor(state: SignalQualityMetrics['pressureState'], deviation: number): number {
+    const Q = VITAL_THRESHOLDS.QUALITY;
+    const d = clamp(Number.isFinite(deviation) ? deviation : 0, 0, 1);
+    if (state === 'HEAVY') return 1 - Q.PRESSURE_HEAVY_MAX_PENALTY * d;
+    if (state === 'LIGHT') return 1 - Q.PRESSURE_LIGHT_MAX_PENALTY * d;
+    return 1;
+  }
+
+  /**
    * Calcula el SQI unificado (0-100)
    */
   static calculate(metrics: SignalQualityMetrics): number {
@@ -103,6 +135,15 @@ export class SignalQualityIndex {
                   (pVal > 0.22 && perfusionIndex > 0.0005 ? 6 : 0);
     score += bonus;
 
+    // Recorte y presión multiplican el total: ni un pulso fuerte ni los bonos
+    // pueden compensar un sensor recortado o un lecho capilar colapsado.
+    score *= this.clipHighFactor(saturationRatio) *
+      this.clipLowFactor(metrics.clipLowRatio ?? 0) *
+      this.pressureFactor(metrics.pressureState, metrics.pressureDeviation ?? 0);
+    if (metrics.pressureState === 'HEAVY') {
+      score = Math.min(score, VITAL_THRESHOLDS.QUALITY.PRESSURE_HEAVY_SQI_CAP);
+    }
+
     return Math.round(clamp(score, 0, 100));
   }
 
@@ -140,6 +181,11 @@ export class SignalQualityIndex {
       hjorthMobility: base.hjorthMobility,
       hjorthComplexity: base.hjorthComplexity,
       relativePower: base.relativePower,
+      clipLowRatio: base.clipLowRatio,
+      pressureState: base.pressureState,
+      pressureDeviation: base.pressureDeviation,
+      activeSource: base.activeSource,
+      sqiBySource: base.sqiBySource,
     };
 
     if (typeof base.sqi !== 'number' || base.sqi <= 0) {

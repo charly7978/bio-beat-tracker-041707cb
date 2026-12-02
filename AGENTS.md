@@ -26,6 +26,7 @@ PPG por contacto (dedo sobre cámara trasera + flash) en Vite + React 18 + TS, c
 - **Cadencia en el hilo del DSP**: fps/jitter/cuadros perdidos salen de `FrameCadence` dentro de `PPGSignalProcessor` (timestamp de muestra). `ppgPerf` tiene una instancia por hilo: no leas en uno lo que se registra en el otro. La contrapresión exige cuadros perdidos; una cámara lenta pero regular no la activa.
 - **Re-sintonía de filtros**: `setSampleRate` de los IIR conserva el estado bajo `DSP_CONSTANTS.SAMPLE_RATE_RETUNE_RESET_FRACTION`; para estado limpio llama `reset()` explícito.
 - **Lente y registro**: `selectTorchCapableStream` solo cambia de cámara si la lente por defecto publica capacidades sin torch (libera antes de abrir otra). Todo `applyConstraints` deja su resultado verificado en `ConstraintLedger` (`getDiagnostics()`).
+- **Fuentes de pulso**: `PulseSourceRanker` solo mueve el peso del verde (fundido, con histéresis); PI y presión se miden en la mezcla fija de referencia. Recorte y presión multiplican el SQI con factores de `VITAL_THRESHOLDS.QUALITY`.
 - Todo control ISP va capability-gated y best-effort (`advanced`, nunca `exact`): iOS Safari no implementa modos manuales ni `getCapabilities` completo (Firefox tampoco), el torch iOS <17.5 no existe y Safari 18 devuelve `getSettings().torch` stale. `CameraView` ya prueba 4 sintaxis de torch y verifica con settings — no simplificar.
 
 ## Reglas del pipeline (heredadas y vigentes)
