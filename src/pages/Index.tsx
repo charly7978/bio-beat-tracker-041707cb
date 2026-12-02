@@ -21,6 +21,7 @@ import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
 import { isNative } from "@/lib/device/platform";
 import type { ContactState } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
+import { useSessionRecorder } from '@/hooks/useSessionRecorder';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
@@ -169,10 +170,32 @@ const Index = () => {
   const setSessionResultsVisible = session.setLocalShowResults;
 
   // Conectar handleSignalRealtime al pipeline
+  const recorder = useSessionRecorder(() => cameraRef.current?.getDiagnostics?.() ?? {});
+  const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
+  const routeSignal = router.handleSignalRealtime;
+  const recorderVitalsRef = router.vitalSignsRef;
   useEffect(() => {
-    setSignalCallback(router.handleSignalRealtime);
+    setSignalCallback((signal) => {
+      // El grabador solo copia el cuadro; la medición sigue su camino intacta.
+      recordFrame(signal, recorderVitalsRef.current.heartRate.value);
+      routeSignal(signal);
+    });
     return () => setSignalCallback(null);
-  }, [setSignalCallback, router.handleSignalRealtime]);
+  }, [setSignalCallback, routeSignal, recordFrame, recorderVitalsRef]);
+
+  // Una grabación por medición: empieza y termina con ella.
+  const wasMonitoringRef = useRef(false);
+  const finalVitals = router.vitalSigns;
+  useEffect(() => {
+    if (session.isMonitoring === wasMonitoringRef.current) return;
+    wasMonitoringRef.current = session.isMonitoring;
+    if (session.isMonitoring) { startRecording(); return; }
+    finishRecording({
+      heartRate: { value: finalVitals.heartRate.value, status: finalVitals.heartRate.status },
+      spo2: { value: finalVitals.spo2.value, status: finalVitals.spo2.status },
+      bloodPressure: { value: finalVitals.bloodPressure.value, status: finalVitals.bloodPressure.status },
+    });
+  }, [session.isMonitoring, startRecording, finishRecording, finalVitals]);
 
   // Sincronizar isMonitoringRef
   useEffect(() => {

@@ -239,6 +239,55 @@ export type Database = {
         }
         Relationships: []
       }
+      ppg_recordings: {
+        Row: {
+          app_version: string | null
+          byte_size: number
+          created_at: string
+          duration_ms: number
+          encoding: string
+          format_version: number
+          id: string
+          sample_count: number
+          sample_rate_hz: number
+          started_at: string
+          storage_path: string
+          summary: NonNullable<Json>
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          app_version?: string | null
+          byte_size?: number
+          created_at?: string
+          duration_ms?: number
+          encoding?: string
+          format_version?: number
+          id?: string
+          sample_count?: number
+          sample_rate_hz?: number
+          started_at: string
+          storage_path: string
+          summary?: NonNullable<Json>
+          user_id: string
+        }
+        Update: {
+          app_version?: string | null
+          byte_size?: number
+          created_at?: string
+          duration_ms?: number
+          encoding?: string
+          format_version?: number
+          id?: string
+          sample_count?: number
+          sample_rate_hz?: number
+          started_at?: string
+          storage_path?: string
+          summary?: NonNullable<Json>
+          user_id?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           created_at: string

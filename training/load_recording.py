@@ -1,0 +1,50 @@
+"""Lee grabaciones de sesión reales (.bbr / .bbr.gz) de Bio Beat Tracker.
+
+Uso:
+    python load_recording.py carpeta_o_archivo [...]
+
+Como módulo:
+    from load_recording import load_recording
+    header, columns = load_recording("20261202010000-ab12cd34.bbr.gz")
+    columns["pulse"], columns["clip_high"], columns["pressure_state"], ...
+
+Las columnas de estado (contact_state, active_source, pressure_state,
+motion_model_state) son índices dentro de header["enums"].
+"""
+import gzip
+import json
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+
+
+def load_recording(path):
+    raw = Path(path).read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    if raw[:4] != b"BBR1":
+        raise ValueError(f"{path}: no es una grabación de sesión")
+    (header_len,) = struct.unpack_from("<I", raw, 4)
+    header = json.loads(raw[8:8 + header_len].decode("utf-8"))
+    rows = header["rows"]
+    data = np.frombuffer(raw, dtype="<f4", offset=8 + header_len, count=rows * len(header["columns"]))
+    table = data.reshape(len(header["columns"]), rows)
+    return header, {name: table[i] for i, name in enumerate(header["columns"])}
+
+
+def iter_recordings(*paths):
+    for entry in paths:
+        entry = Path(entry)
+        files = sorted(entry.glob("**/*.bbr*")) if entry.is_dir() else [entry]
+        for file in files:
+            yield file, *load_recording(file)
+
+
+if __name__ == "__main__":
+    for file, header, columns in iter_recordings(*sys.argv[1:]):
+        s = header["summary"]
+        print(f"{file.name}: {s['rows']} cuadros, {s['durationMs'] / 1000:.1f} s, "
+              f"{s['sampleRateHz']:.1f} Hz, canal {s['sourceFraction']}, "
+              f"recorte alto {s['clipHighMean']:.3f}, presión {s['pressureFraction']}")

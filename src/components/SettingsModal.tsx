@@ -22,6 +22,7 @@ import {
 import { supabase } from '@/integrations/supabase/client';
 import { clearLocalMeasurements, decryptLocalMeasurements } from '@/hooks/useSaveMeasurement';
 import { toast } from '@/hooks/use-toast';
+import { SessionRecordingSettings } from '@/components/SessionRecordingSettings';
 import { createLogger } from '@/utils/logger';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
 
@@ -754,6 +755,8 @@ export function SettingsModal({
                   LIMPIAR
                 </button>
               </div>
+
+              <SessionRecordingSettings signedIn={!!currentUser} />
 
               <div className="space-y-2 max-h-[50vh] overflow-y-auto pr-1">
                 {history.length > 0 ? (

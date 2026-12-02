@@ -17,6 +17,10 @@ export interface ProcessedSignal {
   timestamp: number;
   rawValue: number;
   filteredValue: number;
+  /** Pulso pasabanda ANTES del cancelador de micromovimiento (para grabación/entrenamiento). */
+  cancellerInput?: number;
+  /** Referencias de movimiento del cuadro: centroide x/y, cobertura, aceleración x/y/z sin gravedad. */
+  motionReferences?: number[];
   /** Realce exclusivamente visual, excluido de estimadores y SQI. */
   displayValue?: number;
   /** SeÃ±al verde suavizada para morfologÃ­a PA (menos AGC que HR) */
