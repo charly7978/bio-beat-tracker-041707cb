@@ -188,8 +188,12 @@ export class FingerExposureRecovery {
     }
     this.uncoveredSinceMs = null;
     if (this.status === 'unsupported' || this.status === 'blocked') return Promise.resolve();
+    // El recorte se decide por la FRACCIÓN de píxeles saturados. Exigir además
+    // que la media del tejido llegara al nivel de saturación era contradictorio:
+    // con 65 % recortado y el resto en ~239 la media queda en ~248 y la
+    // recuperación nunca arrancaba (50 s saturado en una sesión real).
     const clippedFinger = p.sealRatio >= VITAL_THRESHOLDS.PRESSURE.COVER_GOOD &&
-      p.tissueRed >= VITAL_THRESHOLDS.PIXEL_ROI.SATURATION_RED && p.clippedRatio >= C.clippedFraction;
+      p.tissueRed >= C.clippedTissueRedMin && p.clippedRatio >= C.clippedFraction;
     if (!clippedFinger) {
       this.clippingSinceMs = null;
       this.previousImage = null;

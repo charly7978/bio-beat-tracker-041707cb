@@ -90,6 +90,8 @@ export const CAMERA_EXPOSURE_RECOVERY_DEFAULTS = {
   maxAttempts: 6,
   maxNoProgressAttempts: 2,
   clippedFraction: 0.5,
+  /** Rojo medio del tejido a partir del cual el recorte es del dedo iluminado, no de un reflejo. */
+  clippedTissueRedMin: 225,
   stepEv: 0.5,
   minImageLevelProgress: 3,
   minClippedFractionProgress: 0.05,

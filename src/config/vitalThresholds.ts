@@ -414,14 +414,22 @@ export const VITAL_THRESHOLDS = {
     HP_HZ: 0.5,
     LP_HZ: 5.0,
     DC_HZ: 0.35,
-    STEP_MIN_OD: 0.02,
+    /*
+     * Salto fotométrico por cuadro (a 30 fps; escala con dt). Debe quedar por
+     * encima de la subida sistólica más empinada: en un canal oscuro un pulso
+     * real cambia 0,03–0,055 OD en un cuadro, y con 0,02 esa subida se
+     * descartaba como "escalón" en cada latido (medido en sesiones reales).
+     */
+    STEP_MIN_OD: 0.06,
     STEP_MAD_FACTOR: 6,
-    STEP_BLANK_OD: 0.025,
+    STEP_BLANK_OD: 0.075,
     STEP_BLANK_MS: 120,
     MAX_GAP_MS: 350,
     TILE_VALID_FRACTION: 0.6,
     TILE_LOW: 6,
     TILE_HIGH: 250,
+    /** Semiancho (cuentas de 8 bits) de la media recortada en torno a la mediana de cada tesela. */
+    TILE_TRIM_COUNTS: 3,
     WINDOW: 128,
     MIN_WINDOW: 72,
     EVAL_EVERY: 3,
@@ -755,6 +763,14 @@ export const VITAL_THRESHOLDS = {
     AC_PEAK_MIN_PI: 0.0016,
     /** Mejora relativa mínima para mover el PI de referencia (anti-deriva). */
     PI_PEAK_MARGIN: 0.02,
+    /** Deriva relativa máxima del DC (rápido vs lento) para aprender el PI de referencia. */
+    PEAK_LEARN_MAX_DC_DRIFT: 0.01,
+    /** PI por encima de esto es un escalón fotométrico, no un pulso: no se aprende. */
+    PI_PLAUSIBLE_MAX: 0.10,
+    /** Olvido por cuadro del PI de referencia hacia el actual ("mejor reciente"). */
+    PI_PEAK_FORGET: 0.006,
+    /** Pulso normalizado (PI/PI_REF) que descarta colapso cuando ya no hay evidencia de fuerza. */
+    HEAVY_RELEASE_PULSE: 1.0,
     /** Fracción del PI de referencia que confirma la salida de colapso. */
     PI_RECOVER: 0.80,
     /** Caída de PI que aún cae dentro del plateau óptimo (histéresis fina). */

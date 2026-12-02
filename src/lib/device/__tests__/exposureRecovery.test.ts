@@ -35,6 +35,15 @@ describe('recuperación universal de exposición antes del lock', () => {
     expect(control.getDiagnostics()).toEqual({ status: 'waiting', reason: 'awaiting-image-response', attempts: 1 });
   });
 
+  it('baja la exposición cuando la mayoría del dedo está recortada aunque la media no llegue al tope', async () => {
+    // Medido en un teléfono real: 65 % de píxeles saturados y el resto en ~239
+    // dejan la media del tejido en ~248, por debajo del nivel de saturación.
+    const control = new FingerExposureRecovery();
+    const c = camera();
+    await feed(control, c.track, 1000, 1600, { sealRatio: 0.9, tissueRed: 248, clippedRatio: 0.65 });
+    expect(c.calls).toEqual([{ advanced: [{ exposureCompensation: -0.5 }] }]);
+  });
+
   it.each(['manual', 'none', ''])('no cambia exposición cuando el modo real es %s', async mode => {
     const control = new FingerExposureRecovery();
     const c = camera({ mode });

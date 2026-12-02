@@ -1,3 +1,6 @@
 # src/modules/signal-processing
 
 - **Cancelador de movimiento**: `MotionArtifactCanceller` (RLS) resta del pulso principal solo lo predicho por referencias de movimiento NO ópticas de intensidad (centroide, cobertura, IMU), con el mismo pasabanda que el pulso; aprende/actúa solo sobre el piso de reposo aprendido y con beneficio medido — una referencia de intensidad o un gate menos estricto cancelaría el latido. Un corte de segmento conserva los pesos; perder el dedo los borra. No toca morfología ni canales del splitter.
+- **Regresión con sesión real**: `__tests__/deviceSessionContact.test.ts` reproduce una medición de teléfono (verde oscuro, cadencia irregular) y exige contacto estable. Todo cambio de umbrales de `CARDIAC_MODE`/`PRESSURE` debe pasarla — los umbrales calibrados solo con señales de laboratorio descartaban la subida sistólica real como "escalón".
+- **Resolución sub-LSB**: las teselas del lock-in usan media recortada alrededor de la mediana, no la mediana entera: en un canal de ~18 cuentas el pulso mide menos de 1 LSB.
+- **Referencia de PI**: el máximo de perfusión se aprende solo con DC quieto y PI plausible, y se olvida lentamente; sembrarlo con el transitorio de apoyo dejaba el veredicto en `HEAVY` toda la sesión.

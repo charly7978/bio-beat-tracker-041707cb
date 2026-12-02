@@ -455,7 +455,18 @@ export class CardiacModeLockIn {
               if (n < this.sampleScratch.length) this.sampleScratch[n++] = v;
             }
           }
-          const med = medianInPlace(this.sampleScratch, n);
+          const median = medianInPlace(this.sampleScratch, n);
+          // Media recortada alrededor de la mediana: la mediana sola es un entero
+          // de 8 bits y, en un canal oscuro (verde ~18 cuentas bajo el flash), un
+          // pulso del 2 % queda por debajo de 1 LSB y se convierte en escalones
+          // de 0,05 OD que el detector de saltos descartaba. Promediar las
+          // muestras cercanas conserva la robustez y recupera resolución sub-LSB.
+          let trimSum = 0, trimCount = 0;
+          for (let i = 0; i < n; i++) {
+            const v = this.sampleScratch[i];
+            if (Math.abs(v - median) <= P.TILE_TRIM_COUNTS) { trimSum += v; trimCount++; }
+          }
+          const med = trimCount > 0 ? trimSum / trimCount : median;
           if (c === 0) medR = med;
           else if (c === 1) medG = med;
           else medB = med;
@@ -1042,9 +1053,12 @@ export class CardiacModeLockIn {
   private computeTimeCoherence(primary: number, z: Float64Array, z1: Float64Array, z2: Float64Array, hz: number, n: number): number {
     const half = Math.floor(n / 2);
     if (half < 8 || n - half < 8) return 0.5;
-    const t1 = this.histTs[this.order[0]];
-    const t2 = this.histTs[this.order[half]];
-    const expected = 2 * Math.PI * hz * (t2 - t1);
+    // Las dos mitades se demodulan contra la MISMA portadora (fase referida a
+    // t0), así que un tono estable en `hz` da la misma fase en ambas: el avance
+    // esperado es 0. Restar además 2π·hz·Δt contaba dos veces la portadora y
+    // dejaba este factor al azar según hz·Δt, anulando la evidencia con el
+    // pulso presente.
+    void hz;
     let sumW = 0, sumCos = 0;
     for (let k = 0; k < N_TILES; k++) {
       const s = k * N_CH + primary;
@@ -1053,7 +1067,7 @@ export class CardiacModeLockIn {
       const re1 = z1[s * 2], im1 = z1[s * 2 + 1];
       const re2 = z2[s * 2], im2 = z2[s * 2 + 1];
       if ((re1 === 0 && im1 === 0) || (re2 === 0 && im2 === 0)) continue;
-      const d = wrapPhase(Math.atan2(im2, re2) - Math.atan2(im1, re1) - expected);
+      const d = wrapPhase(Math.atan2(im2, re2) - Math.atan2(im1, re1));
       sumW += a;
       sumCos += a * Math.cos(d);
     }
@@ -1117,19 +1131,33 @@ export class CardiacModeLockIn {
     // Modulación de la línea base a la frecuencia cardíaca.
     const t0b = this.histTs[start];
     let dcRe = 0, dcIm = 0, dcW = 0;
-    const primary = this.primary;
+    // Canal y amplitud de ESTA evaluación (no los de la anterior).
+    const primary = this.factors.primary;
     for (let k = 0; k < N_TILES; k++) {
       const s = k * N_CH + primary;
       const a = this.tileAmp[k];
       if (a <= P.AMPLITUDE_MIN) continue;
+      // Media ponderada de la línea base: es una OD absoluta (~2,6 en un verde
+      // oscuro). Sin restarla, con cuadros irregulares la ventana no la cancela
+      // y su fuga en `hz` superaba al pulso: el veto quedaba activo siempre.
+      let meanDc = 0, meanW = 0;
+      for (let t = 0; t < n; t++) {
+        const idx = this.order[t] * N_SERIES + s;
+        if (this.histValid[idx] === 0) continue;
+        const w = this.hannFull[t];
+        meanDc += w * this.histDc[idx];
+        meanW += w;
+      }
+      if (meanW > 1e-9) meanDc /= meanW;
       let re = 0, im = 0, wsum = 0;
       for (let t = 0; t < n; t++) {
         const idx = this.order[t] * N_SERIES + s;
         if (this.histValid[idx] === 0) continue;
         const w = this.hannFull[t];
         const phase = 2 * Math.PI * hz * (this.histTs[this.order[t]] - t0b);
-        re += w * this.histDc[idx] * Math.cos(phase);
-        im -= w * this.histDc[idx] * Math.sin(phase);
+        const v = this.histDc[idx] - meanDc;
+        re += w * v * Math.cos(phase);
+        im -= w * v * Math.sin(phase);
         wsum += w;
       }
       if (wsum > 1e-9) {
@@ -1139,8 +1167,15 @@ export class CardiacModeLockIn {
       }
     }
     const dcAmp = dcW > 1e-9 ? Math.hypot(dcRe, dcIm) / dcW : 0;
-    const acAmp = Math.max(1e-9, this.amplitude);
-    const pressureRatio = dcAmp / acAmp;
+    const acAmp = Math.max(1e-9, this.factors.amplitude);
+    // El pasabajos de la línea base deja pasar una parte conocida del propio
+    // pulso (mayor cuanto más lento el corazón). Solo cuenta como modulación de
+    // presión lo que excede esa fuga esperada.
+    const fHp = hz / P.HP_HZ, fLp = hz / P.LP_HZ, fDc = hz / P.DC_HZ;
+    const acGain = (fHp / Math.sqrt(1 + fHp * fHp)) / Math.sqrt(1 + fLp * fLp);
+    const dcGain = 1 / Math.sqrt(1 + fDc * fDc);
+    const expectedLeak = acGain > 1e-6 ? dcGain / acGain : 0;
+    const pressureRatio = Math.max(0, dcAmp / acAmp - expectedLeak);
     this.pressureCoherence = clamp01(
       ramp(pressureRatio, P.PRESSURE_RATIO_MIN, P.PRESSURE_RATIO_GOOD) *
         ramp(dcAmp, P.PRESSURE_MIN_OD, 4 * P.PRESSURE_MIN_OD),

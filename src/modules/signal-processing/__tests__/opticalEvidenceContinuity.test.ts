@@ -61,12 +61,12 @@ describe('optical evidence continuity uses one physical regime', () => {
     try {
       expect(scene.latest.diagnostics?.acquisitionStage).toBe('READY');
       expect(scene.latest.diagnostics?.continuity).toMatchObject({ valid: true, reason: 'OBSERVED' });
-      expect(scene.latest.diagnostics?.cardiacMode).toMatchObject({ proven: false, reason: 'INSUFFICIENT_TISSUE' });
+      // Un pulso real, coherente en todas las teselas, queda demostrado por el campo.
+      expect(scene.latest.diagnostics?.cardiacMode).toMatchObject({ proven: true, reason: 'LOCKED' });
 
       // The right-hand pixels keep the same pulse and texture as before.
       const continued = scene.capture(74);
       const continuity = continued.diagnostics?.continuity;
-      expect(continued.diagnostics?.cardiacMode?.proven).toBe(false);
       expect(continuity?.model?.selectedScore).toBeGreaterThan(0);
       expect(continuity).toMatchObject({
         epoch: scene.latest.diagnostics?.continuity?.epoch,

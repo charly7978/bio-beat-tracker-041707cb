@@ -286,7 +286,9 @@ export function observeTransmuralPressure(
     state.cv = cv;
     state.piFast = pi;
     state.piSlow = pi;
-    state.piPeak = pi;
+    // El máximo de referencia NO se siembra con el primer cuadro: ese PI viene
+    // del transitorio de apoyo/autoexposición y, al ser un máximo, nunca bajaba.
+    state.piPeak = 0;
     state.motion = 1 - clamp01(motionScore / MOTION_BAD);
   } else {
     const aFast = P.EMA_FAST;
@@ -321,16 +323,31 @@ export function observeTransmuralPressure(
   // movimiento para no aprender un máximo espurio ni olvidar el colapso. El DC
   // que acompaña a ese máximo es la referencia de fuerza fisiológicamente
   // correcta: "el DC con el que el pulso fue máximo".
+  //
+  // Solo se aprende con la fotometría quieta y un PI fisiológicamente posible:
+  // mientras el DC todavía se mueve (apoyo del dedo, autoexposición) el AC/DC es
+  // el escalón, no el pulso. Aprenderlo dejaba una referencia 5–10 veces mayor
+  // que el pulso real y el modelo quedaba clavado en "presión excesiva" o
+  // "apoya más" con el dedo quieto y un pulso pleno (medido en sesiones reales).
+  const dcDrift = state.dcSlow > 0
+    ? Math.abs(state.dcFast - state.dcSlow) / state.dcSlow
+    : 1;
+  const photometryQuiet = dcDrift <= P.PEAK_LEARN_MAX_DC_DRIFT;
+  const piPlausible = state.piFast > 0 && state.piFast <= P.PI_PLAUSIBLE_MAX;
+  const canLearnPeak = state.state !== 'HEAVY' && !motionBad && hasContact &&
+    state.frame >= P.MIN_EVIDENCE_FRAMES && photometryQuiet && piPlausible;
   if (
-    state.state !== 'HEAVY' &&
-    !motionBad &&
-    hasContact &&
-    state.frame >= P.MIN_EVIDENCE_FRAMES &&
+    canLearnPeak &&
     (!state.peakLearned || state.piFast > state.piPeak * (1 + P.PI_PEAK_MARGIN))
   ) {
     state.piPeak = Math.max(state.piPeak, state.piFast);
     state.dcAtPeak = state.dcFast;
     state.peakLearned = true;
+  } else if (canLearnPeak && state.piFast < state.piPeak) {
+    // "Mejor RECIENTE": la referencia olvida despacio hacia el pulso actual, así
+    // un máximo viejo no condena el resto de la medición. En HEAVY y con
+    // movimiento queda congelada (no se olvida el colapso).
+    state.piPeak += (state.piFast - state.piPeak) * P.PI_PEAK_FORGET;
   }
 
   // Endurecimiento: si el episodio arrancó con el dedo ya apoyado y el DC se
@@ -415,10 +432,12 @@ export function observeTransmuralPressure(
     candidate = state.state === 'NONE' ? 'NONE' : state.state;
   } else if (state.state === 'HEAVY') {
     // Salida de HEAVY solo con recuperación real del pulso y del blanqueo.
-    candidate =
-      perfusionRatio >= P.PI_RECOVER && blanching <= P.BLANCH_EXIT && !dcHigh
-        ? 'IDEAL'
-        : 'HEAVY';
+    // También se libera cuando ya no hay evidencia de fuerza y el pulso es pleno
+    // en términos absolutos: un lecho capilar colapsado no entrega ese AC/DC.
+    const recovered =
+      perfusionRatio >= P.PI_RECOVER && blanching <= P.BLANCH_EXIT && !dcHigh;
+    const notCollapsed = !forceOk && pulsatility >= P.HEAVY_RELEASE_PULSE;
+    candidate = recovered || notCollapsed ? 'IDEAL' : 'HEAVY';
   } else if (blanchEligible && blanching >= P.BLANCH_ENTER) {
     // El colapso requiere que el auto-exposure ya se haya asentado: declararlo
     // durante el warm-up del AE producía veredictos que el usuario veía cambiar.
