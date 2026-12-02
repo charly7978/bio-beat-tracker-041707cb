@@ -1,5 +1,6 @@
 import type { ProcessedSignal, ProcessingError, SignalProcessor as SignalProcessorInterface, ContactState } from '../../types/signal';
 import { BandpassFilter } from './BandpassFilter';
+import { MotionArtifactCanceller } from './MotionArtifactCanceller';
 import { PPGSignalSplitter } from './PPGSignalSplitter';
 import { createLogger, ppgPerf } from '../../utils/logger';
 import { clamp } from '../../utils/math';
@@ -71,7 +72,7 @@ import {
   type AcquisitionState,
 } from '../../lib/acquisition/AcquisitionStabilizer';
 import { bandLimitedDominantFreq } from './shared/dsp';
-import { IMU_RESPIRATION_DEFAULTS, RESP_SMART_FUSION, RESPIRATION_DEFAULTS } from '../../config/signalProcessing';
+import { IMU_RESPIRATION_DEFAULTS, MOTION_CANCELLER, RESP_SMART_FUSION, RESPIRATION_DEFAULTS } from '../../config/signalProcessing';
 import { resampleTimedSignal, type TimedSignalSample } from '../../lib/signal/timedSamples';
 
 const log = createLogger('PPGSignalProcessor');
@@ -163,6 +164,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private hasLastRawReference = false;
   /** Competencia entre fuentes de pulso (rojo, verde, mezcla fija). */
   private readonly sourceRanker = new PulseSourceRanker();
+  /** Modelo en vivo que aprende el acople movimiento→pulso de este dedo y lo resta. */
+  private readonly motionCanceller = new MotionArtifactCanceller();
   private readonly sourceContext: PulseSourceContext = { redClip: 0, greenClip: 0, motion: 0, frozen: false };
   private readonly redBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
   private readonly greenBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
@@ -268,6 +271,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private motionScore = 0;
   private motionListenerActive = false;
   private lastAcceleration = { x: 0, y: 0, z: 0 };
+  /** Aceleración sin gravedad de la última muestra IMU (referencia del cancelador). */
+  private readonly linearAccel = { x: 0, y: 0, z: 0 };
+  private linearAccelMs = -1;
   private readonly MOTION_THRESHOLD = VITAL_THRESHOLDS.QUALITY.MAX_MOTION;
   /** Plazo monotónico de recuperación del pasabanda después de movimiento. */
   private postMotionRecoveryUntilMs = 0;
@@ -743,7 +749,17 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const endFilt = ppgPerf.start('bandpass');
     // Un único acondicionamiento lineal tras normalizar cada píxel. El AGC
     // siguiente es sólo presentación y no vuelve a SQI ni a los estimadores.
-    const filtered = this.bandpassFilter.filter(boundedPulse);
+    const bandpassed = this.bandpassFilter.filter(boundedPulse);
+    // Resta del micromovimiento predicho por las referencias medidas. En reposo
+    // (o sin beneficio medido) devuelve `bandpassed` sin tocar.
+    const mcRefs = this.motionCanceller.references;
+    const imuFresh = this.linearAccelMs >= 0 &&
+      Math.abs(timestamp - this.linearAccelMs) <= MOTION_CANCELLER.maxImuAgeMs;
+    mcRefs[0] = roi.centroidX; mcRefs[1] = roi.centroidY; mcRefs[2] = roi.coverageRatio;
+    mcRefs[3] = imuFresh ? this.linearAccel.x : 0;
+    mcRefs[4] = imuFresh ? this.linearAccel.y : 0;
+    mcRefs[5] = imuFresh ? this.linearAccel.z : 0;
+    const filtered = this.motionCanceller.process(bandpassed, timestamp, !!transfer);
     const morphFiltered = this.morphBandpassFilter.filter(boundedMorph);
     const enhanced = applyPulseAgc(
       this.pulseAgcState,
@@ -891,7 +907,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         `sqi=${(snap.stages.sqi?.p95 ?? 0).toFixed(2)}ms ` +
         `missed=${this.cadence.missedFrames} drop=${(this.cadence.dropRatio * 100).toFixed(1)}% ` +
         `src=${this.sourceRanker.active}/${this.sourceRanker.reason} w=${this.sourceRanker.greenWeight.toFixed(2)} ` +
-        `clipHi=${(roi.clippedRatio * 100).toFixed(0)}% clipLo=${(roi.darkRatio * 100).toFixed(0)}% P=${metrics.pressureState}`
+        `clipHi=${(roi.clippedRatio * 100).toFixed(0)}% clipLo=${(roi.darkRatio * 100).toFixed(0)}% P=${metrics.pressureState} ` +
+        `mc=${this.motionCanceller.snapshot().state}/-${(this.motionCanceller.snapshot().removedFraction * 100).toFixed(0)}% n=${this.motionCanceller.snapshot().learnedSamples}`
       );
     }
 
@@ -917,6 +934,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       pulsatilityValue: this.contactState === 'STABLE_CONTACT' ? perfusionIndex : 0,
     });
     const sourceRanking = this.sourceRanker.snapshot();
+    const mc = this.motionCanceller.snapshot();
     diagnostics.continuity.valid = this.analysisValid && signalPathActive;
     if (!signalPathActive && this.analysisValid) diagnostics.continuity.reason = 'NO_CARDIAC_EVIDENCE';
     if (!transfer && diagnostics.continuity.valid && fingerUi &&
@@ -948,6 +966,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       diagnostics: {
         ...diagnostics,
         sourceRanking,
+        motionCanceller: { state: mc.state, activity: mc.activity, gain: mc.gain,
+          removedFraction: mc.removedFraction, learnedSamples: mc.learnedSamples,
+          dominantReference: mc.dominantReference },
         sqm: {
           sqi: rawSqiOut,
           perfusionIndex: perfusionIndex,
@@ -1506,6 +1527,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.bandpassFilter.setSampleRate(this.estimatedSampleRate);
       this.referenceBandpass.setSampleRate(this.estimatedSampleRate);
       this.sourceRanker.setSampleRate(this.estimatedSampleRate);
+      this.motionCanceller.setSampleRate(this.estimatedSampleRate);
       this.morphBandpassFilter.setSampleRate(this.estimatedSampleRate);
       this.signalSplitter.setSampleRate(this.estimatedSampleRate);
     }
@@ -1567,6 +1589,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.referenceFilteredBuffer.reset(); this.referenceBandpass.reset();
     this.hasLastRawReference = false; this.lastRawReferenceValue = 0;
     this.sourceRanker.breakSegment();
+    this.motionCanceller.breakSegment();
     this.redBuffer.reset(); this.greenBuffer.reset(); this.blueBuffer.reset();
     this.colorPathSuspended = false;
     this.bandpassFilter.reset(); this.morphBandpassFilter.reset(); this.signalSplitter.reset();
@@ -1716,6 +1739,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.hasLastRawReference = false;
     this.lastRawReferenceValue = 0;
     this.sourceRanker.reset();
+    this.motionCanceller.reset();
     this.redBuffer.reset();
     this.greenBuffer.reset();
     this.blueBuffer.reset();
@@ -1788,6 +1812,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.bandpassFilter.setSampleRate(this.estimatedSampleRate);
     this.referenceBandpass.setSampleRate(this.estimatedSampleRate);
     this.sourceRanker.setSampleRate(this.estimatedSampleRate);
+    this.motionCanceller.setSampleRate(this.estimatedSampleRate);
     this.morphBandpassFilter.setSampleRate(this.estimatedSampleRate);
     Object.assign(this.acquisitionState, createAcquisitionState());
   }
@@ -1822,6 +1847,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastAccelRespComputeMs = 0;
     this.accelRespEstimate = null;
     this.lastAcceleration = { x: 0, y: 0, z: 0 };
+    this.linearAccelMs = -1;
     this.motionScore = 0;
   }
 
@@ -1888,6 +1914,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.gravityEma.y += alpha * (ay - this.gravityEma.y);
       this.gravityEma.z += alpha * (az - this.gravityEma.z);
     }
+    this.linearAccel.x = ax - this.gravityEma.x;
+    this.linearAccel.y = ay - this.gravityEma.y;
+    this.linearAccel.z = az - this.gravityEma.z;
+    this.linearAccelMs = timestampMs;
     const gMag = Math.hypot(this.gravityEma.x, this.gravityEma.y, this.gravityEma.z) || 1;
     const vertAccel =
       ((ax - this.gravityEma.x) * this.gravityEma.x +

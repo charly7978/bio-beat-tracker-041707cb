@@ -58,6 +58,30 @@ export const PULSE_SOURCE_RANKING = {
   redHeadroomStart: 238, greenDarkFloor: 4, greenDarkOk: 16,
 };
 
+/**
+ * Cancelador adaptativo de micromovimiento (RLS con olvido sobre referencias de
+ * movimiento medidas). Los niveles de reposo nominales solo fijan la escala
+ * numérica y el piso absoluto; el piso real se aprende por persona y sesión.
+ */
+export const MOTION_CANCELLER = {
+  bandHighHz: 4.5,
+  /** Muestras por referencia: cuadro actual y anterior (retardo IMU ↔ cámara). */
+  taps: 2,
+  forgetting: 0.998,
+  /** Peso del previo w=0, en "muestras de reposo" equivalentes. */
+  priorPrecision: 100, covarianceCapFactor: 10,
+  /** RMS de reposo nominal en banda: centroide y cobertura (fracción), IMU (m/s²). */
+  centroidQuietRms: 2e-4, coverageQuietRms: 1e-3, accelQuietRms: 0.02,
+  settleMs: 500, floorLearnMs: 2_000, maxStepMs: 100,
+  powerTauMs: 250, floorFallTauMs: 1_000, floorRiseTauMs: 20_000,
+  /** Potencia de movimiento / piso de reposo: desde dónde actúa y dónde es total. */
+  activityStart: 6, activityFull: 20,
+  minLearnedSamples: 20, benefitTauMs: 1_500, fullTrustRemoved: 0.2,
+  gainAttackMs: 60, gainReleaseMs: 400, minGain: 0.02,
+  /** Antigüedad máxima de la última muestra IMU para usarla como referencia. */
+  maxImuAgeMs: 250,
+} as const;
+
 /** Recuperación óptica previa al bloqueo manual, sin presuponer marca de cámara. */
 export const CAMERA_EXPOSURE_RECOVERY_DEFAULTS = {
   clippingDwellMs: 600,

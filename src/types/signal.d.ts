@@ -115,6 +115,8 @@ export interface ProcessedSignal {
     };
     /** Competencia entre fuentes de pulso: cuál está activa y por qué. */
     sourceRanking?: import('../modules/signal-processing/PulseSourceRanker').PulseSourceSnapshot;
+    /** Cancelador adaptativo de micromovimiento: qué aprendió y cuánto resta. */
+    motionCanceller?: import('../modules/signal-processing/MotionArtifactCanceller').MotionCancellerSnapshot;
     status?: import('./measurements').MeasurementStatus;
     sqm?: Partial<import('./measurements').SignalQualityMetrics>;
     /** Estado de la estabilizaciÃ³n de adquisiciÃ³n (fase inicial de colocaciÃ³n). */
