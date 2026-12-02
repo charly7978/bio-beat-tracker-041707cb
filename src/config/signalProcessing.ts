@@ -193,6 +193,13 @@ export const DSP_CONSTANTS = {
   BUFFER_SIZE: 300,
   /** Frecuencia de muestreo nominal por defecto (fps). */
   DEFAULT_SAMPLE_RATE: 30,
+  /**
+   * Cambio relativo de fs por encima del cual un filtro IIR reinicia su estado.
+   * Por debajo se re-sintonizan los coeficientes conservando el estado: el
+   * reinicio inyecta un escalón (DC completo por el pasa-altos) que aparece
+   * como pico falso; la deriva normal de fps no lo justifica.
+   */
+  SAMPLE_RATE_RETUNE_RESET_FRACTION: 0.25,
   /** Número máximo de intervalos RR almacenados para análisis de variabilidad. */
   MAX_RR_INTERVALS: 30,
   /** Tamaño de búfer por fuente para ranking competitivo de canales. */

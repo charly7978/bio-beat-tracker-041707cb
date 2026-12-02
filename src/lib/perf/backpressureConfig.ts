@@ -32,6 +32,16 @@ export const DEFAULT_BACKPRESSURE_CONFIG: BackpressureConfig = {
   maxStride: 5,           // Stride máximo (1/25 de píxeles) para mantener precisión
 };
 
+/**
+ * La contrapresión solo actúa con evidencia de sobrecarga: cuadros que la cámara
+ * entregó y el DSP no llegó a procesar. Una cámara que baja sola a 15–24 fps
+ * (exposición larga con el dedo cubriendo la lente) no pierde cuadros, y subir
+ * el stride ahí solo quitaría píxeles sin recuperar cadencia.
+ */
+export const BACKPRESSURE_MIN_DROP_RATIO = 0.05;
+/** Sin pérdidas recientes, el stride puede volver aunque la cámara sea lenta. */
+export const BACKPRESSURE_CLEAR_DROP_RATIO = 0.01;
+
 const KEY = 'ppg_backpressure_config_v1';
 
 function clampInt(v: unknown, min: number, max: number, fallback: number): number {

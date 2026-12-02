@@ -178,9 +178,17 @@ export class BesselFilter {
     ];
   }
 
+  /**
+   * Re-sintoniza a la fs real. Un cambio pequeño conserva el estado (las
+   * memorias son muestras reales de la señal, válidas con coeficientes nuevos);
+   * solo un salto grande de cadencia reinicia.
+   */
   setSampleRate(rate: number): void {
+    if (!Number.isFinite(rate) || rate <= 0) return;
+    const previous = this.sampleRate;
+    if (rate === previous) return;
     this.sampleRate = rate;
     this.computeCoefficients();
-    this.reset();
+    if (Math.abs(rate - previous) / previous > DSP_CONSTANTS.SAMPLE_RATE_RETUNE_RESET_FRACTION) this.reset();
   }
 }

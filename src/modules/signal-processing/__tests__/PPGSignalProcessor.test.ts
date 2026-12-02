@@ -156,4 +156,59 @@ describe('PPGSignalProcessor', () => {
       expect(last.contactState).not.toBe('NO_CONTACT');
     });
   });
+
+  describe('cadencia y recorte medidos en el propio procesador', () => {
+    const sqm = () => (signals[signals.length - 1].diagnostics as { sqm: Record<string, number> }).sqm;
+    const pulseFrame = (i: number, fps: number) =>
+      makeFrame(64, 64, Math.round(180 + 8 * Math.sin(2 * Math.PI * 1.2 * (i / fps))), 90, 70);
+
+    it('publica la fs real y cero pérdidas con timestamps regulares a 24 fps', () => {
+      let t = 2_000;
+      for (let i = 0; i < 120; i++) { proc.processFrame(pulseFrame(i, 24), t); t += 1000 / 24; }
+      expect(sqm().fpsEffective).toBeCloseTo(24, 0);
+      expect(sqm().frameDropRatio).toBe(0);
+      expect(sqm().timestampJitterMs).toBeLessThan(1);
+    });
+
+    it('refleja en frameDropRatio y jitter los cuadros que no llegaron', () => {
+      let t = 2_000;
+      const step = 1000 / 30;
+      for (let i = 0; i < 240; i++) {
+        proc.processFrame(pulseFrame(i, 30), t);
+        // 1 de cada 4 cuadros se pierde (contrapresión): hueco de dos intervalos.
+        t += i % 4 === 3 ? 2 * step : step;
+      }
+      expect(sqm().frameDropRatio).toBeGreaterThan(0.15);
+      expect(sqm().frameDropRatio).toBeLessThan(0.25);
+      expect(sqm().timestampJitterMs).toBeGreaterThan(25);
+    });
+
+    it('saturationRatio es la fracción real de píxeles recortados, no un 0 fijo', () => {
+      for (let i = 0; i < 20; i++) processFrameAt30Fps(makeFrame(64, 64, 180, 90, 70));
+      expect(sqm().saturationRatio).toBe(0);
+      const half = makeFrame(64, 64, 180, 90, 70);
+      for (let y = 0; y < 64; y++) for (let x = 0; x < 32; x++) half.data[(y * 64 + x) * 4] = 255;
+      const clone = () => new ImageData(new Uint8ClampedArray(half.data), 64, 64);
+      for (let i = 0; i < 20; i++) processFrameAt30Fps(clone());
+      expect(sqm().saturationRatio).toBeGreaterThan(0.3);
+      expect(sqm().saturationRatio).toBeLessThan(0.7);
+    });
+
+    it('una cámara lenta pero regular no activa la contrapresión', () => {
+      let t = 2_000;
+      for (let i = 0; i < 300; i++) { proc.processFrame(pulseFrame(i, 15), t); t += 1000 / 15; }
+      expect(sqm().fpsEffective).toBeCloseTo(15, 0);
+      expect(proc.getBackpressureState().pixelStride).toBe(3);
+    });
+
+    it('la contrapresión sube el stride solo cuando se pierden cuadros de forma sostenida', () => {
+      let t = 2_000;
+      const step = 1000 / 30;
+      for (let i = 0; i < 360; i++) {
+        proc.processFrame(pulseFrame(i, 30), t);
+        t += i % 3 === 2 ? 2 * step : step;
+      }
+      expect(proc.getBackpressureState().pixelStride).toBeGreaterThan(3);
+    });
+  });
 });

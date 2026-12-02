@@ -92,6 +92,59 @@ describe('CameraView: controles y ciclo de adquisición', () => {
     expect(h.ref.current?.getAcquisitionState()).toEqual({ revision: 1, settling: false });
   });
 
+  it('registra por fase lo que la cámara confirmó, rechazó o dejó sin verificar', async () => {
+    const c = camera({ reject: entry => 'frameRate' in entry, ignore: entry => entry.focusMode === 'manual' });
+    const getUserMedia = vi.fn().mockResolvedValue(c.stream);
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia, getSupportedConstraints: () => ({ torch: true, frameRate: true }) } });
+    const ref = createRef<CameraViewHandle>();
+    const root = createRoot(document.createElement('div'));
+    roots.add(root);
+    act(() => root.render(createElement(CameraView, { ref, isMonitoring: true })));
+    await act(flush);
+    const diag = ref.current!.getDiagnostics() as {
+      constraintLedger: { phase: string; control: string; outcome: string; actual: unknown; requested: unknown }[];
+      supportFlags: Record<string, boolean>;
+      lensSelection: { reason: string; switched: boolean };
+    };
+    const entry = (control: string) => diag.constraintLedger.find(e => e.control === control);
+    expect(entry('streamProfile')).toMatchObject({ phase: 'stream', requested: 'preferred', outcome: 'verified' });
+    expect(entry('frameRate')).toMatchObject({ phase: 'stabilize', outcome: 'rejected' });
+    expect(entry('exposureMode')).toMatchObject({ phase: 'stabilize', requested: 'continuous', actual: 'continuous', outcome: 'verified' });
+    expect(entry('focusMode')).toMatchObject({ requested: 'manual', actual: 'continuous', outcome: 'unverified' });
+    expect(entry('focusDistance')).toBeUndefined();
+    expect(entry('torch')).toMatchObject({ phase: 'torch', outcome: 'verified' });
+    expect(diag.supportFlags).toMatchObject({ torch: true, exposureManual: true, iso: true });
+    expect(diag.lensSelection).toMatchObject({ reason: 'default-has-torch', switched: false });
+
+    await act(async () => { ref.current!.optimizeForFinger(180); await flush(); });
+    const locked = ref.current!.getDiagnostics() as typeof diag;
+    expect(locked.constraintLedger.find(e => e.control === 'exposureMode')).toMatchObject({ phase: 'lock', requested: 'manual', outcome: 'verified' });
+    expect(locked.constraintLedger.find(e => e.control === 'iso')).toMatchObject({ phase: 'lock', requested: 120, actual: 120, outcome: 'verified' });
+  });
+
+  it('cambia a la lente con flash cuando la lente por defecto no declara torch', async () => {
+    const wide = camera();
+    wide.track.getCapabilities = () => ({ frameRate: { min: 15, max: 30 } }) as never;
+    (wide.track as unknown as { getSettings: () => Controls }).getSettings = () => ({ deviceId: 'wide' });
+    const main = camera();
+    const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) =>
+      (constraints.video as MediaTrackConstraints).deviceId ? main.stream : wide.stream);
+    vi.stubGlobal('navigator', { mediaDevices: {
+      getUserMedia,
+      enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'wide' }, { kind: 'videoinput', deviceId: 'main' }],
+    } });
+    const ref = createRef<CameraViewHandle>();
+    const ready = vi.fn();
+    const root = createRoot(document.createElement('div'));
+    roots.add(root);
+    act(() => root.render(createElement(CameraView, { ref, isMonitoring: true, onStreamReady: ready })));
+    await act(flush);
+    expect(ready).toHaveBeenCalledWith(main.stream);
+    expect(wide.track.stop).toHaveBeenCalled();
+    expect(main.settings.torch).toBe(true);
+    expect(wide.calls.some(entry => 'torch' in entry)).toBe(false);
+  });
+
   it('fija los valores medidos antes del modo manual sin salto hacia un rojo objetivo', async () => {
     const c = camera();
     const h = await renderCamera(vi.fn().mockResolvedValue(c.stream));

@@ -78,4 +78,44 @@ describe('pasabanda con cadencia de cámara observada', () => {
     expect(rms).toBeGreaterThan(0.4);
     expect(rms).toBeLessThan(0.9);
   });
+
+  describe('re-sintonía por cambio de fs', () => {
+    // DC alto + pulso pequeño: la forma real de una PPG de contacto.
+    const sample = (n: number, fs: number) => 180 + 0.8 * Math.sin(2 * Math.PI * 1.2 * (n / fs));
+    const settle = (fs: number) => {
+      const f = new BandpassFilter(fs);
+      let peak = 0;
+      for (let n = 0; n < 600; n++) {
+        const y = f.filter(sample(n, fs));
+        if (n >= 450) peak = Math.max(peak, Math.abs(y));
+      }
+      return { f, peak };
+    };
+    const peakAfter = (f: BandpassFilter, count: number) => {
+      let peak = 0;
+      for (let n = 600; n < 600 + count; n++) peak = Math.max(peak, Math.abs(f.filter(sample(n, 30))));
+      return peak;
+    };
+
+    it('una deriva pequeña de fps no inyecta un escalón en la señal filtrada', () => {
+      const { f, peak } = settle(30);
+      f.setSampleRate(27.5);
+      expect(peakAfter(f, 45)).toBeLessThan(peak * 2);
+    });
+
+    it('un salto grande de cadencia reinicia el estado', () => {
+      const { f, peak } = settle(30);
+      f.setSampleRate(15);
+      // Tras el reinicio el pasa-altos ve el DC completo como escalón.
+      expect(peakAfter(f, 45)).toBeGreaterThan(peak * 20);
+    });
+
+    it('ignora frecuencias de muestreo inválidas', () => {
+      const { f, peak } = settle(30);
+      for (const bad of [0, -30, Number.NaN, Infinity]) f.setSampleRate(bad);
+      const after = peakAfter(f, 45);
+      expect(Number.isFinite(after)).toBe(true);
+      expect(after).toBeLessThan(peak * 2);
+    });
+  });
 });

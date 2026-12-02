@@ -7,6 +7,8 @@ import { startLensCoLocationScan, type LensScanResult } from "@/lib/device/lensC
 import { toast } from "@/hooks/use-toast";
 import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/device/exposureRecovery';
 import type { CameraCaptureState } from '@/types/measurements';
+import { ConstraintLedger, deriveSupportFlags, type CameraPhase } from '@/lib/device/constraintLedger';
+import { selectTorchCapableStream, type TorchLensSelection } from '@/lib/device/torchLensSelection';
 
 const log = createLogger("CameraView");
 
@@ -100,14 +102,31 @@ function classifyCameraError(err: unknown): CameraErrorType {
   return 'unknown';
 }
 
+/** Dónde queda registrado lo que la cámara aceptó en este paso. */
+interface StepAudit { ledger: ConstraintLedger; phase: CameraPhase }
+
+const BASE_VIDEO_PROFILE: MediaTrackConstraints = {
+  width: { ideal: 640, max: 960 },
+  height: { ideal: 480, max: 720 },
+  frameRate: { ideal: 30, min: 15, max: 30 },
+};
+
 async function applyCameraStep(
   track: MediaStreamTrack,
   constraint: AdvancedConstraint,
   what: string,
   isCurrent: () => boolean,
   markChange: () => void,
+  audit: StepAudit,
 ): Promise<boolean> {
   if (!isCurrent()) return false;
+  const record = (settings: Record<string, unknown> | undefined, outcome: 'verified' | 'unverified' | 'rejected') => {
+    for (const [key, value] of Object.entries(constraint)) {
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        audit.ledger.record(audit.phase, key, value, settings?.[key], outcome);
+      }
+    }
+  };
   try {
     markChange();
     await track.applyConstraints({ advanced: [constraint] });
@@ -120,9 +139,11 @@ async function applyCameraStep(
         : actual === value;
     });
     if (!verified) log.warn(`${what} no confirmado por settings`);
+    record(settings, verified ? 'verified' : 'unverified');
     return !!verified;
   } catch (error) {
     log.warn(`${what} no aceptado (best-effort)`, error);
+    record(undefined, 'rejected');
     return false;
   }
 }
@@ -134,39 +155,39 @@ function measuredValue(value: unknown, range: { min?: number; max?: number } | u
   return min <= max ? clamp(value, min, max) : undefined;
 }
 
-async function restoreAutomatic(track: MediaStreamTrack, isCurrent: () => boolean, markChange: () => void): Promise<void> {
+async function restoreAutomatic(track: MediaStreamTrack, isCurrent: () => boolean, markChange: () => void, audit: StepAudit): Promise<void> {
   const caps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
   // Independent calls: an unsupported optional control must not block AE/AWB.
   if (caps.exposureMode?.includes('continuous')) {
-    await applyCameraStep(track, { exposureMode: 'continuous' }, 'AE continuo', isCurrent, markChange);
+    await applyCameraStep(track, { exposureMode: 'continuous' }, 'AE continuo', isCurrent, markChange, audit);
   }
   if (caps.whiteBalanceMode?.includes('continuous')) {
-    await applyCameraStep(track, { whiteBalanceMode: 'continuous' }, 'AWB continuo', isCurrent, markChange);
+    await applyCameraStep(track, { whiteBalanceMode: 'continuous' }, 'AWB continuo', isCurrent, markChange, audit);
   }
 }
 
-async function stabilizeTrack(track: MediaStreamTrack, isCurrent: () => boolean, markChange: () => void): Promise<void> {
+async function stabilizeTrack(track: MediaStreamTrack, isCurrent: () => boolean, markChange: () => void, audit: StepAudit): Promise<void> {
   const caps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
   if (caps.frameRate && Number.isFinite(caps.frameRate.max)) {
     const min = caps.frameRate.min ?? 0;
     const target = Math.max(min, Math.min(30, caps.frameRate.max!));
-    if (target > 0) await applyCameraStep(track, { frameRate: target }, 'FPS', isCurrent, markChange);
+    if (target > 0) await applyCameraStep(track, { frameRate: target }, 'FPS', isCurrent, markChange, audit);
   }
   // AE/AWB remain continuous throughout placement. Only focus can be fixed now.
-  await restoreAutomatic(track, isCurrent, markChange);
+  await restoreAutomatic(track, isCurrent, markChange, audit);
   if (caps.focusMode?.includes('manual')) {
-    if (await applyCameraStep(track, { focusMode: 'manual' }, 'foco manual', isCurrent, markChange)) {
+    if (await applyCameraStep(track, { focusMode: 'manual' }, 'foco manual', isCurrent, markChange, audit)) {
       const near = caps.focusDistance?.min;
       if (typeof near === 'number' && Number.isFinite(near)) {
-        await applyCameraStep(track, { focusDistance: near }, 'distancia de foco', isCurrent, markChange);
+        await applyCameraStep(track, { focusDistance: near }, 'distancia de foco', isCurrent, markChange, audit);
       }
     }
   } else if (caps.focusMode?.includes('continuous')) {
-    await applyCameraStep(track, { focusMode: 'continuous' }, 'foco continuo', isCurrent, markChange);
+    await applyCameraStep(track, { focusMode: 'continuous' }, 'foco continuo', isCurrent, markChange, audit);
   }
 }
 
-async function lockConvergedTrack(track: MediaStreamTrack, isCurrent: () => boolean, markChange: () => void): Promise<void> {
+async function lockConvergedTrack(track: MediaStreamTrack, isCurrent: () => boolean, markChange: () => void, audit: StepAudit): Promise<void> {
   const caps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
   // Read BEFORE changing modes: some drivers replace the measured values with
   // defaults on entering manual. Preserve the scene that earned stable contact.
@@ -175,22 +196,22 @@ async function lockConvergedTrack(track: MediaStreamTrack, isCurrent: () => bool
   const iso = measuredValue(before.iso, caps.iso);
   const exposureTime = measuredValue(before.exposureTime, caps.exposureTime);
   if (caps.whiteBalanceMode?.includes('manual') && temperature !== undefined) {
-    if (await applyCameraStep(track, { whiteBalanceMode: 'manual' }, 'WB manual', isCurrent, markChange)) {
-      if (!await applyCameraStep(track, { colorTemperature: temperature }, 'temperatura WB', isCurrent, markChange) &&
+    if (await applyCameraStep(track, { whiteBalanceMode: 'manual' }, 'WB manual', isCurrent, markChange, audit)) {
+      if (!await applyCameraStep(track, { colorTemperature: temperature }, 'temperatura WB', isCurrent, markChange, audit) &&
         caps.whiteBalanceMode.includes('continuous')) {
-        await applyCameraStep(track, { whiteBalanceMode: 'continuous' }, 'restaurar AWB', isCurrent, markChange);
+        await applyCameraStep(track, { whiteBalanceMode: 'continuous' }, 'restaurar AWB', isCurrent, markChange, audit);
       }
     }
   }
   // Without a measured manual value, leave automatic exposure running. A
   // supported manual mode alone cannot reproduce the converged exposure.
   if (caps.exposureMode?.includes('manual') && (iso !== undefined || exposureTime !== undefined)) {
-    if (await applyCameraStep(track, { exposureMode: 'manual' }, 'exposición manual', isCurrent, markChange)) {
+    if (await applyCameraStep(track, { exposureMode: 'manual' }, 'exposición manual', isCurrent, markChange, audit)) {
       let preserved = true;
-      if (iso !== undefined) preserved = await applyCameraStep(track, { iso }, 'ISO convergido', isCurrent, markChange) && preserved;
-      if (exposureTime !== undefined) preserved = await applyCameraStep(track, { exposureTime }, 'tiempo convergido', isCurrent, markChange) && preserved;
+      if (iso !== undefined) preserved = await applyCameraStep(track, { iso }, 'ISO convergido', isCurrent, markChange, audit) && preserved;
+      if (exposureTime !== undefined) preserved = await applyCameraStep(track, { exposureTime }, 'tiempo convergido', isCurrent, markChange, audit) && preserved;
       if (!preserved && caps.exposureMode.includes('continuous')) {
-        await applyCameraStep(track, { exposureMode: 'continuous' }, 'restaurar AE', isCurrent, markChange);
+        await applyCameraStep(track, { exposureMode: 'continuous' }, 'restaurar AE', isCurrent, markChange, audit);
       }
     }
   }
@@ -210,6 +231,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
   // Último resultado del profiling de co-ubicación lente↔flash (solo diagnóstico).
   const lastLensScanRef = useRef<LensScanResult | null>(null);
+  // Qué aceptó realmente la cámara en cada fase y qué lente quedó elegida.
+  const ledgerRef = useRef(new ConstraintLedger());
+  const lensSelectionRef = useRef<TorchLensSelection | null>(null);
 
 
   useImperativeHandle(ref, () => ({
@@ -249,6 +273,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           whiteBalanceMode: settings.whiteBalanceMode,
           focusMode: settings.focusMode,
           lensCoLocation: lastLensScanRef.current,
+          supportFlags: deriveSupportFlags(caps as Record<string, unknown>),
+          constraintLedger: ledgerRef.current.snapshot(),
+          lensSelection: lensSelectionRef.current,
           exposureRecovery: exposureRecoveryRef.current.getDiagnostics(),
         };
       } catch {
@@ -263,14 +290,14 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     resumeFingerAcquisition: () => {
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (track) {
-        void exposureRecoveryRef.current.resumeAcquisition(track, (isCurrent, markChange) => restoreAutomatic(track, isCurrent, markChange))
+        void exposureRecoveryRef.current.resumeAcquisition(track, (isCurrent, markChange) => restoreAutomatic(track, isCurrent, markChange, { ledger: ledgerRef.current, phase: 'resume' }))
           .catch(error => log.warn('No se pudo restaurar adquisición automática', error));
       }
     },
     optimizeForFinger: (redLevel: number) => {
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (!track || !Number.isFinite(redLevel) || redLevel <= 0) return;
-      void exposureRecoveryRef.current.lockForFinger(track, (isCurrent, markChange) => lockConvergedTrack(track, isCurrent, markChange))
+      void exposureRecoveryRef.current.lockForFinger(track, (isCurrent, markChange) => lockConvergedTrack(track, isCurrent, markChange, { ledger: ledgerRef.current, phase: 'lock' }))
         .catch(error => log.warn('No se pudo fijar el ISP convergido', error));
     },
   }), []);
@@ -328,7 +355,10 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           await track.applyConstraints(constraints);
           if (!isCurrent()) return { active: false, verified: false };
           const settings = (track.getSettings?.() ?? {}) as ExtendedSettings;
-          if (settings.torch === true) return { active: true, verified: true };
+          if (settings.torch === true) {
+            ledgerRef.current.record('torch', 'torch', true, true, 'verified');
+            return { active: true, verified: true };
+          }
         } catch { log.debug('Torch attempt failed — trying next syntax'); }
       }
       // Safari may report stale torch settings. Preserve the unverified fallback.
@@ -336,8 +366,10 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       try {
         markChange();
         await track.applyConstraints({ advanced: [{ torch: true } as TorchCapableConstraint] });
+        ledgerRef.current.record('torch', 'torch', true, undefined, 'unverified');
         return { active: isCurrent(), verified: false };
       } catch { log.debug('Torch not available on this device'); }
+      ledgerRef.current.record('torch', 'torch', true, false, 'rejected');
       return { active: false, verified: false };
     };
 
@@ -378,25 +410,42 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         return;
       }
 
+      const ledger = ledgerRef.current;
+      ledger.clear();
+      lensSelectionRef.current = null;
       try {
-        let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: false,
-            video: {
-              facingMode: { ideal: 'environment' },
-              width: { ideal: 640, max: 960 },
-              height: { ideal: 480, max: 720 },
-              frameRate: { ideal: 30, min: 15, max: 30 },
-            },
-          });
-        } catch (error) {
-          if (classifyCameraError(error) !== 'overconstrained' || !ownsCamera()) throw error;
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: false, video: { facingMode: { ideal: 'environment' } },
-          });
-        }
+        // Fase 1 — stream base: perfil preferido y, si el driver no lo admite, relajado.
+        let relaxed = false;
+        const openWith = async (selector: MediaTrackConstraints): Promise<MediaStream> => {
+          try {
+            return await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...selector, ...BASE_VIDEO_PROFILE } });
+          } catch (error) {
+            if (classifyCameraError(error) !== 'overconstrained' || !ownsCamera()) throw error;
+            relaxed = true;
+            return navigator.mediaDevices.getUserMedia({ audio: false, video: selector });
+          }
+        };
+        const openDefault = () => openWith({ facingMode: { ideal: 'environment' } });
+        let stream = await openDefault();
         if (!ownsCamera()) { stream.getTracks().forEach(track => track.stop()); return; }
+
+        // Fase 2 — lente con flash: solo si la lente por defecto declara que no tiene torch.
+        const selected = await selectTorchCapableStream(stream, {
+          enumerateDevices: navigator.mediaDevices.enumerateDevices?.bind(navigator.mediaDevices),
+          openDevice: deviceId => openWith({ deviceId: { exact: deviceId } }),
+          reopenDefault: openDefault,
+          isCurrent: ownsCamera,
+        });
+        lensSelectionRef.current = selected.selection;
+        if (!selected.stream) return;
+        stream = selected.stream;
+        if (!ownsCamera()) { stream.getTracks().forEach(track => track.stop()); return; }
+        if (selected.selection.switched) log.info('Lente con flash seleccionada por capacidad torch');
+        const opened = (stream.getVideoTracks()[0]?.getSettings?.() ?? {}) as MediaTrackSettings;
+        ledger.record(
+          'stream', 'streamProfile', relaxed ? 'relaxed' : 'preferred',
+          `${opened.width ?? 0}x${opened.height ?? 0}@${Math.round(opened.frameRate ?? 0)}`, 'verified',
+        );
         streamRef.current = stream;
         const video = mountedVideo;
         if (!video) { void stopCamera(); return; }
@@ -407,7 +456,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         if (track) {
           let torch = { active: false, verified: false };
           await exposureRecoveryRef.current.resumeAcquisition(track, async (isCurrent, markChange) => {
-            await stabilizeTrack(track, isCurrent, markChange);
+            await stabilizeTrack(track, isCurrent, markChange, { ledger, phase: 'stabilize' });
             if (!isCurrent()) return;
             torch = await activateTorch(track, isCurrent, markChange);
             if (!torch.active && isCurrent()) {
@@ -419,7 +468,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             }
             // Torch activation may reset controls on a driver. Verify the
             // acquisition modes again; never impose an arbitrary ISO/EV preset.
-            if (isCurrent()) await restoreAutomatic(track, isCurrent, markChange);
+            if (isCurrent()) await restoreAutomatic(track, isCurrent, markChange, { ledger, phase: 'stabilize' });
           });
           if (!ownsCamera()) return;
           if (torch.active && torch.verified) log.info('Flash activado (confirmado por settings)');

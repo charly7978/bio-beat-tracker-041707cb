@@ -1,13 +1,11 @@
-# Unified vital display smoothing
-- [x] Remove presentation EMAs from vital and heartbeat processors; preserve estimator and gate logic.
-- [x] Apply one ref-owned display filter in the router, never in React updater functions; keep raw save data separate.
-- [x] Remove the monitor's extra numeric filter without changing its design.
-- [x] Test A/B settling latency, precision, resets, clinical boundaries and router wiring.
-- [x] Verify available preview signals and commit changes; physical camera validation requires a real device.
+# Fase 1: adquisición (cámara, reloj por frame, ROI)
+- [x] Cadencia real en el Worker: fps, jitter y frames perdidos desde los timestamps de muestra (hoy el Worker lee un contador que solo se alimenta en el hilo principal).
+- [x] Retune de filtros sin reinicio ante cambios pequeños de sample rate.
+- [x] SQI: fracción real de píxeles recortados (hoy siempre 0).
+- [x] Cámara: registro por fase de constraints pedidas/confirmadas, flags de soporte y selección de lente con torch.
+- [x] Tests de cada regla + check:all.
+- [ ] Validación en dispositivo físico (requiere teléfono real; no verificable en el sandbox).
 
-# Repository cleanup and final security
-- [ ] Replace the obsolete privileged proxy with authenticated, RLS-scoped access without shared response caches.
-- [ ] Reject malformed AI analysis input and remove fabricated calibration results.
-- [ ] Deduplicate encrypted local saves and repeated history fetching; preserve existing stored data.
-- [ ] Run regression tests, repository guardrails and available preview/security checks.
-- [ ] Deep security results: waiting for the background scan notification.
+# Pendiente (fuera de Fase 1)
+- [ ] Telemetría `perf_snapshots.stages`: los tiempos por etapa se miden en el Worker y el flush lee el hilo principal.
+- [ ] Fase 2: modelo de presión en SQI, ranking multicanal y penalización graduada de clipping.

@@ -60,4 +60,16 @@ describe('PerfTracker ( snapshot / jitter / cached stats )', () => {
     expect(after.frameDeltaMs.n).toBe(0);
     expect(after.stages).toEqual({});
   });
+
+  it('cuenta frames perdidos por saltos de presentedFrames, sin suponer 30 fps', () => {
+    const p = new PerfTracker();
+    // Cámara a 15 fps: mediaTime avanza 66 ms por cuadro y no se pierde ninguno.
+    p.markFrame({ presentedFrames: 10, mediaTime: 1.000 }, 1000);
+    p.markFrame({ presentedFrames: 11, mediaTime: 1.066 }, 1066);
+    p.markFrame({ presentedFrames: 12, mediaTime: 1.133 }, 1133);
+    expect(p.snapshot().droppedEstimate).toBe(0);
+    // El compositor presentó 3 cuadros que el callback no vio.
+    p.markFrame({ presentedFrames: 16, mediaTime: 1.400 }, 1400);
+    expect(p.snapshot().droppedEstimate).toBe(3);
+  });
 });

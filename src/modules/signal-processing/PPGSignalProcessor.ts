@@ -5,6 +5,8 @@ import { createLogger, ppgPerf } from '../../utils/logger';
 import { clamp } from '../../utils/math';
 import { RingF32 } from '../../utils/RingBuffer';
 import {
+  BACKPRESSURE_CLEAR_DROP_RATIO,
+  BACKPRESSURE_MIN_DROP_RATIO,
   DEFAULT_BACKPRESSURE_CONFIG,
   sanitizeBackpressureConfig,
   type BackpressureConfig,
@@ -22,6 +24,7 @@ import {
   type AdaptivePixelRoiFrame,
   redSeriesCoefficientOfVariation,
 } from '../../lib/signal/adaptivePixelRoi';
+import { FrameCadence } from '../../lib/device/frameCadence';
 import { CardiacModeLockIn, type CardiacModeReading } from '../../lib/finger/cardiacModeLockIn';
 import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '../../lib/finger/fingerMotionContinuity';
 import {
@@ -149,7 +152,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private readonly redBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
   private readonly greenBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
   private readonly blueBuffer = new RingF32(DSP_CONSTANTS.BUFFER_SIZE);
-  private readonly frameIntervalBuffer = new RingF32(DSP_CONSTANTS.MAX_RR_INTERVALS);
+  /** Cadencia medida con los timestamps de muestra, en el mismo hilo que el DSP. */
+  private readonly cadence = new FrameCadence({
+    minIntervalMs: 1000 / CAPTURE_TIMING_DEFAULTS.maxSampleRateHz,
+    maxIntervalMs: 1000 / CAPTURE_TIMING_DEFAULTS.minSampleRateHz,
+    segmentGapMs: CAPTURE_TIMING_DEFAULTS.maxFrameGapMs,
+  });
 
   // Scratch buffers reusables para stats (ACDC, SQI, source-score) â€” evita
   // `[...arr].sort()` por frame. TamaÃ±o mÃ¡ximo = ACDC_WINDOW.
@@ -177,7 +185,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private greenBaseline = 0;
   private blueBaseline = 0;
   private estimatedSampleRate: number = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE;
-  private lastFrameTimestamp = 0;
   private lastAcquisitionTimestampMs = 0;
 
   private analysisAnchor: { red: number; green: number; blue: number } | null = null;
@@ -737,18 +744,17 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       }
     }
 
-    const snapPerf = ppgPerf.snapshot();
     const metrics: SignalQualityMetrics = {
       sqi: 0,
       perfusionIndex: this.cachedPI,
       snr: pulseSource.strength,
       periodicity: this.cachedPeriodicity,
       motionScore: transfer ? this.motionScore : Math.max(this.motionScore, this.signalMotionScore),
-      saturationRatio: roi.rawRed > 250 ? 1 : 0,
+      saturationRatio: roi.clippedRatio,
       underexposureRatio: this.underexposureEma,
-      frameDropRatio: snapPerf.droppedEstimate / Math.max(1, this.frameCount),
+      frameDropRatio: this.cadence.dropRatio,
       fpsEffective: this.estimatedSampleRate,
-      timestampJitterMs: snapPerf.jitterMs,
+      timestampJitterMs: this.cadence.jitterMs,
       skewness: this.cachedSkewness,
       relativePower: this.cachedRelativePower,
     };
@@ -811,11 +817,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       log.info(
         `[${pulseSource.label}] Filt=${enhanced.toFixed(3)} agc=${this.pulseAgcState.scale.toFixed(2)} Q=${displayQuality} raw=${this.signalQuality} ` +
         `PI=${perfusionIndex.toFixed(4)} P=${this.cachedPeriodicity.toFixed(2)} Contact=${this.contactState} ` +
-        `FPS=${snap.fps.toFixed(1)} jitter=${snap.jitterMs.toFixed(1)}ms ` +
+        `FPS=${this.cadence.fps.toFixed(1)} fs=${this.estimatedSampleRate.toFixed(1)} jitter=${this.cadence.jitterMs.toFixed(1)}ms ` +
         `roi=${(snap.stages.roi?.p95 ?? 0).toFixed(2)}ms ` +
         `filt=${(snap.stages.bandpass?.p95 ?? 0).toFixed(2)}ms ` +
         `sqi=${(snap.stages.sqi?.p95 ?? 0).toFixed(2)}ms ` +
-        `dropEst=${snap.droppedEstimate}`
+        `missed=${this.cadence.missedFrames} drop=${(this.cadence.dropRatio * 100).toFixed(1)}%`
       );
     }
 
@@ -877,11 +883,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           periodicity: this.cachedPeriodicity,
           // Movimiento efectivo = max(IMU, micro-movimiento del dedo desde la seÃ±al).
           motionScore: transfer ? this.motionScore : Math.max(this.motionScore, this.signalMotionScore),
-          saturationRatio: (roi.rawRed > 250 ? 1 : 0),
+          saturationRatio: roi.clippedRatio,
           underexposureRatio: this.underexposureEma,
           fpsEffective: this.estimatedSampleRate,
-          frameDropRatio: ppgPerf.snapshot().droppedEstimate / Math.max(1, this.frameCount),
-          timestampJitterMs: ppgPerf.snapshot().jitterMs,
+          frameDropRatio: this.cadence.dropRatio,
+          timestampJitterMs: this.cadence.jitterMs,
         } as SignalQualityMetrics,
       },
     });
@@ -1374,27 +1380,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   }
 
   private updateSampleRate(timestamp: number): void {
-    if (this.lastFrameTimestamp === 0) {
-      this.lastFrameTimestamp = timestamp;
-      return;
-    }
-
-    const delta = timestamp - this.lastFrameTimestamp;
-    this.lastFrameTimestamp = timestamp;
-
-    if (delta < 1000 / CAPTURE_TIMING_DEFAULTS.maxSampleRateHz || delta > 1000 / CAPTURE_TIMING_DEFAULTS.minSampleRateHz) return;
-
-    this.frameIntervalBuffer.push(delta);
-
-    if (this.frameIntervalBuffer.length < 8) return;
+    this.cadence.observe(timestamp);
+    if (this.cadence.intervalCount < 8) return;
 
     // Median FPS drifts slowly â€” recompute every 10 frames.
     if (this.frameCount % 10 !== 0) return;
 
-    const fiTail = this.frameIntervalBuffer.tail(this.frameIntervalBuffer.length);
-    fiTail.sort((a, b) => a - b);
-    const median = fiTail[Math.floor(fiTail.length / 2)] ?? 33;
-    const estimatedFps = clamp(1000 / median, CAPTURE_TIMING_DEFAULTS.minSampleRateHz, CAPTURE_TIMING_DEFAULTS.maxSampleRateHz);
+    const estimatedFps = clamp(this.cadence.sampleRateHz, CAPTURE_TIMING_DEFAULTS.minSampleRateHz, CAPTURE_TIMING_DEFAULTS.maxSampleRateHz);
 
     if (Math.abs(estimatedFps - this.estimatedSampleRate) > 2) {
       this.estimatedSampleRate = estimatedFps;
@@ -1613,7 +1605,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.signalQuality = 0;
     this.motionScore = 0;
     this.postMotionRecoveryUntilMs = 0;
-    this.lastFrameTimestamp = 0;
+    this.cadence.breakSegment();
     this.lastLogTime = 0;
     this.underexposureEma = 0;
     this.consecutiveNoContactFrames = 0;
@@ -1641,7 +1633,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastPlacementEvidence = null;
     this.resetSignalTrackingBuffers();
     this.lastAcquisitionTimestampMs = 0;
-    this.frameIntervalBuffer.reset();
+    this.cadence.reset();
     this.estimatedSampleRate = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE;
     this.fingerDetected = false;
     this.contactState = 'NO_CONTACT';
@@ -1910,17 +1902,19 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       return;
     }
 
-    const fps = ppgPerf.snapshot().fps;
+    // Caudal real que llega al DSP: incluye los cuadros descartados por contrapresión.
+    const fps = this.cadence.fps;
     if (fps <= 0) return;
+    const dropRatio = this.cadence.dropRatio;
 
-    if (fps < cfg.lowFpsThreshold) {
+    if (fps < cfg.lowFpsThreshold && dropRatio >= BACKPRESSURE_MIN_DROP_RATIO) {
       this.highFpsSinceMs = 0;
       if (this.lowFpsSinceMs === 0) this.lowFpsSinceMs = nowMs;
       else if (this.pixelStride < cfg.maxStride && nowMs - this.lowFpsSinceMs >= cfg.sustainMs) {
         this.pixelStride = Math.min(cfg.maxStride, this.pixelStride + 1);
         log.warn(`Backpressure ON â€” fps=${fps.toFixed(1)} stride=${this.pixelStride}`);
       }
-    } else if (fps >= cfg.highFpsThreshold) {
+    } else if (fps >= cfg.highFpsThreshold || dropRatio <= BACKPRESSURE_CLEAR_DROP_RATIO) {
       this.lowFpsSinceMs = 0;
       if (this.highFpsSinceMs === 0) this.highFpsSinceMs = nowMs;
       else if (this.pixelStride > 3 && nowMs - this.highFpsSinceMs >= cfg.sustainMs) {

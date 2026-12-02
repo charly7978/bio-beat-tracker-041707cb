@@ -135,6 +135,7 @@ export class PerfTracker {
   private frameDeltas = new Ring();
   private lastFrameT = 0;
   private lastMediaTime = 0;
+  private lastPresentedFrames = 0;
   private droppedEstimate = 0;
   private frames = 0;
 
@@ -157,7 +158,7 @@ export class PerfTracker {
    * `presentationTime`) para que los deltas midan la cadencia real del sensor y
    * no el ritmo del event loop.
    */
-  markFrame(metadata?: { mediaTime?: number; presentationTime?: number }, frameTs?: number) {
+  markFrame(metadata?: { mediaTime?: number; presentationTime?: number; presentedFrames?: number }, frameTs?: number) {
     this.frames++;
     const t = typeof frameTs === 'number' && frameTs > 0 ? frameTs : now();
     if (this.lastFrameT > 0) {
@@ -165,9 +166,16 @@ export class PerfTracker {
     }
     this.lastFrameT = t;
 
-    // Estimación de frames perdidos vía mediaTime (segundos del media stream).
+    // Frames perdidos. `presentedFrames` cuenta los cuadros que el compositor
+    // presentó: un salto mayor que 1 son cuadros que el callback nunca vio, sin
+    // suponer ninguna cadencia. `mediaTime` queda solo como respaldo.
+    const presented = metadata?.presentedFrames;
     const mt = metadata?.mediaTime;
-    if (typeof mt === 'number' && this.lastMediaTime > 0) {
+    if (typeof presented === 'number' && Number.isFinite(presented) && presented > 0) {
+      const gap = presented - this.lastPresentedFrames;
+      if (this.lastPresentedFrames > 0 && gap > 1 && gap < 1000) this.droppedEstimate += gap - 1;
+      this.lastPresentedFrames = presented;
+    } else if (typeof mt === 'number' && this.lastMediaTime > 0) {
       const expectedDelta = 1 / 30; // baseline; estimador conservador
       const realDelta = mt - this.lastMediaTime;
       if (realDelta > expectedDelta * 1.8) {
@@ -198,6 +206,7 @@ export class PerfTracker {
     this.frameDeltas.reset();
     this.lastFrameT = 0;
     this.lastMediaTime = 0;
+    this.lastPresentedFrames = 0;
     this.droppedEstimate = 0;
     this.frames = 0;
   }
