@@ -129,9 +129,9 @@ export class MeasurementCopilot {
   private candidateMs = 0;
   private usefulMs = 0;
   private observedMs = 0;
-  private pulseRef = C.pulseRefSeed;
-  private motionFloor = C.motionFloorSeed;
-  private sqiRef = C.sqiRefSeed;
+  private pulseRef: number = C.pulseRefSeed;
+  private motionFloor: number = C.motionFloorSeed;
+  private sqiRef: number = C.sqiRefSeed;
   private learnedMs = 0;
   private glareMs = 0;
   private lastRelightAt = -Infinity;
