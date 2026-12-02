@@ -102,6 +102,11 @@ export const MEASUREMENT_COPILOT = {
   maxStepMs: 250,
   /** Tiempo sostenido antes de cambiar la indicación visible. */
   dwellMs: { NO_FINGER: 450, CLEAN: 700, OTHER: 1_400 },
+  /**
+   * Una condición física (presión, movimiento) solo se le comunica al usuario si
+   * persiste este tiempo SIN ningún segundo útil: la app absorbe lo transitorio.
+   */
+  userCueAfterMs: 6_000,
   /** Probabilidad de "señal limpia" a partir de la cual un cuadro cuenta como útil. */
   usefulPosterior: 0.6,
   /** Segundos útiles que completan la medición y techo de duración total. */

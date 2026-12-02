@@ -9,8 +9,8 @@
  *  1. Qué condición explica mejor la evidencia: 7 estados ocultos con un filtro
  *     hacia adelante (HMM) "pegajoso", templado por dt para que el resultado no
  *     dependa del fps del teléfono.
- *  2. La ÚNICA indicación visible, y solo cuando es sostenida (no parpadea).
- *     Lo que la app puede corregir sola (luz/recorte) no se le pide al usuario.
+ *  2. Si hay que decirle algo al usuario: solo falta de dedo o una causa física
+ *     que bloquea toda señal útil durante varios segundos. Lo demás lo absorbe.
  *  3. Cuántos segundos fueron útiles: la medición avanza con señal buena y se
  *     pausa —sin reiniciarse— con señal mala.
  *  4. Cuándo reajustar la exposición de la cámara.
@@ -32,10 +32,15 @@ export type CopilotCondition = typeof COPILOT_CONDITIONS[number];
 const N = COPILOT_CONDITIONS.length;
 const NO_FINGER = 0, SETTLING = 1, TOO_LIGHT = 2, TOO_HEAVY = 3, MOVING = 4, GLARE = 5, CLEAN = 6;
 
-export type CopilotInstruction = 'PLACE' | 'WAIT' | 'FIRMER' | 'SOFTER' | 'STILL' | 'AUTO_LIGHT' | 'HOLD';
-const INSTRUCTION_BY_CONDITION: Record<CopilotCondition, CopilotInstruction> = {
-  NO_FINGER: 'PLACE', SETTLING: 'WAIT', TOO_LIGHT: 'FIRMER', TOO_HEAVY: 'SOFTER',
-  MOVING: 'STILL', GLARE: 'AUTO_LIGHT', CLEAN: 'HOLD',
+/**
+ * Indicación al usuario. La app resuelve sola lo que puede (luz, recorte,
+ * asentamiento, micromovimiento): eso nunca se le comunica como cartel. Solo
+ * se habla cuando falta el dedo o cuando una causa física bloquea TODA señal
+ * útil durante `userCueAfterMs`.
+ */
+export type CopilotInstruction = 'NONE' | 'PLACE' | 'FIRMER' | 'SOFTER' | 'STILL';
+const CUE_BY_CONDITION: Partial<Record<CopilotCondition, CopilotInstruction>> = {
+  TOO_LIGHT: 'FIRMER', TOO_HEAVY: 'SOFTER', MOVING: 'STILL',
 };
 
 export type CopilotPressure = 'NONE' | 'LIGHT' | 'IDEAL' | 'HEAVY';
@@ -118,6 +123,8 @@ export class MeasurementCopilot {
   private readonly feat = createCopilotFeatures();
   private lastT: number | null = null;
   private condition = NO_FINGER;
+  private conditionMs = 0;
+  private sinceUsefulMs = 0;
   private candidate = NO_FINGER;
   private candidateMs = 0;
   private usefulMs = 0;
@@ -158,6 +165,7 @@ export class MeasurementCopilot {
     this.post[NO_FINGER] = 1;
     this.lastT = null;
     this.condition = this.candidate = NO_FINGER;
+    this.conditionMs = this.sinceUsefulMs = 0;
     this.candidateMs = this.usefulMs = this.observedMs = this.learnedMs = this.glareMs = 0;
     this.pulseRef = C.pulseRefSeed;
     this.motionFloor = C.motionFloorSeed;
@@ -266,7 +274,12 @@ export class MeasurementCopilot {
     if (best === this.candidate) this.candidateMs += dt;
     else { this.candidate = best; this.candidateMs = 0; }
     const dwell = best === NO_FINGER ? C.dwellMs.NO_FINGER : best === CLEAN ? C.dwellMs.CLEAN : C.dwellMs.OTHER;
-    if (best !== this.condition && this.candidateMs >= dwell && this.post[best]! >= 0.5) this.condition = best;
+    if (best !== this.condition && this.candidateMs >= dwell && this.post[best]! >= 0.5) {
+      this.condition = best;
+      this.conditionMs = 0;
+    } else {
+      this.conditionMs += dt;
+    }
 
     // --- Aprendizaje personal: solo con dedo, quieto y sin recorte ----------
     const pClean = this.post[CLEAN]!;
@@ -286,6 +299,7 @@ export class MeasurementCopilot {
     // --- Tiempo útil y línea de tiempo --------------------------------------
     const useful = f.contact && pClean >= C.usefulPosterior;
     if (useful) this.usefulMs += dt;
+    this.sinceUsefulMs = useful ? 0 : this.sinceUsefulMs + dt;
     this.binTotal += dt;
     if (useful) this.binUseful += dt;
     if (f.contact) this.binContact = true;
@@ -314,7 +328,10 @@ export class MeasurementCopilot {
     const s = this.snapshot;
     const cond = COPILOT_CONDITIONS[this.condition]!;
     s.condition = cond;
-    s.instruction = INSTRUCTION_BY_CONDITION[cond];
+    const cue = CUE_BY_CONDITION[cond];
+    s.instruction = cond === 'NO_FINGER' ? 'PLACE'
+      : cue && this.conditionMs >= C.userCueAfterMs && this.sinceUsefulMs >= C.userCueAfterMs ? cue
+      : 'NONE';
     s.confidence = this.post[CLEAN]!;
     s.usefulMs = this.usefulMs;
     s.observedMs = this.observedMs;
