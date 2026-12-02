@@ -31,6 +31,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           diastolic_reference?: number | null
@@ -68,15 +69,16 @@ export type Database = {
       measurement_attempts: {
         Row: {
           created_at: string
-          diagnostics: Json
+          diagnostics: NonNullable<Json>
           id: string
           outcome: string
           signal_quality: number
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
-          diagnostics?: Json
+          diagnostics?: NonNullable<Json>
           id?: string
           outcome: string
           signal_quality?: number
@@ -84,7 +86,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
-          diagnostics?: Json
+          diagnostics?: NonNullable<Json>
           id?: string
           outcome?: string
           signal_quality?: number
@@ -120,6 +122,7 @@ export type Database = {
           triglycerides: number | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           algorithm_version?: string | null
           arrhythmia_count?: number
@@ -201,6 +204,7 @@ export type Database = {
           stages: Json | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           app_version?: string | null
           camera?: Json | null
@@ -242,6 +246,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           full_name?: string | null
