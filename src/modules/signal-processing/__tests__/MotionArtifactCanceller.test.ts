@@ -63,26 +63,29 @@ function errorPower(a: number[], b: number[], fromS: number, toS: number): numbe
   return acc / count;
 }
 
-/** Sacudidas de 0,8 s cada 4 s, a partir del segundo 5. */
+/**
+ * Sacudidas de 0,8 s cada 4 s, a partir del segundo 5. La amplitud queda por
+ * encima del reposo medido en teléfonos reales (centroide ~3e-3 RMS).
+ */
 function bursts() {
   const wander = noiseSource(99);
   let level = 0;
   return (_n: number, t: number) => {
     const active = t >= 5 && (t % 4) < 0.8;
-    level = active ? 0.8 * level + 0.01 * wander() : level * 0.5;
+    level = active ? 0.8 * level + 0.05 * wander() : level * 0.5;
     return level;
   };
 }
 
 describe('MotionArtifactCanceller', () => {
   it('en reposo devuelve la señal sin tocarla', () => {
-    const r = run({ seconds: 20, shift: () => 0, coupling: 2 });
+    const r = run({ seconds: 20, shift: () => 0, coupling: 0.4 });
     expect(r.output).toEqual(r.input);
     expect(r.canceller.snapshot().learnedSamples).toBe(0);
   });
 
   it('aprende el acople del dedo y resta el micromovimiento', () => {
-    const r = run({ seconds: 40, shift: bursts(), coupling: 2 });
+    const r = run({ seconds: 40, shift: bursts(), coupling: 0.4 });
     const before = errorPower(r.input, r.clean, 25, 40);
     const after = errorPower(r.output, r.clean, 25, 40);
     expect(before).toBeGreaterThan(0);
@@ -104,12 +107,12 @@ describe('MotionArtifactCanceller', () => {
   });
 
   it('un corte de señal conserva lo aprendido; un reinicio lo olvida', () => {
-    const kept = run({ seconds: 40, shift: bursts(), coupling: 2, breakAtSeconds: 30 });
+    const kept = run({ seconds: 40, shift: bursts(), coupling: 0.4, breakAtSeconds: 30 });
     expect(kept.canceller.snapshot().learnedSamples).toBeGreaterThan(20);
     expect(errorPower(kept.output, kept.clean, 33, 40))
       .toBeLessThan(errorPower(kept.input, kept.clean, 33, 40) * 0.5);
 
-    const forgotten = run({ seconds: 31, shift: bursts(), coupling: 2, resetAtSeconds: 30 });
+    const forgotten = run({ seconds: 31, shift: bursts(), coupling: 0.4, resetAtSeconds: 30 });
     expect(forgotten.canceller.snapshot().learnedSamples).toBe(0);
   });
 

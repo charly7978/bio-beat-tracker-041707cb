@@ -65,18 +65,25 @@ export const PULSE_SOURCE_RANKING = {
  */
 export const MOTION_CANCELLER = {
   bandHighHz: 4.5,
-  /** Muestras por referencia: cuadro actual y anterior (retardo IMU ↔ cámara). */
-  taps: 2,
+  /**
+   * Muestras por referencia. Ajustado con sesiones reales de teléfono: el cuadro
+   * anterior no aportó cancelación y duplicaba los pesos que podían seguir al latido.
+   */
+  taps: 1,
   forgetting: 0.998,
   /** Peso del previo w=0, en "muestras de reposo" equivalentes. */
   priorPrecision: 100, covarianceCapFactor: 10,
-  /** RMS de reposo nominal en banda: centroide y cobertura (fracción), IMU (m/s²). */
-  centroidQuietRms: 2e-4, coverageQuietRms: 1e-3, accelQuietRms: 0.02,
+  /**
+   * RMS de reposo nominal en banda: centroide y cobertura (fracción), IMU (m/s²).
+   * Medidos con el dedo quieto en sesiones reales (contacto estable, presión ideal):
+   * el latido ya mueve el teléfono ~0,04 m/s² y el centroide salta por cuantización.
+   */
+  centroidQuietRms: 3e-3, coverageQuietRms: 1e-3, accelQuietRms: 0.05,
   settleMs: 500, floorLearnMs: 2_000, maxStepMs: 100,
   powerTauMs: 250, floorFallTauMs: 1_000, floorRiseTauMs: 20_000,
   /** Potencia de movimiento / piso de reposo: desde dónde actúa y dónde es total. */
   activityStart: 6, activityFull: 20,
-  minLearnedSamples: 20, benefitTauMs: 1_500, fullTrustRemoved: 0.2,
+  minLearnedSamples: 20, benefitTauMs: 1_500, fullTrustRemoved: 0.4,
   gainAttackMs: 60, gainReleaseMs: 400, minGain: 0.02,
   /** Antigüedad máxima de la última muestra IMU para usarla como referencia. */
   maxImuAgeMs: 250,
