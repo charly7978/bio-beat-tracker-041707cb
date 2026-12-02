@@ -9,6 +9,7 @@ import {
 } from "@/components/error-boundaries";
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
+import ResetPassword from "./pages/ResetPassword";
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -71,6 +72,7 @@ const App = () => {
                   </SignalProcessingErrorBoundary>
                 } 
               />
+              <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Router>

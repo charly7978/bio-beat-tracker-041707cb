@@ -23,6 +23,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { clearLocalMeasurements, decryptLocalMeasurements } from '@/hooks/useSaveMeasurement';
 import { toast } from '@/hooks/use-toast';
 import { SessionRecordingSettings } from '@/components/SessionRecordingSettings';
+import { EmailAuthForm } from '@/components/EmailAuthForm';
 import { createLogger } from '@/utils/logger';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
 
@@ -74,10 +75,6 @@ export function SettingsModal({
   // Historial y cuenta
   const [history, setHistory] = useState<HistoricalMeasurement[]>([]);
   const [currentUser, setCurrentUser] = useState<ActiveUser | null>(null);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
 
   // Cargar datos antropométricos iniciales
   useEffect(() => {
@@ -140,23 +137,21 @@ export function SettingsModal({
   }, []);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setCurrentUser(session?.user ?? null);
-    });
-
+    let active = true;
+    // Keep the auth listener synchronous: calling Auth again here can lock
+    // the session update and leave sign-in/sign-out promises pending.
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setCurrentUser(session?.user ?? null);
-      if (isOpen) void fetchHistory();
+      if (active) setCurrentUser(session?.user ?? null);
     });
-
-    return () => subscription.unsubscribe();
-  }, [fetchHistory, isOpen]);
+    void supabase.auth.getUser().then(({ data: { user } }) => {
+      if (active) setCurrentUser(user ?? null);
+    }).catch(() => { if (active) setCurrentUser(null); });
+    return () => { active = false; subscription.unsubscribe(); };
+  }, []);
 
   useEffect(() => {
-    if (isOpen) {
-      void fetchHistory();
-    }
-  }, [isOpen, fetchHistory]);
+    if (isOpen) void fetchHistory();
+  }, [isOpen, fetchHistory, currentUser?.id]);
 
   const handleSaveProfile = useCallback(() => {
     const ageVal = parseInt(age, 10);
@@ -442,40 +437,6 @@ export function SettingsModal({
     link.click();
     document.body.removeChild(link);
   }, [history]);
-
-  const handleAuth = useCallback(async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email || !password) {
-      toast({ title: 'Campos requeridos', description: 'Ingresa correo y contraseña.' });
-      return;
-    }
-    setAuthLoading(true);
-    try {
-      if (authMode === 'signin') {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
-        toast({ title: 'Bienvenido', description: 'Sesión iniciada correctamente.' });
-      } else {
-        const { error } = await supabase.auth.signUp({ email, password });
-        if (error) throw error;
-        toast({
-          title: 'Registro exitoso',
-          description: 'Revisa tu correo para confirmar la cuenta.',
-          duration: 6000,
-        });
-      }
-      setEmail('');
-      setPassword('');
-    } catch (error: unknown) {
-      const err = error as Error;
-      toast({
-        title: 'Error de autenticación',
-        description: err.message || 'No se pudo completar la operación.',
-      });
-    } finally {
-      setAuthLoading(false);
-    }
-  }, [email, password, authMode]);
 
   const handleSignOut = useCallback(async () => {
     try {
@@ -830,59 +791,7 @@ export function SettingsModal({
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleAuth} className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-4 space-y-4">
-                  <div className="text-center space-y-1 pb-2">
-                    <h3 className="text-white text-xs font-bold uppercase">Sincronización en la Nube</h3>
-                    <p className="text-zinc-500 text-[9px] font-medium leading-relaxed">
-                      Inicia sesión para sincronizar tu historial de mediciones entre dispositivos.
-                    </p>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <div className="space-y-1">
-                      <label className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Correo Electrónico</label>
-                      <input
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        className="w-full bg-black border border-zinc-900 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
-                        placeholder="tu@correo.com"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Contraseña</label>
-                      <input
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        className="w-full bg-black border border-zinc-900 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
-                        placeholder="••••••••"
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="pt-2 space-y-3">
-                    <button
-                      type="submit"
-                      disabled={authLoading}
-                      className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-500 hover:to-indigo-500 text-white font-bold text-xs tracking-wider transition-all disabled:opacity-50"
-                    >
-                      {authLoading ? 'Procesando...' : (authMode === 'signin' ? 'INICIAR SESIÓN' : 'CREAR CUENTA')}
-                    </button>
-
-                    <div className="text-center">
-                      <button
-                        type="button"
-                        onClick={() => setAuthMode((prev) => (prev === 'signin' ? 'signup' : 'signin'))}
-                        className="text-emerald-400 hover:text-emerald-300 text-[10px] font-bold"
-                      >
-                        {authMode === 'signin' ? '¿No tienes cuenta? Regístrate aquí' : '¿Ya tienes cuenta? Inicia sesión'}
-                      </button>
-                    </div>
-                  </div>
-                </form>
+                <EmailAuthForm />
               )}
             </div>
           )}

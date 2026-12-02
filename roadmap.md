@@ -22,3 +22,9 @@
 - [ ] Leer el registro de cortes de una medición real para saber qué causa domina en el teléfono.
 - [ ] Estabilizador que aprende en vivo en el teléfono (resta el micromovimiento en vez de descartar la imagen).
 - [ ] Grabador de sesiones para entrenar después una red con grabaciones reales.
+
+# Reparación de acceso
+- [x] Evitar llamadas Auth dentro del listener de sesión y refrescar el historial fuera de él.
+- [x] Registro con retorno al sitio, reenvío de confirmación y recuperación de contraseña; conservar perfil existente.
+- [x] Pruebas de acceso y navegador: rechazo de credenciales, recuperación y cuenta real reconocida; confirmación de correo conservada.
+- [ ] Completar acceso con la contraseña del usuario y abrir enlace de correo (requiere acción del usuario; no se solicita su contraseña).
