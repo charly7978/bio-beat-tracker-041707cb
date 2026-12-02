@@ -30,8 +30,11 @@
 - [ ] Completar acceso con la contraseña del usuario y abrir enlace de correo (requiere acción del usuario; no se solicita su contraseña).
 
 # Flujo completo de cuentas
-- [ ] Restablecer creación automática del perfil y completar perfiles faltantes, sin sobrescribir datos.
-- [ ] Confirmación visible al volver desde el correo, con validación de la cuenta.
-- [ ] Recuperación robusta al abrir y recargar el enlace, sin perder el formulario ni pedir la contraseña anterior.
-- [ ] Verificar registro habilitado, remitente predeterminado y enlaces permitidos.
-- [ ] Pruebas de regresión y navegador; entrega y apertura del correo requieren un correo nuevo del usuario.
+- [x] Restablecer creación automática del perfil y completar perfiles faltantes, sin sobrescribir datos; comprobado con cuenta temporal nueva.
+- [x] Confirmación visible al volver desde el correo, con validación de la cuenta.
+- [x] Recuperación robusta al abrir y recargar el enlace, sin perder el formulario ni pedir la contraseña anterior.
+- [x] Registro habilitado, remitente predeterminado y enlaces permitidos comprobados.
+- [x] 13 pruebas de regresión; navegador comprobó cuenta confirmada, enlaces vencidos y retorno sin bucles.
+- [x] Solicitud de recuperación del correo elegido aceptada desde la vista previa (HTTP 200), sin cambiar su contraseña.
+- [ ] Abrir el enlace y completar recuperación: requiere que el usuario abra su correo.
+- [ ] Entrega y confirmación de un registro nuevo: el correo elegido ya existe y está confirmado; requiere otro correo del usuario.
