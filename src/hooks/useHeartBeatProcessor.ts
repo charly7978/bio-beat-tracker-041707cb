@@ -169,6 +169,11 @@ export const useHeartBeatProcessor = () => {
     processorRef.current?.softReacquirePeaks(timestamp);
   }, []);
 
+  /** Corte de segmento de señal: reinicia picos/RR sin dar por perdido el dedo. */
+  const breakSegment = useCallback(() => {
+    processorRef.current?.resetPeakTracking();
+  }, []);
+
   const reset = useCallback(() => {
     if (processingStateRef.current === 'RESETTING') return;
     processingStateRef.current = 'RESETTING';
@@ -191,6 +196,7 @@ export const useHeartBeatProcessor = () => {
     setFingerPlacementMode,
     setRuntimeHints,
     reacquirePeaks,
+    breakSegment,
     reset,
     debugInfo: {
       sessionId: sessionIdRef.current,

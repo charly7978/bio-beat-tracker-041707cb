@@ -1,3 +1,4 @@
+import { contactSessionExpired, heldHeartRate } from '@/lib/measurement/contactSessionPolicy';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import type { ProcessedSignal, ContactState, FingerPlacementMode } from '@/types/signal';
 import type { VitalSignsResult, RGBData } from '@/modules/vital-signs/VitalSignsProcessor';
@@ -53,6 +54,7 @@ interface HeartBeatProcessorAPI {
   setFingerPlacementMode: (mode: FingerPlacementMode) => void;
   setRuntimeHints: (hints: CameraRuntimeHints) => void;
   reacquirePeaks: (timestamp?: number) => void;
+  breakSegment: () => void;
   reset: () => void;
 }
 
@@ -106,8 +108,6 @@ interface UseSignalRouterInput {
 // A scope de módulo: react-hooks los reconoce como constantes estables (no deps).
 const {
   UNSTABLE_ZERO_THRESHOLD_FRAMES: UNSTABLE_ZERO_THRESHOLD,
-  SESSION_RESET_FRAMES: NO_CONTACT_SESSION_RESET_FRAMES,
-  REGAIN_RESET_MIN_FRAMES: CONTACT_REGAIN_RESET_MIN_FRAMES,
   STALE_PEAK_REACQUIRE_FRAMES,
 } = VITAL_THRESHOLDS.CONTACT;
 const {
@@ -297,12 +297,30 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
   }, [processVitalSigns, ppgMeterRef]);
 
+  /**
+   * Corte de segmento de señal (el procesador reinició sus filtros): las
+   * ventanas que no pueden cruzar el corte se vacían, pero los valores ya
+   * medidos, el enganche de sesión y la estabilización se conservan.
+   */
+  const breakSignalSegment = useCallback(() => {
+    processHeartBeat.breakSegment();
+    lastRrSnapshotRef.current = null;
+    lastSanitySampleRef.current = { peakTime: -1, bpm: -1 };
+    morphologyBatchRef.current = [];
+    morphologyStreamActiveRef.current = false;
+    processVitalSigns.resetMorphologyWindow();
+    processVitalSigns.resetRespirationWindow();
+    ppgMeterRef?.current?.markSignalGap();
+  }, [processHeartBeat, processVitalSigns, ppgMeterRef]);
+
   const acquisitionEpochRef = useRef<number | null>(null);
+  /** Hay una sesión de contacto abierta que todavía no se dio por terminada. */
+  const contactSessionOpenRef = useRef(false);
   const handleSignalRealtime = useCallback((lastSignal: ProcessedSignal) => {
     if (!isMonitoringRef.current) return;
     const epoch = lastSignal.diagnostics?.continuity?.epoch;
     if (epoch !== undefined) {
-      if (acquisitionEpochRef.current !== null && acquisitionEpochRef.current !== epoch) resetFingerContactSession();
+      if (acquisitionEpochRef.current !== null && acquisitionEpochRef.current !== epoch) breakSignalSegment();
       acquisitionEpochRef.current = epoch;
     }
     const signalValue = lastSignal.filteredValue;
@@ -322,14 +340,18 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     const hasUsableContact =
       fingerConfirmed && contactState !== 'NO_CONTACT';
 
+    // La sesión termina por TIEMPO sin contacto usable, una sola vez. Un
+    // microcorte más breve no borra valores ni progreso.
     if (
-      hasUsableContact &&
-      !prevHasUsableContactRef.current &&
-      noContactSessionFramesRef.current >= CONTACT_REGAIN_RESET_MIN_FRAMES
+      !hasUsableContact &&
+      contactSessionOpenRef.current &&
+      contactSessionExpired(lastContactSeenAtRef.current, nowT)
     ) {
+      contactSessionOpenRef.current = false;
       resetFingerContactSession();
     }
     if (hasUsableContact) {
+      contactSessionOpenRef.current = true;
       lastContactSeenAtRef.current = nowT;
       if (!prevHasUsableContactRef.current || contactStartedAtRef.current === 0) {
         contactStartedAtRef.current = nowT;
@@ -341,9 +363,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
     if (!hasUsableContact) {
       noContactSessionFramesRef.current += 1;
-      if (noContactSessionFramesRef.current === NO_CONTACT_SESSION_RESET_FRAMES) {
-        resetFingerContactSession();
-      }
     } else {
       noContactSessionFramesRef.current = 0;
     }
@@ -472,7 +491,16 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     });
     if (stab.stabilized) acqReadyLatchRef.current = true;
     const acqStabilized = acqReadyLatchRef.current;
-    const bpmDisplay = acqStabilized ? bpmOut : 0;
+    // Sin pulso nuevo en este cuadro (corte de segmento, re-adquisición de
+    // picos): se muestra el último MEDIDO mientras sea reciente y el dedo siga
+    // apoyado. Nunca alimenta estimadores ni se publica como VALID.
+    const bpmHeld = bpmOut > 0 ? 0 : heldHeartRate({
+      lastBpm: lastGoodBpmRef.current,
+      lastBpmAtMs: lastBpmSeenAtRef.current,
+      nowMs: nowT,
+      hasUsableContact: hasUsableContact && fingerConfirmed,
+    });
+    const bpmDisplay = acqStabilized ? (bpmOut > 0 ? bpmOut : bpmHeld) : 0;
 
     // Sobreescribe el stage/progress del diag con el criterio REAL de convergencia
     // (la UI revela la onda con ESTO, no con el warm-up por tiempo del procesador).
@@ -939,6 +967,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     processVitalSigns,
     cameraHintsRef,
     resetFingerContactSession,
+    breakSignalSegment,
     ppgMeterRef,
   ]);
 

@@ -15,3 +15,10 @@
 - [x] Ranking de fuentes de pulso (rojo, verde, mezcla) con histéresis y fundido.
 - [x] Penalización graduada del recorte alto y bajo en el SQI.
 - [ ] Validación en dispositivo físico de los umbrales nuevos.
+
+# Microcortes (dedo "perdido", números que desaparecen, medición que reinicia)
+- [x] Una pausa breve de la cámara o un corte de segmento no debe borrar el contacto ni los valores ya medidos.
+- [x] Registro de causas de cada corte, para leerlo tras una medición en el teléfono.
+- [ ] Leer el registro de cortes de una medición real para saber qué causa domina en el teléfono.
+- [ ] Estabilizador que aprende en vivo en el teléfono (resta el micromovimiento en vez de descartar la imagen).
+- [ ] Grabador de sesiones para entrenar después una red con grabaciones reales.

@@ -204,6 +204,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   private analysisAnchor: { red: number; green: number; blue: number } | null = null;
   private analysisEpoch = 0;
+  private segmentBreaks = 0;
+  private epochBegunAtMs = 0;
+  private contactLosses = 0;
+  private lastCutCause = 'NONE';
   private lastSpatialEpoch: number | null = null;
   private lastCameraRevision: number | null = null;
   private analysisValid = false;
@@ -366,8 +370,21 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         if (timestamp <= this.lastAcquisitionTimestampMs) return;
         if (timestamp - this.lastAcquisitionTimestampMs > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs) {
           // No concatenar muestras separadas por una pausa como si fueran
-          // una onda uniforme; recuperar con una ventana nueva y verificable.
-          this.reset();
+          // una onda uniforme. Una pausa BREVE (GC, pestaña, planificador) no
+          // dice nada sobre el dedo: se abre un segmento nuevo de señal y el
+          // contacto se conserva; los cuadros siguientes lo confirman o lo
+          // retiran. Solo una pausa larga reinicia todo.
+          const gapMs = timestamp - this.lastAcquisitionTimestampMs;
+          if (gapMs <= CAPTURE_TIMING_DEFAULTS.maxResumeGapMs && this.contactState !== 'NO_CONTACT') {
+            this.noteCut('FRAME_GAP', gapMs);
+            this.beginAnalysisEpoch();
+            this.epochBegunAtMs = timestamp;
+            this.cadence.breakSegment();
+            this.lastOpticalContactMs = timestamp;
+          } else {
+            if (this.contactState !== 'NO_CONTACT') log.warn(`CORTE LONG_PAUSE ${gapMs.toFixed(0)}ms: reinicio completo`);
+            this.reset();
+          }
         }
       }
       this.lastAcquisitionTimestampMs = timestamp;
@@ -439,7 +456,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       ((photometricStep || captureState?.settling) && this.analysisValid);
     const lostRecoverableContext = !observationValid && !opticallyRecoverable &&
       !this.invalidOpticalEpochClosed && this.analysisAnchor !== null;
-    if (hardRegimeChanged || lostRecoverableContext) {
+    // La pausa de cámara de este mismo cuadro ya abrió el segmento: no duplicar.
+    if ((hardRegimeChanged || lostRecoverableContext) && this.epochBegunAtMs !== timestamp) {
+      this.noteCut(
+        spatialChanged ? 'ROI_SHIFT' : cameraChanged ? 'CAMERA_CHANGE'
+          : captureState?.settling ? 'CAMERA_SETTLING' : photometricStep ? 'EXPOSURE_STEP' : 'OPTICAL_GAP',
+        this.invalidOpticalSinceMs > 0 ? timestamp - this.invalidOpticalSinceMs : 0,
+      );
       this.beginAnalysisEpoch();
       if (!observationValid) this.invalidOpticalEpochClosed = true;
     }
@@ -1222,6 +1245,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   /** PÃ©rdida de contacto; en modo tolerante evita reset de buffers hasta racha larga. */
   private setNoContact(hardReset: boolean): void {
+    if (this.fingerDetected) {
+      this.contactLosses++;
+      log.warn(
+        `CORTE CONTACT_LOST #${this.contactLosses}: sello=${(this.lastPlacementEvidence?.seal ?? 0).toFixed(2)} ` +
+        `cob=${this.smoothedCoverage.toFixed(2)} rojo=${this.smoothedRed.toFixed(0)} verde=${this.smoothedGreen.toFixed(0)} ` +
+        `mov=${Math.max(this.motionScore, this.signalMotionScore).toFixed(2)} racha=${this.instantLostStreak} sinVivo=${this.liveFingerMissStreak}`,
+      );
+    }
     this.contactState = 'NO_CONTACT';
     this.fingerDetected = false;
     this.fingerConfidenceCount = 0;
@@ -1410,7 +1441,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         transferActive: this.analysisReason === 'SPATIAL_TRANSFER',
         opticalSource: this.analysisReason === 'SPATIAL_TRANSFER'
           ? `region:${roi.spatialObservation.transfer?.groupId ?? 'unknown'}` : 'global',
-        model: roi.spatialObservation.continuityModel },
+        model: roi.spatialObservation.continuityModel,
+        cuts: { segmentBreaks: this.segmentBreaks, contactLosses: this.contactLosses, lastCause: this.lastCutCause } },
       placementEvidence: this.lastPlacementEvidence ?? undefined,
       cardiacMode: field
         ? {
@@ -1504,6 +1536,21 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       maskCorrelation: frame.maskCorrelation,
       displacementPenalty: frame.displacementPenalty,
     };
+  }
+
+  /**
+   * Registro de cortes: cada interrupción de la señal deja su causa medida en
+   * el log y en los diagnósticos, para poder leer en una medición real qué la
+   * provocó (no es una puerta: no cambia ninguna decisión).
+   */
+  private noteCut(cause: string, durationMs: number): void {
+    if (this.contactState === 'NO_CONTACT') return;
+    this.segmentBreaks++;
+    this.lastCutCause = cause;
+    log.warn(
+      `CORTE ${cause} #${this.segmentBreaks}: ${durationMs.toFixed(0)}ms estado=${this.contactState} ` +
+      `mov=${Math.max(this.motionScore, this.signalMotionScore).toFixed(2)} cob=${this.smoothedCoverage.toFixed(2)}`,
+    );
   }
 
   /** Segmento nuevo sin borrar evidencia óptica ni volver a exigir centrado. */
@@ -1716,6 +1763,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   }
 
   reset(): void {
+    this.segmentBreaks = 0;
+    this.contactLosses = 0;
+    this.lastCutCause = 'NONE';
     this.pixelRoi.reset();
     this.cardiacMode.reset();
     this.cardiacModeReading = null;

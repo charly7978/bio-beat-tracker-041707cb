@@ -848,10 +848,14 @@ export const VITAL_THRESHOLDS = {
     SOFT_RESET_FRAMES: 33,
     /** useHeartBeatProcessor: ~1,6 s sin dedo → reset COMPLETO del procesador */
     HARD_RESET_FRAMES: 48,
-    /** useSignalRouter: NO_CONTACT sostenido → reset de sesión de dedo */
-    SESSION_RESET_FRAMES: 25,
-    /** useSignalRouter: frames sin contacto previos para que un re-contacto dispare reset */
-    REGAIN_RESET_MIN_FRAMES: 30,
+    /**
+     * useSignalRouter: tiempo SIN contacto usable que termina la sesión de dedo
+     * (borra valores y progreso). Por reloj, no por cuadros: un microcorte no
+     * debe reiniciar la medición ni depender de los fps de la cámara.
+     */
+    SESSION_RESET_MS: 2500,
+    /** useSignalRouter: plazo en que se sigue mostrando el último pulso MEDIDO. */
+    HR_DISPLAY_HOLD_MS: 3000,
     /** useSignalRouter: frames con dedo sin BPM → re-adquisición de picos */
     STALE_PEAK_REACQUIRE_FRAMES: 40,
     /** useSignalRouter: frames con dedo sin BPM → reset agresivo de SpO2/BP */

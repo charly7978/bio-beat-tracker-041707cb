@@ -252,4 +252,35 @@ describe('PPGSignalProcessor', () => {
       expect(Math.abs(after - before) / before).toBeLessThan(0.15);
     });
   });
+
+  describe('microcortes: una pausa breve de la cámara no pierde el dedo', () => {
+    const feedPulse = (frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        const red = Math.round(180 + 8 * Math.sin(2 * Math.PI * 1.2 * (i / 30)));
+        processFrameAt30Fps(makeFrame(64, 64, red, 95, 75));
+      }
+    };
+
+    it('tras una pausa de 600 ms conserva el contacto y solo abre un segmento nuevo', () => {
+      feedPulse(150);
+      const before = signals[signals.length - 1];
+      expect(before.contactState).not.toBe('NO_CONTACT');
+      const epochBefore = before.diagnostics!.continuity!.epoch;
+
+      frameTimestampMs += 600;
+      feedPulse(3);
+      const after = signals[signals.length - 1];
+      expect(after.contactState).not.toBe('NO_CONTACT');
+      expect(after.diagnostics!.continuity!.epoch).toBeGreaterThan(epochBefore);
+      expect(after.diagnostics!.continuity!.cuts).toMatchObject({ lastCause: 'FRAME_GAP', contactLosses: 0 });
+    });
+
+    it('tras una pausa larga (4 s) sí reinicia y vuelve a exigir el dedo', () => {
+      feedPulse(150);
+      expect(signals[signals.length - 1].contactState).not.toBe('NO_CONTACT');
+      frameTimestampMs += 4_000;
+      feedPulse(1);
+      expect(signals[signals.length - 1].contactState).toBe('NO_CONTACT');
+    });
+  });
 });

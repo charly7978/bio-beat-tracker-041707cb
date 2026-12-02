@@ -60,7 +60,9 @@ export interface ProcessedSignal {
   diagnostics?: {
     continuity?: { epoch: number; valid: boolean; reason: string; overlap: number; agreement: number;
       transferMargin?: number; transferActive?: boolean; opticalSource?: string;
-      model?: { learnedPairs: number; selectedScore: number | null } };
+      model?: { learnedPairs: number; selectedScore: number | null };
+      /** Registro de cortes de la sesión: cuántos y la causa del último. */
+      cuts?: { segmentBreaks: number; contactLosses: number; lastCause: string } };
     message: string;
     hasPulsatility: boolean;
     pulsatilityValue: number;

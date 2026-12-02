@@ -9,6 +9,11 @@ export const CAPTURE_TIMING_DEFAULTS = {
   minSampleRateHz: 5,
   maxSampleRateHz: 120,
   maxFrameGapMs: 250,
+  /**
+   * Pausa de cámara hasta la cual solo se abre un segmento nuevo de señal
+   * (el contacto se conserva). Más larga = reinicio completo.
+   */
+  maxResumeGapMs: 2000,
   motionRecoveryMs: 650,
 };
 

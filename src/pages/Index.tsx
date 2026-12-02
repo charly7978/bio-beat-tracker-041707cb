@@ -64,6 +64,7 @@ const Index = () => {
     setRuntimeHints: setHeartBeatRuntimeHints,
     reset: resetHeartBeat,
     reacquirePeaks: reacquireHeartPeaks,
+    breakSegment: breakHeartSegment,
   } = useHeartBeatProcessor();
 
   const { 
@@ -101,6 +102,7 @@ const Index = () => {
       setFingerPlacementMode: (mode) => { setHeartBeatPlacementMode(mode); },
       setRuntimeHints: setHeartBeatRuntimeHints,
       reacquirePeaks: reacquireHeartPeaks,
+      breakSegment: breakHeartSegment,
       reset: resetHeartBeat,
     },
     processVitalSigns: {
