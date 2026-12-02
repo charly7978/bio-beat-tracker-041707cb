@@ -24,7 +24,7 @@ import type { ContactState, ProcessedSignal } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
-import { triggerCalibrationCompleteHaptic } from "@/utils/haptics";
+import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
 
 const log = createLogger('Index');
@@ -409,8 +409,14 @@ const Index = () => {
     }));
   }, [router]);
 
+  // Respuesta táctil de todos los botones de la app desde un único punto.
+  const tapFeedback = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const button = (event.target as HTMLElement).closest?.('button');
+    if (button && !button.disabled) void triggerTapHaptic();
+  }, []);
+
   return (
-    <div className="fixed inset-0 flex flex-col bg-black" style={{ 
+    <div className="fixed inset-0 flex flex-col bg-black" onPointerDownCapture={tapFeedback} style={{ 
       height: '100svh',
       width: '100vw',
       maxWidth: '100vw',
@@ -458,7 +464,7 @@ const Index = () => {
           type="button"
           onClick={() => setShowSettings(true)}
           aria-label="Ajustes y Calibración"
-          className="app-top-action absolute top-1.5 right-3 z-30"
+          className="app-top-action absolute top-1 right-3 z-30"
         >
           <Sliders className="h-4 w-4" />
         </button>
@@ -468,7 +474,7 @@ const Index = () => {
           type="button"
           onClick={() => setShowTelemedicine(true)}
           aria-label="Telemedicina WebRTC"
-          className="app-top-action absolute top-1.5 right-[64px] z-30"
+          className="app-top-action absolute top-1 right-[64px] z-30"
         >
           <Activity className="h-4 w-4" />
         </button>

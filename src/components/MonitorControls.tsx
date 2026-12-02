@@ -2,9 +2,17 @@ import { Focus, Minus, Plus, ScanLine, ArrowLeft, ArrowRight, Radio, Minimize2, 
 import type { useMonitorViewport } from '@/hooks/useMonitorViewport';
 import type { PpgLayout } from '@/lib/ui/ppgCanvasRenderer';
 import { Ppg3DToggle } from './Ppg3DToggle';
+import type { AnalysisMode } from '@/lib/ui/monitorViewport';
 import { computeMonitorViewControls, hasInlineMonitorControls, splitMorphologyPlot } from '@/lib/ui/monitorLayout';
 
-type Props = { viewport: ReturnType<typeof useMonitorViewport>; layout: PpgLayout; quality: number; isMonitoring: boolean; hasSamples: boolean; hybrid: boolean; onToggleHybrid: () => void; analysisMode: 'ecg' | 'derivatives'; onToggleAnalysisMode: () => void };
+type Props = { viewport: ReturnType<typeof useMonitorViewport>; layout: PpgLayout; quality: number; isMonitoring: boolean; hasSamples: boolean; hybrid: boolean; onToggleHybrid: () => void; analysisMode: AnalysisMode; onToggleAnalysisMode: () => void };
+
+const ANALYSIS_LABEL = { derivatives: 'VPG/APG', beats: 'LATIDOS', ecg: 'ECG IA' } as const;
+const ANALYSIS_NEXT = {
+  derivatives: 'Mostrar latidos superpuestos',
+  beats: 'Mostrar ECG estimado por modelo entrenado',
+  ecg: 'Mostrar derivadas ópticas VPG y APG',
+} as const;
 
 export function MonitorControls({ viewport: v, layout, quality, isMonitoring, hasSamples, hybrid, onToggleHybrid, analysisMode, onToggleAnalysisMode }: Props) {
   const wide = layout.width >= 1024 && layout.height >= 600;
@@ -13,9 +21,10 @@ export function MonitorControls({ viewport: v, layout, quality, isMonitoring, ha
   const showHybrid = hybrid && hybridAvailable;
   const controlWidth = inline ? layout.width - layout.plot.x * 2 : layout.plot.w;
   const toolbarTop = wide ? layout.header.h : layout.metrics.y + layout.metrics.h;
-  const toolbarStyle = { top: toolbarTop, left: layout.plot.x, right: 'auto', width: controlWidth * (inline ? .55 : 1) };
-  // En vertical los controles se absorben como HUD dentro del plot (ver
-  // `computeMonitorViewControls`): debajo del plot quedaban fuera del viewport.
+  const toolbarStyle = layout.toolbar
+    ? { top: layout.toolbar.y, left: layout.toolbar.x, right: 'auto', width: layout.toolbar.w, height: layout.toolbar.h }
+    : { top: toolbarTop, left: layout.plot.x, right: 'auto', width: controlWidth * (inline ? .55 : 1) };
+  // Los controles de vista tienen fila propia bajo la onda: no tapan canales.
   const { top: viewTop, left: viewLeft, width: viewWidth } = computeMonitorViewControls(layout);
   return <>
     <div className="monitor-toolbar" style={toolbarStyle}>
@@ -37,7 +46,7 @@ export function MonitorControls({ viewport: v, layout, quality, isMonitoring, ha
         <button className="monitor-icon-button" aria-label="Acercar señal" disabled={v.windowMs <= 1000} onClick={() => v.changeWindow(v.windowMs / 1.5)}><Plus size={16} /></button>
       </div>
       <div className="monitor-control-group">
-        {showHybrid ? <button className="monitor-analysis-mode" aria-label={analysisMode === 'ecg' ? 'Mostrar derivadas ópticas VPG y APG' : 'Mostrar ECG estimado por modelo entrenado'} onClick={onToggleAnalysisMode} title="Alternar ECG estimado y derivadas ópticas">{analysisMode === 'ecg' ? 'ECG IA' : 'VPG/APG'}</button> : <button className={`monitor-icon-button ${v.annotations ? 'selected' : ''}`} aria-label="Mostrar u ocultar anotaciones de onda" aria-pressed={v.annotations} onClick={v.toggleAnnotations}><Tags size={16}/></button>}
+        {showHybrid ? <button className="monitor-analysis-mode" aria-label={ANALYSIS_NEXT[analysisMode]} onClick={onToggleAnalysisMode} title="Cambiar el canal de análisis: derivadas, latidos superpuestos o ECG estimado">{ANALYSIS_LABEL[analysisMode]}</button> : <button className={`monitor-icon-button ${v.annotations ? 'selected' : ''}`} aria-label="Mostrar u ocultar anotaciones de onda" aria-pressed={v.annotations} onClick={v.toggleAnnotations}><Tags size={16}/></button>}
         <button className={`monitor-icon-button ${v.inspecting ? 'selected' : ''}`} disabled={!hasSamples && !v.inspecting} aria-label={v.inspecting ? 'Volver a señal en vivo' : 'Inspeccionar señal sin detener captura'} aria-pressed={v.inspecting} onClick={v.inspecting ? v.returnLive : v.inspect}>{v.inspecting ? <Radio size={17}/> : <ScanLine size={17}/>}</button>
         <button className="monitor-icon-button" disabled={layout.height < 650} aria-label={v.focus ? 'Restaurar panel completo' : 'Ampliar área del monitor'} aria-pressed={v.focus} onClick={v.toggleFocus}>{v.focus ? <Minimize2 size={17}/> : <Focus size={17}/>}</button>
       </div>

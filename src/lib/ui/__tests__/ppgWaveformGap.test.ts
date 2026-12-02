@@ -44,6 +44,7 @@ function renderWaveform(buffer: CircularBuffer, threeD: boolean, showAnnotations
     lineTo: connect,
     bezierCurveTo: (_x1: number, _y1: number, _x2: number, _y2: number, x: number) => connect(x),
     rect: () => {},
+    translate: () => {},
     clip: () => {},
     save: () => {},
     restore: () => {},

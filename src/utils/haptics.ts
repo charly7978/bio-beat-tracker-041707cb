@@ -32,6 +32,18 @@ async function fireHaptic(
 }
 
 /**
+ * Toque de confirmación para controles de la interfaz: lo más breve posible,
+ * para que se sienta como un clic y no compita con los avisos de medición.
+ */
+export async function triggerTapHaptic(): Promise<void> {
+  return fireHaptic(
+    'tap',
+    () => Haptics.impact({ style: ImpactStyle.Light }),
+    8,
+  );
+}
+
+/**
  * Activa una vibración háptica muy corta y sutil.
  * Diseñada específicamente para simular un latido de corazón individual.
  */

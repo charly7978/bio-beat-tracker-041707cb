@@ -37,6 +37,11 @@ PPG por contacto (dedo sobre cámara trasera + flash) en Vite + React 18 + TS, c
 - Presión = bucle cerrado: el veredicto canónico alimenta el gauge (2D y 3D) y los hápticos. El háptico se dispara solo en `useSignalRouter`, con settle + cooldown; todos los patrones viven en `src/utils/haptics.ts` (nunca llames `navigator.vibrate` fuera de ahí).
 - No inventes presión absoluta (mmHg/N): la cámara no mide fuerza. `HEAVY` exige lente sellada + AC colapsada/plana; en la zona intermedia se mantiene el veredicto (histéresis) para no pedir "aprieta más" cuando la AC ya cayó.
 
+## Interfaz del monitor
+- `computeMonitorLayout` es la única fuente de zonas: cada control DOM y cada panel de canvas ocupa su propio rect (`toolbar`, `viewControls`, `plot`…) y nunca flota sobre la onda; `monitorLayout.test.ts` falla ante cualquier solape.
+- El panel de latidos superpuestos (`beatEnsemble.ts`) dibuja solo ciclos medidos entre RR confirmados; nunca un latido promedio ni una plantilla, porque ocultaría cambios reales de forma.
+- El toque háptico de botones sale de un único listener en `Index.tsx` → `triggerTapHaptic`.
+
 ## Riesgos y limitaciones
 - Edge proxy compatibility must validate each user session and forward that user's JWT with the public key; never use administrative credentials or cross-user caches, so database row policies remain effective.
 - Calibration presentation updates must preserve measurement status, precision and missing values; never fill missing modalities or clamp outputs to normal ranges, because calibration is not evidence of a measurement.

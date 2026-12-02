@@ -40,6 +40,8 @@ import { PressureCoach } from './PressureCoach';
 import { computeMonitorLayout, splitMorphologyPlot } from '@/lib/ui/monitorLayout';
 import { drawPulseMorphology } from '@/lib/ui/pulseMorphologyRenderer';
 import { drawEstimatedEcg } from '@/lib/ui/estimatedEcgRenderer';
+import { drawBeatEnsemble } from '@/lib/ui/beatEnsemble';
+import { ANALYSIS_MODES, type AnalysisMode } from '@/lib/ui/monitorViewport';
 import type { EcgEstimate } from '@/types/signal';
 import { Info } from 'lucide-react';
 import { EcgModelInfo } from './EcgModelInfo';
@@ -363,11 +365,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
   const [layoutUi, setLayoutUi] = useState(layoutRef.current);
   const [hybrid, setHybrid] = useState(true);
-  const [analysisMode, setAnalysisMode] = useState<'ecg' | 'derivatives'>('derivatives');
-  const analysisModeRef = useRef<'ecg' | 'derivatives'>('derivatives');
+  const [analysisMode, setAnalysisMode] = useState<AnalysisMode>('derivatives');
+  const analysisModeRef = useRef<AnalysisMode>('derivatives');
   const [showModelInfo, setShowModelInfo] = useState(false);
   const toggleAnalysisMode = useCallback(() => {
-    analysisModeRef.current = analysisModeRef.current === 'ecg' ? 'derivatives' : 'ecg';
+    // Con panel lateral, los latidos superpuestos ya están siempre a la vista.
+    const modes: readonly AnalysisMode[] = layoutRef.current.capturePreview ? ANALYSIS_MODES.filter(mode => mode !== 'beats') : ANALYSIS_MODES;
+    analysisModeRef.current = modes[(modes.indexOf(analysisModeRef.current) + 1) % modes.length];
     setAnalysisMode(analysisModeRef.current);
   }, []);
   const hybridRef = useRef(true);
@@ -662,8 +666,20 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             renderState.inspection ? frozen?.buffer ?? null : ecgBufferRef.current,
             renderState.inspection ? frozen?.estimate : ecgEstimateRef.current,
           );
+        } else if (analysisModeRef.current === 'beats') {
+          drawBeatEnsemble(ctx, renderState);
         } else {
           drawPulseMorphology(ctx, renderState);
+        }
+      }
+
+      // Panel lateral (escritorio y horizontal): latidos superpuestos permanentes.
+      const side = fullLayout.capturePreview;
+      if (side && side.w >= 160) {
+        const sideBottom = Math.min(side.y + (fullLayout.width >= 1024 ? 220 : side.h), fullLayout.footer.y - 12);
+        if (sideBottom - side.y >= 90) {
+          renderState.layout = { ...fullLayout, plot: { ...side, h: sideBottom - side.y, centerY: (side.y + sideBottom) / 2 } };
+          drawBeatEnsemble(ctx, renderState);
         }
       }
 

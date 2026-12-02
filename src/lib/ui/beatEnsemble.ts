@@ -1,0 +1,222 @@
+import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
+import { isPhysiologicalRR } from '@/utils/physio';
+import { traceMeasuredPath } from './measuredTrace';
+import type { PpgRenderState } from './ppgCanvasRenderer';
+
+/**
+ * LATIDOS SUPERPUESTOS (ensemble de pulso).
+ *
+ * Cada latido medido se recorta de pie a pie y se dibuja sobre los anteriores,
+ * todos alineados en su pie. Si el pulso es regular y el contacto estable, las
+ * curvas se apilan en una sola forma nítida; si hay movimiento o un latido
+ * distinto, esa curva se separa del haz y se ve a simple vista.
+ *
+ * Sólo usa muestras observadas: no promedia, no rellena huecos y no dibuja una
+ * plantilla. Un latido que cruza un corte de captura o cuya duración no es
+ * coherente con los intervalos confirmados por el detector se descarta.
+ */
+export interface EnsemblePoint {
+  time: number;
+  value: number;
+  sourceValue?: number;
+  breakBefore?: boolean;
+}
+
+export interface EnsembleBeat {
+  /** Milisegundos desde el pie del latido. */
+  t: number[];
+  /** Amplitud observada, relativa al pie del propio latido. */
+  v: number[];
+  durationMs: number;
+}
+
+export interface BeatEnsemble {
+  beats: EnsembleBeat[];
+  /** Duración media y dispersión (desvío estándar) de los ciclos mostrados. */
+  meanMs: number;
+  spreadMs: number;
+  /** Extremos comunes para una escala vertical única. */
+  min: number;
+  max: number;
+}
+
+export const BEAT_ENSEMBLE = {
+  /** Cantidad máxima de latidos superpuestos. */
+  MAX_BEATS: 12,
+  /** Un pie es el mínimo en ±esta fracción del intervalo esperado. */
+  FOOT_HALF_WINDOW: 0.35,
+  /** Duración aceptada del ciclo, relativa al intervalo esperado. */
+  MIN_CYCLE: 0.6,
+  MAX_CYCLE: 1.5,
+  /** Muestras mínimas para dibujar un latido. */
+  MIN_SAMPLES: 5,
+} as const;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export function collectBeatEnsemble(
+  points: readonly EnsemblePoint[],
+  rrIntervals: readonly number[],
+): BeatEnsemble {
+  const empty: BeatEnsemble = { beats: [], meanMs: 0, spreadMs: 0, min: 0, max: 0 };
+  const rr = rrIntervals.filter(isPhysiologicalRR);
+  if (rr.length < 2 || points.length < BEAT_ENSEMBLE.MIN_SAMPLES * 2) return empty;
+  const expected = median(rr.slice(-8));
+  const half = expected * BEAT_ENSEMBLE.FOOT_HALF_WINDOW;
+  const n = points.length;
+  const val = (i: number) => points[i].sourceValue ?? points[i].value;
+
+  // Tramos continuos: ni cortes de captura ni saltos de cadencia ni NaN.
+  const runStart = new Int32Array(n);
+  for (let i = 0, start = 0; i < n; i++) {
+    const broken = i > 0 && (points[i].breakBefore === true
+      || points[i].time - points[i - 1].time > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs
+      || points[i].time <= points[i - 1].time);
+    if (broken || !Number.isFinite(val(i))) start = i;
+    runStart[i] = start;
+  }
+
+  const feet: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const v = val(i);
+    if (!Number.isFinite(v)) continue;
+    const t = points[i].time;
+    let isFoot = true;
+    let coversLeft = false, coversRight = false;
+    for (let j = i - 1; j >= runStart[i] && isFoot; j--) {
+      if (t - points[j].time > half) { coversLeft = true; break; }
+      if (val(j) < v) isFoot = false;
+    }
+    for (let j = i + 1; j < n && runStart[j] === runStart[i] && isFoot; j++) {
+      if (points[j].time - t > half) { coversRight = true; break; }
+      if (val(j) <= v) isFoot = false;
+    }
+    if (isFoot && coversLeft && coversRight) feet.push(i);
+  }
+
+  const beats: EnsembleBeat[] = [];
+  for (let k = 1; k < feet.length; k++) {
+    const a = feet[k - 1], b = feet[k];
+    if (runStart[a] !== runStart[b] || b - a + 1 < BEAT_ENSEMBLE.MIN_SAMPLES) continue;
+    const durationMs = points[b].time - points[a].time;
+    if (durationMs < expected * BEAT_ENSEMBLE.MIN_CYCLE || durationMs > expected * BEAT_ENSEMBLE.MAX_CYCLE) continue;
+    const base = val(a);
+    const t: number[] = [], v: number[] = [];
+    for (let i = a; i <= b; i++) { t.push(points[i].time - points[a].time); v.push(val(i) - base); }
+    beats.push({ t, v, durationMs });
+  }
+  const shown = beats.slice(-BEAT_ENSEMBLE.MAX_BEATS);
+  if (!shown.length) return empty;
+
+  let min = Infinity, max = -Infinity, sum = 0;
+  for (const beat of shown) {
+    sum += beat.durationMs;
+    for (const v of beat.v) { if (v < min) min = v; if (v > max) max = v; }
+  }
+  const meanMs = sum / shown.length;
+  let variance = 0;
+  for (const beat of shown) variance += (beat.durationMs - meanMs) ** 2;
+  return { beats: shown, meanMs, spreadMs: Math.sqrt(variance / shown.length), min, max };
+}
+
+/** Ventana de historia que alimenta la superposición. */
+const ENSEMBLE_HISTORY_MS = 15_000;
+
+export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  const { plot } = state.layout;
+  if (plot.w <= 0 || plot.h < 40) return;
+  const endMs = state.inspection?.endMs ?? state.now;
+  const buffer = state.inspection?.buffer ?? state.buffer;
+  const live = state.props.isMonitoring && state.props.isFingerDetected && state.props.contactState !== 'NO_CONTACT';
+  const points = (state.inspection || live)
+    ? buffer?.getRecentPointsSince(endMs - ENSEMBLE_HISTORY_MS).filter(p => p.time <= endMs) ?? []
+    : [];
+  const ensemble = collectBeatEnsemble(points, state.props.rrIntervals ?? []);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plot.x, plot.y, plot.w, plot.h);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(18, 14, 10, 0.94)';
+  ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  ctx.strokeStyle = 'rgba(198, 172, 140, 0.15)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(plot.x, plot.y + .5);
+  ctx.lineTo(plot.x + plot.w, plot.y + .5);
+  ctx.stroke();
+
+  const compact = plot.w < 520;
+  // En un panel estrecho el resumen baja a una segunda línea: nunca pisa el título.
+  const stacked = plot.w < 320;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#9de6bd';
+  ctx.font = '500 11px system-ui, sans-serif';
+  ctx.fillText(compact ? 'LATIDOS SUPERPUESTOS' : 'LATIDOS SUPERPUESTOS · alineados en el pie del pulso', plot.x + 8, plot.y + 14);
+  ctx.textAlign = stacked ? 'left' : 'right';
+  ctx.fillStyle = '#c8b9a5';
+  ctx.font = `${compact ? 10 : 11}px ui-monospace, monospace`;
+  ctx.fillText(
+    ensemble.beats.length
+      ? `n=${ensemble.beats.length} · ${Math.round(ensemble.meanMs)} ± ${Math.round(ensemble.spreadMs)} ms`
+      : 'n=0',
+    stacked ? plot.x + 8 : plot.x + plot.w - 8, plot.y + (stacked ? 28 : 14),
+  );
+
+  const top = plot.y + (stacked ? 38 : 24);
+  const bottom = plot.y + plot.h - 16;
+  const left = plot.x + 10;
+  const right = plot.x + plot.w - 10;
+  if (!ensemble.beats.length) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#c8b9a5';
+    ctx.font = `${compact ? 10 : 11}px system-ui, sans-serif`;
+    ctx.fillText(live || state.inspection ? 'Esperando latidos completos y continuos' : 'Esperando señal del dedo',
+      plot.x + plot.w / 2, (top + bottom) / 2 + 4);
+    ctx.restore();
+    return;
+  }
+
+  let spanMs = 0;
+  for (const beat of ensemble.beats) spanMs = Math.max(spanMs, beat.durationMs);
+  const range = ensemble.max - ensemble.min || 1;
+  const xOf = (t: number) => left + (t / spanMs) * (right - left);
+  const yOf = (v: number) => bottom - ((v - ensemble.min) / range) * (bottom - top);
+
+  // Eje de tiempo del ciclo: marcas cada 250 ms desde el pie.
+  ctx.font = '9px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  for (let ms = 0; ms <= spanMs; ms += 250) {
+    const x = Math.round(xOf(ms)) + .5;
+    ctx.strokeStyle = 'rgba(198, 172, 140, 0.14)';
+    ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
+    ctx.fillStyle = 'rgba(200, 185, 165, 0.8)';
+    ctx.textAlign = ms === 0 ? 'left' : 'center';
+    ctx.fillText(ms === 0 ? 'pie' : `${ms} ms`, ms === 0 ? x + 2 : x, plot.y + plot.h - 4);
+  }
+
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const count = ensemble.beats.length;
+  ensemble.beats.forEach((beat, index) => {
+    const newest = index === count - 1;
+    const age = count > 1 ? index / (count - 1) : 1;
+    const path = beat.t.map((t, i) => ({ x: xOf(t), y: yOf(beat.v[i]) }));
+    ctx.beginPath();
+    ctx.moveTo(path[0].x, path[0].y);
+    traceMeasuredPath(ctx, path);
+    if (newest) {
+      ctx.strokeStyle = 'rgba(126, 224, 180, 0.22)';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+    }
+    ctx.strokeStyle = newest ? '#c4f5dc' : `rgba(126, 224, 180, ${(0.14 + 0.34 * age).toFixed(3)})`;
+    ctx.lineWidth = newest ? 1.8 : 1.1;
+    ctx.stroke();
+  });
+  ctx.restore();
+}

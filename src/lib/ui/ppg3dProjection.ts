@@ -84,12 +84,12 @@ export interface Projector {
 const Z_NEAR = 1;
 const Z_FAR = 5.2; // compresión de profundidad (mayor = horizonte más comprimido)
 // Grilla más GRANDE: horizonte subido (más piso visible) y margen inferior menor.
-const HORIZON_FRAC = 0.08; // horizonte más alto → piso (grilla) más grande
-const NEAR_MARGIN_PX = 30; // sitio para el tacograma + etiquetas de tiempo del eje
-const MAX_LIFT_FRAC = 0.62; // altura máx. de la onda como fracción del piso visible
+const HORIZON_FRAC = 0.05; // horizonte más alto → piso (grilla) más grande
+const NEAR_MARGIN_PX = 26; // sitio para el tacograma + etiquetas de tiempo del eje
+const MAX_LIFT_FRAC = 0.74; // altura máx. de la onda como fracción del piso visible
 // Banda de profundidad que ocupa la cinta de onda (grosor 3D real del trazo).
 const WAVE_D_FRONT = 0.05;
-const WAVE_D_BACK = 0.17;
+const WAVE_D_BACK = 0.07;
 
 // Paleta local (evita import de valores desde el renderer → sin ciclo en runtime).
 const C = {
@@ -161,6 +161,22 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   floor.addColorStop(1, '#0b0908');
   ctx.fillStyle = floor;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  // Perspectiva aérea: una bruma cálida en el horizonte aleja el fondo y el
+  // piso se oscurece hacia el observador (viñeta), como en una escena real.
+  const proj = makeProjector(state);
+  const haze = ctx.createLinearGradient(0, plot.y, 0, proj.horizonY + proj.floorSpanY * 0.42);
+  haze.addColorStop(0, 'rgba(226, 176, 122, 0.05)');
+  haze.addColorStop(0.2, 'rgba(226, 176, 122, 0.11)');
+  haze.addColorStop(1, 'rgba(226, 176, 122, 0)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  const side = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
+  side.addColorStop(0, 'rgba(0, 0, 0, 0.34)');
+  side.addColorStop(0.22, 'rgba(0, 0, 0, 0)');
+  side.addColorStop(0.78, 'rgba(0, 0, 0, 0)');
+  side.addColorStop(1, 'rgba(0, 0, 0, 0.34)');
+  ctx.fillStyle = side;
+  ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
   ctx.strokeStyle = '#5a4a3a';
   ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
   ctx.restore();
@@ -183,7 +199,7 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.clip();
 
   // Línea de horizonte (tenue, marca el punto de fuga).
-  ctx.strokeStyle = `rgba(${C.gridMinor}, 0.35)`;
+  ctx.strokeStyle = `rgba(${C.gridMinor}, 0.08)`;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(plot.x, proj.horizonY);
@@ -253,7 +269,13 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.restore();
 }
 
-/** Etiquetas numéricas de los ejes: amplitud (a.u.) a la izquierda y tiempo (-Ns) al frente. */
+/**
+ * Referencias de los ejes, ancladas a la geometría de la onda:
+ *  - Amplitud: regla vertical en el borde izquierdo de la cinta (misma
+ *    profundidad), para que cada marca coincida con la altura real del trazo.
+ *  - Tiempo: una guía por segundo recorre el piso desde el borde cercano hasta
+ *    la base de la cinta y une cada etiqueta con su instante en la onda.
+ */
 function drawGridReferences3D(
   ctx: CanvasRenderingContext2D,
   proj: Projector,
@@ -263,34 +285,54 @@ function drawGridReferences3D(
 ): void {
   const range = stats.range > 1 ? stats.range : 1;
 
-  // Escala de amplitud (unidades PPG) en el lado izquierdo, alturas h = 1..0.
-  ctx.textAlign = 'left';
+  const foot = proj.project(0, WAVE_D_FRONT, 0);
+  const top = proj.project(0, WAVE_D_FRONT, 1);
+  ctx.strokeStyle = 'rgba(245, 238, 226, 0.34)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(foot.x, foot.y);
+  ctx.lineTo(top.x, top.y);
+  ctx.stroke();
+  ctx.font = `600 10px ${FONT}`;
+  ctx.textAlign = 'right';
   for (let i = 0; i <= 4; i++) {
     const h = 1 - i / 4;
     const val = stats.max - (i / 4) * range;
     const p = proj.project(0, WAVE_D_FRONT, h);
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(plot.x + 2, p.y);
-    ctx.lineTo(plot.x + 8, p.y);
+    ctx.moveTo(p.x - 4, p.y);
+    ctx.lineTo(p.x, p.y);
     ctx.stroke();
-    ctx.font = `bold 10px ${FONT}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(val.toFixed(0), plot.x + 10, p.y + 3);
+    ctx.fillStyle = 'rgba(245, 238, 226, 0.86)';
+    ctx.fillText(val.toFixed(0), Math.max(plot.x + 26, p.x - 7), p.y + 3.5);
   }
 
-  // Marcas de tiempo en el borde cercano (-0s … -Ns); lo reciente a la derecha.
   const seconds = Math.floor(windowMs / 1000);
-  ctx.font = `bold 10px ${FONT}`;
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  for (let sBack = 0; sBack <= seconds; sBack++) {
+  const step = plot.w * 1000 / windowMs < 46 ? 2 : 1;
+  for (let sBack = 0; sBack <= seconds; sBack += step) {
     const u = 1 - (sBack * 1000) / windowMs;
-    const xWorld = (u - 0.5) * proj.plotW;
-    const p = proj.floorPoint(xWorld, proj.zNear);
-    ctx.textAlign = sBack === 0 ? 'right' : sBack === seconds ? 'left' : 'center';
-    ctx.fillText(sBack === 0 ? '0 s' : `−${sBack} s`, p.x, proj.nearY + 13);
+    const near = proj.project(u, 0, 0);
+    const base = proj.project(u, WAVE_D_FRONT, 0);
+    const far = proj.project(u, 1, 0);
+    const guide = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
+    guide.addColorStop(0, 'rgba(240, 184, 112, 0.62)');
+    guide.addColorStop(Math.min(0.5, WAVE_D_FRONT * 2.4), 'rgba(240, 184, 112, 0.30)');
+    guide.addColorStop(1, 'rgba(240, 184, 112, 0)');
+    ctx.strokeStyle = guide;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(near.x, near.y);
+    ctx.lineTo(far.x, far.y);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(240, 184, 112, 0.85)';
+    ctx.beginPath();
+    ctx.arc(base.x, base.y, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    const last = sBack + step > seconds;
+    ctx.fillStyle = 'rgba(245, 238, 226, 0.86)';
+    ctx.textAlign = sBack === 0 ? 'right' : last && near.x - plot.x < 22 ? 'left' : 'center';
+    const lx = sBack === 0 ? Math.min(near.x, plot.x + plot.w) - 6 : ctx.textAlign === 'left' ? near.x + 6 : near.x;
+    ctx.fillText(sBack === 0 ? '0 s' : `−${sBack} s`, lx, proj.nearY + 15);
   }
 }
 
@@ -334,23 +376,44 @@ export function drawWaveRibbon3D(
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // 1) Sombra/huella en el piso segmentada por arritmia (normal=verde, arr=rojo).
+  // 1) Reflejo en el piso pulido: la MISMA cresta medida, espejada y atenuada.
+  //    Ancla la cinta a la superficie y da profundidad sin inventar muestras.
   if (revealed) {
+    const mirror: ProjPoint[] = coords.map(c => proj.project(uOf(c), WAVE_D_FRONT, -hOf(c) * 0.24));
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plot.x, plot.y, plot.w, Math.max(0, proj.nearY - plot.y));
+    ctx.clip();
+    const sheen = ctx.createLinearGradient(0, Pfloor[0].y, 0, proj.nearY);
+    sheen.addColorStop(0, `rgba(${C.signal}, 0.16)`);
+    sheen.addColorStop(1, `rgba(${C.signal}, 0)`);
+    ctx.beginPath();
+    ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
+    ctx.lineTo(mirror[0].x, mirror[0].y);
+    traceMeasuredPath(ctx, mirror);
+    ctx.lineTo(Pfloor[n - 1].x, Pfloor[n - 1].y);
+    ctx.closePath();
+    ctx.fillStyle = sheen;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(mirror[0].x, mirror[0].y);
+    traceMeasuredPath(ctx, mirror);
+    ctx.strokeStyle = `rgba(${C.signal}, 0.16)`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+    // Línea de apoyo de la cinta sobre el piso (rojo en tramos de arritmia).
     let s = 0;
     while (s < n - 1) {
       const isArr = coords[s].isArr;
       let e = s;
       while (e < n - 1 && coords[e].isArr === isArr) e++;
-      const col = isArr ? C.arr : C.signal;
       ctx.beginPath();
       ctx.moveTo(Pfloor[s].x, Pfloor[s].y);
-      for (let i = s; i < e; i++) ctx.lineTo(Pfloor[i].x, Pfloor[i].y);
-      ctx.strokeStyle = `rgba(${col}, ${isArr ? 0.35 : 0.12})`;
-      ctx.lineWidth = isArr ? 8 : 6;
-      ctx.shadowColor = `rgba(${col}, ${isArr ? 0.30 : 0.05})`;
-      ctx.shadowBlur = isArr ? 12 : 0;
+      ctx.lineTo(Pfloor[e].x, Pfloor[e].y);
+      ctx.strokeStyle = `rgba(${isArr ? C.arr : C.signal}, ${isArr ? 0.55 : 0.34})`;
+      ctx.lineWidth = isArr ? 2 : 1.2;
       ctx.stroke();
-      ctx.shadowBlur = 0;
       s = e;
     }
   }
@@ -383,13 +446,14 @@ export function drawWaveRibbon3D(
     ctx.lineTo(Pb[n - 1].x, Pb[n - 1].y);
     traceMeasuredPath(ctx, Pb, 0, n - 1, true);
     ctx.closePath();
-    ctx.fillStyle = `rgba(${C.signalBright}, 0.16)`;
+    ctx.fillStyle = `rgba(${C.signalBright}, 0.08)`;
     ctx.fill();
   }
 
   // 3) Cara frontal (pared vertical de la cresta al piso) con degradado.
   const wallGrad = ctx.createLinearGradient(0, proj.horizonY, 0, proj.nearY);
-  wallGrad.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.18 : 0.08})`);
+  wallGrad.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.26 : 0.08})`);
+  wallGrad.addColorStop(0.6, `rgba(${C.signal}, ${revealed ? 0.09 : 0.04})`);
   wallGrad.addColorStop(1, `rgba(${C.signal}, 0.02)`);
   ctx.beginPath();
   ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
@@ -422,7 +486,7 @@ export function drawWaveRibbon3D(
     ctx.beginPath();
     ctx.moveTo(Pb[0].x, Pb[0].y);
     traceMeasuredPath(ctx, Pb);
-    ctx.strokeStyle = `rgba(${C.signal}, 0.28)`;
+    ctx.strokeStyle = `rgba(${C.signal}, 0.16)`;
     ctx.lineWidth = 1;
     ctx.stroke();
   }
@@ -479,6 +543,9 @@ export function drawWaveRibbon3D(
   if (revealed && state.showAnnotations !== false) {
     const quality = state.props.quality ?? 0;
     ctx.textAlign = 'center';
+    const LABEL_GAP = 30;
+    let lastSysX = -Infinity, lastDiaX = -Infinity;
+    let notchOpen = false;
     for (let i = 2; i < n - 2; i++) {
       const v = coords[i].val;
       const isArr = coords[i].isArr;
@@ -498,12 +565,16 @@ export function drawWaveRibbon3D(
         ctx.shadowBlur = 8;
         ctx.fill();
         ctx.shadowBlur = 0;
-        ctx.font = `bold 9px ${FONT}`;
-        ctx.fillStyle = isArr ? `rgb(${C.arr})` : `rgb(${C.cyan})`;
-        ctx.fillText(v.toFixed(1), p.x, p.y - 11);
-        ctx.font = `7px ${FONT}`;
-        ctx.fillStyle = isArr ? '#fecaca' : 'rgba(255, 255, 255, 0.75)';
-        ctx.fillText(isArr ? 'ARR' : 'SYS', p.x, p.y - 21);
+        notchOpen = true;
+        if (p.x - lastSysX >= LABEL_GAP) {
+          lastSysX = p.x;
+          ctx.font = `bold 9px ${FONT}`;
+          ctx.fillStyle = isArr ? `rgb(${C.arr})` : `rgb(${C.cyan})`;
+          ctx.fillText(v.toFixed(1), p.x, p.y - 11);
+          ctx.font = `8px ${FONT}`;
+          ctx.fillStyle = isArr ? '#fecaca' : 'rgba(255, 255, 255, 0.75)';
+          ctx.fillText(isArr ? 'ARR' : 'SYS', p.x, p.y - 22);
+        }
         if (isArr) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
@@ -520,25 +591,32 @@ export function drawWaveRibbon3D(
         ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = 1.2;
         ctx.stroke();
-        ctx.font = `bold 9px ${FONT}`;
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillText(v.toFixed(1), p.x, p.y + 15);
-        ctx.font = `7px ${FONT}`;
-        ctx.fillText('DIA', p.x, p.y + 24);
+        notchOpen = false;
+        if (p.x - lastDiaX >= LABEL_GAP) {
+          lastDiaX = p.x;
+          ctx.font = `bold 9px ${FONT}`;
+          ctx.fillStyle = '#a8b4c4';
+          ctx.fillText(v.toFixed(1), p.x, p.y + 15);
+          ctx.font = `8px ${FONT}`;
+          ctx.fillText('DIA', p.x, p.y + 25);
+        }
       }
 
       // Muesca dícrota (DIC) → punto + etiqueta si la calidad es alta.
       const d1Curr = v - prev;
       const d1Next = next - v;
-      if (d1Curr < 0 && d1Next > d1Curr && d1Next < 0 && v > geom.midValue) {
+      if (notchOpen && d1Curr < 0 && d1Next > d1Curr && d1Next < 0 && v > geom.midValue) {
+        notchOpen = false;
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(232, 186, 112, 0.6)';
         ctx.fill();
         if (quality > 70) {
-          ctx.font = `7px ${FONT}`;
+          ctx.font = `8px ${FONT}`;
           ctx.fillStyle = 'rgba(232, 186, 112, 0.85)';
-          ctx.fillText('DIC', p.x, p.y - 7);
+          ctx.textAlign = 'left';
+          ctx.fillText('DIC', p.x + 6, p.y + 3);
+          ctx.textAlign = 'center';
         }
       }
     }

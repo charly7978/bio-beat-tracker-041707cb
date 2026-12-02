@@ -121,8 +121,8 @@ describe('computeFloorPreviewGeometry — ventana acostada sobre la grilla', () 
 
   it('deja la ventana abierta detrás de la cinta de la onda', () => {
     const geo = computeFloorPreviewGeometry(makeState(), 1);
-    // La cinta ocupa d∈[0.05..0.17]; su borde trasero es la referencia inferior.
-    const waveBackY = geo.proj.horizonY + geo.proj.floorSpanY * geo.proj.scaleAt(0.17);
+    // La cinta ocupa d∈[0.05..0.07]; su borde trasero es la referencia inferior.
+    const waveBackY = geo.proj.horizonY + geo.proj.floorSpanY * geo.proj.scaleAt(0.07);
     expect(geo.nearY).toBeLessThan(waveBackY);
   });
 });
