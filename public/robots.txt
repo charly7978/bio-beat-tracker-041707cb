@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://bio-beat-tracker.lovable.app/sitemap.xml

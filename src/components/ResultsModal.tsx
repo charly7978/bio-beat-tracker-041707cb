@@ -72,12 +72,13 @@ export function ResultsModal({
             <div className="flex items-center gap-2">
               <StatusIcon className={`w-5 h-5 ${textClass}`} />
               <div>
-                <h3 className="text-white text-sm font-bold tracking-wide">MEDICIÓN COMPLETADA</h3>
+                <h2 className="text-white text-sm font-bold tracking-wide">MEDICIÓN COMPLETADA</h2>
                 <p className={`${textClass} text-[10px] font-semibold tracking-wider`}>{statusText}</p>
               </div>
             </div>
             <button
               onClick={onClose}
+              aria-label="Cerrar ventana"
               className="p-1.5 rounded-full bg-zinc-900 hover:bg-slate-700 transition-colors"
             >
               <X className="w-4 h-4 text-zinc-400" />

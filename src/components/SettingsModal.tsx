@@ -499,12 +499,13 @@ export function SettingsModal({
             <div className="flex items-center gap-2">
               <Sliders className="w-5 h-5 text-emerald-400" />
               <div>
-                <h3 className="text-white text-sm font-bold tracking-wide uppercase">Ajustes del Sistema</h3>
+                <h2 className="text-white text-sm font-bold tracking-wide uppercase">Ajustes del Sistema</h2>
                 <p className="text-zinc-500 text-[8px] font-medium tracking-wider uppercase">Calibración y Gestión</p>
               </div>
             </div>
             <button
               onClick={onClose}
+              aria-label="Cerrar ventana"
               className="p-1.5 rounded-full bg-zinc-950 hover:bg-zinc-900 text-zinc-400 hover:text-white transition-colors"
             >
               <X className="w-4 h-4" />
@@ -811,7 +812,7 @@ export function SettingsModal({
                     <Check className="w-6 h-6 text-emerald-400" />
                   </div>
                   <div className="space-y-1">
-                    <h4 className="text-white text-xs font-bold">SESIÓN ACTIVA</h4>
+                    <h3 className="text-white text-xs font-bold">SESIÓN ACTIVA</h3>
                     <p className="text-zinc-400 text-[10px] font-mono">{currentUser.email}</p>
                   </div>
                   <p className="text-zinc-500 text-[9px] leading-relaxed">
@@ -828,7 +829,7 @@ export function SettingsModal({
               ) : (
                 <form onSubmit={handleAuth} className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-4 space-y-4">
                   <div className="text-center space-y-1 pb-2">
-                    <h4 className="text-white text-xs font-bold uppercase">Sincronización en la Nube</h4>
+                    <h3 className="text-white text-xs font-bold uppercase">Sincronización en la Nube</h3>
                     <p className="text-zinc-500 text-[9px] font-medium leading-relaxed">
                       Inicia sesión para sincronizar tu historial de mediciones entre dispositivos.
                     </p>

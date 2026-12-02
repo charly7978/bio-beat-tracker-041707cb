@@ -22,10 +22,11 @@ export function AIAnalysisModal({
         <div className="px-4 py-3 bg-purple-500/10 border-b border-zinc-900 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Brain className="w-5 h-5 text-purple-400" />
-            <h3 className="text-white text-sm font-bold">Análisis AI de Salud</h3>
+            <h2 className="text-white text-sm font-bold">Análisis AI de Salud</h2>
           </div>
           <button
             onClick={onClose}
+            aria-label="Cerrar ventana"
             className="p-1.5 rounded-full bg-zinc-900 hover:bg-slate-700 transition-colors"
           >
             <X className="w-4 h-4 text-zinc-400" />

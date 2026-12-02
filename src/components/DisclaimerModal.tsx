@@ -16,9 +16,9 @@ export function DisclaimerModal({ isOpen, onAccept }: DisclaimerModalProps) {
           <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto">
             <AlertTriangle className="w-6 h-6 text-red-500" />
           </div>
-          <h3 className="text-white text-base font-bold tracking-wide uppercase">
+          <h2 className="text-white text-base font-bold tracking-wide uppercase">
             Descargo de Responsabilidad Médica
-          </h3>
+          </h2>
           <p className="text-red-400 text-[10px] font-bold tracking-wider uppercase">
             Aviso Importante
           </p>

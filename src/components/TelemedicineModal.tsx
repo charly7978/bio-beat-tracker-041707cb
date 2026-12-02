@@ -16,10 +16,11 @@ export function TelemedicineModal({ isOpen, onClose }: TelemedicineModalProps) {
         <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-900">
           <div className="flex items-center gap-2">
             <Activity className="w-5 h-5 text-emerald-400" />
-            <h3 className="text-white text-sm font-bold">Telemedicina WebRTC</h3>
+            <h2 className="text-white text-sm font-bold">Telemedicina WebRTC</h2>
           </div>
           <button
             onClick={onClose}
+            aria-label="Cerrar ventana"
             className="p-1.5 rounded-full bg-zinc-950 hover:bg-zinc-900 text-zinc-400 hover:text-white transition-colors"
           >
             <X className="w-4 h-4" />
