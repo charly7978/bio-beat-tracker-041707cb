@@ -156,7 +156,7 @@ async function insertMeasurementAttempt(
     user_id: userId,
     outcome,
     signal_quality: Math.round(signalQuality),
-    diagnostics: diagnostics as Json,
+    diagnostics: diagnostics as NonNullable<Json>,
   };
   const { error } = await supabase.from('measurement_attempts').insert(row);
   if (error) {
