@@ -62,6 +62,10 @@ export interface ProcessedSignal {
    */
   accelRespiration?: { rpm: number; quality: number };
   diagnostics?: {
+    /** PPG a la entrada y salida del cancelador de movimiento, en unidades relativas.
+     * Solo existe en cuadros procesados por el cancelador, antes del realce visual.
+     */
+    stabilizationFrame?: { input: number; output: number; accepted: boolean };
     continuity?: { epoch: number; valid: boolean; reason: string; overlap: number; agreement: number;
       transferMargin?: number; transferActive?: boolean; opticalSource?: string;
       model?: { learnedPairs: number; selectedScore: number | null };

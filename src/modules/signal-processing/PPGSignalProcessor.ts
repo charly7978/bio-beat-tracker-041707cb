@@ -971,6 +971,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         motionCanceller: { state: mc.state, activity: mc.activity, gain: mc.gain,
           removedFraction: mc.removedFraction, learnedSamples: mc.learnedSamples,
           dominantReference: mc.dominantReference },
+        stabilizationFrame: { input: bandpassed, output: filtered, accepted: signalPathActive },
         sqm: {
           sqi: rawSqiOut,
           perfusionIndex: perfusionIndex,

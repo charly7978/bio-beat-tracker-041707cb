@@ -168,7 +168,7 @@
 .monitor-inspection-nav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; gap: 3px; align-items: center; background: #1d1814f2; border: 1px solid #4a4034; border-radius: 9px; }
 .monitor-inspection-nav span { font: 9px var(--font-mono); text-align: center; min-width: 112px; color: #ded0bd; }
 .monitor-inspection-nav small { display: block; font: 9px var(--font-sans); margin-top: 3px; color: #b8ab99; }
-.monitor-actions { background: #191510f5; border-top: 1px solid #3b332a; display: grid; grid-template-columns: 1fr 1fr; padding-left: 12px; padding-right: 12px; gap: 8px; align-items: center; box-shadow: 0 -8px 32px #0003; }
+.monitor-actions { background: #191510f5; border-top: 1px solid #3b332a; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-left: 12px; padding-right: 12px; gap: 8px; align-items: center; box-shadow: 0 -8px 32px #0003; }
 .monitor-actions button { letter-spacing: .08em; font-size: 11px; }
 .monitor-actions button { height: 44px; border-radius: 10px; border: 1px solid #4a4034; }
 .monitor-actions button:first-of-type { border-color: #9de6bd55; }
@@ -216,7 +216,7 @@
 @media (max-width: 359px) { .monitor-channel { gap: 5px; font-size: 9px; }.monitor-quality { padding-left: 5px; }.monitor-modes { gap: 4px; }.monitor-hybrid-toggle span { padding: 8px 5px; }.monitor-toolbar .monitor-dimension-toggle { min-width: 48px; gap: 4px; }.monitor-view-controls .monitor-icon-button { width: 42px; } }
 @media (orientation: landscape) and (max-height: 649px) and (max-width: 639px) { .monitor-channel { display: none; }.monitor-toolbar { justify-content: flex-start; }.monitor-view-controls .monitor-icon-button { width: 38px; }.monitor-view-controls button[aria-label="Mostrar u ocultar anotaciones de onda"] { display: none; }.monitor-view-controls .monitor-scale { min-width: 40px; } }
 @media (min-width: 1024px) and (min-height: 600px) {
-  .monitor-actions { grid-template-columns: 1fr 210px 150px; padding-left: 26px; padding-right: 24px; gap: 12px; }
+  .monitor-actions { grid-template-columns: 1fr 180px 140px 130px; padding-left: 26px; padding-right: 24px; gap: 12px; }
   .monitor-session-state { display: flex; gap: 12px; align-items: center; }
   .monitor-session-state div { display: flex; flex-direction: column; gap: 5px; }
   .monitor-session-state strong { font: 10px var(--font-mono); letter-spacing: .08em; color: #f0e6d8; }
@@ -260,6 +260,7 @@
 }
 .monitor-actions { background: #191510ed; backdrop-filter: blur(12px); border-color: #4a4034; }
 .monitor-actions button { font-size: .8125rem; }
+@media (max-width: 380px) { .monitor-actions button { gap: 6px; font-size: .6875rem; } }
 .monitor-actions button:first-of-type { box-shadow: inset 0 1px #b6f0c928; }
 @media (min-width: 1024px) {
   .monitor-feedback { padding-inline: 14px; }

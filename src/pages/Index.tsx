@@ -11,6 +11,7 @@ import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
+import { SignalStabilizationScreen } from "@/components/SignalStabilizationScreen";
 import { SettingsModal } from "@/components/SettingsModal";
 import { ResultsModal } from "@/components/ResultsModal";
 import { AIAnalysisModal } from "@/components/AIAnalysisModal";
@@ -19,7 +20,7 @@ import { TelemedicineModal } from "@/components/TelemedicineModal";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
 import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
 import { isNative } from "@/lib/device/platform";
-import type { ContactState } from "@/types/signal";
+import type { ContactState, ProcessedSignal } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
@@ -168,6 +169,13 @@ const Index = () => {
   const setRouterIsMonitoringRef = router.setIsMonitoringRef;
   const setRouterVitalSigns = router.setVitalSigns;
   const setSessionResultsVisible = session.setLocalShowResults;
+  const stabilizationListenerRef = useRef<((signal: ProcessedSignal) => void) | null>(null);
+  const subscribeToStabilization = useCallback((listener: (signal: ProcessedSignal) => void) => {
+    stabilizationListenerRef.current = listener;
+    return () => {
+      if (stabilizationListenerRef.current === listener) stabilizationListenerRef.current = null;
+    };
+  }, []);
 
   // Conectar handleSignalRealtime al pipeline
   const recorder = useSessionRecorder(() => cameraRef.current?.getDiagnostics?.() ?? {});
@@ -179,6 +187,7 @@ const Index = () => {
       // El grabador solo copia el cuadro; la medición sigue su camino intacta.
       recordFrame(signal, recorderVitalsRef.current.heartRate.value);
       routeSignal(signal);
+      stabilizationListenerRef.current?.(signal);
     });
     return () => setSignalCallback(null);
   }, [setSignalCallback, routeSignal, recordFrame, recorderVitalsRef]);
@@ -248,6 +257,8 @@ const Index = () => {
   const [showAIAnalysis, setShowAIAnalysis] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showTelemedicine, setShowTelemedicine] = useState(false);
+  const [showStabilization, setShowStabilization] = useState(false);
+  const closeStabilization = useCallback(() => setShowStabilization(false), []);
 
   // Descargo de responsabilidad médica (persiste en localStorage)
   const [disclaimerAccepted, setDisclaimerAccepted] = useState<boolean>(() => {
@@ -475,6 +486,7 @@ const Index = () => {
                 lastSignal?.contactState !== 'NO_CONTACT'
               }
               onStartMeasurement={handleToggleMonitoring}
+              onOpenStabilization={() => setShowStabilization(true)}
               onReset={handleReset}
               isMonitoring={session.isMonitoring}
               arrhythmiaStatus={router.vitalSigns.arrhythmia.value?.status ?? ''}
@@ -510,6 +522,15 @@ const Index = () => {
               }}
             />
           </div>
+
+          {showStabilization && (
+            <SignalStabilizationScreen
+              subscribe={subscribeToStabilization}
+              isMonitoring={session.isMonitoring}
+              onStart={session.startMonitoring}
+              onClose={closeStabilization}
+            />
+          )}
 
           {/* MODAL: RESUMEN DE MEDICIÓN */}
           {session.showResults && session.measurementSummary && (

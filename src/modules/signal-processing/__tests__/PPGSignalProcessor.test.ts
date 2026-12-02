@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest';
+import { MotionArtifactCanceller } from '../MotionArtifactCanceller';
 import { PPGSignalProcessor } from '../PPGSignalProcessor';
+import { AdaptivePixelRoi } from '../../../lib/signal/adaptivePixelRoi';
 import type { ProcessedSignal } from '../../../types/signal';
 
 // Polyfill ImageData if not in jsdom env
@@ -42,6 +44,8 @@ describe('PPGSignalProcessor', () => {
     proc.start();
   });
 
+  afterEach(() => vi.restoreAllMocks());
+
   it('reports NO_CONTACT and quality=0 on dark/empty frames', () => {
     for (let i = 0; i < 10; i++) processFrameAt30Fps(makeFrame(64, 64, 5, 5, 5));
     expect(signals.length).toBeGreaterThan(0);
@@ -50,6 +54,62 @@ describe('PPGSignalProcessor', () => {
     expect(last.quality).toBe(0);
     expect(last.fingerDetected).toBe(false);
     expect(last.filteredValue).toBe(0);
+    expect(last.diagnostics?.stabilizationFrame).toBeUndefined();
+  });
+
+  it('reports both sides of stabilization during the post-motion hold', () => {
+    const capturePulse = () => {
+      const phase = 2 * Math.PI * 1.2 * frameTimestampMs / 1000;
+      const pulse = Math.sin(phase) + 0.22 * Math.sin(2 * phase - 0.5);
+      processFrameAt30Fps(makeFrame(64, 64,
+        Math.round(181 - 9 * pulse), Math.round(95 - 6 * pulse), Math.round(73 - 3 * pulse)));
+      return signals.at(-1)!;
+    };
+    for (let i = 0; i < 210; i++) capturePulse();
+    const baseline = signals.at(-1)!;
+    expect(baseline.diagnostics?.stabilizationFrame).toEqual({
+      input: baseline.cancellerInput,
+      output: baseline.filteredValue,
+      accepted: true,
+    });
+
+    const recordMotion = (offsetMs: number, x: number) => proc.ingestMotionSample({
+      timestampMs: baseline.timestamp + offsetMs,
+      timeOriginMs: performance.timeOrigin,
+      clockDomain: 'page-performance',
+      accelerationIncludingGravity: { x, y: 0, z: 9.81 },
+      rotationRate: null,
+    });
+    recordMotion(1, 0);
+    recordMotion(2, 12);
+    expect(capturePulse().motionArtifact).toBe(true);
+
+    for (let i = 0; i < 6; i++) {
+      recordMotion(40 + i * 33, 12);
+      capturePulse();
+    }
+    recordMotion(40 + 6 * 33, 12);
+    const runCanceller = vi.spyOn(MotionArtifactCanceller.prototype, 'process');
+    const heldFrame = capturePulse();
+    expect(heldFrame.motionArtifact).toBe(false);
+    expect(heldFrame.cancellerInput).toBe(0);
+    expect(heldFrame.filteredValue).toBe(0);
+    expect(runCanceller).toHaveBeenCalledOnce();
+    const input = runCanceller.mock.calls[0][0];
+    const output = runCanceller.mock.results[0].value;
+    expect(input).not.toBe(0);
+    expect(output).not.toBe(0);
+    expect(heldFrame.diagnostics?.stabilizationFrame).toEqual({ input, output, accepted: false });
+
+    const processRoiFrame = AdaptivePixelRoi.prototype.processFrame;
+    vi.spyOn(AdaptivePixelRoi.prototype, 'processFrame').mockImplementationOnce(function (this: AdaptivePixelRoi, ...args) {
+      const frame = processRoiFrame.apply(this, args);
+      return { ...frame, spatialObservation: { ...frame.spatialObservation, valid: false } };
+    });
+    const rejectedOpticalFrame = capturePulse();
+    expect(rejectedOpticalFrame.contactState).not.toBe('NO_CONTACT');
+    expect(rejectedOpticalFrame.diagnostics?.status).toBe('NO_VALID_SIGNAL');
+    expect(rejectedOpticalFrame.diagnostics?.stabilizationFrame).toBeUndefined();
   });
 
   it('never emits NaN/Infinity in filteredValue or quality', () => {

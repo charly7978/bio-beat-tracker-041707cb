@@ -1,0 +1,300 @@
+.stabilization-screen {
+  --trace-input: #d7bca0;
+  --trace-motion: #e8b369;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overscroll-behavior: contain;
+  color: var(--instrument-ink);
+  background: radial-gradient(ellipse at 80% 0, #241b13, transparent 55%), var(--instrument-bg);
+  font-family: var(--font-sans);
+}
+
+.stabilization-layout {
+  display: grid;
+  gap: 16px;
+  max-width: 980px;
+  margin-inline: auto;
+  padding: max(18px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+.stabilization-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding-block: 6px;
+}
+
+.stabilization-header h1 {
+  margin: 0;
+  font-size: clamp(1.4rem, 4.8vw, 2.2rem);
+  font-weight: 550;
+  line-height: 1.16;
+  letter-spacing: -.035em;
+}
+
+.stabilization-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+  margin-top: 9px;
+  color: var(--instrument-muted);
+  font-size: .8125rem;
+}
+
+.stabilization-status span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.stabilization-status span:first-child::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.stabilization-status [data-active="true"] { color: var(--instrument-accent); }
+
+.stabilization-back,
+.stabilization-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--instrument-line);
+  border-radius: 9px;
+  background: var(--instrument-surface);
+}
+
+.stabilization-back:hover,
+.stabilization-controls button:enabled:hover { background: #34291e; }
+
+.stabilization-screen :is(button, input):focus-visible {
+  outline: 2px solid var(--instrument-accent);
+  outline-offset: 2px;
+}
+
+.stabilization-panel,
+.stabilization-review {
+  border: 1px solid var(--instrument-line);
+  border-radius: 14px;
+  background: #17120f;
+}
+
+.stabilization-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 20px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--instrument-line);
+}
+
+.stabilization-panel-header h2,
+.stabilization-frame-meta h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.stabilization-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 13px;
+  color: var(--instrument-muted);
+  font-size: .75rem;
+}
+
+.stabilization-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stabilization-legend span::before {
+  width: 13px;
+  height: 2px;
+  background: currentColor;
+  border-radius: 2px;
+  content: '';
+}
+
+.stabilization-legend-input::before { color: var(--trace-input); }
+.stabilization-legend-output::before { color: var(--instrument-accent); }
+.stabilization-legend .stabilization-legend-motion::before {
+  width: 7px;
+  height: 10px;
+  background: #e8b36955;
+  border: 1px solid #e8b3699b;
+}
+
+.stabilization-chart {
+  margin: 0;
+  padding: 10px 14px 12px;
+}
+
+.stabilization-chart figcaption {
+  color: var(--instrument-muted);
+  font-size: .75rem;
+}
+
+.stabilization-plot {
+  display: grid;
+  grid-template-columns: clamp(35px, 7vw, 52px) minmax(0, 1fr);
+  margin-top: 5px;
+}
+
+.stabilization-amplitude,
+.stabilization-time-axis,
+.stabilization-time {
+  color: var(--instrument-muted);
+  font: .6875rem var(--font-mono);
+  white-space: nowrap;
+}
+
+.stabilization-amplitude {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  grid-column: 1;
+  grid-row: 1;
+  padding-block: 6px 25px;
+  text-align: right;
+}
+
+.stabilization-waveform {
+  position: relative;
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.stabilization-waveform canvas {
+  display: block;
+  width: 100%;
+  height: clamp(156px, 37svh, 360px);
+}
+
+.stabilization-time-axis {
+  display: flex;
+  justify-content: space-between;
+  padding-inline: 10px;
+}
+
+.stabilization-empty {
+  position: absolute;
+  inset: 12px 10px 24px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  font-size: .8125rem;
+  pointer-events: none;
+}
+
+.stabilization-empty p {
+  max-width: 35ch;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: #17120fe8;
+}
+
+.stabilization-empty button { pointer-events: auto; }
+
+.stabilization-review { padding: 12px 16px 14px; }
+
+.stabilization-frame-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.stabilization-readings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 11px 0 7px;
+}
+
+.stabilization-readings div + div {
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--instrument-line);
+}
+
+.stabilization-readings dt {
+  font-size: .75rem;
+  color: var(--instrument-muted);
+}
+
+.stabilization-readings dd {
+  margin: 5px 0 0;
+  font: clamp(.78rem, 2.8vw, 1.05rem) var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.stabilization-readings div:nth-child(2) dd { color: var(--instrument-accent); }
+.stabilization-readings [data-motion="true"] dd { color: var(--trace-motion); }
+.stabilization-reading-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  font-size: .75rem;
+  color: var(--instrument-muted);
+}
+
+.stabilization-reading-state [data-cancelling="true"] { color: var(--instrument-accent); }
+
+.stabilization-controls {
+  display: grid;
+  grid-template-columns: max-content 44px 44px minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+  margin-top: 11px;
+}
+
+.stabilization-controls button:first-child {
+  gap: 7px;
+  padding-inline: 11px;
+  color: var(--instrument-accent);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+.stabilization-controls :disabled { opacity: .45; }
+
+.stabilization-controls input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  accent-color: var(--instrument-accent);
+  cursor: pointer;
+}
+
+.stabilization-controls input[type="range"]:disabled { cursor: default; }
+
+@media (max-width: 420px) {
+  .stabilization-controls { grid-template-columns: minmax(0, 1fr) 44px 44px; }
+  .stabilization-controls input[type="range"] { grid-column: 1 / -1; }
+}
+
+@media (min-width: 820px) {
+  .stabilization-layout { padding: 26px 24px; }
+  .stabilization-panel-header, .stabilization-review { padding-inline: 20px; }
+}
+
+@media (max-width: 380px) {
+  .stabilization-layout { gap: 11px; }
+  .stabilization-waveform canvas { height: clamp(148px, 29svh, 185px); }
+  .stabilization-controls { gap: 5px; }
+}

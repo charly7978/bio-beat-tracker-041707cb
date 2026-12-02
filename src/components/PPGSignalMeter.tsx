@@ -49,6 +49,7 @@ export interface PPGSignalMeterProps {
   quality: number;
   isFingerDetected: boolean;
   onStartMeasurement: () => void;
+  onOpenStabilization: () => void;
   onReset: () => void;
   isMonitoring?: boolean;
   arrhythmiaStatus?: string;
@@ -101,6 +102,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   quality,
   isFingerDetected,
   onStartMeasurement,
+  onOpenStabilization,
   onReset,
   isMonitoring = false,
   arrhythmiaStatus,
@@ -794,6 +796,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       <ActionButtons
         isMonitoring={isMonitoring}
         onStartMeasurement={onStartMeasurement}
+        onOpenStabilization={onOpenStabilization}
         onReset={handleReset}
       />
     </div>
