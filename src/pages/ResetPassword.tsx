@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { emailAuthError } from '@/lib/auth/emailAuth';
-
-const recoveryRequested = new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery';
+import { clearRecovery, hasRecoveryFor, initialEmailLinkReturn, rememberRecovery } from '@/lib/auth/emailLinkReturn';
+import { EmailAuthForm } from '@/components/EmailAuthForm';
 
 export default function ResetPassword() {
   const [ready, setReady] = useState(false);
@@ -15,19 +15,36 @@ export default function ResetPassword() {
   const pending = useRef(false);
   const [done, setDone] = useState(false);
   const [message, setMessage] = useState('');
+  const [verificationVersion, setVerificationVersion] = useState(0);
 
   useEffect(() => {
     let active = true;
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(event => {
-      if (active && event === 'PASSWORD_RECOVERY') { setReady(true); setChecking(false); }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (active && event === 'PASSWORD_RECOVERY' && session?.user) {
+        rememberRecovery(session.user.id);
+        // Verification stays outside the locked Auth callback.
+        setChecking(true);
+        setVerificationVersion(version => version + 1);
+      } else if (active && event === 'SIGNED_OUT') {
+        clearRecovery();
+        setReady(false);
+      }
     });
-    void supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!active) return;
-      if (user && recoveryRequested) setReady(true);
-      setChecking(false);
-    }).catch(() => { if (active) setChecking(false); });
     return () => { active = false; subscription.unsubscribe(); };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void supabase.auth.getUser().then(({ data: { user }, error }) => {
+      if (!active) return;
+      const valid = !error && !!user && initialEmailLinkReturn !== 'error' &&
+        (initialEmailLinkReturn === 'recovery' || hasRecoveryFor(user.id));
+      if (valid && user) rememberRecovery(user.id);
+      setReady(valid);
+      setChecking(false);
+    }).catch(() => { if (active) { setReady(false); setChecking(false); } });
+    return () => { active = false; };
+  }, [verificationVersion]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -42,6 +59,7 @@ export default function ResetPassword() {
       setPassword('');
       setConfirmation('');
       setDone(true);
+      clearRecovery();
     } catch (error) { setMessage(emailAuthError(error)); }
     finally { pending.current = false; setBusy(false); }
   };
@@ -50,7 +68,7 @@ export default function ResetPassword() {
     <div className="mx-auto max-w-sm space-y-5">
       <h1 className="text-xl font-bold">Nueva contraseña</h1>
       {checking ? <p role="status">Verificando enlace…</p> : done ? <p role="status">Contraseña actualizada correctamente.</p> : !ready ?
-        <p role="alert">El enlace no es válido o ha vencido. Solicita uno nuevo en Ajustes → Nube → Olvidé mi contraseña.</p> :
+        <><p role="alert">El enlace no es válido o ha vencido. Solicita uno nuevo con «Olvidé mi contraseña».</p><EmailAuthForm /></> :
         <form onSubmit={submit} className="space-y-4">
           <label className="block text-sm">Nueva contraseña
             <input aria-label="Nueva contraseña" type="password" autoComplete="new-password" required value={password} disabled={busy} onChange={e => setPassword(e.target.value)} className="mt-1 w-full rounded-md border border-[var(--instrument-line)] bg-[var(--instrument-surface)] p-3" />

@@ -28,3 +28,10 @@
 - [x] Registro con retorno al sitio, reenvío de confirmación y recuperación de contraseña; conservar perfil existente.
 - [x] Pruebas de acceso y navegador: rechazo de credenciales, recuperación y cuenta real reconocida; confirmación de correo conservada.
 - [ ] Completar acceso con la contraseña del usuario y abrir enlace de correo (requiere acción del usuario; no se solicita su contraseña).
+
+# Flujo completo de cuentas
+- [ ] Restablecer creación automática del perfil y completar perfiles faltantes, sin sobrescribir datos.
+- [ ] Confirmación visible al volver desde el correo, con validación de la cuenta.
+- [ ] Recuperación robusta al abrir y recargar el enlace, sin perder el formulario ni pedir la contraseña anterior.
+- [ ] Verificar registro habilitado, remitente predeterminado y enlaces permitidos.
+- [ ] Pruebas de regresión y navegador; entrega y apertura del correo requieren un correo nuevo del usuario.

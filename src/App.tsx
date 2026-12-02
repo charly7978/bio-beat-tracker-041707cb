@@ -10,6 +10,8 @@ import {
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
 import ResetPassword from "./pages/ResetPassword";
+import ConfirmEmail from "./pages/ConfirmEmail";
+import { AuthEmailReturn } from "@/components/AuthEmailReturn";
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -59,6 +61,7 @@ const App = () => {
       <NetworkErrorBoundary>
         <ToastProvider>
           <Router>
+            <AuthEmailReturn />
             <Routes>
               <Route 
                 path="/" 
@@ -73,6 +76,7 @@ const App = () => {
                 } 
               />
               <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/auth/confirm" element={<ConfirmEmail />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Router>

@@ -8,6 +8,13 @@
       "when": 1796176030843,
       "tag": "0000_ppg_recordings",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796178262620,
+      "tag": "0001_restore_signup_profile_trigger",
+      "breakpoints": true
     }
   ]
 }
