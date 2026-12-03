@@ -7,34 +7,37 @@ import { drawWaveRibbon3D } from './ppg3dProjection';
 export const FONT_MONO = '"SF Mono", Consolas, "Roboto Mono", monospace';
 
 export const COLORS = {
-  // Paleta REDISEÑADA: grafito cálido + papel milimetrado ámbar. El verde sigue
-  // siendo el canal de la señal (identidad clínica); el azul deja de dominar.
-  BG_TOP: '#0b0908',
-  BG_BOTTOM: '#050403',
-  PANEL_BG: 'rgba(24, 18, 14, 0.88)',
-  PANEL_BORDER: 'rgba(214, 178, 124, 0.28)',
-  PANEL_BORDER_DIM: 'rgba(190, 172, 150, 0.16)',
-  GRID_MINOR: 'rgba(196, 172, 140, 0.12)',
-  GRID_MAJOR: 'rgba(222, 196, 154, 0.24)',
-  GRID_SEC: 'rgba(230, 170, 110, 0.28)',
-  SCANLINE: 'rgba(255, 246, 230, 0.012)',
-  BASELINE: 'rgba(255, 244, 228, 0.25)',
+  // Paleta de MONITOR CLÍNICO: negro azulado profundo + fósforo verde para la
+  // señal (HR), cian para SpO₂, ámbar para PA y rojo reservado a alarma.
+  // Convención de canales de los monitores de paciente (APSF / literatura de
+  // diseño de displays vitales): el color identifica la magnitud antes que la
+  // etiqueta. El papel milimetrado pasa a retícula fría de baja luminancia.
+  BG_TOP: '#080d10',
+  BG_BOTTOM: '#020406',
+  PANEL_BG: 'rgba(12, 19, 23, 0.88)',
+  PANEL_BORDER: 'rgba(140, 175, 185, 0.22)',
+  PANEL_BORDER_DIM: 'rgba(140, 175, 185, 0.12)',
+  GRID_MINOR: 'rgba(150, 185, 198, 0.10)',
+  GRID_MAJOR: 'rgba(175, 210, 218, 0.20)',
+  GRID_SEC: 'rgba(120, 225, 205, 0.22)',
+  SCANLINE: 'rgba(230, 245, 240, 0.012)',
+  BASELINE: 'rgba(215, 240, 232, 0.22)',
   SIGNAL: '#7ee0b4',
   SIGNAL_GLOW: 'rgba(126, 224, 180, 0.22)',
   SIGNAL_ARR: '#ef4444',
   SIGNAL_ARR_GLOW: 'rgba(239, 68, 68, 0.45)',
-  PEAK_NORMAL: '#e8c98a',
+  PEAK_NORMAL: '#8fd3e8',
   PEAK_ARR: '#ef4444',
-  VALLEY: '#64748b',
-  TEXT_PRIMARY: '#9de6bd',
-  TEXT_SECONDARY: '#b9ac9c',
-  TEXT_DIM: 'rgba(255, 246, 232, 0.6)',
+  VALLEY: '#5f7d86',
+  TEXT_PRIMARY: '#8fe3b8',
+  TEXT_SECONDARY: '#9fb8ae',
+  TEXT_DIM: 'rgba(215, 240, 230, 0.55)',
   TEXT_WARN: '#f0b15c',
   TEXT_DANGER: '#ef5c48',
-  TEXT_INFO: '#e8c98a',
+  TEXT_INFO: '#8fd3e8',
   TEXT_VIOLET: '#c3a6e8',
-  SPO2: '#f0a37e',
-  BP: '#d9b36b',
+  SPO2: '#6fd3e8',
+  BP: '#f0a868',
 };
 
 /**
@@ -419,16 +422,16 @@ function fitLabel(ctx: CanvasRenderingContext2D, text: string, width: number, si
 
 export function drawBackground(ctx: CanvasRenderingContext2D, W: number, H: number): void {
   const background = ctx.createLinearGradient(0, 0, W, H);
-  background.addColorStop(0, '#1a1510');
-  background.addColorStop(0.45, '#100d0b');
-  background.addColorStop(1, '#070505');
+  background.addColorStop(0, '#0a1114');
+  background.addColorStop(0.45, '#060b0d');
+  background.addColorStop(1, '#020406');
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, W, H);
   // Iluminación estática de la superficie: no introduce actividad fisiológica.
-  // Ámbar apagado en vez de cian: calienta el instrumento sin teñir la señal.
+  // Fósforo verdoso muy tenue: el instrumento respira sin teñir la señal.
   const light = ctx.createRadialGradient(W * .28, H * .35, 0, W * .28, H * .35, Math.max(W, H) * .7);
-  light.addColorStop(0, 'rgba(198, 132, 76, 0.13)');
-  light.addColorStop(1, 'rgba(150, 96, 52, 0)');
+  light.addColorStop(0, 'rgba(70, 160, 140, 0.10)');
+  light.addColorStop(1, 'rgba(50, 120, 105, 0)');
   ctx.fillStyle = light;
   ctx.fillRect(0, 0, W, H);
 }
@@ -438,9 +441,9 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const wide = header.w >= 1024;
   const brandY = wide ? 29 : header.h >= 50 ? 26 : 23;
   ctx.save();
-  ctx.fillStyle = 'rgba(12, 9, 7, 0.82)';
+  ctx.fillStyle = 'rgba(4, 8, 10, 0.85)';
   ctx.fillRect(0, 0, header.w, header.h);
-  ctx.strokeStyle = 'rgba(198, 172, 140, 0.13)';
+  ctx.strokeStyle = 'rgba(140, 180, 190, 0.14)';
   ctx.beginPath(); ctx.moveTo(16, header.h - .5); ctx.lineTo(header.w - 16, header.h - .5); ctx.stroke();
   ctx.fillStyle = COLORS.TEXT_PRIMARY;
   for (let i = 0; i < 4; i++) {
@@ -449,10 +452,10 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   }
   ctx.textAlign = 'left';
   ctx.font = `600 ${wide ? 17 : 14}px system-ui, sans-serif`;
-  ctx.fillStyle = '#f5efe4';
+  ctx.fillStyle = '#eaf6f0';
   ctx.fillText('BIO / BEAT', 46, brandY);
   ctx.font = `10px ${FONT_MONO}`;
-  ctx.fillStyle = '#b8ab99';
+  ctx.fillStyle = '#a9c2b6';
   ctx.fillText('MONITOR ÓPTICO', 46, brandY + 16);
   if (state.layout.metrics.h > 0) {
     const t = Math.max(0, Math.floor(state.props.elapsedTime || 0));
@@ -460,12 +463,12 @@ export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const status = state.props.isMonitoring ? time : state.props.preserveResults ? 'REGISTRO' : 'LISTO';
     const x = Math.min(header.w - 112, wide ? header.w * .5 : header.w * .57);
     ctx.textAlign = 'center';
-    ctx.fillStyle = state.props.isMonitoring ? COLORS.TEXT_PRIMARY : '#b8ab99';
+    ctx.fillStyle = state.props.isMonitoring ? COLORS.TEXT_PRIMARY : '#a9c2b6';
     ctx.font = `500 ${wide ? 14 : 11}px ${FONT_MONO}`;
     ctx.fillText(status, x, wide ? 30 : Math.round(header.h / 2) + 4);
     if (wide) {
       ctx.font = `10px ${FONT_MONO}`;
-      ctx.fillStyle = '#8ca4b7';
+      ctx.fillStyle = '#8fb0a2';
       ctx.fillText(state.props.isMonitoring ? 'SESIÓN EN CURSO' : 'CAPTURA POR CÁMARA', x, 48);
     }
   }
@@ -476,11 +479,14 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const { metrics } = state.layout;
   const stacked = metrics.w <= 244 && metrics.h >= 232;
   const rr = state.props.respirationRate ?? 0;
+  // Código de canal del monitor clínico: cada magnitud tiene color propio y
+  // persistente (verde=HR, cian=SpO₂, ámbar=PA, hielo=respiración). El color
+  // identifica la lectura antes que la etiqueta.
   const readings = [
-    { label: 'PULSO', short: 'PULSO', value: state.displayBpm > 0 ? String(state.displayBpm) : '—', unit: 'BPM', color: COLORS.TEXT_PRIMARY, note: 'Frecuencia del pulso' },
-    { label: 'SpO₂ · EXPERIMENTAL', short: 'SpO₂ EXP.', value: state.displaySpo2 > 0 ? String(state.displaySpo2) : '—', unit: '%', color: COLORS.SPO2, note: 'Sin validación clínica' },
-    { label: 'PRESIÓN · EXPERIMENTAL', short: 'PA EXP.', value: state.displaySys > 0 && state.displayDia > 0 ? `${state.displaySys}/${state.displayDia}` : '—/—', unit: 'mmHg', color: COLORS.BP, note: state.props.bpStatus === 'REQUIRES_CALIBRATION' || state.props.bpStatus === 'CALIBRATION_EXPIRED' ? 'Requiere calibración' : 'Sin validación clínica' },
-    { label: 'RESPIRACIÓN', short: 'RESP.', value: rr > 0 ? String(Math.round(rr)) : '—', unit: 'rpm', color: '#d0e0ed', note: rr > 0 ? 'Estimación desde PPG' : state.props.isMonitoring ? 'Adquiriendo señal' : 'En espera' },
+    { label: 'PULSO', short: 'PULSO', value: state.displayBpm > 0 ? String(state.displayBpm) : '—', unit: 'BPM', color: COLORS.TEXT_PRIMARY, chip: COLORS.SIGNAL, note: 'Frecuencia del pulso' },
+    { label: 'SpO₂ · EXPERIMENTAL', short: 'SpO₂ EXP.', value: state.displaySpo2 > 0 ? String(state.displaySpo2) : '—', unit: '%', color: COLORS.SPO2, chip: COLORS.SPO2, note: 'Sin validación clínica' },
+    { label: 'PRESIÓN · EXPERIMENTAL', short: 'PA EXP.', value: state.displaySys > 0 && state.displayDia > 0 ? `${state.displaySys}/${state.displayDia}` : '—/—', unit: 'mmHg', color: COLORS.BP, chip: COLORS.BP, note: state.props.bpStatus === 'REQUIRES_CALIBRATION' || state.props.bpStatus === 'CALIBRATION_EXPIRED' ? 'Requiere calibración' : 'Sin validación clínica' },
+    { label: 'RESPIRACIÓN', short: 'RESP.', value: rr > 0 ? String(Math.round(rr)) : '—', unit: 'rpm', color: '#cfe8f2', chip: '#cfe8f2', note: rr > 0 ? 'Estimación desde PPG' : state.props.isMonitoring ? 'Adquiriendo señal' : 'En espera' },
   ];
   ctx.save();
   ctx.textAlign = 'left';
@@ -491,12 +497,16 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const width = available / 4;
     readings.forEach((r, i) => {
       const x = start + i * width;
-      ctx.fillStyle = '#c8b9a5';
+      ctx.fillStyle = r.chip;
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(x, 6, 3, 26);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#a9c2b6';
       fitLabel(ctx, r.short, width - 8, 10);
-      ctx.fillText(r.short, x, 17);
-      ctx.fillStyle = r.value.startsWith('—') ? '#7f96aa' : r.color;
+      ctx.fillText(r.short, x + 8, 17);
+      ctx.fillStyle = r.value.startsWith('—') ? '#6d857c' : r.color;
       fitLabel(ctx, `${r.value} ${r.unit}`, width - 8, i === 2 ? 15 : 17);
-      ctx.fillText(`${r.value} ${r.unit}`, x, 39);
+      ctx.fillText(`${r.value} ${r.unit}`, x + 8, 39);
     });
     ctx.restore();
     return;
@@ -510,31 +520,36 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const y = metrics.y + (stacked ? i * (cardH + gap) : 4);
     const pad = stacked ? 14 : 5;
     const glass = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
-    glass.addColorStop(0, i === 0 ? '#2b2417' : '#241f1a');
-    glass.addColorStop(1, '#14100d');
+    glass.addColorStop(0, i === 0 ? '#10222b' : '#0d161b');
+    glass.addColorStop(1, '#070d10');
     ctx.fillStyle = glass;
     ctx.beginPath();
     ctx.roundRect(x, y, cardW, cardH, 10);
     ctx.fill();
-    ctx.strokeStyle = i === 0 ? '#9a8151' : '#4a4034';
+    ctx.strokeStyle = i === 0 ? 'rgba(126, 224, 180, 0.4)' : 'rgba(140, 175, 185, 0.2)';
     ctx.lineWidth = 1;
     ctx.stroke();
+    // Marca de canal: el color persiste en toda la sesión del monitor.
+    ctx.fillStyle = r.chip;
+    ctx.globalAlpha = 0.9;
+    ctx.fillRect(x + pad - 2, y + pad - 1, 3, cardH - pad * 2 + 2);
+    ctx.globalAlpha = 1;
 
     const center = x + cardW / 2;
     const label = stacked ? r.label : r.short;
-    const maxWidth = cardW - pad * 2;
+    const maxWidth = cardW - pad * 2 - 6;
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#f0e6d6';
+    ctx.fillStyle = '#e4f2ea';
     fitLabel(ctx, label, maxWidth, stacked ? 12 : 11, '600');
     ctx.fillText(label, center, y + (stacked ? 17 : 13));
 
     const valueSize = stacked ? Math.min(i === 2 ? 29 : 36, cardH * .44) : Math.min(i === 2 ? 23 : 29, cardH * .42);
     fitLabel(ctx, r.value, maxWidth, valueSize, '600');
-    ctx.fillStyle = r.value.startsWith('—') ? '#9c8f7d' : r.color;
+    ctx.fillStyle = r.value.startsWith('—') ? '#6d857c' : r.color;
     ctx.fillText(r.value, center, y + cardH * .72);
 
     ctx.font = `10px ${FONT_MONO}`;
-    ctx.fillStyle = '#c8b9a5';
+    ctx.fillStyle = '#a9c2b6';
     ctx.fillText(r.unit, center, y + cardH - 6);
   });
   ctx.restore();
@@ -589,7 +604,7 @@ export function drawPulseZoneGauge(ctx: CanvasRenderingContext2D, state: PpgRend
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(a) * (radius - 4), cy + Math.sin(a) * (radius - 4));
     ctx.lineTo(cx + Math.cos(a) * (radius + 4), cy + Math.sin(a) * (radius + 4));
-    ctx.strokeStyle = 'rgba(245, 238, 226, 0.55)';
+    ctx.strokeStyle = 'rgba(190, 215, 205, 0.55)';
     ctx.stroke();
   }
 
@@ -605,16 +620,16 @@ export function drawPulseZoneGauge(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.beginPath();
   ctx.moveTo(cx + Math.cos(needle) * (radius - 6), cy + Math.sin(needle) * (radius - 6));
   ctx.lineTo(cx + Math.cos(needle) * (radius + 1), cy + Math.sin(needle) * (radius + 1));
-  ctx.strokeStyle = '#f5eee2';
+  ctx.strokeStyle = '#eaf6ef';
   ctx.lineWidth = 2;
   ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#f5eee2';
+  ctx.fillStyle = '#eaf6ef';
   ctx.font = `600 ${Math.max(12, radius * 0.42).toFixed(0)}px ${FONT_MONO}`;
   ctx.fillText(String(bpm), cx, cy + 3);
   ctx.font = `8px ${FONT_MONO}`;
-  ctx.fillStyle = 'rgba(200, 185, 165, 0.85)';
+  ctx.fillStyle = 'rgba(190, 215, 205, 0.85)';
   ctx.fillText('LPM', cx, cy + radius * 0.62);
   ctx.restore();
 }
@@ -624,7 +639,7 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
   // SIN relleno opaco: `drawBackground` ya aporta la superficie. El pozo se
   // pinta ANTES de esta grilla, así que cualquier relleno aquí lo borraría y
   // rompería la ilusión de que la imagen viene desde el dorso del teléfono.
-  ctx.strokeStyle = '#5a4a3a';
+  ctx.strokeStyle = '#33454f';
   ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
 
   const pxPerMm = Math.max(5, Math.min(10, plot.h / 25));
@@ -687,7 +702,7 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
   const seconds = Math.floor(windowMs / 1000);
   const timeStep = oneSec < 46 ? 2 : 1;
   ctx.font = `600 10px ${FONT_MONO}`;
-  ctx.fillStyle = 'rgba(245, 238, 226, 0.86)';
+  ctx.fillStyle = 'rgba(220, 242, 234, 0.86)';
   for (let s = 0; s <= seconds; s += timeStep) {
     const x = plot.x + plot.w - (s * 1000 / windowMs) * plot.w;
     const last = s + timeStep > seconds;
@@ -698,11 +713,16 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
 
   if (drawAmplitudeLabels) drawAmplitudeScale(ctx, state);
 
+  // Calibración permanente del canal (convención de monitor clínico): velocidad
+  // de barrido y ganancia. La amplitud es en unidades arbitrarias (u.a.) — la
+  // cámara no mide magnitud absoluta, así que nunca se muestra una escala en
+  // mmHg/mV inventada.
   if (plot.h >= 120) {
+    const windowS = (state.windowMs ?? WINDOW_MS) / 1000;
     ctx.textAlign = 'right';
     ctx.fillStyle = COLORS.TEXT_DIM;
     ctx.font = `9px ${FONT_MONO}`;
-    ctx.fillText('AMPLITUD RELATIVA', plot.x + plot.w - 8, plot.y + 13);
+    ctx.fillText(`PPG · ${windowS.toFixed(1)} s · GAN AUTO · u.a.`, plot.x + plot.w - 8, plot.y + 13);
   }
 }
 
@@ -756,7 +776,7 @@ export function drawPressureGauge(ctx: CanvasRenderingContext2D, state: PpgRende
   const barY = hasGapBelow ? plotBottom + 3.5 : plotBottom - 24;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(18, 14, 10, 0.6)';
+  ctx.fillStyle = 'rgba(7, 13, 16, 0.6)';
   ctx.fillRect(barX, barY, barW, barH);
 
   // Zona objetivo
@@ -906,7 +926,16 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     seg = end;
   }
 
-  // Waveform Fill
+  // Waveform Fill — gradientes de área creados UNA vez por frame (antes uno por
+  // segmento por frame: asignaciones de CanvasGradient innecesarias, MDN:
+  // cachear objetos costosos del contexto).
+  const fillGradNormal = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
+  fillGradNormal.addColorStop(0, 'rgba(126, 224, 180, 0.20)');
+  fillGradNormal.addColorStop(0.55, 'rgba(126, 224, 180, 0.06)');
+  fillGradNormal.addColorStop(1, 'rgba(126, 224, 180, 0)');
+  const fillGradArr = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
+  fillGradArr.addColorStop(0, 'rgba(248, 113, 113, 0.20)');
+  fillGradArr.addColorStop(1, 'rgba(127, 29, 29, 0.02)');
   const fillSegment = (startIdx: number, endIdx: number, arrhythmia: boolean) => {
     if (!revealed) return; // Do not draw background fills when stabilizing
     if (endIdx <= startIdx) return;
@@ -916,16 +945,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     traceMeasuredPath(ctx, coords, startIdx, endIdx - 1);
     ctx.lineTo(coords[endIdx - 1].x, waveBaseY);
     ctx.closePath();
-    const fillGrad = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
-    if (arrhythmia) {
-      fillGrad.addColorStop(0, 'rgba(248, 113, 113, 0.20)');
-      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.02)');
-    } else {
-      fillGrad.addColorStop(0, 'rgba(126, 224, 180, 0.20)');
-      fillGrad.addColorStop(0.55, 'rgba(126, 224, 180, 0.06)');
-      fillGrad.addColorStop(1, 'rgba(126, 224, 180, 0)');
-    }
-    ctx.fillStyle = fillGrad;
+    ctx.fillStyle = arrhythmia ? fillGradArr : fillGradNormal;
     ctx.fill();
   };
 
@@ -948,6 +968,9 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     traceMeasuredPath(ctx, coords, startIdx, endIdx - 1);
   };
   const totalLen = coords.length;
+  // Los degradados de persistencia dependen sólo del ancho del plot: se crean
+  // una vez por frame y se reutilizan en las tres capas de trazo (antes cada
+  // `strokeRuns` allocaba dos gradientes nuevos → ~10 CanvasGradient/frame).
   const aged = (rgb: string, oldAlpha: number, newAlpha: number): CanvasGradient => {
     const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
     g.addColorStop(0, `rgba(${rgb}, ${oldAlpha})`);
@@ -955,6 +978,12 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     g.addColorStop(1, `rgba(${rgb}, ${newAlpha})`);
     return g;
   };
+  const haloFar = aged('126, 224, 180', 0.02, 0.09);
+  const haloFarArr = aged('239, 68, 68', 0.03, 0.12);
+  const haloMid = aged('126, 224, 180', 0.07, 0.26);
+  const haloMidArr = aged('239, 68, 68', 0.09, 0.30);
+  const coreGrad = aged('150, 234, 194', 0.62, 1);
+  const coreArrGrad = aged('244, 92, 82', 0.66, 1);
   const strokeRuns = (
     normal: string | CanvasGradient, arrhythmia: string | CanvasGradient, width: number,
   ) => {
@@ -982,13 +1011,13 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     // 2) Subtrazo de contraste consciente del pozo (misma trayectoria).
     const under = `rgba(3, 5, 4, ${(0.22 + 0.30 * wellOcclusion).toFixed(3)})`;
     strokeRuns(under, under, core + 1.4 + 1.4 * wellOcclusion);
-    // 3) Halo aditivo en dos anchuras.
+    // 3) Halo aditivo en dos anchuras (gradientes ya resueltos arriba).
     ctx.globalCompositeOperation = 'lighter';
-    strokeRuns(aged('126, 224, 180', 0.02, 0.09), aged('239, 68, 68', 0.03, 0.12), 10);
-    strokeRuns(aged('126, 224, 180', 0.07, 0.26), aged('239, 68, 68', 0.09, 0.30), 4.6);
+    strokeRuns(haloFar, haloFarArr, 10);
+    strokeRuns(haloMid, haloMidArr, 4.6);
     ctx.globalCompositeOperation = 'source-over';
     // 4) Núcleo nítido.
-    strokeRuns(aged('150, 234, 194', 0.62, 1), aged('244, 92, 82', 0.66, 1), core);
+    strokeRuns(coreGrad, coreArrGrad, core);
     // 5) Filamento caliente sólo en el tramo más reciente.
     const hot = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
     hot.addColorStop(0, 'rgba(240, 255, 247, 0)');
@@ -997,7 +1026,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     strokeRuns(hot, hot, Math.max(0.8, core * 0.45));
   } else {
     // Estabilizando: trazo neutro, sin halo ni relleno.
-    strokeRuns(aged('148, 163, 184', 0.22, 0.6), aged('148, 163, 184', 0.22, 0.6), core);
+    strokeRuns(aged('140, 178, 190', 0.22, 0.6), aged('140, 178, 190', 0.22, 0.6), core);
   }
 
   // La punta puede asomar al margen: se dibuja fuera del recorte del plot para
@@ -1011,8 +1040,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.beginPath();
     ctx.arc(head.x, head.y, haloR, 0, Math.PI * 2);
     ctx.fillStyle = revealed
-      ? (head.isArr ? `rgba(248, 113, 113, ${(0.16 + 0.2 * pulse).toFixed(3)})` : `rgba(157, 230, 189, ${(0.14 + 0.2 * pulse).toFixed(3)})`)
-      : 'rgba(148, 163, 184, 0.18)';
+      ? (head.isArr ? `rgba(248, 113, 113, ${(0.16 + 0.2 * pulse).toFixed(3)})` : `rgba(126, 224, 180, ${(0.14 + 0.2 * pulse).toFixed(3)})`)
+      : 'rgba(140, 178, 190, 0.18)';
     ctx.fill();
     ctx.beginPath();
     ctx.arc(head.x, head.y, CARDIAC_WAVE_CONFIG.HEAD_PULSE_INNER_RADIUS, 0, Math.PI * 2);
@@ -1029,12 +1058,12 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const x = plot.x + state.inspection.cursorFraction * plot.w;
     const nearest = coords.reduce((a, b) => Math.abs(a.x - x) < Math.abs(b.x - x) ? a : b);
     ctx.setLineDash([3, 5]);
-    ctx.strokeStyle = '#a9c4d5';
+    ctx.strokeStyle = '#9fc4d4';
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(nearest.x, plot.y); ctx.lineTo(nearest.x, plot.y + plot.h); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.beginPath(); ctx.arc(nearest.x, nearest.y, 4, 0, Math.PI * 2); ctx.fillStyle = '#edf5f9'; ctx.fill();
-    ctx.font = `11px ${FONT_MONO}`; ctx.fillStyle = '#edf5f9'; ctx.textAlign = 'left';
+    ctx.beginPath(); ctx.arc(nearest.x, nearest.y, 4, 0, Math.PI * 2); ctx.fillStyle = '#eef7f4'; ctx.fill();
+    ctx.font = `11px ${FONT_MONO}`; ctx.fillStyle = '#eef7f4'; ctx.textAlign = 'left';
     ctx.fillText(`${nearest.val.toFixed(1)} u.a.`, Math.min(nearest.x + 10, plot.x + plot.w - 90), plot.y + 28);
   }
 
@@ -1064,7 +1093,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
         ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.SYS_PEAK_RADIUS, 0, Math.PI * 2);
         ctx.fillStyle = isArr ? COLORS.PEAK_ARR : '#ffffff';
         ctx.shadowBlur = 10;
-        ctx.shadowColor = isArr ? COLORS.PEAK_ARR : '#e8c98a';
+        ctx.shadowColor = isArr ? COLORS.PEAK_ARR : COLORS.PEAK_NORMAL;
         ctx.fill();
         ctx.shadowBlur = 0;
 
@@ -1074,13 +1103,13 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
           const lx = Math.max(plot.x + 16, Math.min(plot.x + plot.w - 16, coords[i].x));
           const above = coords[i].y - plot.y > 34;
           // Numerical Annotation (Magnitude)
-          ctx.fillStyle = isArr ? COLORS.PEAK_ARR : '#e8c98a';
+          ctx.fillStyle = isArr ? COLORS.PEAK_ARR : COLORS.PEAK_NORMAL;
           ctx.textAlign = 'center';
           ctx.fillText(v.toFixed(1), lx, above ? coords[i].y - 11 : coords[i].y + 18);
 
           // Marker label (SYS or ARR)
           ctx.font = `8px ${FONT_MONO}`;
-          ctx.fillStyle = isArr ? '#fecaca' : 'rgba(255, 255, 255, 0.7)';
+          ctx.fillStyle = isArr ? '#fecaca' : 'rgba(220, 245, 235, 0.7)';
           ctx.fillText(isArr ? 'ARR' : 'SYS', lx, above ? coords[i].y - 22 : coords[i].y + 28);
           ctx.font = `bold 9px ${FONT_MONO}`;
         }
@@ -1099,7 +1128,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       if (v < prev && v < next && v < prev2 && v < next2 && v < midValue) {
         ctx.beginPath();
         ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.DIA_VALLEY_RADIUS, 0, Math.PI * 2);
-        ctx.strokeStyle = '#94a3b8';
+        ctx.strokeStyle = '#7e97a0';
         ctx.lineWidth = 1.2;
         ctx.stroke();
 
@@ -1108,7 +1137,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
           lastDiaX = coords[i].x;
           const lx = Math.max(plot.x + 16, Math.min(plot.x + plot.w - 16, coords[i].x));
           // Numerical Annotation
-          ctx.fillStyle = '#a8b4c4';
+          ctx.fillStyle = '#8fa8b0';
           ctx.textAlign = 'center';
           ctx.fillText(v.toFixed(1), lx, coords[i].y + 16);
           ctx.font = `8px ${FONT_MONO}`;
@@ -1125,12 +1154,12 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
          notchOpen = false;
          ctx.beginPath();
          ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.DIC_NOTCH_RADIUS, 0, Math.PI * 2);
-         ctx.fillStyle = 'rgba(232, 186, 112, 0.6)';
+         ctx.fillStyle = 'rgba(240, 201, 135, 0.6)';
          ctx.fill();
 
          if (state.props.quality > 70 && showLabels) {
            ctx.font = `8px ${FONT_MONO}`;
-           ctx.fillStyle = 'rgba(232, 186, 112, 0.8)';
+           ctx.fillStyle = 'rgba(240, 201, 135, 0.8)';
            ctx.textAlign = 'left';
            ctx.fillText('DIC', coords[i].x + 6, coords[i].y + 3);
            ctx.textAlign = 'center';
@@ -1159,11 +1188,11 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   const barY = plot.y + 4;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+  ctx.fillStyle = 'rgba(140, 178, 190, 0.16)';
   ctx.fillRect(barX, barY, barW, barH);
   const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
   grad.addColorStop(0, 'rgba(126, 224, 180, 0.9)');
-  grad.addColorStop(1, 'rgba(232, 186, 112, 0.95)');
+  grad.addColorStop(1, 'rgba(143, 211, 232, 0.95)');
   ctx.fillStyle = grad;
   ctx.fillRect(barX, barY, barW * progress, barH);
   ctx.restore();
@@ -1279,7 +1308,7 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   for (let v = yMin; v <= yMax; v += tickStep) {
     const y = yToPx(v);
     ctx.fillText(`${v}`, innerX - 5, y + 3);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+    ctx.strokeStyle = 'rgba(140, 178, 190, 0.12)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(innerX, y);
@@ -1294,7 +1323,7 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   for (let s = 0; s <= 60; s += 15) {
     const t = now - s * 1000;
     const x = xToPx(t);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+    ctx.strokeStyle = 'rgba(140, 178, 190, 0.1)';
     ctx.beginPath();
     ctx.moveTo(x, innerY);
     ctx.lineTo(x, innerY + innerH);
@@ -1362,7 +1391,7 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   }
 
   const avgY = yToPx(avg);
-  ctx.strokeStyle = 'rgba(232, 186, 112, 0.5)';
+  ctx.strokeStyle = 'rgba(143, 211, 232, 0.5)';
   ctx.setLineDash([2, 3]);
   ctx.beginPath();
   ctx.moveTo(innerX, avgY);
@@ -1393,18 +1422,18 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   const { footer } = state.layout;
   if (footer.h < 28) return;
   ctx.save();
-  ctx.fillStyle = 'rgba(18, 14, 10, 0.96)';
+  ctx.fillStyle = 'rgba(5, 11, 14, 0.96)';
   ctx.fillRect(footer.x, footer.y, footer.w, footer.h);
-  ctx.strokeStyle = 'rgba(198, 172, 140, 0.18)';
+  ctx.strokeStyle = 'rgba(140, 175, 185, 0.18)';
   ctx.beginPath(); ctx.moveTo(footer.x + 12, footer.y); ctx.lineTo(footer.x + footer.w - 12, footer.y); ctx.stroke();
   const hrv = state.hrv;
   const enough = state.props.rrIntervals.filter(isPhysiologicalRR).length >= 3;
   const cells = [
-    { label: 'IBI', value: state.ibiDisplay > 0 ? `${state.ibiDisplay} ms` : '—', color: '#e8c98a' },
-    { label: 'SDNN', value: enough ? `${hrv.sdnn} ms` : '—', color: '#d4c4b0' },
-    { label: 'RMSSD', value: enough ? `${hrv.rmssd} ms` : '—', color: '#d4c4b0' },
-    { label: 'pNN50', value: enough ? `${hrv.pnn50}%` : '—', color: '#d4c4b0' },
-    { label: 'CV', value: enough ? hrv.cv.toFixed(2) : '—', color: '#d4c4b0' },
+    { label: 'IBI', value: state.ibiDisplay > 0 ? `${state.ibiDisplay} ms` : '—', color: COLORS.PEAK_NORMAL },
+    { label: 'SDNN', value: enough ? `${hrv.sdnn} ms` : '—', color: '#a8bfb4' },
+    { label: 'RMSSD', value: enough ? `${hrv.rmssd} ms` : '—', color: '#a8bfb4' },
+    { label: 'pNN50', value: enough ? `${hrv.pnn50}%` : '—', color: '#a8bfb4' },
+    { label: 'CV', value: enough ? hrv.cv.toFixed(2) : '—', color: '#a8bfb4' },
   ];
   const wide = footer.w >= 800;
   const cellW = (wide ? Math.min(660, footer.w * .62) : footer.w - 24) / cells.length;
@@ -1412,7 +1441,7 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const x = footer.x + 12 + i * cellW;
     ctx.textAlign = 'left';
     ctx.font = `9px ${FONT_MONO}`;
-    ctx.fillStyle = '#c8b9a5';
+    ctx.fillStyle = '#a9c2b6';
     ctx.fillText(c.label, x, footer.y + 12);
     fitLabel(ctx, c.value, cellW - 6, 11);
     ctx.fillStyle = c.color;
@@ -1422,10 +1451,10 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const rhythm = buildRhythmPanel(state.props.arrhythmiaStatus, state.props.arrhythmiaCount, state.props.rrIntervals, state.hrv);
     ctx.textAlign = 'right';
     ctx.font = `10px ${FONT_MONO}`;
-    ctx.fillStyle = rhythm.level === 'danger' ? '#fca5a5' : '#c8b9a5';
+    ctx.fillStyle = rhythm.level === 'danger' ? '#fca5a5' : '#a9c2b6';
     ctx.fillText(rhythm.title, footer.x + footer.w - 20, footer.y + 14);
     ctx.font = '10px system-ui, sans-serif';
-    ctx.fillStyle = '#b8ab99';
+    ctx.fillStyle = '#8fb0a2';
     ctx.fillText('Variabilidad del pulso · sin diagnóstico ECG', footer.x + footer.w - 20, footer.y + 30);
   }
   ctx.restore();

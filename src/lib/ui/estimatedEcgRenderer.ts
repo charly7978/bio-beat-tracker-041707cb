@@ -4,7 +4,7 @@ import type { CircularBuffer, PPGDataPoint } from '@/utils/CircularBuffer';
 import type { PpgRenderState } from './ppgCanvasRenderer';
 import { MONITOR_VIEW } from './monitorViewport';
 
-const TRACE_COLOR = '#e8c080';
+const TRACE_COLOR = '#8fd3e8';
 const REASONS: Record<string, string> = {
   QUALITY: 'Mejora la señal para estimar el ECG',
   CAPTURE_GAP: 'Recuperando continuidad de captura',
@@ -105,7 +105,7 @@ export function drawEstimatedEcg(
   const amplitudePx = Math.max(2, graphHeight / 2 - 3);
 
   if (segments.length) {
-    ctx.strokeStyle = 'rgba(197, 181, 151, 0.16)';
+    ctx.strokeStyle = 'rgba(140, 170, 185, 0.16)';
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 5]);
     ctx.beginPath();
@@ -135,7 +135,7 @@ export function drawEstimatedEcg(
     const scaleWidth = ctx.measureText(scale).width;
     ctx.fillStyle = 'rgba(14, 18, 25, 0.96)';
     ctx.fillRect(plot.x + plot.w - scaleWidth - 11, plot.y + plot.h - 15, scaleWidth + 7, 15);
-    ctx.fillStyle = '#c4b79f';
+    ctx.fillStyle = '#a9c2cc';
     ctx.textAlign = 'right';
     ctx.fillText(scale, plot.x + plot.w - 8, plot.y + plot.h - 3);
   } else {

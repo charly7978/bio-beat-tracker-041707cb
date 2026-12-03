@@ -526,8 +526,8 @@ export interface WellGuidePalette {
   accent: string;
 }
 
-const TEXT_MAIN = '#f2ece3';
-const TEXT_SUB = 'rgba(216, 200, 174, 0.82)';
+const TEXT_MAIN = '#e8f2f6';
+const TEXT_SUB = 'rgba(169, 194, 204, 0.82)';
 
 function traceQuad(ctx: CanvasRenderingContext2D, geo: FloorPreviewGeometry): void {
   const { nearLeft, nearRight, farRight, farLeft } = geo.quad;

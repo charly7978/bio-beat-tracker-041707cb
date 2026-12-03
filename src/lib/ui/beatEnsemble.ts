@@ -141,9 +141,9 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  ctx.fillStyle = 'rgba(18, 14, 10, 0.94)';
+  ctx.fillStyle = 'rgba(8, 13, 16, 0.94)';
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-  ctx.strokeStyle = 'rgba(198, 172, 140, 0.15)';
+  ctx.strokeStyle = 'rgba(140, 170, 185, 0.15)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(plot.x, plot.y + .5);
@@ -154,11 +154,11 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
   // En un panel estrecho el resumen baja a una segunda línea: nunca pisa el título.
   const stacked = plot.w < 320;
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#9de6bd';
+  ctx.fillStyle = '#7ee0b4';
   ctx.font = '500 11px system-ui, sans-serif';
   ctx.fillText(compact ? 'LATIDOS SUPERPUESTOS' : 'LATIDOS SUPERPUESTOS · alineados en el pie del pulso', plot.x + 8, plot.y + 14);
   ctx.textAlign = stacked ? 'left' : 'right';
-  ctx.fillStyle = '#c8b9a5';
+  ctx.fillStyle = '#a9c2cc';
   ctx.font = `${compact ? 10 : 11}px ui-monospace, monospace`;
   ctx.fillText(
     ensemble.beats.length
@@ -173,7 +173,7 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
   const right = plot.x + plot.w - 10;
   if (!ensemble.beats.length) {
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#c8b9a5';
+    ctx.fillStyle = '#a9c2cc';
     ctx.font = `${compact ? 10 : 11}px system-ui, sans-serif`;
     ctx.fillText(live || state.inspection ? 'Esperando latidos completos y continuos' : 'Esperando señal del dedo',
       plot.x + plot.w / 2, (top + bottom) / 2 + 4);
@@ -192,9 +192,9 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
   ctx.textAlign = 'center';
   for (let ms = 0; ms <= spanMs; ms += 250) {
     const x = Math.round(xOf(ms)) + .5;
-    ctx.strokeStyle = 'rgba(198, 172, 140, 0.14)';
+    ctx.strokeStyle = 'rgba(140, 170, 185, 0.14)';
     ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
-    ctx.fillStyle = 'rgba(200, 185, 165, 0.8)';
+    ctx.fillStyle = 'rgba(169, 194, 204, 0.8)';
     ctx.textAlign = ms === 0 ? 'left' : 'center';
     ctx.fillText(ms === 0 ? 'pie' : `${ms} ms`, ms === 0 ? x + 2 : x, plot.y + plot.h - 4);
   }
