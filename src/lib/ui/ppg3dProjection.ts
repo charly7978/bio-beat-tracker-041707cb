@@ -194,6 +194,19 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
  * por layout y la reutiliza entre frames. Las referencias numéricas de los ejes
  * (`drawAmplitudeScale3D`/`drawTimeScale3D`) son dinámicas y se dibujan aparte.
  */
+<<<<<<< HEAD
+=======
+export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  drawGrid3DStatic(ctx, state);
+  drawGrid3DReferences(ctx, state);
+}
+
+/**
+ * Capa estática de la grilla 3D (horizonte, baldosa en perspectiva y borde
+ * frontal). Depende sólo de `layout.plot` e `intensity`: el caller puede
+ * rasterizarla una vez por layout y reutilizarla entre frames.
+ */
+>>>>>>> 10b6fdb1f71a89d70fd0de2f19ae300b7b0a100b
 export function drawGrid3DStatic(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const proj = makeProjector(state);
   const { plot } = state.layout;
@@ -269,6 +282,15 @@ export function drawGrid3DStatic(ctx: CanvasRenderingContext2D, state: PpgRender
   ctx.stroke();
 
   ctx.restore();
+}
+/**
+ * Referencias numéricas de los ejes 3D (amplitud + tiempo). Dinámicas: las
+ * etiquetas de amplitud siguen `amplitudeStats`, que cambia con la señal viva,
+ * por eso NO pueden hornearse en la capa estática.
+ */
+export function drawGrid3DReferences(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  drawAmplitudeScale3D(ctx, state);
+  drawTimeScale3D(ctx, state);
 }
 
 /** Escala viva, independiente de la retícula 3D cacheada. */

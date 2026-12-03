@@ -34,6 +34,7 @@ const SignalStabilizationScreen = React.lazy(() =>
   import('@/components/SignalStabilizationScreen').then((m) => ({ default: m.SignalStabilizationScreen })),
 );
 
+<<<<<<< HEAD
 // Mientras llega el chunk lazy se muestra un overlay neutro: un fallback nulo
 // haría parecer que el toque no respondió en conexiones lentas.
 const ChunkFallback = () => (
@@ -42,6 +43,8 @@ const ChunkFallback = () => (
   </div>
 );
 
+=======
+>>>>>>> 10b6fdb1f71a89d70fd0de2f19ae300b7b0a100b
 const log = createLogger('Index');
 
 const Index = () => {
@@ -544,7 +547,11 @@ const Index = () => {
           </div>
 
           {showStabilization && (
+<<<<<<< HEAD
             <React.Suspense fallback={<ChunkFallback />}>
+=======
+            <React.Suspense fallback={null}>
+>>>>>>> 10b6fdb1f71a89d70fd0de2f19ae300b7b0a100b
               <SignalStabilizationScreen
                 subscribe={subscribeToStabilization}
                 isMonitoring={session.isMonitoring}
@@ -556,7 +563,11 @@ const Index = () => {
 
           {/* MODAL: RESUMEN DE MEDICIÓN */}
           {session.showResults && session.measurementSummary && (
+<<<<<<< HEAD
             <React.Suspense fallback={<ChunkFallback />}>
+=======
+            <React.Suspense fallback={null}>
+>>>>>>> 10b6fdb1f71a89d70fd0de2f19ae300b7b0a100b
               <ResultsModal
               summary={session.measurementSummary}
               vitalSigns={router.vitalSigns}
