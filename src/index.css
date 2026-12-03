@@ -117,9 +117,14 @@
 .monitor-toolbar { position: absolute; left: 16px; right: 16px; height: 48px; display: flex; align-items: center; justify-content: space-between; }
 .monitor-channel { display: flex; gap: 8px; align-items: center; font-size: 10px; letter-spacing: .06em; color: var(--instrument-muted); }
 .monitor-channel strong { color: #f2ece3; font-weight: 500; }
-.monitor-quality { border-left: 1px solid #4a4034; padding-left: 8px; font-family: var(--font-mono); letter-spacing: 0; }
+.monitor-quality { border-left: 1px solid #4a4034; padding-left: 8px; font-family: var(--font-mono); letter-spacing: 0; font-variant-numeric: tabular-nums; transition: color .2s ease; }
+.monitor-quality.quality-low { color: #efb36b; }
+.monitor-quality.quality-usable { color: #e8d7a3; }
+.monitor-quality.quality-strong { color: #9de6bd; }
 .signal-dot { width: 5px; height: 5px; border-radius: 50%; background: #8a7d6d; }
-.signal-dot.active { background: var(--instrument-accent); box-shadow: 0 0 0 3px #9de6bd14; }
+.signal-dot.active, .signal-dot.quality-strong { background: var(--instrument-accent); box-shadow: 0 0 0 3px #9de6bd14; }
+.signal-dot.quality-usable { background: #e8d7a3; box-shadow: 0 0 0 3px #e8d7a314; }
+.signal-dot.quality-low { background: #efb36b; box-shadow: 0 0 0 3px #efb36b14; }
 .monitor-dimension-toggle { display: flex; align-items: center; justify-content: center; gap: 7px; height: 44px; min-width: 64px; border: 1px solid #3b332a; border-radius: 9px; color: #d0c1ae; font: 11px var(--font-mono); background: #1d1814; }
 .monitor-dimension-toggle[aria-pressed="true"] { color: var(--instrument-accent); border-color: #8a8151; }
 .monitor-view-controls { position: absolute; left: 16px; right: 16px; display: flex; justify-content: space-between; pointer-events: none; }
@@ -174,6 +179,9 @@
 .monitor-actions button:first-of-type { border-color: #9de6bd55; }
 .monitor-actions button:focus-visible { outline: 2px solid var(--instrument-accent); outline-offset: 2px; }
 .monitor-session-state { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .monitor-quality { transition: none; }
+}
 .monitor-modes { display: flex; align-items: center; gap: 8px; }
 .monitor-hybrid-toggle { display: flex; height: 44px; align-items: center; gap: 3px; padding: 4px; background: #1d1814; border: 1px solid #3b332a; border-radius: 10px; color: #c8b9a5; font: 10px var(--font-mono); }
 .monitor-hybrid-toggle span { padding: 8px 7px; border-radius: 6px; }

@@ -540,7 +540,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   ctx.restore();
 }
 
-export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState, drawAmplitudeLabels = true): void {
   const { plot } = state.layout;
   // SIN relleno opaco: `drawBackground` ya aporta la superficie. El pozo se
   // pinta ANTES de esta grilla, así que cualquier relleno aquí lo borraría y
@@ -617,14 +617,7 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
     ctx.fillText(s === 0 ? '0 s' : `−${s} s`, lx, plot.y + plot.h - 7);
   }
 
-  const stats = state.amplitudeStats;
-  ctx.textAlign = 'left';
-  const rows = plot.h < 170 ? 2 : 4;
-  for (let i = 0; i <= rows; i++) {
-    const y = plot.y + (i / rows) * plot.h;
-    const val = stats.max - (i / rows) * stats.range;
-    ctx.fillText(val.toFixed(0), plot.x + 7, Math.max(plot.y + 13, Math.min(y + 4, plot.y + plot.h - 21)));
-  }
+  if (drawAmplitudeLabels) drawAmplitudeScale(ctx, state);
 
   if (plot.h >= 120) {
     ctx.textAlign = 'right';
@@ -645,6 +638,21 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
  * físicas que el modelo mide — sellado de lente y blanqueo capilar — para que
  * el usuario entienda por qué se le pide ajustar.
  */
+export function drawAmplitudeScale(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  const { plot } = state.layout;
+  const stats = state.amplitudeStats;
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold 10px ${FONT_MONO}`;
+  ctx.textAlign = 'left';
+  for (let i = 0; i <= 4; i++) {
+    const y = plot.y + (i / 4) * plot.h;
+    const value = stats.max - (i / 4) * stats.range;
+    ctx.fillText(value.toFixed(0), plot.x + 8, Math.max(plot.y + 12, Math.min(y + 4, plot.y + plot.h - 19)));
+  }
+  ctx.restore();
+}
+
 export function drawPressureGauge(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   // La guía ergonómica de presión reside de forma nítida en el componente React PressureCoach.
   // En el canvas mantenemos una barra lineal discreta en la base del gráfico.

@@ -1,4 +1,5 @@
 import { Focus, Minus, Plus, ScanLine, ArrowLeft, ArrowRight, Radio, Minimize2, Tags } from 'lucide-react';
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { useMonitorViewport } from '@/hooks/useMonitorViewport';
 import type { PpgLayout } from '@/lib/ui/ppgCanvasRenderer';
 import { Ppg3DToggle } from './Ppg3DToggle';
@@ -28,9 +29,12 @@ export function MonitorControls({ viewport: v, layout, quality, isMonitoring, ha
   const { top: viewTop, left: viewLeft, width: viewWidth } = computeMonitorViewControls(layout);
   return <>
     <div className="monitor-toolbar" style={toolbarStyle}>
-      <div className="monitor-channel"><span className={isMonitoring ? 'signal-dot active' : 'signal-dot'} />
+      <div className="monitor-channel"><span className={`signal-dot ${isMonitoring ? quality < VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR ? 'quality-low' : quality < VITAL_THRESHOLDS.QUALITY.MIN_FOR_CLINICAL ? 'quality-usable' : 'quality-strong' : ''}`} aria-hidden="true" />
         <span>SEÑAL <strong>PPG</strong></span>
-        <span className="monitor-quality">SQI {isMonitoring ? `${Math.round(quality)}%` : '—'}</span>
+        <span
+          className={`monitor-quality ${isMonitoring ? quality < VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR ? 'quality-low' : quality < VITAL_THRESHOLDS.QUALITY.MIN_FOR_CLINICAL ? 'quality-usable' : 'quality-strong' : ''}`}
+          aria-label={isMonitoring ? `Índice de calidad de señal ${Math.round(quality)} por ciento` : 'Calidad de señal no disponible'}
+        >SQI {isMonitoring ? `${Math.round(quality)}%` : '—'}</span>
       </div>
       <div className="monitor-modes">
         <button type="button" className="monitor-hybrid-toggle" disabled={!hybridAvailable} aria-pressed={showHybrid} onClick={onToggleHybrid} title={hybridAvailable ? 'Combinar PPG con el modelo entrenado o las derivadas ópticas' : 'La vista híbrida necesita más altura; gira el dispositivo'}>

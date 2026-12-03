@@ -77,6 +77,16 @@ Los botones tienen nombres accesibles y foco visible; existe alternativa de tecl
 - W3C — WCAG 2.2 SC 1.4.3 — https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html. 4,5:1 / 3:1, luminancia, protanopía.
 - AHA — Electrocardiogram / Echocardiogram; Suboh 2022; Slapničar 2024; Tang 2023; PhysioNet BIDMC — véanse las secciones de canales.
 
+## Revisión bibliográfica y rendimiento (diciembre de 2026)
+
+- Charlton et al., *Wearable Photoplethysmography for Cardiovascular Monitoring* (2022): la PPG mide una onda óptica de volumen arterial influida por movimiento, perfusión y colocación. La onda debe presentarse como pulso óptico, no como ECG ni como diagnóstico. [Proc. IEEE / PubMed Central](https://pmc.ncbi.nlm.nih.gov/articles/PMC7612541/).
+- Charlton et al., *The 2023 wearable photoplethysmography roadmap* (2023): identifica calidad de señal, diseño, artefactos y validación clínica como desafíos centrales; la conveniencia no sustituye evidencia de rendimiento. [Physiological Measurement / PubMed Central](https://pmc.ncbi.nlm.nih.gov/articles/PMC10686289/).
+- Park et al., *Photoplethysmogram Analysis and Applications: An Integrative Review* (2022): respalda el uso de SQI y la necesidad de distinguir segmentos analizables de los afectados por movimiento o hipoperfusión. [Frontiers in Physiology](https://www.frontiersin.org/journals/physiology/articles/10.3389/fphys.2021.808451/full).
+- FDA, borrador de guía para oxímetros de pulso (enero de 2025): la exactitud puede variar, entre otros factores, con la pigmentación; es una guía preliminar para equipos médicos, no una certificación de esta app. [FDA](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/pulse-oximeters-medical-purposes-non-clinical-and-clinical-performance-testing-labeling-and).
+- MDN, *Optimizing canvas*: recomienda cachear elementos repetidos, limitar el trabajo de cada frame y ajustar la resolución física a DPR con un presupuesto. Aquí el gradiente de fondo y la retícula 2D se rasterizan en canvases fuera de pantalla reutilizables; el trazado, las medidas y la retícula 3D siguen siendo dinámicos. El repintado se pausa cuando el documento está oculto, sin detener el ciclo de adquisición. [MDN](https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Tutorial/Optimizing_canvas).
+
+Las mejoras de presentación no recalculan señales, cambian filtros, remuestrean ni fabrican muestras; SQI y amplitud mostrados proceden de medidas ya existentes. SpO₂ y presión permanecen explícitamente experimentales y sin validación clínica; una onda óptica no equivale a ECG. No se declara exactitud clínica ni se cambia la frecuencia de captura.
+
 ## Verificación y límites pendientes
 
 `npm run check:all` en verde: lint, tipos, higiene de imports, arquitectura, guardas contra datos inventados, **803 pruebas**, compilación y comprobación del bundle.
@@ -88,3 +98,11 @@ Además se renderizó el módulo de producción en un canvas de QA con coordenad
 **No se presenta como verificada** la transición a contacto con vídeo real: el navegador de pruebas no tiene cámara (`permission_denied`). Falta validar en dispositivo físico, Safari/iOS y con captura pareada cámara/ECG.
 
 **`docs/medical-validation.md` no existe en este repositorio**: cualquier protocolo que lo cite es aspiracional, no una fuente real. SpO₂ y presión son estimaciones **sin validación clínica**; ningún estado `VALID` debe leerse como exactitud diagnóstica.
+
+
+### Actualización de la implementación — diciembre de 2026
+La retícula métrica en modo 2D se conserva en un canvas offscreen con clave por tamaño, parcela y ventana temporal; se vuelve a rasterizar tras resize, zoom o cambio de vista. El gradiente de fondo también se rasteriza una sola vez en una capa con límite de 2 MP. La escala numérica de amplitud se pinta nítida y dinámica por encima de esa retícula. Si cambia la amplitud automáticamente, sólo se actualiza esa escala, no toda la cuadrícula.
+
+El renderer pausa RAF mientras el documento está oculto y se reanuda al volver visible; esto afecta al render, no al ciclo del DSP/adquisición. El límite global previo del canvas visible (8 MP) permanece intacto. El SQI del HUD cambió a semántica de estado compartida con umbrales canónicos (`MIN_FOR_HR` y `MIN_FOR_CLINICAL`): color más número, accesible mediante etiqueta, sin alterar gates ni mediciones.
+
+Validación local: `npm run lint`, `npm run typecheck`, arquitectura, higiene, build, guardia anti-simulación del bundle y las 934 pruebas pasan; `npm run check:all` queda bloqueado por un `Math.random` preexistente en `src/integrations/supabase/previewAuthStorage.ts:84` (fuera del alcance de esta mejora). La batería completa se ejecutó separadamente y resultó en 97 archivos / 934 pruebas aprobados. La pasada completa informó el mismo guardarraíl preexistente, no una infracción nueva.

@@ -17,6 +17,7 @@ import {
   drawPressureGauge,
   drawSignal,
   drawAcquisitionOverlay,
+  drawAmplitudeScale,
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
@@ -127,6 +128,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 }, ref) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const backgroundCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backgroundSizeRef = useRef({ width: 0, height: 0, cssWidth: 0, cssHeight: 0 });
+  const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const gridCacheKeyRef = useRef('');
   const animationRef = useRef<number | null>(null);
   const isRunningRef = useRef(false);
   const dataBufferRef = useRef<CircularBuffer | null>(null);
@@ -455,10 +460,21 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     const targetFps = isNative() || window.matchMedia('(pointer: coarse)').matches ? 30 : TARGET_FPS;
     const frameTime = 1000 / targetFps;
     let lastRenderTime = 0;
+    let wasVisible = !document.hidden;
     const initialClockOffset = Date.now() - performance.now();
 
     const render = (rafTimestamp: number) => {
       if (!isRunningRef.current) return;
+      // La captura mantiene su propio ciclo; al ocultar la página detenemos sólo
+      // el repintado para no consumir CPU/batería en un canvas que no se ve.
+      if (document.hidden) {
+        animationRef.current = null;
+        return;
+      }
+      if (!wasVisible) {
+        lastRenderTime = rafTimestamp;
+        wasVisible = true;
+      }
       const canvas = canvasRef.current;
       const buffer = dataBufferRef.current;
       if (!canvas || !buffer) {
@@ -552,7 +568,32 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         threeD: { enabled: threeDState.enabled && !viewportRef.current.inspection, intensity: threeDState.intensity },
       };
 
-      drawBackground(ctx, layoutRef.current.width, layoutRef.current.height);
+      const { width, height } = layoutRef.current;
+      // El fondo y la retícula comparten una capa cacheada de resolución limitada
+      // para no duplicar los hasta 8 MP del canvas visible en móviles densos.
+      const cacheScale = Math.min(1, canvas.width / width, Math.sqrt(2_000_000 / Math.max(1, width * height)));
+      const cacheWidth = Math.max(1, Math.floor(width * cacheScale));
+      const cacheHeight = Math.max(1, Math.floor(height * cacheScale));
+      let background = backgroundCanvasRef.current;
+      if (!background) {
+        background = document.createElement('canvas');
+        backgroundCanvasRef.current = background;
+      }
+      if (background.width !== cacheWidth || background.height !== cacheHeight ||
+          backgroundSizeRef.current.cssWidth !== width || backgroundSizeRef.current.cssHeight !== height) {
+        background.width = cacheWidth;
+        background.height = cacheHeight;
+        const backgroundCtx = background.getContext('2d', { alpha: false });
+        if (backgroundCtx) {
+          backgroundCtx.setTransform(cacheWidth / width, 0, 0, cacheHeight / height, 0, 0);
+          drawBackground(backgroundCtx, width, height);
+        }
+        backgroundSizeRef.current = { width: background.width, height: background.height, cssWidth: width, cssHeight: height };
+      }
+      // El fondo con gradientes es invariable entre frames; rasterizarlo una vez
+      // evita recrear gradientes y volver a cubrir toda la pantalla en cada RAF.
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(background, 0, 0, width, height);
       drawHeader(ctx, renderState);
       const fullLayout = renderState.layout;
       const channels = splitMorphologyPlot(fullLayout.plot, hybridRef.current, fullLayout.contentBottom);
@@ -640,7 +681,32 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (renderState.threeD?.enabled) {
         drawGrid3DLines(ctx, renderState);
       } else {
-        drawECGGrid(ctx, renderState);
+        // En 2D la retícula y sus escalas sólo cambian con el layout, el zoom o
+        // la escala de amplitud. Se rasterizan fuera de pantalla y se reutilizan
+        // durante el barrido, dejando el presupuesto por frame a la señal viva.
+        const plot = renderState.layout.plot;
+        const gridKey = [canvas.width, canvas.height, plot.x, plot.y, plot.w, plot.h,
+          renderState.windowMs].join(':');
+        let grid = gridCanvasRef.current;
+        if (!grid) {
+          grid = document.createElement('canvas');
+          gridCanvasRef.current = grid;
+        }
+        if (gridCacheKeyRef.current !== gridKey || grid.width !== cacheWidth || grid.height !== cacheHeight) {
+          grid.width = cacheWidth;
+          grid.height = cacheHeight;
+          const gridCtx = grid.getContext('2d');
+          if (gridCtx) {
+            gridCtx.setTransform(cacheWidth / layoutRef.current.width, 0, 0,
+              cacheHeight / layoutRef.current.height, 0, 0);
+            drawECGGrid(gridCtx, renderState, false);
+            gridCacheKeyRef.current = gridKey;
+          }
+        }
+        ctx.drawImage(grid, 0, 0, layoutRef.current.width, layoutRef.current.height);
+        // Las etiquetas de amplitud siguen la escala observada y permanecen
+        // vectoriales/nítidas; sólo la retícula geométrica se reutiliza.
+        drawAmplitudeScale(ctx, renderState);
       }
 
       // 4) HUD absorbido por el monitor: se pinta DESPUÉS de la grilla (el papel
@@ -698,11 +764,28 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       animationRef.current = requestAnimationFrame(render);
     };
 
-    animationRef.current = requestAnimationFrame(render);
+    const startRender = () => {
+      if (!isRunningRef.current || document.hidden || animationRef.current !== null) return;
+      wasVisible = true;
+      animationRef.current = requestAnimationFrame(render);
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        wasVisible = false;
+        if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
+        animationRef.current = null;
+        return;
+      }
+      startRender();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    startRender();
 
     return () => {
       isRunningRef.current = false;
-      if (animationRef.current) cancelAnimationFrame(animationRef.current);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
+      animationRef.current = null;
     };
   }, [viewportRef]);
 
