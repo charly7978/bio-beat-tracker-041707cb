@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import { Sliders, Activity, ScanLine } from "lucide-react";
+import { Sliders, Activity, ScanLine, Loader2 } from "lucide-react";
 import CameraView, { CameraViewHandle } from "@/components/CameraView";
 import { useSignalProcessor } from "@/hooks/useSignalProcessor";
 import { useHeartBeatProcessor } from "@/hooks/useHeartBeatProcessor";
@@ -32,6 +32,14 @@ const ResultsModal = React.lazy(() =>
 );
 const SignalStabilizationScreen = React.lazy(() =>
   import('@/components/SignalStabilizationScreen').then((m) => ({ default: m.SignalStabilizationScreen })),
+);
+
+// Mientras llega el chunk lazy se muestra un overlay neutro: un fallback nulo
+// haría parecer que el toque no respondió en conexiones lentas.
+const ChunkFallback = () => (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
+    <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
+  </div>
 );
 
 const log = createLogger('Index');
@@ -536,7 +544,7 @@ const Index = () => {
           </div>
 
           {showStabilization && (
-            <React.Suspense fallback={null}>
+            <React.Suspense fallback={<ChunkFallback />}>
               <SignalStabilizationScreen
                 subscribe={subscribeToStabilization}
                 isMonitoring={session.isMonitoring}
@@ -548,7 +556,7 @@ const Index = () => {
 
           {/* MODAL: RESUMEN DE MEDICIÓN */}
           {session.showResults && session.measurementSummary && (
-            <React.Suspense fallback={null}>
+            <React.Suspense fallback={<ChunkFallback />}>
               <ResultsModal
               summary={session.measurementSummary}
               vitalSigns={router.vitalSigns}

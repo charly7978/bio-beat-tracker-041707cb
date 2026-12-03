@@ -184,21 +184,15 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
 }
 
 /**
- * Dibuja la GRILLA-PISO en perspectiva (reemplaza `drawECGGrid` cuando 3D está activo).
- * Mantiene la semántica ECG (líneas mayores/menores) pero con profundidad real.
+ * Capa estática de la grilla 3D (horizonte, baldosa en perspectiva y borde
+ * frontal). Reemplaza `drawECGGrid` cuando 3D está activo y mantiene la
+ * semántica ECG (líneas mayores/menores) con profundidad real.
  * Se pinta DESPUÉS de `drawPreviewWell3D`: sus trazos semitransparentes cruzan la
  * yema y la hacen leer como proyectada desde el dorso del teléfono, DETRÁS del
  * monitor. La onda se pinta después, por encima de grilla y pozo.
- */
-export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  drawGrid3DStatic(ctx, state);
-  drawGrid3DReferences(ctx, state);
-}
-
-/**
- * Capa estática de la grilla 3D (horizonte, baldosa en perspectiva y borde
- * frontal). Depende sólo de `layout.plot` e `intensity`: el caller puede
- * rasterizarla una vez por layout y reutilizarla entre frames.
+ * Depende sólo de `layout.plot` e `intensity`: el caller la rasteriza una vez
+ * por layout y la reutiliza entre frames. Las referencias numéricas de los ejes
+ * (`drawAmplitudeScale3D`/`drawTimeScale3D`) son dinámicas y se dibujan aparte.
  */
 export function drawGrid3DStatic(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const proj = makeProjector(state);
@@ -275,15 +269,6 @@ export function drawGrid3DStatic(ctx: CanvasRenderingContext2D, state: PpgRender
   ctx.stroke();
 
   ctx.restore();
-}
-/**
- * Referencias numéricas de los ejes 3D (amplitud + tiempo). Dinámicas: las
- * etiquetas de amplitud siguen `amplitudeStats`, que cambia con la señal viva,
- * por eso NO pueden hornearse en la capa estática.
- */
-export function drawGrid3DReferences(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  drawAmplitudeScale3D(ctx, state);
-  drawTimeScale3D(ctx, state);
 }
 
 /** Escala viva, independiente de la retícula 3D cacheada. */
