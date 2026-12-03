@@ -62,6 +62,8 @@ export interface RecordingSummary {
   motionArtifactFraction: number;
   motionModelCancellingFraction: number;
   segmentBreaks: number;
+  /** Desglose de cortes por causa (conteo y ms de señal invalidada), del último cuadro. */
+  cutCauses: Record<string, { count: number; totalMs: number }>;
 }
 
 export interface RecordingHeader {
@@ -95,6 +97,7 @@ export class SessionRecorder {
   private startedAt = '';
   private truncated = false;
   private active = false;
+  private lastCutCauses: Record<string, { count: number; totalMs: number }> = {};
 
   get rowCount(): number { return this.rows; }
   get isActive(): boolean { return this.active; }
@@ -105,6 +108,7 @@ export class SessionRecorder {
     this.firstTimestamp = 0;
     this.truncated = false;
     this.startedAt = startedAt.toISOString();
+    this.lastCutCauses = {};
     this.active = true;
   }
 
@@ -159,6 +163,8 @@ export class SessionRecorder {
     d[o + C.segment_breaks] = finite(diag?.continuity?.cuts?.segmentBreaks);
     d[o + C.epoch] = finite(diag?.continuity?.epoch);
     d[o + C.bpm] = finite(bpm);
+    const byCause = diag?.continuity?.cuts?.byCause;
+    if (byCause) this.lastCutCauses = byCause;
     this.rows++;
   }
 
@@ -198,6 +204,7 @@ export class SessionRecorder {
       motionArtifactFraction: n > 0 ? motion / n : 0,
       motionModelCancellingFraction: n > 0 ? cancelling / n : 0,
       segmentBreaks: n > 0 ? this.column(C.segment_breaks, n - 1) : 0,
+      cutCauses: this.lastCutCauses,
     };
   }
 

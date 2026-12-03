@@ -41,6 +41,7 @@ import {
   type FingerPlacementEvidence,
 } from '../../lib/finger/fingerPlacementEvidence';
 import type { CaptureCondition } from '../../lib/pressure/signalEtiology';
+import { buildChannelQualityField } from '../../lib/measurement/channelQualityField';
 import {
   isExposureFlickerNotFingerPulse,
   isOpenFlashWithoutContact,
@@ -211,6 +212,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private epochBegunAtMs = 0;
   private contactLosses = 0;
   private lastCutCause = 'NONE';
+  /** Desglose por causa: cuántos cortes y cuánta señal invalidada acumula cada uno. */
+  private cutCauses: Record<string, { count: number; totalMs: number }> = {};
   private lastSpatialEpoch: number | null = null;
   private lastCameraRevision: number | null = null;
   private analysisValid = false;
@@ -1270,6 +1273,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private setNoContact(hardReset: boolean): void {
     if (this.fingerDetected) {
       this.contactLosses++;
+      this.recordCutCause('CONTACT_LOST', 0);
       log.warn(
         `CORTE CONTACT_LOST #${this.contactLosses}: sello=${(this.lastPlacementEvidence?.seal ?? 0).toFixed(2)} ` +
         `cob=${this.smoothedCoverage.toFixed(2)} rojo=${this.smoothedRed.toFixed(0)} verde=${this.smoothedGreen.toFixed(0)} ` +
@@ -1465,7 +1469,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         opticalSource: this.analysisReason === 'SPATIAL_TRANSFER'
           ? `region:${roi.spatialObservation.transfer?.groupId ?? 'unknown'}` : 'global',
         model: roi.spatialObservation.continuityModel,
-        cuts: { segmentBreaks: this.segmentBreaks, contactLosses: this.contactLosses, lastCause: this.lastCutCause } },
+        cuts: { segmentBreaks: this.segmentBreaks, contactLosses: this.contactLosses, lastCause: this.lastCutCause,
+          byCause: Object.fromEntries(
+            Object.entries(this.cutCauses).map(([cause, s]) => [cause, { ...s }]),
+          ) } },
       placementEvidence: this.lastPlacementEvidence ?? undefined,
       cardiacMode: field
         ? {
@@ -1506,6 +1513,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       sealRatio: roi.sealRatio,
       perfusedFraction: roi.perfusedFraction,
       photometry: { sealRatio: roi.sealRatio, tissueRed: roi.tissueRed, clippedRatio: roi.clippedRatio },
+      channelField: buildChannelQualityField({
+        timestamp: this.lastAcquisitionTimestampMs,
+        ac: { red: this.redAC, green: this.greenAC, blue: this.blueAC },
+        dc: { red: this.redDC, green: this.greenDC, blue: this.blueDC },
+        periodicity: this.cachedPeriodicity,
+        motion: Math.max(this.motionScore, this.signalMotionScore),
+        coverage: coverageRatio,
+        saturation: roi.clippedRatio,
+      }),
       placementMode: extras?.placementMode,
       placementHint: extras?.placementHint,
       status,
@@ -1567,10 +1583,17 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
    * el log y en los diagnósticos, para poder leer en una medición real qué la
    * provocó (no es una puerta: no cambia ninguna decisión).
    */
+  private recordCutCause(cause: string, durationMs: number): void {
+    const entry = (this.cutCauses[cause] ??= { count: 0, totalMs: 0 });
+    entry.count++;
+    entry.totalMs += Math.max(0, durationMs);
+  }
+
   private noteCut(cause: string, durationMs: number): void {
     if (this.contactState === 'NO_CONTACT') return;
     this.segmentBreaks++;
     this.lastCutCause = cause;
+    this.recordCutCause(cause, durationMs);
     log.warn(
       `CORTE ${cause} #${this.segmentBreaks}: ${durationMs.toFixed(0)}ms estado=${this.contactState} ` +
       `mov=${Math.max(this.motionScore, this.signalMotionScore).toFixed(2)} cob=${this.smoothedCoverage.toFixed(2)}`,
@@ -1792,6 +1815,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.segmentBreaks = 0;
     this.contactLosses = 0;
     this.lastCutCause = 'NONE';
+    this.cutCauses = {};
     this.pixelRoi.reset();
     this.cardiacMode.reset();
     this.cardiacModeReading = null;
