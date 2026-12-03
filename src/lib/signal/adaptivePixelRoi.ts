@@ -49,6 +49,12 @@ export interface AdaptivePixelRoiFrame {
   tissueRed: number;
   /** Fracción de píxeles de tejido que además tienen AC/DC fisiológico. */
   perfusionRatio: number;
+  /** Sellado óptico por cuadrante del cuadro completo [TL, TR, BL, BR] en [0..1]. */
+  quadrantSeal: [number, number, number, number];
+  /** Luminancia media del cuadro completo (0..255) para distinguir escena abierta vs lente tapada. */
+  meanLuma: number;
+  /** Fracción del cuadro completo por debajo del corte oscuro. */
+  fullDarkRatio: number;
   roiX: number;
   roiY: number;
   roiW: number;
@@ -552,7 +558,70 @@ export class AdaptivePixelRoi {
     }
     const centroidX = tissuePixels > 0 ? sumX / tissuePixels / width : this.trackedX;
     const centroidY = tissuePixels > 0 ? sumY / tissuePixels / height : this.trackedY;
-    if (tissuePixels > 0) {
+
+    // Barrido grueso del cuadro completo (paso 2*s):
+    // 1) Proporciona sellado real por cuadrante [TL, TR, BL, BR] y luminancia media
+    //    sin ceguera en sensores 16:9 ni en los bordes del encuadre.
+    // 2) Localiza tejido periférico cuando el recorte centrado aún no lo ve.
+    const fullStep = Math.max(2, s * 2);
+    const midX = width * 0.5;
+    const midY = height * 0.5;
+    const qCounts = [0, 0, 0, 0];
+    const qTotals = [0, 0, 0, 0];
+    let fullSamples = 0;
+    let fullDark = 0;
+    let fullLumaSum = 0;
+    let fullTissueCount = 0;
+    let fullSumX = 0;
+    let fullSumY = 0;
+    for (let y = 0; y < height; y += fullStep) {
+      const rowBit = y < midY ? 0 : 2;
+      for (let x = 0; x < width; x += fullStep) {
+        const off = (y * width + x) * 4;
+        const r = data[off], g = data[off + 1], b = data[off + 2];
+        const qIdx = rowBit + (x < midX ? 0 : 1);
+        qTotals[qIdx]++;
+        fullSamples++;
+        fullLumaSum += (r + g + b) / 3;
+        if (r <= P.UNDEREXPOSED_RED) fullDark++;
+        if (
+          r - (g + b) * 0.5 >= P.TISSUE_DOMINANCE_MIN &&
+          r >= P.TISSUE_RED_MIN &&
+          g >= P.TISSUE_GREEN_MIN
+        ) {
+          qCounts[qIdx]++;
+          fullTissueCount++;
+          fullSumX += x;
+          fullSumY += y;
+        }
+      }
+    }
+    const quadrantSeal: [number, number, number, number] = [
+      qTotals[0] > 0 ? qCounts[0] / qTotals[0] : 0,
+      qTotals[1] > 0 ? qCounts[1] / qTotals[1] : 0,
+      qTotals[2] > 0 ? qCounts[2] / qTotals[2] : 0,
+      qTotals[3] > 0 ? qCounts[3] / qTotals[3] : 0,
+    ];
+    const meanLuma = fullSamples > 0 ? fullLumaSum / fullSamples : 0;
+    const fullDarkRatio = fullSamples > 0 ? fullDark / fullSamples : 0;
+    const fullTissueRatio = fullSamples > 0 ? fullTissueCount / fullSamples : 0;
+    const useFullLocator =
+      tissuePixels < P.MIN_MASK_PIXELS_FOR_CORRELATION && fullTissueCount >= 4;
+    const effectiveCentroidX = useFullLocator
+      ? fullSumX / fullTissueCount / width
+      : centroidX;
+    const effectiveCentroidY = useFullLocator
+      ? fullSumY / fullTissueCount / height
+      : centroidY;
+    const effectiveTissueRatio = Math.max(
+      sampled > 0 ? tissuePixels / sampled : 0,
+      useFullLocator ? fullTissueRatio : 0,
+    );
+
+    if (useFullLocator) {
+      this.trackedX = clamp(this.trackedX + clamp(effectiveCentroidX - this.trackedX, -0.25, 0.25) * 0.55, 0.15, 0.85);
+      this.trackedY = clamp(this.trackedY + clamp(effectiveCentroidY - this.trackedY, -0.25, 0.25) * 0.55, 0.15, 0.85);
+    } else if (tissuePixels > 0) {
       this.trackedX = clamp(this.trackedX + clamp(centroidX - this.trackedX, -P.CENTER_MAX_STEP, P.CENTER_MAX_STEP) * P.CENTER_TRACK_ALPHA, 0.15, 0.85);
       this.trackedY = clamp(this.trackedY + clamp(centroidY - this.trackedY, -P.CENTER_MAX_STEP, P.CENTER_MAX_STEP) * P.CENTER_TRACK_ALPHA, 0.15, 0.85);
     } else {
@@ -572,10 +641,16 @@ export class AdaptivePixelRoi {
       fingerScore: exposed > 0 ? qualitySum / exposed : 0,
       fingerRegionCount: sampled > 0 ? Math.min(25, Math.floor(exposed * 25 / sampled)) : 0,
       effectivePixels: exposed, physiologicalPixels, sampledPixels: sampled,
-      tissueRatio: sampled > 0 ? tissuePixels / sampled : 0,
+      tissueRatio: effectiveTissueRatio,
       tissueRed: tissuePixels > 0 ? tissueRedSum / tissuePixels : 0,
       perfusionRatio: tissueEvaluated > 0 ? tissuePerfused / tissueEvaluated : 0,
-      roiX, roiY, roiW, roiH, centroidX, centroidY, trackedX: this.trackedX, trackedY: this.trackedY,
+      quadrantSeal,
+      meanLuma,
+      fullDarkRatio,
+      roiX, roiY, roiW, roiH,
+      centroidX: effectiveCentroidX,
+      centroidY: effectiveCentroidY,
+      trackedX: this.trackedX, trackedY: this.trackedY,
       centroidMotion: clamp(shiftPx / Math.max(1, scanSide * 0.15), 0, 1),
       maskCorrelation: correlation, displacementPenalty: this.penaltyEma,
       excludedSaturated: saturated, excludedUnderexposed: underexposed,

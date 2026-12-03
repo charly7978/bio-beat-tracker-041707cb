@@ -786,6 +786,14 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       (lastSignal.perfusionIndex ?? 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PI &&
       (typeof sqm.periodicity === 'number' ? sqm.periodicity : 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PERIODICITY &&
       (typeof sqm.motionScore === 'number' ? sqm.motionScore : Infinity) <= VITAL_THRESHOLDS.STABILIZATION.MAX_MOTION;
+    ppgMeterRef?.current?.updatePreviewPlacement({
+      placementEvidence: diag?.placementEvidence,
+      acquisitionStage: hasUsableContact ? stab.stage : 'SEARCHING',
+      acquisitionProgress: stab.progress,
+      photometry: diag?.photometry,
+      contactState,
+      isFingerDetected: fingerConfirmed,
+    });
     ppgMeterRef?.current?.updatePreviewSignal(
       sampleValid && !staleStatus && contactState === 'STABLE_CONTACT' &&
         stab.stage === 'READY' && previewPlacementReady && previewQualityReady,

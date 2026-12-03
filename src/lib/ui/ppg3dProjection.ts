@@ -30,6 +30,8 @@ import {
 
 /** Fuente monoespaciada (misma familia que el renderer 2D). */
 const FONT = '"SF Mono", Consolas, "Roboto Mono", monospace';
+/** Fuente proporcional para la guía de colocación: más compacta y legible en móvil. */
+const GUIDE_FONT = 'system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
 
 /** Coordenada honesta de la onda, idéntica a la que arma `drawSignal` en 2D. */
 export interface WaveCoord {
@@ -669,9 +671,9 @@ export function backlightDepth(expansion: number): { lead: number; centerFrac: n
 // imagen" / fallback; el visor operativo es el pozo 3D de `drawPreviewWell3D`.
 
 const PREVIEW_D_FAR = 0.95;          // borde lejano (anclado, junto al horizonte)
-const PREVIEW_D_NEAR_OPEN = 0.25;    // borde cercano con colocación óptima (más al fondo)
+const PREVIEW_D_NEAR_OPEN = 0.14;    // borde cercano con colocación óptima (amplio y detrás de la onda)
 const PREVIEW_D_NEAR_CLOSED = 0.60;  // borde cercano sin contacto (plegada, más al fondo)
-const PREVIEW_HALF_W_OPEN = 0.54;    // semiancho vs plot.w con colocación óptima
+const PREVIEW_HALF_W_OPEN = 0.68;    // semiancho vs plot.w con colocación óptima
 const PREVIEW_HALF_W_CLOSED = 0.12;  // semiancho vs plot.w sin contacto
 /** Cuatro esquinas de la ventana proyectadas sobre el piso en perspectiva. */
 export interface FloorPreviewQuad {
@@ -1366,9 +1368,14 @@ export function buildPreviewWellScene(
     && source.videoWidth > 0 && source.videoHeight > 0;
   const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
   const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
+  const photo = p.diagnostics?.photometry;
   const view = deriveWellGuide({
     evidence,
     acquisitionStage: p.diagnostics?.acquisitionStage,
+    acquisitionProgress: p.diagnostics?.acquisitionProgress,
+    quadrantSeal: photo?.quadrantSeal,
+    torchReliable: photo?.torchReliable,
+    wrongLensDark: photo?.wrongLensDark,
     hasVideo,
     nowMs: Number.isFinite(state.now) ? state.now : 0,
     beatPulse: clamp(anim?.beatPulse ?? 0, 0, 1),
@@ -1386,7 +1393,13 @@ export function buildPreviewWellScene(
   const geo = computeFloorPreviewGeometry(state, expansion);
   const isOptimal = view.phase === 'LOCKED';
   const palette = {
-    tint: isOptimal ? C.signal : evidence ? '170, 200, 212' : '150, 175, 188',
+    tint: isOptimal
+      ? C.signal
+      : view.wrongLensDark
+        ? '244, 63, 94'
+        : evidence
+          ? '125, 215, 240'
+          : '150, 175, 188',
     accent: isOptimal ? C.signal : '245, 158, 11',
   };
   const strength = clamp(state.signalStrength ?? 0, 0, 1);
@@ -1425,7 +1438,7 @@ export function drawPreviewWellText(
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
   ctx.globalAlpha = alpha;
-  drawWellGuideText(ctx, geo, view, palette, FONT);
+  drawWellGuideText(ctx, geo, view, palette, GUIDE_FONT);
   ctx.restore();
 }
 
@@ -1562,10 +1575,26 @@ export function drawPreviewWell3D(
   ctx.restore();
 
   // 3) Vídeo real: cuadro completo, transparente y apoyado bajo el plano de la onda.
+  //    Durante SEARCH/ALIGN sin silueta confirmada, mostramos la apertura óptica
+  //    completa (sin recortar a una yema estrecha) para que se vean los bordes
+  //    de la lente y por dónde entra el dedo o fuga la luz.
   if (hasVideo && source) {
+    const showFullOpticalField =
+      (view.phase === 'SEARCH' || view.phase === 'ALIGN') && resolved.morph < 0.5;
     ctx.save();
-    traceFinger();
-    clipFinger();
+    if (showFullOpticalField) {
+      const { nearLeft, nearRight, farRight, farLeft } = geo.quad;
+      ctx.beginPath();
+      ctx.moveTo(nearLeft.x, nearLeft.y);
+      ctx.lineTo(nearRight.x, nearRight.y);
+      ctx.lineTo(farRight.x, farRight.y);
+      ctx.lineTo(farLeft.x, farLeft.y);
+      ctx.closePath();
+      ctx.clip();
+    } else {
+      traceFinger();
+      clipFinger();
+    }
 
     // Transiluminación tenue del flash: no sustituye ni inventa píxeles del vídeo.
     // El foco se ancla al PULPEJO real del perfil (no al centro geométrico del
@@ -1574,18 +1603,20 @@ export function drawPreviewWell3D(
     const centerZ = quad.zn + (1 - vPulp) * (quad.zf - quad.zn);
     const pulpCenter = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, centerZ);
     const pulseMod = beatPulse;
-    const rCore = 8 * pulpCenter.scale;
-    const rScattered = quad.halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
-    const sssGrad = ctx.createRadialGradient(
-      pulpCenter.x, pulpCenter.y, rCore,
-      pulpCenter.x, pulpCenter.y, Math.max(rCore + 15, rScattered),
-    );
-    sssGrad.addColorStop(0, `rgba(255, 215, 140, ${(WELL_VEIL.SSS_MAX + 0.03 * pulseMod).toFixed(3)})`);
-    sssGrad.addColorStop(0.25, `rgba(255, 115, 45, ${(WELL_VEIL.SSS_MAX * 0.75).toFixed(3)})`);
-    sssGrad.addColorStop(0.55, `rgba(215, 22, 48, ${(WELL_VEIL.SSS_MAX * 0.62).toFixed(3)})`);
-    sssGrad.addColorStop(1, `rgba(40, 4, 14, ${(WELL_VEIL.SSS_MAX * 1.1).toFixed(3)})`);
-    ctx.fillStyle = sssGrad;
-    ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+    if (!showFullOpticalField) {
+      const rCore = 8 * pulpCenter.scale;
+      const rScattered = quad.halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
+      const sssGrad = ctx.createRadialGradient(
+        pulpCenter.x, pulpCenter.y, rCore,
+        pulpCenter.x, pulpCenter.y, Math.max(rCore + 15, rScattered),
+      );
+      sssGrad.addColorStop(0, `rgba(255, 215, 140, ${(WELL_VEIL.SSS_MAX + 0.03 * pulseMod).toFixed(3)})`);
+      sssGrad.addColorStop(0.25, `rgba(255, 115, 45, ${(WELL_VEIL.SSS_MAX * 0.75).toFixed(3)})`);
+      sssGrad.addColorStop(0.55, `rgba(215, 22, 48, ${(WELL_VEIL.SSS_MAX * 0.62).toFixed(3)})`);
+      sssGrad.addColorStop(1, `rgba(40, 4, 14, ${(WELL_VEIL.SSS_MAX * 1.1).toFixed(3)})`);
+      ctx.fillStyle = sssGrad;
+      ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+    }
 
     drawFloorWarpedVideoToFinger(ctx, source, geo, alpha, expansion);
 

@@ -355,6 +355,16 @@ export interface PpgRenderProps {
     hasPulsatility?: boolean;
     acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
     acquisitionProgress?: number;
+    photometry?: {
+      sealRatio?: number;
+      tissueRed?: number;
+      clippedRatio?: number;
+      darkRatio?: number;
+      meanLuma?: number;
+      quadrantSeal?: readonly [number, number, number, number];
+      torchReliable?: boolean;
+      wrongLensDark?: boolean;
+    };
     /** Región observada en las coordenadas reales del cuadro de procesamiento. */
     roi?: { x: number; y: number; width: number; height: number };
     frameSize?: { width: number; height: number };

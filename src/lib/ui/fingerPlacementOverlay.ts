@@ -118,6 +118,14 @@ export interface WellGuideInput {
   evidence?: FingerPlacementEvidence;
   /** Estadio de adquisición del estabilizador (otra fuente canónica). */
   acquisitionStage?: string;
+  /** Progreso normalizado [0..1] de estabilización de la señal. */
+  acquisitionProgress?: number;
+  /** Cobertura por cuadrante [TL, TR, BL, BR] del cuadro completo. */
+  quadrantSeal?: readonly [number, number, number, number];
+  /** Flash confirmado activo en la track actual. */
+  torchReliable?: boolean;
+  /** Lente cubierta a oscuras con flash activo (probable lente auxiliar). */
+  wrongLensDark?: boolean;
   /** ¿Hay imagen de cámara disponible? Sin ella no hay nada que alinear. */
   hasVideo: boolean;
   /** Reloj del render (ms) para la animación. */
@@ -167,6 +175,16 @@ export interface WellGuideView {
   targetAlpha: number;
   /** Presión relativa [0..1] del modelo transmural (sólo informativa aquí). */
   pressure: number;
+  /** Pulsatilidad normalizada [0..1] medida. */
+  pulsatility: number;
+  /** Progreso normalizado de estabilización [0..1]. */
+  stabilizationProgress: number;
+  /** Dirección corta de corrección ('← IZQ', '↗ DER/ARR', etc.). */
+  directionHint?: string;
+  /** Cobertura real por cuadrante [TL, TR, BL, BR]. */
+  quadrantSeal?: readonly [number, number, number, number];
+  /** Lente cubierta a oscuras con flash confirmado activo. */
+  wrongLensDark?: boolean;
   /** Fase del barrido de crestas [0..1). */
   scan: number;
   /** Latido [0..1] para el anillo de confirmación. */
@@ -187,6 +205,24 @@ function clamp01(v: number): number {
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Traduce el vector de corrección (hacia el centro óptico) a una dirección legible. */
+function formatDirectionHint(cu: number, cv: number): string | undefined {
+  const dead = OV.DEADBAND;
+  const h = cu < -dead ? 'IZQ' : cu > dead ? 'DER' : '';
+  const v = cv < -dead ? 'ARR' : cv > dead ? 'ABJ' : '';
+  if (!h && !v) return undefined;
+  const arrow =
+    v === 'ARR' && h === 'IZQ' ? '↖'
+    : v === 'ARR' && h === 'DER' ? '↗'
+    : v === 'ABJ' && h === 'IZQ' ? '↙'
+    : v === 'ABJ' && h === 'DER' ? '↘'
+    : h === 'IZQ' ? '←'
+    : h === 'DER' ? '→'
+    : v === 'ARR' ? '↑'
+    : '↓';
+  return `${arrow} ${[v, h].filter(Boolean).join('·')}`;
 }
 
 const INSTRUCTION: Record<WellPhase, string> = {
@@ -228,6 +264,8 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
       ghostAlpha: 0,
       targetAlpha: OV.TARGET_ALPHA,
       pressure: 0.5,
+      pulsatility: 0,
+      stabilizationProgress: 0,
       scan,
       lock,
       breath,
@@ -246,6 +284,13 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   const coverage = clamp01(
     (evidence.seal - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN),
   );
+  const pulsatility = clamp01(evidence.pulsatility);
+  const stabilizationProgress = clamp01(input.acquisitionProgress ?? 0);
+  const wrongLensDark =
+    input.wrongLensDark === true ||
+    (input.torchReliable === true &&
+      evidence.etiology?.cause === 'UNDEREXPOSED' &&
+      evidence.seal < COVER_MIN);
 
   const canonicalReady =
     evidence.readiness === 'READY' && input.acquisitionStage === 'READY';
@@ -259,19 +304,32 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
           ? 'PRESSURE'
           : 'ALIGNING';
 
-  // La adquisición decide si la posición sirve. Una colocación de punta o
-  // inclinada puede dar pulsos válidos con un área pequeña: sólo se pide
-  // corregir la geometría si el diagnóstico canónico lo indica.
+  // Prioridad real de guía:
+  // 1) Lente oscura con flash encendido (lente auxiliar tapada) → avisar de inmediato.
+  // 2) Sin dedo → SEARCH (si aparece tejido en un borde, mostrar fantasma + vector).
+  // 3) READY → LOCKED.
+  // 4) Problemas de captura / movimiento / frío → SETTLING con instrucción específica.
+  // 5) Presión excesiva (HEAVY) → soltar SIEMPRE antes que mover.
+  // 6) Descentrado/borde (CENTER/REPOSITION) → ALIGN con fantasma + flecha de dirección.
+  // 7) Presión ligera (LIGHT) → PRESSURE.
   let phase: WellPhase;
-  if (evidence.placement === 'NO_FINGER') phase = 'SEARCH';
+  if (wrongLensDark) phase = 'SETTLING';
+  else if (evidence.placement === 'NO_FINGER') phase = 'SEARCH';
   else if (readiness === 'READY') phase = 'LOCKED';
   else if (['MOTION', 'SATURATED', 'UNDEREXPOSED', 'LOW_FPS', 'VASOCONSTRICTION'].includes(evidence.etiology.cause)) phase = 'SETTLING';
-  else if (evidence.pressure === 'LIGHT' || evidence.pressure === 'HEAVY') phase = 'PRESSURE';
+  else if (evidence.pressure === 'HEAVY') phase = 'PRESSURE';
   else if (
     evidence.readiness !== 'READY' &&
     (evidence.guidance.action === 'CENTER' || evidence.guidance.action === 'REPOSITION')
   ) phase = 'ALIGN';
+  else if (evidence.pressure === 'LIGHT') phase = 'PRESSURE';
   else phase = 'SETTLING';
+
+  const directionHint = offset > OV.DEADBAND ? formatDirectionHint(correction.u, correction.v) : undefined;
+  const edgeTouchInSearch =
+    phase === 'SEARCH' && evidence.seal >= 0.03 && offset > OV.DEADBAND;
+  const ghostVisible = phase === 'ALIGN' || edgeTouchInSearch;
+  const acqPct = Math.round(stabilizationProgress * 100);
 
   let instruction =
     phase === 'PRESSURE'
@@ -282,17 +340,22 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
 
   let detail =
     phase === 'SEARCH'
-      ? 'CÁMARA TRASERA · PUNTA O YEMA'
+      ? edgeTouchInSearch
+        ? `DEDO EN BORDE${directionHint ? ` · ${directionHint}` : ' · DESLIZÁ AL CENTRO'}`
+        : 'CÁMARA TRASERA · PUNTA O YEMA'
       : phase === 'ALIGN'
-        ? `ÍNDICE DE CONTACTO ${Math.round(coverage * 100)}%`
+        ? `ÍNDICE DE CONTACTO ${Math.round(coverage * 100)}%${directionHint ? ` · ${directionHint}` : ''}`
         : phase === 'PRESSURE'
           ? evidence.pressure === 'HEAVY' ? 'AFLOJÁ SIN RETIRAR EL DEDO' : 'PROBÁ PUNTA O YEMA CON CONTACTO SUAVE'
           : phase === 'SETTLING'
-            ? 'REUNIENDO SEÑAL'
+            ? acqPct > 0 ? `ESTABILIZANDO · ${acqPct}%` : 'REUNIENDO SEÑAL'
           : 'MANTÉN EL DEDO ASÍ';
 
   if (phase === 'SETTLING') {
-    if (evidence.etiology.cause === 'MOTION') {
+    if (wrongLensDark) {
+      instruction = 'OTRA LENTE CUBIERTA';
+      detail = 'DESLIZÁ A LA LENTE JUNTO AL FLASH';
+    } else if (evidence.etiology.cause === 'MOTION') {
       instruction = 'APOYA LA MANO';
       detail = 'RECUPERANDO SEÑAL';
     } else if (evidence.guidance.action === 'WARM') {
@@ -327,11 +390,16 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     correction,
     offset,
     severity,
-    ghostVisible: phase === 'ALIGN',
-    ghostScale: 0.58 + 0.42 * coverage,
-    ghostAlpha: OV.GHOST_ALPHA * (0.55 + 0.45 * clamp01(evidence.pulsatility)),
+    ghostVisible,
+    ghostScale: Math.max(0.58, 0.58 + 0.42 * coverage),
+    ghostAlpha: OV.GHOST_ALPHA * (0.65 + 0.35 * pulsatility),
     targetAlpha: OV.TARGET_ALPHA,
     pressure: clamp01(evidence.pressureScore),
+    pulsatility,
+    stabilizationProgress,
+    directionHint,
+    quadrantSeal: input.quadrantSeal,
+    wrongLensDark,
     scan,
     lock,
     breath,
@@ -463,24 +531,22 @@ function unitRidges(): RidgePoint[][] {
  * todo, sin que el vídeo, el velo ni el HUD la tapen.
  */
 export const WELL_VEIL = {
-  TINT_MIN: 0.008,
-  TINT_MAX: 0.008,
-  DEPTH_FAR: 0.08,
-  DEPTH_MID: 0.02,
+  TINT_MIN: 0.006,
+  TINT_MAX: 0.006,
+  DEPTH_FAR: 0.05,
+  DEPTH_MID: 0.01,
   DEPTH_NEAR: 0.0,
-  GLASS_FAR: 0.015,
-  // Menor alpha deja ver la grilla a través del vídeo y refuerza el plano apoyado bajo el piso.
-  VIDEO_ALPHA: 0.42,
-  // Cuerpo anatómico, transiluminación y viñeta. Fuentes únicas: el render las
-  // consume en vez de usar literales, para que la transparencia sea auditable.
-  BODY_MAX: 0.28,
-  SSS_MAX: 0.18,
-  VIGNETTE_MAX: 0.18,
+  GLASS_FAR: 0.01,
+  // Vídeo nítido y legible (<=0.50 para mantener contraste de onda y grilla).
+  VIDEO_ALPHA: 0.49,
+  // Velos más ligeros: la imagen de cámara gana protagonismo durante la colocación.
+  BODY_MAX: 0.14,
+  SSS_MAX: 0.10,
+  VIGNETTE_MAX: 0.10,
   // Límite del degradado del zócalo (contraste de texto sin apagar la señal).
   SCRIM_MAX: 0.40,
-  // La guía es un DECAL sutil sobre la yema, no el elemento dominante: escala
-  // todas sus crestas/haces/anillos para que el vídeo de sangre gane siempre.
-  GUIDE_SCALE: 0.55,
+  // Guía nítida y legible sobre el cristal: diana, cuadrantes y vector direccional.
+  GUIDE_SCALE: 0.92,
   // Retroiluminación que nace del DORSO del teléfono. Se pinta antes del pozo y
   // antes de la grilla; al abrirse se revela un halo cálido que el papel
   // milimetrado atraviesa, reforzando la procedencia de la imagen.
@@ -632,8 +698,8 @@ function drawCorrectionBeam(
   const w1 = 1.5;
 
   const grad = ctx.createLinearGradient(from.x, from.y, to.x, to.y);
-  grad.addColorStop(0, `rgba(${palette.accent}, ${(0.30 * view.breath).toFixed(3)})`);
-  grad.addColorStop(1, `rgba(${palette.accent}, 0.02)`);
+  grad.addColorStop(0, `rgba(${palette.accent}, ${(0.42 * view.breath).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(${palette.accent}, 0.08)`);
   ctx.beginPath();
   ctx.moveTo(from.x + nx * w0, from.y + ny * w0);
   ctx.lineTo(to.x + nx * w1, to.y + ny * w1);
@@ -643,14 +709,25 @@ function drawCorrectionBeam(
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Punta de flecha en la diana.
-  const head = 7;
+  // Marcador vivo del centroide del dedo: confirma dónde apoya exactamente.
+  ctx.beginPath();
+  ctx.arc(from.x, from.y, 4.5, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(${palette.accent}, ${(0.85 * view.breath).toFixed(3)})`;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(from.x, from.y, 8, 0, Math.PI * 2);
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = `rgba(${palette.accent}, ${(0.55 * view.breath).toFixed(3)})`;
+  ctx.stroke();
+
+  // Punta de flecha clara en la diana.
+  const head = 9;
   ctx.beginPath();
   ctx.moveTo(to.x + ux * head, to.y + uy * head);
-  ctx.lineTo(to.x - ux * 2 + nx * head * 0.62, to.y - uy * 2 + ny * head * 0.62);
-  ctx.lineTo(to.x - ux * 2 - nx * head * 0.62, to.y - uy * 2 - ny * head * 0.62);
+  ctx.lineTo(to.x - ux * 2 + nx * head * 0.68, to.y - uy * 2 + ny * head * 0.68);
+  ctx.lineTo(to.x - ux * 2 - nx * head * 0.68, to.y - uy * 2 - ny * head * 0.68);
   ctx.closePath();
-  ctx.fillStyle = `rgba(${palette.accent}, ${(0.55 * view.breath).toFixed(3)})`;
+  ctx.fillStyle = `rgba(${palette.accent}, ${(0.82 * view.breath).toFixed(3)})`;
   ctx.fill();
 
   // Trazos que corren hacia la diana: la dirección se lee sin texto.
@@ -658,17 +735,21 @@ function drawCorrectionBeam(
   ctx.setLineDash([3, 7]);
   ctx.lineDashOffset = -travel * 10;
   ctx.beginPath();
-  ctx.moveTo(from.x + ux * 14, from.y + uy * 14);
+  ctx.moveTo(from.x + ux * 10, from.y + uy * 10);
   ctx.lineTo(to.x - ux * 6, to.y - uy * 6);
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = `rgba(${palette.accent}, ${(0.5 * view.breath).toFixed(3)})`;
+  ctx.lineWidth = 1.9;
+  ctx.strokeStyle = `rgba(${palette.accent}, ${(0.78 * view.breath).toFixed(3)})`;
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.lineDashOffset = 0;
 }
 
-/** Anillo de cobertura: cuánta lente cubre el dedo respecto al objetivo. */
-function drawCoverageRing(
+/**
+ * Anillo óptico en el centro con 4 cuadrantes reales [TL, TR, BL, BR] y
+ * arco de estabilización: permite ver al instante qué borde del lente tiene
+ * fuga de luz y cuándo la señal está convergiendo.
+ */
+function drawOpticalTargetRing(
   ctx: CanvasRenderingContext2D,
   geo: FloorPreviewGeometry,
   view: WellGuideView,
@@ -676,21 +757,119 @@ function drawCoverageRing(
 ): void {
   const ru = OV.RIDGE_U * OV.COVERAGE_RING;
   const rv = OV.RIDGE_V * OV.COVERAGE_RING;
+  const q = view.quadrantSeal;
   ctx.save();
-  ctx.lineWidth = 2;
   ctx.lineCap = 'round';
-  ctx.beginPath();
-  strokeWellEllipse(ctx, geo, view.target.u, view.target.v, ru, rv);
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.20)';
-  ctx.stroke();
 
-  const sweep = Math.PI * 2 * clamp01(view.coverage);
-  if (sweep > 0.01) {
+  if (q && q.length === 4) {
+    // Ángulos de cuadrante proyectados en pantalla:
+    // v<0.5 = arriba (sin<0 → ángulo [-π, 0]); v>0.5 = abajo ([0, π]).
+    // Orden q: [0]=TL, [1]=TR, [2]=BL, [3]=BR.
+    const arcs: Array<{ from: number; to: number; val: number }> = [
+      { from: -Math.PI + 0.14, to: -Math.PI / 2 - 0.14, val: q[0] },
+      { from: -Math.PI / 2 + 0.14, to: -0.14, val: q[1] },
+      { from: Math.PI / 2 + 0.14, to: Math.PI - 0.14, val: q[2] },
+      { from: 0.14, to: Math.PI / 2 - 0.14, val: q[3] },
+    ];
+    for (const arc of arcs) {
+      const covered = clamp01(arc.val / Math.max(1e-6, COVER_GOOD));
+      ctx.beginPath();
+      strokeWellEllipse(ctx, geo, view.target.u, view.target.v, ru, rv, arc.from, arc.to, 18);
+      ctx.lineWidth = covered >= 0.65 ? 2.6 : 1.6;
+      ctx.strokeStyle =
+        covered >= 0.65
+          ? `rgba(${palette.tint}, ${(0.45 + 0.45 * covered).toFixed(3)})`
+          : 'rgba(148, 163, 184, 0.28)';
+      ctx.stroke();
+    }
+  } else {
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    strokeWellEllipse(ctx, geo, view.target.u, view.target.v, ru, rv, -Math.PI / 2, -Math.PI / 2 + sweep);
-    ctx.strokeStyle = `rgba(${palette.tint}, 0.72)`;
+    strokeWellEllipse(ctx, geo, view.target.u, view.target.v, ru, rv);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+    ctx.stroke();
+
+    const sweep = Math.PI * 2 * clamp01(view.coverage);
+    if (sweep > 0.01) {
+      ctx.beginPath();
+      strokeWellEllipse(ctx, geo, view.target.u, view.target.v, ru, rv, -Math.PI / 2, -Math.PI / 2 + sweep);
+      ctx.strokeStyle = `rgba(${palette.tint}, 0.78)`;
+      ctx.stroke();
+    }
+  }
+
+  // Arco de estabilización: cuando el dedo está bien apoyado y convergiendo,
+  // muestra en tiempo real el avance hasta el bloqueo de señal.
+  if (view.phase === 'SETTLING' && !view.wrongLensDark && view.stabilizationProgress > 0.02) {
+    const progSweep = Math.PI * 2 * clamp01(view.stabilizationProgress);
+    ctx.beginPath();
+    strokeWellEllipse(
+      ctx,
+      geo,
+      view.target.u,
+      view.target.v,
+      ru * 1.14,
+      rv * 1.14,
+      -Math.PI / 2,
+      -Math.PI / 2 + progSweep,
+      44,
+    );
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = 'rgba(126, 224, 180, 0.88)';
     ctx.stroke();
   }
+
+  // Miras de centrado finas en los 4 ejes cardinales de la diana.
+  const c = projectWellUV(geo, view.target.u, view.target.v);
+  const top = projectWellUV(geo, view.target.u, view.target.v - rv);
+  const right = projectWellUV(geo, view.target.u + ru, view.target.v);
+  const rx = Math.max(4, Math.abs(right.x - c.x));
+  const ry = Math.max(4, Math.abs(c.y - top.y));
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = `rgba(${palette.tint}, 0.50)`;
+  ctx.beginPath();
+  ctx.moveTo(c.x - rx - 4, c.y); ctx.lineTo(c.x - rx + 3, c.y);
+  ctx.moveTo(c.x + rx - 3, c.y); ctx.lineTo(c.x + rx + 4, c.y);
+  ctx.moveTo(c.x, c.y - ry - 4); ctx.lineTo(c.x, c.y - ry + 3);
+  ctx.moveTo(c.x, c.y + ry - 3); ctx.lineTo(c.x, c.y + ry + 4);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/**
+ * Barras gráficas de acoplamiento (cobertura) y pulso real dentro del visor.
+ * Sin texto adicional: permite ver de inmediato cómo responde el sensor al mover
+ * el dedo.
+ */
+function drawOpticalMeterBars(
+  ctx: CanvasRenderingContext2D,
+  geo: FloorPreviewGeometry,
+  view: WellGuideView,
+  palette: WellGuidePalette,
+): void {
+  const { nearLeft, nearRight } = geo.quad;
+  const span = nearRight.x - nearLeft.x;
+  if (span < 120) return;
+
+  const anchorL = projectWellUV(geo, 0.14, 0.68);
+  const anchorR = projectWellUV(geo, 0.86, 0.68);
+  const barW = Math.min(46, Math.max(22, (anchorR.x - anchorL.x) * 0.28));
+  const barH = 3.2;
+
+  ctx.save();
+  // Barra izquierda: cobertura / sellado óptico
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
+  ctx.fillRect(anchorL.x, anchorL.y, barW, barH);
+  ctx.fillStyle = `rgba(${palette.tint}, 0.85)`;
+  ctx.fillRect(anchorL.x, anchorL.y, barW * clamp01(view.coverage), barH);
+
+  // Barra derecha: pulsatilidad medida
+  const pulseX = anchorR.x - barW;
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
+  ctx.fillRect(pulseX, anchorR.y, barW, barH);
+  ctx.fillStyle = view.pulsatility >= 0.4 ? 'rgba(126, 224, 180, 0.90)' : 'rgba(245, 158, 11, 0.85)';
+  ctx.fillRect(pulseX, anchorR.y, barW * clamp01(view.pulsatility), barH);
   ctx.restore();
 }
 
@@ -831,14 +1010,17 @@ export function drawWellGuideText(
   // pero NUNCA por encima del zócalo, y se omiten si no caben. Nunca una fuente
   // por debajo de 11 px ni un cartel flotante sobre el vídeo.
   const scrimTop = projectWellUV(geo, 0.5, OV.SCRIM_V).y;
+  const metaL = projectWellUV(geo, 0, OV.SCRIM_V);
+  const metaR = projectWellUV(geo, 1, OV.SCRIM_V);
+  const maxMetaW = Math.max(0, (metaR.x - metaL.x) * 0.88);
   let metaY = Math.max(scrimTop + 11, anchor.y - 13);
   ctx.font = `${OV.TEXT_SUB}px ${font}`;
-  if (view.rivalNote && metaY >= scrimTop + 11 && ctx.measureText(view.rivalNote).width <= maxW) {
+  if (view.rivalNote && metaY >= scrimTop + 11 && ctx.measureText(view.rivalNote).width <= maxMetaW) {
     ctx.fillStyle = TEXT_SUB;
     ctx.fillText(view.rivalNote, anchor.x, metaY);
     metaY -= 12;
   }
-  if (view.secondary && metaY >= scrimTop + 11 && ctx.measureText(`→ ${view.secondary}`).width <= maxW) {
+  if (view.secondary && metaY >= scrimTop + 11 && ctx.measureText(`→ ${view.secondary}`).width <= maxMetaW) {
     ctx.fillStyle = `rgba(${palette.tint}, 0.82)`;
     ctx.fillText(`→ ${view.secondary}`, anchor.x, metaY);
   }
@@ -914,7 +1096,10 @@ export function drawWellFingerprintGuide(
     drawSearchReticle(ctx, geo, view, palette);
     drawPlaceHint(ctx, geo, view, palette);
   }
-  if (view.phase === 'ALIGN') drawCoverageRing(ctx, geo, view, palette);
+  drawOpticalTargetRing(ctx, geo, view, palette);
+  if (!locked) {
+    drawOpticalMeterBars(ctx, geo, view, palette);
+  }
 
   // 2) FANTASMA + HAZ: la posición real del dedo y hacia dónde llevarlo.
   if (view.ghostVisible) {

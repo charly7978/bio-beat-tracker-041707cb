@@ -109,6 +109,8 @@ const W_STABIL = 0.12;
 const W_MOTION = 0.10;
 
 const EMA_A = 0.22;
+/** Respuesta rápida del centroide visual mientras el usuario está alineando el dedo. */
+const CENTROID_ALIGN_EMA = 0.48;
 
 const {
   COVER_MIN,
@@ -206,14 +208,17 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
   // Centroide SUAVIZADO del tejido: es la posición real del dedo en el frame y
   // lo que dibuja la guía de la ventana. El primer frame arranca en la medida
   // (no en el centro) para no arrastrar medio segundo de animación falsa.
+  // Mientras el dedo aún no cubre bien o no está centrado, responde más rápido
+  // para que mover el dedo se sienta inmediato en la previsualización.
   const cxInst = clamp01(input.centroidX);
   const cyInst = clamp01(input.centroidY);
+  const centroidAlpha = reading.seal < COVER_GOOD || ev.center < CENTERED_MIN ? CENTROID_ALIGN_EMA : EMA_A;
   if (model.frame <= 1) {
     ev.cx = cxInst;
     ev.cy = cyInst;
   } else {
-    ev.cx = ev.cx * d + cxInst * EMA_A;
-    ev.cy = ev.cy * d + cyInst * EMA_A;
+    ev.cx = ev.cx * (1 - centroidAlpha) + cxInst * centroidAlpha;
+    ev.cy = ev.cy * (1 - centroidAlpha) + cyInst * centroidAlpha;
   }
   // Vector de corrección: del centroide medido AL centro de la lente.
   const offsetX = 0.5 - ev.cx;
@@ -251,44 +256,6 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
   else if (ev.center >= EDGE_MAX) placement = 'OFF_CENTER';
   else placement = 'EDGE';
 
-  // ── Veredicto AGREGADO de colocación ────────────────────────────────────────
-  // Sólo READY afirma que la colocación está completa. Se apoya en magnitudes
-  // ya medidas (sellado, pulso, quietud) y en la precondición de
-  // captura: un sensor saturado, subexpuesto o lento no puede dar READY aunque
-  // el dedo esté perfecto (no se ve el lecho capilar).
-  const captureOk = (input.capture ?? 'OK') === 'OK';
-  const usablePosition = hasUsableOpticalContact({
-    seal: reading.seal,
-    pulsatility: reading.pulsatility,
-    stillness: reading.motion,
-    capture: input.capture ?? 'OK',
-  });
-  let readiness: PlacementReadiness;
-  if (placement === 'NO_FINGER') readiness = 'NO_CONTACT';
-  else if (
-    pressure === 'IDEAL' &&
-    (placement === 'CENTERED' || usablePosition) &&
-    reading.motion >= STILL_MIN &&
-    reading.pulsatility >= PULSE_OK &&
-    captureOk
-  ) {
-    readiness = 'READY';
-  } else if (pressure === 'LIGHT' || pressure === 'HEAVY') {
-    readiness = 'PRESSURE';
-  } else {
-    readiness = 'ALIGNING';
-  }
-
-  const score = clamp(
-    W_PULSE * reading.pulsatility +
-    W_COVER * norm(coverage, COVER_MIN, COVER_GOOD) +
-    W_CENTER * ev.center +
-    W_STABIL * ev.stab +
-    W_MOTION * reading.motion,
-    0,
-    1,
-  );
-
   // ── Razonamiento causal: el sistema decide la causa, no una tabla de frases ──
   // Se le entregan TODAS las magnitudes medidas y el motor pondera qué hipótesis
   // explica mejor la señal. La instrucción y la explicación salen de ahí.
@@ -308,6 +275,51 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
     centering: ev.center,
     capture: input.capture ?? 'OK',
   });
+
+  // ── Veredicto AGREGADO de colocación ────────────────────────────────────────
+  // Sólo READY afirma que la colocación está completa. Se apoya en magnitudes
+  // ya medidas (sellado, pulso, quietud) y en la precondición de
+  // captura: un sensor saturado, subexpuesto o lento no puede dar READY aunque
+  // el dedo esté perfecto (no se ve el lecho capilar).
+  // Prioridad real: si hay colapso capilar (HEAVY), soltar manda siempre; si el
+  // dedo está descentrado/borde (CENTER/REPOSITION), alinear manda antes que
+  // pedir más presión sobre una lente a medio cubrir.
+  const captureOk = (input.capture ?? 'OK') === 'OK';
+  const usablePosition = hasUsableOpticalContact({
+    seal: reading.seal,
+    pulsatility: reading.pulsatility,
+    stillness: reading.motion,
+    capture: input.capture ?? 'OK',
+  });
+  let readiness: PlacementReadiness;
+  if (placement === 'NO_FINGER') readiness = 'NO_CONTACT';
+  else if (
+    pressure === 'IDEAL' &&
+    (placement === 'CENTERED' || usablePosition) &&
+    reading.motion >= STILL_MIN &&
+    reading.pulsatility >= PULSE_OK &&
+    captureOk
+  ) {
+    readiness = 'READY';
+  } else if (pressure === 'HEAVY') {
+    readiness = 'PRESSURE';
+  } else if (etiology.action === 'CENTER' || etiology.action === 'REPOSITION') {
+    readiness = 'ALIGNING';
+  } else if (pressure === 'LIGHT') {
+    readiness = 'PRESSURE';
+  } else {
+    readiness = 'ALIGNING';
+  }
+
+  const score = clamp(
+    W_PULSE * reading.pulsatility +
+    W_COVER * norm(coverage, COVER_MIN, COVER_GOOD) +
+    W_CENTER * ev.center +
+    W_STABIL * ev.stab +
+    W_MOTION * reading.motion,
+    0,
+    1,
+  );
 
   // Guía derivada de la causa inferida. El titular y el detalle son la
   // explicación generada por el motor con los números de ESTE frame.

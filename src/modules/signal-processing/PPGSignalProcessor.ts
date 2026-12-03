@@ -102,6 +102,12 @@ interface ROIMetrics {
   clippedRatio: number;
   /** Fracción de píxeles del cuadro bajo el corte oscuro. */
   darkRatio: number;
+  /** Sellado por cuadrante del cuadro completo [TL, TR, BL, BR]. */
+  quadrantSeal: [number, number, number, number];
+  /** Luminancia media del cuadro completo (0..255). */
+  meanLuma: number;
+  /** Fracción del cuadro completo bajo el corte oscuro. */
+  fullDarkRatio: number;
   roiX: number;
   roiY: number;
   roiH: number;
@@ -551,6 +557,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.liveFingerMissStreak = 0;
     }
 
+    const underInstant = (roi.rawRed < 12 && roi.rawGreen < 10) || roi.fullDarkRatio > 0.85 ? 1 : 0;
+    this.underexposureEma = this.underexposureEma * 0.92 + underInstant * 0.08;
+
     if (this.contactState === 'NO_CONTACT') {
       this.consecutiveNoContactFrames++;
       this.signalQuality = 0;
@@ -581,9 +590,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const g = this.smoothedGreen;
     const _b = this.smoothedBlue;
 
-    const underInstant = r < 12 && g < 10 ? 1 : 0;
-    this.underexposureEma = this.underexposureEma * 0.92 + underInstant * 0.08;
-    
     if (r > 253 && g > 252) rejectionStatus = "SATURATED";
     else if (
       r < (this.cameraHints.constrained ? 8 : 15) &&
@@ -1457,6 +1463,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   ) {
     const coverageRatio = roi.coverageRatio;
     const field = this.cardiacModeReading;
+    const wrongLensDark =
+      this.cameraHints.torchReliable &&
+      roi.sealRatio < VITAL_THRESHOLDS.PRESSURE.COVER_MIN &&
+      roi.fullDarkRatio > 0.78;
     return {
       continuity: { epoch: this.analysisEpoch, valid: this.analysisValid, reason: this.analysisReason,
         overlap: roi.spatialObservation.overlapRatio, agreement: roi.spatialObservation.regionAgreement,
@@ -1506,7 +1516,16 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       coverageRatio,
       sealRatio: roi.sealRatio,
       perfusedFraction: roi.perfusedFraction,
-      photometry: { sealRatio: roi.sealRatio, tissueRed: roi.tissueRed, clippedRatio: roi.clippedRatio },
+      photometry: {
+        sealRatio: roi.sealRatio,
+        tissueRed: roi.tissueRed,
+        clippedRatio: roi.clippedRatio,
+        darkRatio: roi.fullDarkRatio,
+        meanLuma: roi.meanLuma,
+        quadrantSeal: roi.quadrantSeal,
+        torchReliable: this.cameraHints.torchReliable,
+        wrongLensDark,
+      },
       placementMode: extras?.placementMode,
       placementHint: extras?.placementHint,
       status,
@@ -1551,6 +1570,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       tissueRed: frame.tissueRed,
       clippedRatio: frame.excludedSaturated / Math.max(1, frame.sampledPixels),
       darkRatio: frame.excludedUnderexposed / Math.max(1, frame.sampledPixels),
+      quadrantSeal: frame.quadrantSeal,
+      meanLuma: frame.meanLuma,
+      fullDarkRatio: frame.fullDarkRatio,
       roiX: frame.roiX,
       roiY: frame.roiY,
       roiW: frame.roiW,

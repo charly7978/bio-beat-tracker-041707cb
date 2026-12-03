@@ -45,6 +45,8 @@ import { drawEstimatedEcg } from '@/lib/ui/estimatedEcgRenderer';
 import { drawBeatEnsemble } from '@/lib/ui/beatEnsemble';
 import { ANALYSIS_MODES, type AnalysisMode } from '@/lib/ui/monitorViewport';
 import type { EcgEstimate } from '@/types/signal';
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import { Info } from 'lucide-react';
 import { EcgModelInfo } from './EcgModelInfo';
 
@@ -81,12 +83,22 @@ export interface PPGSignalMeterProps {
   diagnostics?: PpgRenderProps['diagnostics'];
 }
 
+export interface LivePreviewPlacement {
+  placementEvidence?: FingerPlacementEvidence;
+  acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
+  acquisitionProgress?: number;
+  photometry?: NonNullable<PpgRenderProps['diagnostics']>['photometry'];
+  contactState?: string;
+  isFingerDetected?: boolean;
+}
+
 export interface PPGSignalMeterHandle {
   pushSignal: (value: number, timestamp: number, sourceValue?: number) => void;
   markSignalGap: () => void;
   pushEcgEstimate: (estimate: EcgEstimate) => void;
   clearBuffer: () => void;
   updatePreviewSignal: (ready: boolean, isBeat: boolean, nowMs: number) => void;
+  updatePreviewPlacement: (placement: LivePreviewPlacement) => void;
 }
 
 function getSafeAreaBottom(): number {
@@ -146,6 +158,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const previewAnimRef = useRef({ alpha: 0, expansion: 0.14, morph: 0, init: false });
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({ readyAt: -Infinity, beatAt: -Infinity });
+  const previewPlacementRef = useRef<LivePreviewPlacement | null>(null);
 
   const propsRef = useRef({
     value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
@@ -239,6 +252,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       preview.readyAt = nowMs;
       if (isBeat) preview.beatAt = nowMs;
     },
+    updatePreviewPlacement: (placement) => {
+      previewPlacementRef.current = placement;
+    },
     clearBuffer: () => {
       dataBufferRef.current?.clear();
       waveGapPendingRef.current = false;
@@ -250,6 +266,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       previewAnimRef.current.expansion = 0.14;
       previewAnimRef.current.morph = 0;
       previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
+      previewPlacementRef.current = null;
       hasSamplesRef.current = false; setHasSamples(false);
     }
   }));
@@ -535,17 +552,30 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       waveVisibilityRef.current = { strength: signalStrengthNow, traceRevealed: traceRevealedRef.current };
       const threeDState = usePpg3dSettings.getState();
 
+      const livePlacement = p.isMonitoring ? previewPlacementRef.current : null;
+      const liveDiagnostics: PpgRenderProps['diagnostics'] = livePlacement
+        ? {
+            ...p.diagnostics,
+            placementEvidence: livePlacement.placementEvidence ?? p.diagnostics?.placementEvidence,
+            acquisitionStage: livePlacement.acquisitionStage ?? p.diagnostics?.acquisitionStage,
+            acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
+            photometry: livePlacement.photometry ?? p.diagnostics?.photometry,
+          }
+        : p.diagnostics;
+      const liveContactState = livePlacement?.contactState ?? p.contactState;
+      const liveFingerOn = livePlacement?.isFingerDetected ?? fingerOn;
+
       const renderState: PpgRenderState = {
         layout: layoutRef.current,
         props: {
-          value: p.value, quality: p.quality, isFingerDetected: p.isFingerDetected,
+          value: p.value, quality: p.quality, isFingerDetected: liveFingerOn,
           isMonitoring: p.isMonitoring, isPeak: p.isPeak ?? false, preserveResults: p.preserveResults,
           bpm: p.bpm, spo2: p.spo2 ?? 0, respirationRate: fingerOn || preserve ? p.respirationRate : 0, respirationStatus: p.respirationStatus, rrIntervals: p.rrIntervals ?? [],
           elapsedTime: p.elapsedTime ?? 0, perfusionIndex: p.perfusionIndex ?? 0,
           pressure: p.pressure, bpStatus: p.bpStatus,
           arrhythmiaStatus: p.arrhythmiaStatus, arrhythmiaCount: p.arrhythmiaCount ?? 0,
-          contactState: p.contactState, acquisitionStatus: p.acquisitionStatus,
-          diagnostics: p.diagnostics,
+          contactState: liveContactState, acquisitionStatus: p.acquisitionStatus,
+          diagnostics: liveDiagnostics,
         },
         now,
         windowMs: viewportRef.current.windowMs,
@@ -617,9 +647,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const source = video?.srcObject ?? null;
       const hasVideo = !!source && !!video && video.readyState >= 2 &&
         video.videoWidth > 0 && video.videoHeight > 0;
-      const ev = p.diagnostics?.placementEvidence;
-      const hasContact = p.isMonitoring && hasVideo && p.contactState !== 'NO_CONTACT' &&
-        ((ev?.seal ?? 0) > 0.05 || p.isFingerDetected);
+      const ev = liveDiagnostics?.placementEvidence;
+      const hasContact = p.isMonitoring && hasVideo && liveContactState !== 'NO_CONTACT' &&
+        ((ev?.seal ?? 0) > 0.05 || liveFingerOn);
 
       silhouetteTrackerRef.current ??= new FingerSilhouetteTracker();
       const tracker = silhouetteTrackerRef.current;
@@ -635,12 +665,17 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, rafTimestamp) : null;
       const targetMorph = hasContact && silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.retained) ? 1 : 0;
       const preview = previewSignalRef.current;
-      const ready = hasContact && p.isFingerDetected && rafTimestamp - preview.readyAt < 500;
+      const ready = hasContact && liveFingerOn && rafTimestamp - preview.readyAt < 500;
       const beatPulse = ready ? previewBeatEnvelope(rafTimestamp, preview.beatAt) : 0;
-      // La escala progresa con cobertura y calidad reales, jamás con el latido.
-      const targetExpansion = previewAdaptiveExpansion(
+      // La ventana abierta al iniciar cámara (GUIDE_FLOOR) permite ver el encuadre
+      // completo y la diana desde el primer instante; luego crece con cobertura/calidad.
+      const baseExpansion = previewAdaptiveExpansion(
         hasContact, silhouette, signalStrengthNow, p.quality ?? 0, ready,
       );
+      const targetExpansion =
+        p.isMonitoring && hasVideo
+          ? Math.max(VITAL_THRESHOLDS.PLACEMENT.OVERLAY.GUIDE_FLOOR, baseExpansion)
+          : baseExpansion;
 
       const anim = previewAnimRef.current;
       const dt = previewAnimAtRef.current === null
@@ -680,7 +715,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       renderState.wellPresence = wellScene.hasVideo
         ? wellScene.alpha * (0.25 + 0.75 * wellAnim.expansion)
         : 0;
-      drawPreviewWell3D(ctx, renderState, video, p.contactState, wellAnim, wellScene);
+      drawPreviewWell3D(ctx, renderState, video, liveContactState, wellAnim, wellScene);
 
       // 3) La GRILLA se pinta ENCIMA del pozo: el dedo queda detrás del papel
       //    milimetrado, como una imagen que atraviesa el dorso del teléfono.
@@ -810,6 +845,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     previewAnimRef.current.expansion = 0.14;
     previewAnimRef.current.morph = 0;
     previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
+    previewPlacementRef.current = null;
     hasSamplesRef.current = false; setHasSamples(false);
     amplitudeStatsRef.current = { min: -50, max: 50, range: 100 };
     beatHistoryRef.current = [];

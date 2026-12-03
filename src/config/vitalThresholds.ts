@@ -117,7 +117,7 @@ export const VITAL_THRESHOLDS = {
        * ventana se pliega a un hilo cuando no hay dedo y el usuario no tiene
        * dónde apuntar: la diana debe verse siempre que haya sensor activo.
        */
-      GUIDE_FLOOR: 0.72,
+      GUIDE_FLOOR: 0.78,
       /** Zona muerta del descentrado (unidades del recorte): dentro no se corrige. */
       DEADBAND: 0.04,
       /** Descentrado que se dibuja como corrección de longitud completa. */
