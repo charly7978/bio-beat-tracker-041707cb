@@ -39,7 +39,7 @@ export function SessionRecordingSettings({ signedIn }: { signedIn: boolean }) {
   };
 
   return (
-    <div className="rounded-xl bg-zinc-950 border border-zinc-900 p-3 space-y-2">
+    <div className="settings-panel rounded-xl p-3 space-y-2">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs font-bold text-white">
           <Database className="w-4 h-4 text-amber-300" /> GRABAR SESIONES
@@ -68,7 +68,7 @@ export function SessionRecordingSettings({ signedIn }: { signedIn: boolean }) {
             type="button"
             onClick={download}
             disabled={busy}
-            className="flex items-center gap-1 rounded-lg border border-zinc-800 px-2 py-1 font-bold text-white hover:bg-zinc-900 disabled:opacity-50"
+            className="flex items-center gap-1 rounded-lg settings-secondary px-2 py-1 font-bold disabled:opacity-50"
           >
             <Download className="w-3 h-3" /> DESCARGAR ÚLTIMA
           </button>

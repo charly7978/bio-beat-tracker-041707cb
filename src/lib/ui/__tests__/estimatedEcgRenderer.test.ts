@@ -4,7 +4,7 @@ import type { EcgEstimate } from '@/types/signal';
 import { drawEstimatedEcg } from '../estimatedEcgRenderer';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 
-const SIGNAL_COLOR = '#e8c080';
+const SIGNAL_COLOR = '#8fd3e8';
 
 function contextRecorder() {
   const labels: Array<{ text: string; font: string }> = [];

@@ -70,7 +70,7 @@ function drawTraces(
   const yAt = (value: number) => height / 2 - (value / limit) * plotHeight / 2;
 
   ctx.clearRect(0, 0, width, height);
-  ctx.strokeStyle = '#3b332a';
+  ctx.strokeStyle = '#22333c';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let second = 0; second <= WINDOW_SECONDS; second++) {
@@ -92,7 +92,7 @@ function drawTraces(
 
   ctx.lineJoin = 'round';
   for (const key of ['input', 'output'] as const) {
-    const color = key === 'input' ? '#d7bca0' : '#9de6bd';
+    const color = key === 'input' ? '#9db4be' : '#7ee0b4';
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = key === 'input' ? 1.25 : 1.8;
@@ -120,7 +120,7 @@ function drawTraces(
 
   if (selected) {
     const x = xAt(selected.elapsedMs);
-    ctx.strokeStyle = '#f2ece3a6';
+    ctx.strokeStyle = '#e8f2f6a6';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(x, inset);

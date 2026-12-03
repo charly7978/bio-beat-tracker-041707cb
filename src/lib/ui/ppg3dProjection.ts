@@ -96,9 +96,9 @@ const C = {
   signal: '126, 224, 180', // verde ECG (identidad de la señal)
   signalBright: '178, 240, 202',
   arr: '239, 92, 72',
-  cyan: '226, 176, 122', // ámbar suave en vez de cian
-  horizon: '240, 184, 112',
-  gridMinor: '198, 176, 146', // papel milimetrado cálido
+  cyan: '125, 215, 240', // cian de canal secundario (SpO₂/tiempo)
+  horizon: '140, 205, 225',
+  gridMinor: '155, 185, 198', // retícula fría de monitor clínico
 };
 
 export function makeProjector(state: PpgRenderState): Projector {
@@ -155,19 +155,19 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
   const floor = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-  floor.addColorStop(0, '#17120f');
-  floor.addColorStop(.46, '#241c16');
-  floor.addColorStop(.69, '#1a1d18');
-  floor.addColorStop(1, '#0b0908');
+  floor.addColorStop(0, '#0a1216');
+  floor.addColorStop(.46, '#0f1a20');
+  floor.addColorStop(.69, '#0c1418');
+  floor.addColorStop(1, '#030609');
   ctx.fillStyle = floor;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-  // Perspectiva aérea: una bruma cálida en el horizonte aleja el fondo y el
+  // Perspectiva aérea: una bruma fría en el horizonte aleja el fondo y el
   // piso se oscurece hacia el observador (viñeta), como en una escena real.
   const proj = makeProjector(state);
   const haze = ctx.createLinearGradient(0, plot.y, 0, proj.horizonY + proj.floorSpanY * 0.42);
-  haze.addColorStop(0, 'rgba(226, 176, 122, 0.05)');
-  haze.addColorStop(0.2, 'rgba(226, 176, 122, 0.11)');
-  haze.addColorStop(1, 'rgba(226, 176, 122, 0)');
+  haze.addColorStop(0, 'rgba(110, 200, 220, 0.05)');
+  haze.addColorStop(0.2, 'rgba(110, 200, 220, 0.10)');
+  haze.addColorStop(1, 'rgba(110, 200, 220, 0)');
   ctx.fillStyle = haze;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
   const side = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
@@ -177,7 +177,7 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   side.addColorStop(1, 'rgba(0, 0, 0, 0.34)');
   ctx.fillStyle = side;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-  ctx.strokeStyle = '#5a4a3a';
+  ctx.strokeStyle = '#33454f';
   ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
   ctx.restore();
 }
@@ -287,7 +287,7 @@ function drawGridReferences3D(
 
   const foot = proj.project(0, WAVE_D_FRONT, 0);
   const top = proj.project(0, WAVE_D_FRONT, 1);
-  ctx.strokeStyle = 'rgba(245, 238, 226, 0.34)';
+  ctx.strokeStyle = 'rgba(198, 230, 240, 0.34)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(foot.x, foot.y);
@@ -303,7 +303,7 @@ function drawGridReferences3D(
     ctx.moveTo(p.x - 4, p.y);
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(245, 238, 226, 0.86)';
+    ctx.fillStyle = 'rgba(198, 230, 240, 0.86)';
     ctx.fillText(val.toFixed(0), Math.max(plot.x + 26, p.x - 7), p.y + 3.5);
   }
 
@@ -315,21 +315,21 @@ function drawGridReferences3D(
     const base = proj.project(u, WAVE_D_FRONT, 0);
     const far = proj.project(u, 1, 0);
     const guide = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
-    guide.addColorStop(0, 'rgba(240, 184, 112, 0.62)');
-    guide.addColorStop(Math.min(0.5, WAVE_D_FRONT * 2.4), 'rgba(240, 184, 112, 0.30)');
-    guide.addColorStop(1, 'rgba(240, 184, 112, 0)');
+    guide.addColorStop(0, 'rgba(140, 220, 240, 0.62)');
+    guide.addColorStop(Math.min(0.5, WAVE_D_FRONT * 2.4), 'rgba(140, 220, 240, 0.30)');
+    guide.addColorStop(1, 'rgba(140, 220, 240, 0)');
     ctx.strokeStyle = guide;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(near.x, near.y);
     ctx.lineTo(far.x, far.y);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(240, 184, 112, 0.85)';
+    ctx.fillStyle = 'rgba(190, 235, 245, 0.85)';
     ctx.beginPath();
     ctx.arc(base.x, base.y, 1.6, 0, Math.PI * 2);
     ctx.fill();
     const last = sBack + step > seconds;
-    ctx.fillStyle = 'rgba(245, 238, 226, 0.86)';
+    ctx.fillStyle = 'rgba(198, 230, 240, 0.86)';
     ctx.textAlign = sBack === 0 ? 'right' : last && near.x - plot.x < 22 ? 'left' : 'center';
     const lx = sBack === 0 ? Math.min(near.x, plot.x + plot.w) - 6 : ctx.textAlign === 'left' ? near.x + 6 : near.x;
     ctx.fillText(sBack === 0 ? '0 s' : `−${sBack} s`, lx, proj.nearY + 15);
@@ -609,11 +609,11 @@ export function drawWaveRibbon3D(
         notchOpen = false;
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(232, 186, 112, 0.6)';
+        ctx.fillStyle = `rgba(${C.signal}, 0.6)`;
         ctx.fill();
         if (quality > 70) {
           ctx.font = `8px ${FONT}`;
-          ctx.fillStyle = 'rgba(232, 186, 112, 0.85)';
+          ctx.fillStyle = `rgba(${C.signal}, 0.85)`;
           ctx.textAlign = 'left';
           ctx.fillText('DIC', p.x + 6, p.y + 3);
           ctx.textAlign = 'center';
@@ -1263,8 +1263,8 @@ function drawOpticalChamberRecess(
   // 1) Pared izquierda hundida (ocluida hacia la profundidad). Su opacidad
   // obedece a `frameAlpha`: con la ventana chiquita no manda un marco oscuro.
   const wallL = ctx.createLinearGradient(fl.x, fl.y, bl.x, bl.y);
-  wallL.addColorStop(0, `rgba(18, 13, 9, ${(0.70 * frameAlpha).toFixed(3)})`);
-  wallL.addColorStop(1, `rgba(8, 5, 3, ${(0.90 * frameAlpha).toFixed(3)})`);
+  wallL.addColorStop(0, `rgba(9, 15, 20, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallL.addColorStop(1, `rgba(4, 7, 10, ${(0.90 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(fl.x, fl.y);
   ctx.lineTo(bl.x, bl.y);
@@ -1276,8 +1276,8 @@ function drawOpticalChamberRecess(
 
   // 2) Pared derecha hundida
   const wallR = ctx.createLinearGradient(fr.x, fr.y, br.x, br.y);
-  wallR.addColorStop(0, `rgba(14, 10, 7, ${(0.70 * frameAlpha).toFixed(3)})`);
-  wallR.addColorStop(1, `rgba(6, 4, 2, ${(0.90 * frameAlpha).toFixed(3)})`);
+  wallR.addColorStop(0, `rgba(7, 12, 16, ${(0.70 * frameAlpha).toFixed(3)})`);
+  wallR.addColorStop(1, `rgba(3, 6, 9, ${(0.90 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(fr.x, fr.y);
   ctx.lineTo(br.x, br.y);
@@ -1289,8 +1289,8 @@ function drawOpticalChamberRecess(
 
   // 3) Pared trasera (hacia el horizonte del chasis)
   const wallFar = ctx.createLinearGradient(0, bl.y, 0, dbl.y);
-  wallFar.addColorStop(0, `rgba(22, 16, 11, ${(0.85 * frameAlpha).toFixed(3)})`);
-  wallFar.addColorStop(1, `rgba(6, 4, 2, ${(0.95 * frameAlpha).toFixed(3)})`);
+  wallFar.addColorStop(0, `rgba(11, 18, 23, ${(0.85 * frameAlpha).toFixed(3)})`);
+  wallFar.addColorStop(1, `rgba(4, 7, 10, ${(0.95 * frameAlpha).toFixed(3)})`);
   ctx.beginPath();
   ctx.moveTo(bl.x, bl.y);
   ctx.lineTo(br.x, br.y);
@@ -1319,7 +1319,7 @@ function drawOpticalChamberRecess(
   const lensR = 36 * lensCenter.scale;
   ctx.beginPath();
   ctx.ellipse(lensCenter.x, lensCenter.y + 4 * lensCenter.scale, lensR, lensR * 0.45, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(198, 172, 140, ${(0.22 * frameAlpha).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(140, 170, 185, ${(0.22 * frameAlpha).toFixed(3)})`;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -1341,9 +1341,9 @@ function drawSapphireLensGlint(
   ctx.save();
   const glint = ctx.createLinearGradient(vpX - plotW * 0.35, farY, vpX + plotW * 0.35, nearY);
   glint.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  glint.addColorStop(0.42, `rgba(232, 186, 112, ${(0.04 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.42, `rgba(160, 215, 235, ${(0.04 * frameAlpha).toFixed(3)})`);
   glint.addColorStop(0.50, `rgba(255, 255, 255, ${(0.09 * frameAlpha).toFixed(3)})`);
-  glint.addColorStop(0.58, `rgba(232, 186, 112, ${(0.03 * frameAlpha).toFixed(3)})`);
+  glint.addColorStop(0.58, `rgba(160, 215, 235, ${(0.03 * frameAlpha).toFixed(3)})`);
   glint.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = glint;
   ctx.fillRect(vpX - plotW, farY, plotW * 2, nearY - farY);
@@ -1386,8 +1386,8 @@ export function buildPreviewWellScene(
   const geo = computeFloorPreviewGeometry(state, expansion);
   const isOptimal = view.phase === 'LOCKED';
   const palette = {
-    tint: isOptimal ? '131, 230, 201' : evidence ? '241, 210, 153' : '200, 184, 160',
-    accent: isOptimal ? '131, 230, 201' : '245, 158, 11',
+    tint: isOptimal ? C.signal : evidence ? '170, 200, 212' : '150, 175, 188',
+    accent: isOptimal ? C.signal : '245, 158, 11',
   };
   const strength = clamp(state.signalStrength ?? 0, 0, 1);
   const ready = hasVideo && p.isFingerDetected === true && view.readiness === 'READY';
@@ -1554,9 +1554,9 @@ export function drawPreviewWell3D(
   ctx.save();
   traceFinger();
   const glassGrad = ctx.createLinearGradient(0, farY, 0, nearY);
-  glassGrad.addColorStop(0, `rgba(35, 6, 14, ${(WELL_VEIL.BODY_MAX * 0.75).toFixed(3)})`);
-  glassGrad.addColorStop(0.45, `rgba(20, 4, 10, ${WELL_VEIL.BODY_MAX.toFixed(3)})`);
-  glassGrad.addColorStop(1, `rgba(8, 2, 6, ${(WELL_VEIL.BODY_MAX * 1.15).toFixed(3)})`);
+  glassGrad.addColorStop(0, `rgba(10, 20, 27, ${(WELL_VEIL.BODY_MAX * 0.75).toFixed(3)})`);
+  glassGrad.addColorStop(0.45, `rgba(6, 13, 18, ${WELL_VEIL.BODY_MAX.toFixed(3)})`);
+  glassGrad.addColorStop(1, `rgba(3, 7, 11, ${(WELL_VEIL.BODY_MAX * 1.15).toFixed(3)})`);
   ctx.fillStyle = glassGrad;
   fillFinger();
   ctx.restore();

@@ -1,5 +1,5 @@
 .stabilization-screen {
-  --trace-input: #d7bca0;
+  --trace-input: #9db4be;
   --trace-motion: #e8b369;
   position: fixed;
   inset: 0;
@@ -10,7 +10,7 @@
   max-height: none;
   overscroll-behavior: contain;
   color: var(--instrument-ink);
-  background: radial-gradient(ellipse at 80% 0, #241b13, transparent 55%), var(--instrument-bg);
+  background: radial-gradient(ellipse at 80% 0, #0f2f3d, transparent 55%), var(--instrument-bg);
   font-family: var(--font-sans);
 }
 
@@ -77,7 +77,7 @@
 }
 
 .stabilization-back:hover,
-.stabilization-controls button:enabled:hover { background: #34291e; }
+.stabilization-controls button:enabled:hover { background: #16242c; }
 
 .stabilization-screen :is(button, input):focus-visible {
   outline: 2px solid var(--instrument-accent);
@@ -88,7 +88,7 @@
 .stabilization-review {
   border: 1px solid var(--instrument-line);
   border-radius: 14px;
-  background: #17120f;
+  background: #0b1318;
 }
 
 .stabilization-panel-header {
@@ -207,7 +207,7 @@
   max-width: 35ch;
   padding: 5px 10px;
   border-radius: 6px;
-  background: #17120fe8;
+  background: #0b1318e8;
 }
 
 .stabilization-empty button { pointer-events: auto; }

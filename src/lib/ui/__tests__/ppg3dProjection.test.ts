@@ -357,7 +357,7 @@ describe('visor de captura frontal', () => {
 
     it('frameAlpha atenúa paredes y bisel en el estado compacto y los libera al abrirse', () => {
       const state = monitoringState();
-      const wallPrefixes = ['18, 13, 9', '8, 5, 3', '14, 10, 7', '6, 4, 2', '22, 16, 11'];
+      const wallPrefixes = ['9, 15, 20', '4, 7, 10', '7, 12, 16', '3, 6, 9', '11, 18, 23'];
       const alphaOf = (color: string): number => {
         const m = color.match(/rgba\([^)]*,\s*([\d.]+)\)/);
         return m ? Number(m[1]) : 1;

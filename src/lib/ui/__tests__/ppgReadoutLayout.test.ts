@@ -10,7 +10,10 @@ class ReadoutContext {
   restore() {}
   beginPath() {}
   roundRect() {}
+  globalAlpha = 1;
+  clip() {}
   createLinearGradient() { return { addColorStop() {} }; }
+  createRadialGradient() { return { addColorStop() {} }; }
   fill() {}
   stroke() {}
   fillRect() {}

@@ -128,6 +128,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   diagnostics,
 }, ref) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const mainCtxRef = useRef<CanvasRenderingContext2D | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const backgroundCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const backgroundSizeRef = useRef({ width: 0, height: 0, cssWidth: 0, cssHeight: 0 });
@@ -416,7 +417,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     canvas.height = Math.floor(cssH * dpr);
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const ctx = mainCtxRef.current ?? canvas.getContext('2d', { alpha: false });
+    mainCtxRef.current = ctx;
     if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     layoutRef.current = computeMonitorLayout(cssW, cssH, getSafeAreaBottom(), viewportRef.current.focus);
@@ -482,7 +484,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         animationRef.current = requestAnimationFrame(render);
         return;
       }
-      const ctx = canvas.getContext('2d', { alpha: false });
+      const cachedCtx = mainCtxRef.current;
+      const ctx = cachedCtx && cachedCtx.canvas === canvas
+        ? cachedCtx
+        : (mainCtxRef.current = canvas.getContext('2d', { alpha: false }));
       if (!ctx) {
         animationRef.current = requestAnimationFrame(render);
         return;
@@ -816,7 +821,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     bpmStatsRef.current = { min: 0, max: 0, sum: 0, n: 0 };
     bpmTrendRef.current = [];
     const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
+    const ctx = mainCtxRef.current ?? canvas?.getContext('2d') ?? null;
+    mainCtxRef.current = ctx;
     if (ctx) {
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, canvas!.width, canvas!.height);
