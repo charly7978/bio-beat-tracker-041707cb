@@ -23,7 +23,7 @@ import {
 import {
   buildPreviewWellScene,
   drawGrid3DBackdrop,
-  drawGrid3DLines,
+  drawGrid3DStatic,
   drawAmplitudeScale3D,
   drawTimeScale3D,
   drawPreviewWell3D,
@@ -135,6 +135,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const backgroundSizeRef = useRef({ width: 0, height: 0, cssWidth: 0, cssHeight: 0 });
   const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const gridCacheKeyRef = useRef('');
+  const backdrop3dCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backdrop3dKeyRef = useRef('');
+  const fxCacheRef = useRef<import('@/lib/ui/ppgCanvasRenderer').FrameFxCache>({ gradients: new Map() });
   const animationRef = useRef<number | null>(null);
   const isRunningRef = useRef(false);
   const dataBufferRef = useRef<CircularBuffer | null>(null);
@@ -569,6 +572,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         traceRevealed: traceRevealedRef.current,
         signalStrength: signalStrengthNow,
         threeD: { enabled: true, intensity: threeDState.intensity },
+        fx: fxCacheRef.current,
       };
 
       const { width, height } = layoutRef.current;
@@ -605,7 +609,29 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // 1) Sólo el fondo opaco del escenario 3D. La GRILLA se pinta DESPUÉS del
       //    pozo: la imagen del dedo llega desde el dorso del teléfono y queda
       //    detrás del papel milimetrado del monitor (ilusión de transmitancia).
-      drawGrid3DBackdrop(ctx, renderState);
+      //    El fondo es estático por layout → se rasteriza una vez y se reutiliza.
+      {
+        const plot = renderState.layout.plot;
+        const bk = [canvas.width, canvas.height, cacheWidth, cacheHeight,
+          plot.x, plot.y, plot.w, plot.h, threeDState.intensity].join(':');
+        let bd = backdrop3dCanvasRef.current;
+        if (!bd) {
+          bd = document.createElement('canvas');
+          backdrop3dCanvasRef.current = bd;
+        }
+        if (backdrop3dKeyRef.current !== bk || bd.width !== cacheWidth || bd.height !== cacheHeight) {
+          bd.width = cacheWidth;
+          bd.height = cacheHeight;
+          const bctx = bd.getContext('2d');
+          if (bctx) {
+            bctx.setTransform(cacheWidth / layoutRef.current.width, 0, 0,
+              cacheHeight / layoutRef.current.height, 0, 0);
+            drawGrid3DBackdrop(bctx, renderState);
+            backdrop3dKeyRef.current = bk;
+          }
+        }
+        ctx.drawImage(bd, 0, 0, layoutRef.current.width, layoutRef.current.height);
+      }
 
       // La ventana usa exclusivamente el vídeo de la cámara de medición.
       const video = p.getPreviewVideo?.() ?? null;
@@ -691,7 +717,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const top = Math.floor(plot.y * scaleY);
       const gridWidth = Math.max(1, Math.ceil((plot.x + plot.w) * scaleX) - left);
       const gridHeight = Math.max(1, Math.ceil((plot.y + plot.h) * scaleY) - top);
-      const gridKey = ['3d', gridWidth, gridHeight, scaleX, scaleY, plot.x, plot.y, plot.w, plot.h].join(':');
+      const gridKey = ['3d', gridWidth, gridHeight, scaleX, scaleY, plot.x, plot.y, plot.w, plot.h, threeDState.intensity].join(':');
       let grid = gridCanvasRef.current;
       if (!grid) {
         grid = document.createElement('canvas');
@@ -703,7 +729,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         const gridCtx = grid.getContext('2d');
         if (gridCtx) {
           gridCtx.setTransform(scaleX, 0, 0, scaleY, -left, -top);
-          drawGrid3DLines(gridCtx, renderState);
+          drawGrid3DStatic(gridCtx, renderState);
           gridCacheKeyRef.current = gridKey;
         }
       }

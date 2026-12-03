@@ -13,7 +13,7 @@ import {
   silhouetteFingerProfile,
   blendFingerProfiles,
   drawWaveRibbon3D,
-  drawGrid3DLines,
+  drawGrid3DStatic,
   drawAmplitudeScale3D,
   drawTimeScale3D,
   drawInspectionCursor3D,
@@ -61,7 +61,7 @@ describe('retícula 3D y escala viva', () => {
       fillText: (value: string) => labels.push(value),
       createLinearGradient: () => ({ addColorStop: () => undefined }),
     }, { get: (target, key) => key in target ? target[key as keyof typeof target] : () => undefined }) as unknown as CanvasRenderingContext2D;
-    drawGrid3DLines(context, state);
+    drawGrid3DStatic(context, state);
     expect(labels).toEqual([]);
     drawTimeScale3D(context, state);
     const guides = [...labels];
@@ -436,7 +436,7 @@ describe('visor de captura frontal', () => {
         resolve(process.cwd(), 'src/components/PPGSignalMeter.tsx'),
         'utf8',
       );
-      const backdrop = source.indexOf('drawGrid3DBackdrop(ctx, renderState)');
+      const backdrop = source.indexOf('drawGrid3DBackdrop(bctx, renderState)');
       const well = source.indexOf('drawPreviewWell3D(ctx');
       const grid = source.indexOf('ctx.drawImage(grid, left / scaleX, top / scaleY, gridWidth / scaleX, gridHeight / scaleY)');
       const wave = source.indexOf('drawSignal(ctx, renderState)');
