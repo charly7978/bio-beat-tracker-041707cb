@@ -1,5 +1,6 @@
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { OPTICAL_ANALYSIS_DEFAULTS, SPATIAL_OBSERVATION_DEFAULTS as S } from '@/config/signalProcessing';
+import type { AcquisitionOptics, AcquisitionQuadrantOptics } from '@/lib/finger/acquisitionOptics';
 import { clamp } from '@/utils/math';
 
 /**
@@ -55,6 +56,8 @@ export interface AdaptivePixelRoiFrame {
   meanLuma: number;
   /** Fracción del cuadro completo por debajo del corte oscuro. */
   fullDarkRatio: number;
+  /** Fotometría adicional de cuadro completo solicitada durante la adquisición. */
+  acquisitionOptics?: AcquisitionOptics;
   roiX: number;
   roiY: number;
   roiW: number;
@@ -285,6 +288,9 @@ export class AdaptivePixelRoi {
   private trackedX = 0.5;
   private trackedY = 0.5;
   private penaltyEma = 0;
+  private readonly acquisitionQuadrants = Array.from({ length: 4 }, () => ({
+    redSum: 0, greenSum: 0, clipped: 0, underexposed: 0, tissueX: 0, tissueY: 0,
+  }));
 
   private readonly regionSize = S.regionColumns * S.regionRows;
   private readonly regionCounts = new Uint32Array(this.regionSize);
@@ -319,6 +325,21 @@ export class AdaptivePixelRoi {
     this.epoch++;
   }
 
+  /** Orienta la próxima búsqueda. Una reubicación pierde la historia del ROI. */
+  seedAcquisitionRegion(x: number, y: number): boolean {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    const nextX = clamp(x, 0.15, 0.85);
+    const nextY = clamp(y, 0.15, 0.85);
+    const shift = Math.max(Math.abs(nextX - this.trackedX), Math.abs(nextY - this.trackedY));
+    if (shift <= P.CENTER_MAX_STEP) return false;
+
+    this.clearHistory();
+    this.trackedX = nextX;
+    this.trackedY = nextY;
+    this.epoch++;
+    return true;
+  }
+
   private clearHistory(): void {
     this.transferModel.reset();
     this.meanOd.fill(0);
@@ -342,7 +363,13 @@ export class AdaptivePixelRoi {
     this.penaltyEma = 0;
   }
 
-  processFrame(imageData: ImageData, stride = 3, timestampMs?: number, allowTransfer = false): AdaptivePixelRoiFrame {
+  processFrame(
+    imageData: ImageData,
+    stride = 3,
+    timestampMs?: number,
+    allowTransfer = false,
+    sampleAcquisitionOptics = false,
+  ): AdaptivePixelRoiFrame {
     const width = imageData.width;
     const height = imageData.height;
     const s = clamp(Math.round(stride), 1, 16);
@@ -568,6 +595,17 @@ export class AdaptivePixelRoi {
     const midY = height * 0.5;
     const qCounts = [0, 0, 0, 0];
     const qTotals = [0, 0, 0, 0];
+    const acquisitionQuadrants = sampleAcquisitionOptics ? this.acquisitionQuadrants : undefined;
+    if (acquisitionQuadrants) {
+      for (const quadrant of acquisitionQuadrants) {
+        quadrant.redSum = 0;
+        quadrant.greenSum = 0;
+        quadrant.clipped = 0;
+        quadrant.underexposed = 0;
+        quadrant.tissueX = 0;
+        quadrant.tissueY = 0;
+      }
+    }
     let fullSamples = 0;
     let fullDark = 0;
     let fullLumaSum = 0;
@@ -583,16 +621,28 @@ export class AdaptivePixelRoi {
         qTotals[qIdx]++;
         fullSamples++;
         fullLumaSum += (r + g + b) / 3;
-        if (r <= P.UNDEREXPOSED_RED) fullDark++;
-        if (
+        const isUnderexposed = r <= P.UNDEREXPOSED_RED;
+        if (isUnderexposed) fullDark++;
+        const isTissue =
           r - (g + b) * 0.5 >= P.TISSUE_DOMINANCE_MIN &&
           r >= P.TISSUE_RED_MIN &&
-          g >= P.TISSUE_GREEN_MIN
-        ) {
+          g >= P.TISSUE_GREEN_MIN;
+        if (isTissue) {
           qCounts[qIdx]++;
           fullTissueCount++;
           fullSumX += x;
           fullSumY += y;
+        }
+        if (acquisitionQuadrants) {
+          const quadrant = acquisitionQuadrants[qIdx];
+          quadrant.redSum += r;
+          quadrant.greenSum += g;
+          if (r >= P.SATURATION_RED) quadrant.clipped++;
+          if (isUnderexposed) quadrant.underexposed++;
+          if (isTissue) {
+            quadrant.tissueX += x;
+            quadrant.tissueY += y;
+          }
         }
       }
     }
@@ -632,7 +682,7 @@ export class AdaptivePixelRoi {
     this.hasPrevMask = true; this.prevPixels = tissuePixels;
     this.prevCx = tissuePixels > 0 ? sumX / tissuePixels : 0;
     this.prevCy = tissuePixels > 0 ? sumY / tissuePixels : 0;
-    return {
+    const frame: AdaptivePixelRoiFrame = {
       spatialObservation,
       rawRed: exposed > 0 ? redSum / exposed : 0,
       rawGreen: exposed > 0 ? greenSum / exposed : 0,
@@ -656,6 +706,25 @@ export class AdaptivePixelRoi {
       excludedSaturated: saturated, excludedUnderexposed: underexposed,
       excludedNonPhysiological: nonPhysiological,
     };
+    if (acquisitionQuadrants) {
+      const readQuadrant = (index: number): AcquisitionQuadrantOptics => {
+        const sampledPixels = qTotals[index];
+        const tissuePixels = qCounts[index];
+        const { redSum, greenSum, clipped, underexposed, tissueX, tissueY } = acquisitionQuadrants[index];
+        const divisor = Math.max(1, sampledPixels);
+        return {
+          sampledPixels, tissuePixels,
+          tissueRatio: quadrantSeal[index],
+          meanRed: redSum / divisor,
+          meanGreen: greenSum / divisor,
+          clippedRatio: clipped / divisor,
+          underexposedRatio: underexposed / divisor,
+          centroid: tissuePixels > 0 ? { x: tissueX / tissuePixels / width, y: tissueY / tissuePixels / height } : null,
+        };
+      };
+      frame.acquisitionOptics = { quadrants: [readQuadrant(0), readQuadrant(1), readQuadrant(2), readQuadrant(3)] };
+    }
+    return frame;
   }
 
   /**
