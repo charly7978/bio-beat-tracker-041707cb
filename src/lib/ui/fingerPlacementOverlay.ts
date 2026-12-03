@@ -67,35 +67,6 @@ export const WELL_CROP_FRAC = 1;
 
 // === Preferencias de movimiento ==============================================
 
-let reducedMotionCache: boolean | null = null;
-let reducedMotionWatched = false;
-
-/**
- * `prefers-reduced-motion: reduce` cacheado. Con movimiento reducido la huella no
- * barre ni respira: se queda encendida, que comunica lo mismo sin animación.
- */
-export function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  if (reducedMotionCache === null) {
-    reducedMotionCache = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!reducedMotionWatched) {
-      reducedMotionWatched = true;
-      try {
-        window
-          .matchMedia('(prefers-reduced-motion: reduce)')
-          .addEventListener('change', (e) => {
-            reducedMotionCache = e.matches;
-          });
-      } catch {
-        // Safari antiguo: se mantiene el valor de la primera consulta.
-      }
-    }
-  }
-  return reducedMotionCache;
-}
-
 // === Traducción de la evidencia a vista =========================================
 
 export type WellReadiness =

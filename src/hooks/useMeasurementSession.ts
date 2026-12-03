@@ -6,9 +6,6 @@ import { inferCameraRuntimeHints } from '@/lib/device/cameraDeviceProfile';
 import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsResult';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import {
-  setActiveProfile as setAuditProfile,
-} from '@/lib/sanity/sanityAuditLog';
 import type { CameraViewHandle } from '@/components/CameraView';
 import { healthBridge } from '@/lib/capacitor/healthBridge';
 
@@ -53,7 +50,6 @@ interface UseMeasurementSessionInput {
   lastArrhythmiaData: React.MutableRefObject<{ timestamp: number; rmssd: number; rrVariation: number } | null>;
   isMonitoringRef: React.MutableRefObject<boolean>;
   lastSignal: import('@/types/signal').ProcessedSignal | null;
-  sanityProfileId: string;
   getBackpressureConfig: () => import('@/lib/perf/backpressureConfig').BackpressureConfig;
   setHeartBeatRuntimeHints: (hints: import('@/lib/device/cameraDeviceProfile').CameraRuntimeHints) => void;
 }
@@ -80,7 +76,6 @@ export function useMeasurementSession({
   lastArrhythmiaData,
   isMonitoringRef,
   lastSignal,
-  sanityProfileId,
   getBackpressureConfig: _getBackpressureConfig,
   setHeartBeatRuntimeHints,
 }: UseMeasurementSessionInput) {
@@ -225,12 +220,10 @@ export function useMeasurementSession({
       setElapsedTime(prev => prev + 1);
     }, 1000);
 
-    setAuditProfile(sanityProfileId);
-
     startCalibration();
     resetFingerContactSession();
     setHeartBeatRuntimeHints(inferCameraRuntimeHints());
-  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, requestWakeLock, sanityProfileId, setHeartBeatRuntimeHints, totalBeatsRef, arrhythmiaBeatsRef, resetFingerContactSession]);
+  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, requestWakeLock, setHeartBeatRuntimeHints, totalBeatsRef, arrhythmiaBeatsRef, resetFingerContactSession]);
 
   // === CUANDO LA CÁMARA ESTÁ LISTA ===
   const handleStreamReady = useCallback((stream: MediaStream) => {

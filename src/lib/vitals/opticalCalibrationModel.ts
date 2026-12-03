@@ -24,7 +24,6 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import {
   channelWavelengths,
   pathRatioForReference,
-  ratioForSaturation,
   saturationFromRatio,
   saturationSensitivityToLogPathRatio,
   type ChannelWavelengths,
@@ -352,15 +351,4 @@ export function applyBpPhysicalCalibration(input: {
     calibrationWeight: weight,
     pressureQuality,
   };
-}
-
-/** R de referencia teórico para una calibración SpO2 (diagnóstico/tests). */
-export function referenceRatioForCalibration(
-  profile: SpO2OpticalCalibration,
-): number {
-  return ratioForSaturation(
-    profile.referenceSpo2 / 100,
-    profile.pathRatio,
-    profile.referenceWavelengths,
-  );
 }

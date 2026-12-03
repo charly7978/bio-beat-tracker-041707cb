@@ -161,7 +161,6 @@ const Index = () => {
     lastArrhythmiaData: router.lastArrhythmiaData,
     isMonitoringRef: router.isMonitoringRef,
     lastSignal,
-    sanityProfileId: router.sanityProfileId,
     getBackpressureConfig,
     setHeartBeatRuntimeHints,
   });

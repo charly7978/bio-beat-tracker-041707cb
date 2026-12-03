@@ -22,12 +22,7 @@ import { VitalDisplayFilter } from '@/lib/measurement/displaySmoothing';
 import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsResult';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { VitalsSanityChecker } from '@/lib/sanity/vitalsSanity';
-import {
-  getActiveProfileId,
-  getCustomOverrides,
-  resolveProfile,
-} from '@/lib/sanity/sanityProfiles';
-import { recordVerdict as recordAuditVerdict } from '@/lib/sanity/sanityAuditLog';
+import { resolveProfile } from '@/lib/sanity/sanityProfiles';
 import { toast } from '@/hooks/use-toast';
 import { triggerArrhythmiaHaptic, triggerPressureHaptic } from '@/utils/haptics';
 import type { PressureVerdict } from '@/lib/finger/fingerPlacementEvidence';
@@ -183,18 +178,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const beatMarkerTimerRef = useRef<number | null>(null);
 
   // Sanity checker
-  const [sanityProfileId, setSanityProfileId] = useState<string>(() => getActiveProfileId());
-  const [customJSON, setCustomJSON] = useState<string>(() => {
-    const o = getCustomOverrides();
-    return Object.keys(o).length ? JSON.stringify(o, null, 2) : "";
-  });
   const bpmSanityRef = useRef<VitalsSanityChecker>(
-    new VitalsSanityChecker({
-      ...resolveProfile(getActiveProfileId()).effective,
-      onVerdict: (sample, verdict, win) => {
-        recordAuditVerdict(sample, verdict, win);
-      },
-    })
+    new VitalsSanityChecker(resolveProfile().effective)
   );
   // El verificador de cordura espera muestras POR LATIDO (~30 muestras ≈ 30 s),
   // no por frame. `bpmLive` sólo cambia cuando entra un RR nuevo, así que sin
@@ -995,19 +980,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     artifactCheckFramesRef,
     isMonitoringRef: isMonitoringRef,
 
-    // Sanity state
-    sanityProfileId,
-    setSanityProfileId,
-    customJSON,
-    setCustomJSON,
-
     // Callbacks
     handleSignalRealtime,
 
     resetFingerContactSession,
     resetSessionRefs,
     setIsMonitoringRef,
-    bpmSanityRef,
   };
 }
 
