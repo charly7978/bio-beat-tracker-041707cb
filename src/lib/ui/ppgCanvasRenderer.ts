@@ -2,7 +2,7 @@ import { traceMeasuredPath } from './measuredTrace';
 import { CircularBuffer } from '../../utils/CircularBuffer';
 import { isPhysiologicalRR } from '../../utils/physio';
 import { buildRhythmPanel } from './ppgMonitorClinical';
-import { drawWaveRibbon3D } from './ppg3dProjection';
+import { drawInspectionCursor3D, drawWaveRibbon3D } from './ppg3dProjection';
 
 export const FONT_MONO = '"SF Mono", Consolas, "Roboto Mono", monospace';
 
@@ -938,6 +938,7 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       }
       runStart = end;
     }
+    drawInspectionCursor3D(ctx, state, coords, { waveBaseY, waveH, midValue });
   } else {
   const segmentEnd = (start: number): { end: number; next: number } => {
     let boundary = start + 1;

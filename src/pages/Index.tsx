@@ -435,7 +435,7 @@ const Index = () => {
             <div className="welcome-instrument" aria-hidden="true"><div/><div/><div/><span>PPG</span></div>
             <p className="welcome-kicker">FOTOPLETISMOGRAFÍA POR CÁMARA</p>
             <h1>Monitor óptico <span>de pulso</span></h1>
-            <p className="welcome-description">Registra la señal de tu pulso y explora su forma en 2D o 3D. La guía de captura te ayuda a ajustar el contacto con la cámara.</p>
+            <p className="welcome-description">Registra la señal de tu pulso y explora su forma en perspectiva 3D. La guía de captura te ayuda a ajustar el contacto con la cámara.</p>
             <div className="welcome-steps">
               <p><b>01</b><span>Apoya el teléfono y la mano en una superficie cómoda.</span></p>
               <p><b>02</b><span>Cubre suavemente la cámara trasera y el flash con la yema, sin apretar.</span></p>

@@ -1,6 +1,7 @@
 import React from "react";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
-import { ToastProvider, ToastViewport } from "@/components/ui/toast";
+import { Toast, ToastClose, ToastDescription, ToastProvider, ToastTitle, ToastViewport } from "@/components/ui/toast";
+import { useToast } from "@/hooks/use-toast";
 import {
   SignalProcessingErrorBoundary,
   CameraErrorBoundary,
@@ -55,6 +56,25 @@ class ErrorBoundary extends React.Component<
   }
 }
 
+function ToastMessages() {
+  const { toasts } = useToast();
+  return (
+    <>
+      {toasts.map(({ id, title, description, action, ...props }) => (
+        <Toast key={id} {...props}>
+          <div className="grid gap-1">
+            {title && <ToastTitle>{title}</ToastTitle>}
+            {description && <ToastDescription>{description}</ToastDescription>}
+          </div>
+          {action}
+          <ToastClose aria-label="Cerrar aviso" />
+        </Toast>
+      ))}
+      <ToastViewport />
+    </>
+  );
+}
+
 const App = () => {
   return (
     <ErrorBoundary>
@@ -80,7 +100,7 @@ const App = () => {
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Router>
-          <ToastViewport />
+          <ToastMessages />
         </ToastProvider>
       </NetworkErrorBoundary>
     </ErrorBoundary>

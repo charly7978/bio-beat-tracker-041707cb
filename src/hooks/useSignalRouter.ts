@@ -148,6 +148,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const morphologyBatchRef = useRef<TimedSignalSample[]>([]);
   const morphologyStreamActiveRef = useRef(false);
   const unstableFrameCounter = useRef<number>(0);
+  const noContactClearedRef = useRef(false);
   const measurementLatchRef = useRef(createMeasurementSessionLatch());
   const lastRrSnapshotRef = useRef<{ intervals: number[]; lastPeakTime: number | null } | null>(null);
   const lastGoodBpmRef = useRef(0);
@@ -210,6 +211,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     lastBpmSeenAtRef.current = 0;
     lastRrSnapshotRef.current = null;
     unstableFrameCounter.current = 0;
+    noContactClearedRef.current = false;
     contactStartedAtRef.current = 0;
     lastContactSeenAtRef.current = 0;
     pressureVerdictRef.current = 'NONE';
@@ -251,6 +253,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     arrhythmiaBeatsRef.current = 0;
     lastArrhythmiaCountForBeatsRef.current = 0;
     unstableFrameCounter.current = 0;
+    noContactClearedRef.current = false;
     measurementLatchRef.current = createMeasurementSessionLatch();
     lastGoodBpmRef.current = 0;
     lastBpmSeenAtRef.current = 0;
@@ -316,6 +319,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     const nowT = performance.now();
     const hasUsableContact =
       fingerConfirmed && contactState !== 'NO_CONTACT';
+    if (hasUsableContact) noContactClearedRef.current = false;
 
     // La sesión termina por TIEMPO sin contacto usable, una sola vez. Un
     // microcorte más breve no borra valores ni progreso.
@@ -722,7 +726,10 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       } else {
         unstableFrameCounter.current = Math.max(0, unstableFrameCounter.current - 2);
       }
-      if (unstableFrameCounter.current >= UNSTABLE_ZERO_THRESHOLD && !hasUsableContact) {
+      if (unstableFrameCounter.current >= UNSTABLE_ZERO_THRESHOLD && !hasUsableContact && !noContactClearedRef.current) {
+        // Publicar la limpieza una sola vez por pérdida de contacto: los frames
+        // siguientes no aportan valores nuevos y no deben volver a renderizar Index.
+        noContactClearedRef.current = true;
         vitalSignsFrameCounter.current = 0;
         setBeatMarker(0);
         setRRIntervals([]);

@@ -126,15 +126,13 @@
 .signal-dot.active, .signal-dot.quality-strong { background: var(--instrument-accent); box-shadow: 0 0 0 3px #7ee0b414; }
 .signal-dot.quality-usable { background: #e8d7a3; box-shadow: 0 0 0 3px #e8d7a314; }
 .signal-dot.quality-low { background: #efb36b; box-shadow: 0 0 0 3px #efb36b14; }
-.monitor-dimension-toggle { display: flex; align-items: center; justify-content: center; gap: 7px; height: 44px; min-width: 64px; border: 1px solid #22333c; border-radius: 9px; color: #aec3cc; font: 11px var(--font-mono); background: #10181d; }
-.monitor-dimension-toggle[aria-pressed="true"] { color: var(--instrument-accent); border-color: #4f7080; }
 .monitor-view-controls { position: absolute; left: 16px; right: 16px; display: flex; justify-content: space-between; pointer-events: none; }
 .monitor-control-group { display: flex; align-items: center; pointer-events: auto; background: #0d1519ed; border: 1px solid #22333c; border-radius: 10px; overflow: hidden; }
 .monitor-icon-button { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: #aec3cc; border-radius: 7px; transition: background .16s, color .16s; }
 .monitor-icon-button:hover, .monitor-icon-button.selected { color: var(--instrument-accent); background: #7ee0b412; }
 .monitor-icon-button:active { background: #7ee0b425; }
-.monitor-icon-button:disabled, .monitor-dimension-toggle:disabled { opacity: .4; cursor: default; }
-.monitor-icon-button:focus-visible, .monitor-dimension-toggle:focus-visible, .app-top-action:focus-visible, .welcome-start:focus-visible { outline: 2px solid var(--instrument-accent); outline-offset: -3px; }
+.monitor-icon-button:disabled { opacity: .4; cursor: default; }
+.monitor-icon-button:focus-visible, .app-top-action:focus-visible, .welcome-start:focus-visible { outline: 2px solid var(--instrument-accent); outline-offset: -3px; }
 .monitor-scale { font: 12px var(--font-mono); min-width: 46px; text-align: center; color: #e8f2f6; }
 .monitor-scale small { color: #9db4be; }
 .monitor-analysis-mode { min-width: 54px; height: 44px; padding: 0 6px; color: #e0b070; font: 10px var(--font-mono); background: #e0b0700a; }
@@ -189,7 +187,6 @@
 .monitor-hybrid-toggle span.active { color: #c8f5da; background: #7ee0b41c; box-shadow: inset 0 0 0 1px #7ee0b422; }
 .monitor-hybrid-toggle:focus-visible { outline: 2px solid var(--instrument-accent); outline-offset: 2px; }
 .monitor-hybrid-toggle:disabled { cursor: default; opacity: .6; }
-.monitor-toolbar .monitor-dimension-toggle { min-width: 56px; }
 .monitor-channel { font-size: 10px; }
 .monitor-quality { color: #b9ccd6; }
 .app-top-action { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 9px; color: #9db4be; }
@@ -222,7 +219,7 @@
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 @media (max-height: 700px) { .welcome-instrument { height: 70px; margin: 16px 0; }.welcome-instrument div { width: 90px; height: 90px; }.welcome-instrument div:nth-child(2) { width: 68px; height: 68px; }.welcome-instrument div:nth-child(3) { width: 45px; height: 45px; } }
-@media (max-width: 359px) { .monitor-channel { gap: 5px; font-size: 9px; }.monitor-quality { padding-left: 5px; }.monitor-modes { gap: 4px; }.monitor-hybrid-toggle span { padding: 8px 5px; }.monitor-toolbar .monitor-dimension-toggle { min-width: 48px; gap: 4px; }.monitor-view-controls .monitor-icon-button { width: 42px; } }
+@media (max-width: 359px) { .monitor-channel { gap: 5px; font-size: 9px; }.monitor-quality { padding-left: 5px; }.monitor-modes { gap: 4px; }.monitor-hybrid-toggle span { padding: 8px 5px; }.monitor-view-controls .monitor-icon-button { width: 42px; } }
 @media (orientation: landscape) and (max-height: 649px) and (max-width: 639px) { .monitor-channel { display: none; }.monitor-toolbar { justify-content: flex-start; }.monitor-view-controls .monitor-icon-button { width: 38px; }.monitor-view-controls button[aria-label="Mostrar u ocultar anotaciones de onda"] { display: none; }.monitor-view-controls .monitor-scale { min-width: 40px; } }
 @media (min-width: 1024px) and (min-height: 600px) {
   .monitor-actions { grid-template-columns: 1fr 180px 140px 130px; padding-left: 26px; padding-right: 24px; gap: 12px; }
@@ -262,7 +259,7 @@
 .monitor-feedback-progress progress { width: clamp(42px, 10vw, 120px); height: 6px; accent-color: #7ee0b4; }
 .monitor-feedback-beat { flex: none; min-width: 56px; }
 .monitor-feedback-beat .monitor-beat-event { position: static; transform: none; align-items: center; font-size: .7rem; }
-.monitor-control-group, .monitor-dimension-toggle, .monitor-hybrid-toggle, .app-top-action {
+.monitor-control-group, .monitor-hybrid-toggle, .app-top-action {
   background: linear-gradient(155deg, #12222ce8, #0b1419f0);
   border-color: #2a3a44;
   box-shadow: inset 0 1px #8fd3e81a, 0 4px 9px #0003;
@@ -333,11 +330,11 @@
 
 /* Respuesta táctil: cada control se hunde al tocarlo y vuelve con suavidad. */
 .monitor-shell button, .app-top-action, .welcome-start, .instrument-primary-action { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-.monitor-icon-button, .monitor-dimension-toggle, .monitor-hybrid-toggle, .monitor-analysis-mode, .app-top-action, .monitor-actions button {
+.monitor-icon-button, .monitor-hybrid-toggle, .monitor-analysis-mode, .app-top-action, .monitor-actions button {
   transition: transform .12s cubic-bezier(.2, .8, .3, 1), background .16s, color .16s, border-color .16s, box-shadow .16s;
 }
 .monitor-icon-button:active:not(:disabled), .monitor-analysis-mode:active, .app-top-action:active { transform: scale(.9); }
-.monitor-dimension-toggle:active:not(:disabled), .monitor-hybrid-toggle:active:not(:disabled) { transform: scale(.95); box-shadow: inset 0 2px 6px #0008; }
+.monitor-hybrid-toggle:active:not(:disabled) { transform: scale(.95); box-shadow: inset 0 2px 6px #0008; }
 .monitor-actions button:active { transform: scale(.96); box-shadow: inset 0 2px 8px #0009; }
 .monitor-analysis-mode { min-width: 68px; letter-spacing: .04em; }
 .monitor-view-controls { align-items: center; }
@@ -360,7 +357,7 @@
 }
 
 /* Controles del monitor */
-.monitor-control-group, .monitor-dimension-toggle, .monitor-hybrid-toggle, .app-top-action, .monitor-model-info, .monitor-inspection-nav {
+.monitor-control-group, .monitor-hybrid-toggle, .app-top-action, .monitor-model-info, .monitor-inspection-nav {
   background: var(--glass-fill);
   border: 1px solid var(--glass-edge);
   box-shadow: var(--glass-sheen), var(--glass-shadow);
@@ -382,14 +379,14 @@
 .monitor-actions button:first-of-type:not(.is-recording) { box-shadow: inset 0 1px 0 #b6f0c938, 0 0 22px -8px #7ee0b4aa; }
 .monitor-actions button.is-recording { border-color: #f8717166; box-shadow: inset 0 1px 0 #ffb4b430, 0 0 24px -8px #f87171b0; }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .monitor-control-group, .monitor-dimension-toggle, .monitor-hybrid-toggle, .app-top-action, .monitor-model-info, .monitor-inspection-nav, .monitor-feedback, .monitor-actions {
+  .monitor-control-group, .monitor-hybrid-toggle, .app-top-action, .monitor-model-info, .monitor-inspection-nav, .monitor-feedback, .monitor-actions {
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
   }
 }
 .monitor-hybrid-toggle span { transition: background .22s var(--ease-out-soft), color .22s, box-shadow .22s; }
 .monitor-hybrid-toggle span.active { background: linear-gradient(180deg, #7ee0b433, #7ee0b414); box-shadow: inset 0 0 0 1px #7ee0b440, 0 0 14px -4px #7ee0b499; }
-.monitor-dimension-toggle[aria-pressed="true"], .monitor-icon-button.selected { box-shadow: inset 0 0 0 1px #7ee0b440, 0 0 14px -4px #7ee0b499; }
+.monitor-icon-button.selected { box-shadow: inset 0 0 0 1px #7ee0b440, 0 0 14px -4px #7ee0b499; }
 .signal-dot { position: relative; transition: background .3s, box-shadow .3s; }
 .signal-dot.active, .signal-dot.quality-strong { box-shadow: 0 0 8px 1px #7ee0b4b0; }
 .signal-dot.quality-usable { box-shadow: 0 0 8px 1px #e8d7a390; }

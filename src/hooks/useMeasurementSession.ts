@@ -92,6 +92,7 @@ export function useMeasurementSession({
 
   const measurementTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const wakeLockRequestRef = useRef(0);
 
   const monitoringStartedAtRef = useRef<number>(0);
 
@@ -113,9 +114,15 @@ export function useMeasurementSession({
 
   // Wake lock
   const requestWakeLock = useCallback(async () => {
-    if ('wakeLock' in navigator && navigator.wakeLock) {
+    if (!wakeLockRef.current && 'wakeLock' in navigator && navigator.wakeLock) {
+      const requestId = ++wakeLockRequestRef.current;
       try {
-        wakeLockRef.current = await navigator.wakeLock.request('screen');
+        const lock = await navigator.wakeLock.request('screen');
+        if (requestId !== wakeLockRequestRef.current) {
+          void lock.release().catch(() => undefined);
+          return;
+        }
+        wakeLockRef.current = lock;
       } catch {
         logWarn('useMeasurementSession', 'WakeLock request failed');
       }
@@ -123,8 +130,9 @@ export function useMeasurementSession({
   }, []);
 
   const releaseWakeLock = useCallback(() => {
+    wakeLockRequestRef.current++;
     if (wakeLockRef.current) {
-      wakeLockRef.current.release();
+      void wakeLockRef.current.release().catch(() => undefined);
       wakeLockRef.current = null;
     }
   }, []);
@@ -146,6 +154,7 @@ export function useMeasurementSession({
     };
 
     if (isMonitoring) {
+      void requestWakeLock();
       document.body.addEventListener('touchmove', preventScroll, { passive: false });
       document.body.addEventListener('scroll', preventScroll, { passive: false });
     }
@@ -211,7 +220,6 @@ export function useMeasurementSession({
     startProcessing();
     setIsCameraOn(true);
     setIsMonitoring(true);
-    requestWakeLock();
 
     if (measurementTimerRef.current) {
       clearInterval(measurementTimerRef.current);
@@ -223,7 +231,7 @@ export function useMeasurementSession({
     startCalibration();
     resetFingerContactSession();
     setHeartBeatRuntimeHints(inferCameraRuntimeHints());
-  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, requestWakeLock, setHeartBeatRuntimeHints, totalBeatsRef, arrhythmiaBeatsRef, resetFingerContactSession]);
+  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, setHeartBeatRuntimeHints, totalBeatsRef, arrhythmiaBeatsRef, resetFingerContactSession]);
 
   // === CUANDO LA CÁMARA ESTÁ LISTA ===
   const handleStreamReady = useCallback((stream: MediaStream) => {
@@ -366,6 +374,17 @@ export function useMeasurementSession({
     setRRIntervals([]);
     lastArrhythmiaData.current = null;
   }, [cameraStream, stopFrameLoop, stopProcessing, fullResetVitalSigns, resetHeartBeat, resetSessionRefs, isMonitoringRef, setHeartbeatSignal, setBeatMarker, setRRIntervals, lastArrhythmiaData, setVitalSigns]);
+
+  // CameraView emits this only when camera startup fails. Cancel the attempted
+  // session without finalizing or persisting a measurement that never started.
+  useEffect(() => {
+    if (!isMonitoring) return;
+    const handleCameraError = () => {
+      if (isMonitoringRef.current) handleReset();
+    };
+    window.addEventListener('camera-error', handleCameraError);
+    return () => window.removeEventListener('camera-error', handleCameraError);
+  }, [isMonitoring, isMonitoringRef, handleReset]);
 
   // Auto-finalizar a los 90 segundos
   useEffect(() => {

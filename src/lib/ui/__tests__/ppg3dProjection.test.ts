@@ -13,6 +13,10 @@ import {
   silhouetteFingerProfile,
   blendFingerProfiles,
   drawWaveRibbon3D,
+  drawGrid3DLines,
+  drawAmplitudeScale3D,
+  drawTimeScale3D,
+  drawInspectionCursor3D,
   backlightDepth,
   makeProjector,
   previewBeatEnvelope,
@@ -46,6 +50,55 @@ const quadWidthNear = (q: ReturnType<typeof computeFloorPreviewGeometry>['quad']
   q.nearRight.x - q.nearLeft.x;
 const quadWidthFar = (q: ReturnType<typeof computeFloorPreviewGeometry>['quad']) =>
   q.farRight.x - q.farLeft.x;
+
+describe('retícula 3D y escala viva', () => {
+  it('mantiene las guías cacheables y actualiza los valores de amplitud', () => {
+    const state = makeState();
+    state.windowMs = 5000;
+    state.amplitudeStats = { min: -50, max: 50, range: 100 };
+    const labels: string[] = [];
+    const context = new Proxy({
+      fillText: (value: string) => labels.push(value),
+      createLinearGradient: () => ({ addColorStop: () => undefined }),
+    }, { get: (target, key) => key in target ? target[key as keyof typeof target] : () => undefined }) as unknown as CanvasRenderingContext2D;
+    drawGrid3DLines(context, state);
+    expect(labels).toEqual([]);
+    drawTimeScale3D(context, state);
+    const guides = [...labels];
+    expect(guides).toContain('0 s');
+    labels.length = 0;
+    drawAmplitudeScale3D(context, state);
+    expect(labels).toEqual(['50', '25', '0', '-25', '-50']);
+    state.amplitudeStats = { min: -20, max: 20, range: 40 };
+    labels.length = 0;
+    drawTimeScale3D(context, state);
+    expect(labels).toEqual(guides);
+    labels.length = 0;
+    drawAmplitudeScale3D(context, state);
+    expect(labels).toEqual(['20', '10', '0', '-10', '-20']);
+  });
+
+  it('ancla el cursor de inspección a la muestra proyectada más cercana', () => {
+    const state = makeState();
+    state.inspection = { cursorFraction: 0.75 } as PpgRenderState['inspection'];
+    const points = [
+      { x: PLOT.x, y: 320, val: 10, isArr: false },
+      { x: PLOT.x + PLOT.w * 0.75, y: 240, val: 20, isArr: false },
+      { x: PLOT.x + PLOT.w, y: 200, val: 30, isArr: false },
+    ];
+    const arcs: number[][] = [];
+    const labels: string[] = [];
+    const context = new Proxy({
+      arc: (...args: number[]) => arcs.push(args),
+      fillText: (label: string) => labels.push(label),
+    }, { get: (target, key) => key in target ? target[key as keyof typeof target] : () => undefined }) as unknown as CanvasRenderingContext2D;
+    drawInspectionCursor3D(context, state, points, { waveBaseY: 400, waveH: 300, midValue: 0 });
+    const expected = makeProjector(state).project(0.75, 0.05, (400 - 240) / 300);
+    expect(arcs[0][0]).toBeCloseTo(expected.x);
+    expect(arcs[0][1]).toBeCloseTo(expected.y);
+    expect(labels).toEqual(['20.0 u.a.']);
+  });
+});
 
 describe('retroiluminación del dorso', () => {
   it('la luz adelanta a la silueta y su foco viaja en z desde el dorso hacia la yema', () => {
@@ -385,7 +438,7 @@ describe('visor de captura frontal', () => {
       );
       const backdrop = source.indexOf('drawGrid3DBackdrop(ctx, renderState)');
       const well = source.indexOf('drawPreviewWell3D(ctx');
-      const grid = source.indexOf('drawGrid3DLines(ctx, renderState)');
+      const grid = source.indexOf('ctx.drawImage(grid, left / scaleX, top / scaleY, gridWidth / scaleX, gridHeight / scaleY)');
       const wave = source.indexOf('drawSignal(ctx, renderState)');
       const text = source.indexOf('drawPreviewWellText(ctx, wellScene)');
       const hud = source.indexOf('drawMetricsBar(ctx, renderState)');

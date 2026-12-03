@@ -264,9 +264,76 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.lineTo(fr.x, fr.y);
   ctx.stroke();
 
-  // Referencias numéricas de los ejes (amplitud + tiempo).
-  drawGridReferences3D(ctx, proj, plot, state.amplitudeStats, state.windowMs ?? WINDOW_MS);
+  ctx.restore();
+}
 
+/** Escala viva, independiente de la retícula 3D cacheada. */
+export function drawAmplitudeScale3D(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  const proj = makeProjector(state);
+  const { plot } = state.layout;
+  const stats = state.inspection?.stats ?? state.amplitudeStats;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plot.x, plot.y, plot.w, plot.h);
+  ctx.clip();
+  drawAmplitudeReferences3D(ctx, proj, plot, stats);
+  ctx.restore();
+}
+
+/** Guías de tiempo vectoriales, por encima de la escala como en el original. */
+export function drawTimeScale3D(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  const proj = makeProjector(state);
+  const { plot } = state.layout;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plot.x, plot.y, plot.w, plot.h);
+  ctx.clip();
+  drawTimeReferences3D(ctx, proj, plot, state.windowMs ?? WINDOW_MS);
+  ctx.restore();
+}
+
+/** Marca la muestra medida más cercana al toque sobre la cresta proyectada. */
+export function drawInspectionCursor3D(
+  ctx: CanvasRenderingContext2D,
+  state: PpgRenderState,
+  coords: WaveCoord[],
+  geom: WaveGeom,
+): void {
+  if (state.inspection?.cursorFraction === undefined || !coords.length || geom.waveH <= 0) return;
+  const { plot } = state.layout;
+  const proj = makeProjector(state);
+  const targetX = plot.x + state.inspection.cursorFraction * plot.w;
+  let nearest = coords[0];
+  let point = proj.project(clamp((nearest.x - plot.x) / plot.w, 0, 1), WAVE_D_FRONT,
+    clamp((geom.waveBaseY - nearest.y) / geom.waveH, 0, 1));
+  let distance = Math.abs(point.x - targetX);
+  for (let i = 1; i < coords.length; i++) {
+    const c = coords[i];
+    const candidate = proj.project(clamp((c.x - plot.x) / plot.w, 0, 1), WAVE_D_FRONT,
+      clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1));
+    const nextDistance = Math.abs(candidate.x - targetX);
+    if (nextDistance < distance) {
+      nearest = c;
+      point = candidate;
+      distance = nextDistance;
+    }
+  }
+  ctx.save();
+  ctx.setLineDash([3, 5]);
+  ctx.strokeStyle = '#9fc4d4';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(point.x, plot.y);
+  ctx.lineTo(point.x, proj.nearY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, 4, 0, Math.PI * 2);
+  ctx.fillStyle = '#eef7f4';
+  ctx.fill();
+  ctx.font = `11px ${FONT}`;
+  ctx.textAlign = 'left';
+  ctx.fillText(`${nearest.val.toFixed(1)} u.a.`, Math.min(point.x + 10, plot.x + plot.w - 90), plot.y + 28);
   ctx.restore();
 }
 
@@ -277,12 +344,11 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
  *  - Tiempo: una guía por segundo recorre el piso desde el borde cercano hasta
  *    la base de la cinta y une cada etiqueta con su instante en la onda.
  */
-function drawGridReferences3D(
+function drawAmplitudeReferences3D(
   ctx: CanvasRenderingContext2D,
   proj: Projector,
   plot: { x: number; y: number; w: number; h: number },
   stats: { min: number; max: number; range: number },
-  windowMs: number,
 ): void {
   const range = stats.range > 1 ? stats.range : 1;
 
@@ -307,7 +373,15 @@ function drawGridReferences3D(
     ctx.fillStyle = 'rgba(198, 230, 240, 0.86)';
     ctx.fillText(val.toFixed(0), Math.max(plot.x + 26, p.x - 7), p.y + 3.5);
   }
+}
 
+function drawTimeReferences3D(
+  ctx: CanvasRenderingContext2D,
+  proj: Projector,
+  plot: { x: number; y: number; w: number; h: number },
+  windowMs: number,
+): void {
+  ctx.font = `600 10px ${FONT}`;
   const seconds = Math.floor(windowMs / 1000);
   const step = plot.w * 1000 / windowMs < 46 ? 2 : 1;
   for (let sBack = 0; sBack <= seconds; sBack += step) {
@@ -352,7 +426,7 @@ export function drawWaveRibbon3D(
   if (coords.length < 2 || geom.waveH <= 0) return;
   const proj = makeProjector(state);
   const { plot } = state.layout;
-  const revealed = state.traceRevealed;
+  const revealed = state.inspection?.traceRevealed ?? state.traceRevealed;
 
   // Amplitud normalizada honesta [0..1] desde la coord 2D (idéntica a la del 2D).
   const hOf = (c: WaveCoord) => clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1);
