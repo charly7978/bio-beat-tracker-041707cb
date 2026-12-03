@@ -81,12 +81,14 @@ export interface ProcessedSignal {
     /** Fracción del tejido que además está perfundido [0..1]. */
     perfusedFraction?: number;
     /** Fotometría de todos los píxeles, incluso los rechazados por recorte. */
-    photometry?: import('../lib/device/exposureRecovery').FingerExposurePhotometry & {
-      darkRatio?: number;
-      meanLuma?: number;
-      quadrantSeal?: readonly [number, number, number, number];
-      torchReliable?: boolean;
-      wrongLensDark?: boolean;
+    photometry?: import('../lib/device/exposureRecovery').FingerExposurePhotometry;
+    /** Telemetría óptica de encuadre para la guía visual de colocación. */
+    previewOptics?: {
+      quadrantSeal: readonly [number, number, number, number];
+      meanLuma: number;
+      darkRatio: number;
+      torchReliable: boolean;
+      wrongLensDark: boolean;
     };
     placementMode?: FingerPlacementMode;
     placementHint?: string;

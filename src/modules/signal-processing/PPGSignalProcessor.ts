@@ -1520,9 +1520,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         sealRatio: roi.sealRatio,
         tissueRed: roi.tissueRed,
         clippedRatio: roi.clippedRatio,
-        darkRatio: roi.fullDarkRatio,
-        meanLuma: roi.meanLuma,
+      },
+      previewOptics: {
         quadrantSeal: roi.quadrantSeal,
+        meanLuma: roi.meanLuma,
+        darkRatio: roi.fullDarkRatio,
         torchReliable: this.cameraHints.torchReliable,
         wrongLensDark,
       },

@@ -790,7 +790,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       placementEvidence: diag?.placementEvidence,
       acquisitionStage: hasUsableContact ? stab.stage : 'SEARCHING',
       acquisitionProgress: stab.progress,
-      photometry: diag?.photometry,
+      previewOptics: diag?.previewOptics,
       contactState,
       isFingerDetected: fingerConfirmed,
     });

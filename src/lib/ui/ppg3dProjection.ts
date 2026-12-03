@@ -1368,7 +1368,7 @@ export function buildPreviewWellScene(
     && source.videoWidth > 0 && source.videoHeight > 0;
   const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
   const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
-  const photo = p.diagnostics?.photometry;
+  const photo = p.diagnostics?.previewOptics;
   const view = deriveWellGuide({
     evidence,
     acquisitionStage: p.diagnostics?.acquisitionStage,

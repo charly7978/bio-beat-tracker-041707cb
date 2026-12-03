@@ -424,6 +424,26 @@ describe('visor de captura frontal', () => {
         expect(d.dh).toBeGreaterThanOrEqual(1);
       }
     });
+
+    it('al abrir con GUIDE_FLOOR (sin contacto aún), la ventana permite leer la instrucción y muestra el encuadre completo', () => {
+      const state = monitoringState();
+      state.props.diagnostics = {
+        acquisitionStage: 'SEARCHING',
+        placementEvidence: {
+          pressure: 'NONE', pressureScore: 0.5, seal: 0.01, alignment: 0,
+          placement: 'NO_FINGER', readiness: 'NO_CONTACT', pulsatility: 0,
+          centroid: { x: 0.5, y: 0.5 }, offset: { x: 0, y: 0 },
+          guidance: { action: 'REPOSITION' }, etiology: { cause: 'NO_CONTACT' },
+        },
+      } as unknown as PpgRenderState['props'];
+      const anim = { alpha: 1, expansion: 0.78, morph: 0 };
+      const scene = buildPreviewWellScene(state, source(), anim);
+      expect(scene.geo.quad.nearRight.x - scene.geo.quad.nearLeft.x).toBeGreaterThan(160);
+      const text = recordingContext();
+      drawPreviewWellText(text.ctx, scene);
+      expect(text.texts.length).toBeGreaterThanOrEqual(2);
+      expect(text.texts[0].text).toBe('APOYÁ PUNTA O YEMA');
+    });
   });
 
   describe('morfología anatómica del dedo y proyección 3D', () => {
@@ -793,26 +813,6 @@ describe('visor de captura frontal', () => {
       };
       expect(renderPulse(0)).toHaveLength(0);
       expect(renderPulse(1)).toHaveLength(1);
-    });
-
-    it('al abrir con GUIDE_FLOOR (sin contacto aún), la ventana permite leer la instrucción y muestra el encuadre completo', () => {
-      const state = monitoringState();
-      state.props.diagnostics = {
-        acquisitionStage: 'SEARCHING',
-        placementEvidence: {
-          pressure: 'NONE', pressureScore: 0.5, seal: 0.01, alignment: 0,
-          placement: 'NO_FINGER', readiness: 'NO_CONTACT', pulsatility: 0,
-          centroid: { x: 0.5, y: 0.5 }, offset: { x: 0, y: 0 },
-          guidance: { action: 'REPOSITION' }, etiology: { cause: 'NO_CONTACT' },
-        },
-      } as unknown as PpgRenderState['props'];
-      const anim = { alpha: 1, expansion: 0.78, morph: 0 };
-      const scene = buildPreviewWellScene(state, video(), anim);
-      expect(scene.geo.quad.nearRight.x - scene.geo.quad.nearLeft.x).toBeGreaterThan(160);
-      const text = recordingContext();
-      drawPreviewWellText(text.ctx, scene);
-      expect(text.texts.length).toBeGreaterThanOrEqual(2);
-      expect(text.texts[0].text).toBe('APOYÁ PUNTA O YEMA');
     });
   });
 });

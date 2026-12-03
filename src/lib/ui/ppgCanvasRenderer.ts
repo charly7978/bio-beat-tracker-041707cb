@@ -355,13 +355,10 @@ export interface PpgRenderProps {
     hasPulsatility?: boolean;
     acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
     acquisitionProgress?: number;
-    photometry?: {
-      sealRatio?: number;
-      tissueRed?: number;
-      clippedRatio?: number;
-      darkRatio?: number;
-      meanLuma?: number;
+    previewOptics?: {
       quadrantSeal?: readonly [number, number, number, number];
+      meanLuma?: number;
+      darkRatio?: number;
       torchReliable?: boolean;
       wrongLensDark?: boolean;
     };

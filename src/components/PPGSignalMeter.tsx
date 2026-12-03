@@ -87,7 +87,7 @@ export interface LivePreviewPlacement {
   placementEvidence?: FingerPlacementEvidence;
   acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
   acquisitionProgress?: number;
-  photometry?: NonNullable<PpgRenderProps['diagnostics']>['photometry'];
+  previewOptics?: NonNullable<PpgRenderProps['diagnostics']>['previewOptics'];
   contactState?: string;
   isFingerDetected?: boolean;
 }
@@ -559,7 +559,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             placementEvidence: livePlacement.placementEvidence ?? p.diagnostics?.placementEvidence,
             acquisitionStage: livePlacement.acquisitionStage ?? p.diagnostics?.acquisitionStage,
             acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
-            photometry: livePlacement.photometry ?? p.diagnostics?.photometry,
+            previewOptics: livePlacement.previewOptics ?? p.diagnostics?.previewOptics,
           }
         : p.diagnostics;
       const liveContactState = livePlacement?.contactState ?? p.contactState;
