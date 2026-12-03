@@ -24,6 +24,7 @@ import type { ContactState, ProcessedSignal } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
 import { useFacePulseChannel } from '@/hooks/useFacePulseChannel';
+import { useFacePulseEnabled } from '@/hooks/useFacePulseEnabled';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
@@ -185,7 +186,10 @@ const Index = () => {
   // Arranca solo cuando el dedo ya está en la cámara: pedir dos streams a la vez
   // al abrir el monitoreo hace competir a los getUserMedia por el hardware y la
   // trasera podía fallar. Con contacto confirmado, la trasera ya está establecida.
-  const faceActive = session.isMonitoring && !!lastSignal?.fingerDetected;
+  // La segunda cámara (frontal) es opt-in: en gama media duplica la carga del
+  // sensor/ISP y puede saturar el pipeline completo durante la medición.
+  const facePulseEnabled = useFacePulseEnabled();
+  const faceActive = session.isMonitoring && !!lastSignal?.fingerDetected && facePulseEnabled;
   const facePulse = useFacePulseChannel(faceActive);
   const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
   const routeSignal = router.handleSignalRealtime;
