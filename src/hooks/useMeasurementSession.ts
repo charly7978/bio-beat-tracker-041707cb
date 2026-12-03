@@ -10,7 +10,6 @@ import {
   setActiveProfile as setAuditProfile,
 } from '@/lib/sanity/sanityAuditLog';
 import type { CameraViewHandle } from '@/components/CameraView';
-import type { ValidationFrame } from '@/lib/acquisition/MeasurementWindowValidator';
 import { healthBridge } from '@/lib/capacitor/healthBridge';
 
 interface UseMeasurementSessionInput {
@@ -95,9 +94,7 @@ export function useMeasurementSession({
     normalPercent: number;
   } | null>(null);
   const [showResults, setLocalShowResults] = useState(false);
-  const [validationVerdict, setValidationVerdict] = useState<import('@/lib/acquisition/MeasurementWindowValidator').ValidationVerdict | null>(null);
 
-  const validationBufferRef = useRef<ValidationFrame[]>([]);
   const measurementTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
@@ -211,8 +208,6 @@ export function useMeasurementSession({
     enterFullScreen();
     setLocalShowResults(false);
     setLocalMeasurementSummary(null);
-    setValidationVerdict(null);
-    validationBufferRef.current = [];
     setElapsedTime(0);
     totalBeatsRef.current = 0;
     arrhythmiaBeatsRef.current = 0;
@@ -369,8 +364,6 @@ export function useMeasurementSession({
     isMonitoringRef.current = false;
     setLocalShowResults(false);
     setLocalMeasurementSummary(null);
-    setValidationVerdict(null);
-    validationBufferRef.current = [];
     setElapsedTime(0);
     setVitalSigns(createDefaultVitalSignsResult());
 
@@ -413,6 +406,6 @@ export function useMeasurementSession({
     handleReset,
     enterFullScreen,
     setLocalShowResults,
-    setLocalMeasurementSummary, validationVerdict,
+    setLocalMeasurementSummary,
   };
 }

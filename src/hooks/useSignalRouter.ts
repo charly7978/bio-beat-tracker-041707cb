@@ -178,7 +178,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   // Throttle timers
   const lastHrPushRef = useRef(0);
   const lastVitalsPushRef = useRef(0);
-  const lastSignalPushRef = useRef(0);
   const lastRrPushRef = useRef(0);
   const lastDiagPushRef = useRef(0);
   const beatMarkerTimerRef = useRef<number | null>(null);
@@ -219,12 +218,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     };
   }, []);
 
-  const applyLiveDisplaySmooth = useCallback((vitals: VitalSignsResult): VitalSignsResult => {
-    const shown = displayFilterRef.current.update(vitals);
-    displaySnapshotRef.current = shown;
-    return shown;
-  }, []);
-
   const resetFingerContactSession = useCallback(() => {
     processHeartBeat.reset();
     measurementLatchRef.current = createMeasurementSessionLatch();
@@ -256,7 +249,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     lastHrPushRef.current = 0;
     lastVitalsPushRef.current = 0;
     lastRrPushRef.current = 0;
-    lastSignalPushRef.current = 0;
     lastDiagPushRef.current = 0;
     morphologyBatchRef.current = [];
     morphologyStreamActiveRef.current = false;
@@ -1016,7 +1008,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     resetSessionRefs,
     setIsMonitoringRef,
     bpmSanityRef,
-    applyLiveDisplaySmooth,
   };
 }
 
