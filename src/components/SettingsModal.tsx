@@ -468,14 +468,14 @@ export function SettingsModal({
             <button
               onClick={onClose}
               aria-label="Cerrar ventana"
-              className="p-1.5 rounded-full bg-zinc-950 hover:bg-zinc-900 text-zinc-400 hover:text-white transition-colors"
+              className="settings-close p-1.5 rounded-full"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Tabs */}
-          <div className="flex border-t border-zinc-950 text-[10px] font-bold">
+          <div className="settings-tabs flex text-[10px] font-bold">
             <button
               onClick={() => setActiveTab('profile')}
               className={`flex-1 py-2 text-center transition-colors border-b-2 ${activeTab === 'profile' ? 'border-emerald-500 text-emerald-400 bg-emerald-500/5' : 'border-transparent text-zinc-500 hover:text-slate-300'}`}
@@ -508,14 +508,14 @@ export function SettingsModal({
 
           {/* TAB: PERFIL */}
           {activeTab === 'profile' && (
-            <div className="space-y-4 animate-in fade-in duration-200">
+            <div className="settings-tab-panel space-y-4">
               <div className="space-y-3">
                 <div className="flex items-center gap-1.5 text-zinc-400 text-[10px] font-bold uppercase tracking-wider">
                   <User className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Perfil Fisiológico Antropométrico</span>
                 </div>
 
-                <div className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-3.5 space-y-3.5">
+                <div className="settings-panel rounded-xl p-3.5 space-y-3.5">
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <label className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Edad (años)</label>
@@ -523,13 +523,13 @@ export function SettingsModal({
                         type="number"
                         value={age}
                         onChange={(e) => setAge(e.target.value)}
-                        className="w-full bg-black border border-zinc-900 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
+                        className="settings-input w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                         placeholder="35"
                       />
                     </div>
                     <div className="space-y-1">
                       <label className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Sexo Biológico</label>
-                      <div className="grid grid-cols-2 gap-1 bg-black p-0.5 rounded-lg border border-zinc-900">
+                      <div className="settings-well grid grid-cols-2 gap-1 p-0.5 rounded-lg">
                         <button
                           type="button"
                           onClick={() => setGender('male')}
@@ -555,7 +555,7 @@ export function SettingsModal({
                         type="number"
                         value={height}
                         onChange={(e) => setHeight(e.target.value)}
-                        className="w-full bg-black border border-zinc-900 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
+                        className="settings-input w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                         placeholder="172"
                       />
                     </div>
@@ -565,7 +565,7 @@ export function SettingsModal({
                         type="number"
                         value={weight}
                         onChange={(e) => setWeight(e.target.value)}
-                        className="w-full bg-black border border-zinc-900 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
+                        className="settings-input w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                         placeholder="70"
                       />
                     </div>
@@ -574,7 +574,7 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={handleSaveProfile}
-                    className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors flex items-center justify-center gap-1.5"
+                    className="settings-primary w-full py-2 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1.5"
                   >
                     <Check className="w-3.5 h-3.5" /> GUARDAR PERFIL
                   </button>
@@ -585,7 +585,7 @@ export function SettingsModal({
 
           {/* TAB: CALIBRACIÓN */}
           {activeTab === 'calibration' && (
-            <div className="space-y-4 animate-in fade-in duration-200">
+            <div className="settings-tab-panel space-y-4">
               <div className="space-y-3">
                 <div className="flex items-center gap-1.5 text-zinc-400 text-[10px] font-bold uppercase tracking-wider">
                   <Activity className="w-3.5 h-3.5 text-emerald-400" />
@@ -598,10 +598,10 @@ export function SettingsModal({
                   físicos con la temperatura de color y la presión de contacto medidas.
                 </p>
 
-                <div className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-3.5 space-y-3.5">
+                <div className="settings-panel rounded-xl p-3.5 space-y-3.5">
                   {lastValidResults ? (
                     <>
-                      <div className="bg-black/60 rounded-lg p-2.5 border border-zinc-900/40 text-[10px] space-y-1">
+                      <div className="settings-well rounded-lg p-2.5 text-[10px] space-y-1">
                         <span className="text-zinc-500 font-semibold block uppercase">Última lectura:</span>
                         <div className="flex justify-between text-white font-bold">
                           <span>
@@ -621,7 +621,7 @@ export function SettingsModal({
                               type="number"
                               value={refSys}
                               onChange={(e) => setRefSys(e.target.value)}
-                              className="w-full bg-black border border-zinc-900 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
+                              className="settings-input w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                               placeholder="120"
                             />
                           </div>
@@ -631,7 +631,7 @@ export function SettingsModal({
                               type="number"
                               value={refDia}
                               onChange={(e) => setRefDia(e.target.value)}
-                              className="w-full bg-black border border-zinc-900 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
+                              className="settings-input w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                               placeholder="80"
                             />
                           </div>
@@ -643,7 +643,7 @@ export function SettingsModal({
                             type="number"
                             value={refSpo2}
                             onChange={(e) => setRefSpo2(e.target.value)}
-                            className="w-full bg-black border border-zinc-900 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
+                            className="settings-input w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                             placeholder="98"
                           />
                         </div>
@@ -651,7 +651,7 @@ export function SettingsModal({
                         <button
                           type="button"
                           onClick={handleCalibrateReference}
-                          className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors flex items-center justify-center gap-1.5"
+                          className="settings-primary w-full py-2 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1.5"
                         >
                           <Activity className="w-3.5 h-3.5" /> CALIBRAR DISPOSITIVO
                         </button>
@@ -675,7 +675,7 @@ export function SettingsModal({
                   <span>Calibraciones Activas</span>
                 </div>
 
-                <div className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-3.5 space-y-2 text-[10px] font-semibold text-zinc-400">
+                <div className="settings-panel rounded-xl p-3.5 space-y-2 text-[10px] font-semibold text-zinc-400">
                   <div className="flex justify-between items-center py-1 border-b border-zinc-900/50">
                     <span>Presión Arterial (BP)</span>
                     {CalibrationManager.getInstance().getCalibrationInfo('BP').available ? (
@@ -699,12 +699,12 @@ export function SettingsModal({
 
           {/* TAB: HISTORIAL */}
           {activeTab === 'history' && (
-            <div className="space-y-4 animate-in fade-in duration-200">
+            <div className="settings-tab-panel space-y-4">
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={handleExportCSV}
-                  className="flex-1 py-2 rounded-xl bg-zinc-950 border border-zinc-900 hover:bg-zinc-900 text-white font-bold text-xs transition-all flex items-center justify-center gap-2"
+                  className="settings-secondary flex-1 py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-2"
                 >
                   <Activity className="w-4 h-4 text-amber-300" /> EXPORTAR CSV
                 </button>
@@ -729,7 +729,7 @@ export function SettingsModal({
                       minute: '2-digit',
                     });
                     return (
-                      <div key={m.id} className="bg-zinc-950/60 border border-zinc-900/40 rounded-xl p-3 space-y-2 relative">
+                      <div key={m.id} className="settings-panel rounded-xl p-3 space-y-2 relative">
                         <div className="flex justify-between items-center">
                           <span className="text-[10px] text-zinc-500 font-bold uppercase">{dateStr}</span>
                           {m.isCloud ? (
@@ -739,15 +739,15 @@ export function SettingsModal({
                           )}
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-center">
-                          <div className="bg-black/40 rounded-lg py-1 border border-zinc-950">
+                          <div className="settings-well rounded-lg py-1">
                             <span className="text-zinc-500 text-[8px] block font-bold">PULSO</span>
                             <span className="text-white text-xs font-bold">{m.heart_rate || '--'} <span className="text-[8px] text-zinc-400">bpm</span></span>
                           </div>
-                          <div className="bg-black/40 rounded-lg py-1 border border-zinc-950">
+                          <div className="settings-well rounded-lg py-1">
                             <span className="text-zinc-500 text-[8px] block font-bold">SpO₂</span>
                             <span className="text-white text-xs font-bold">{m.spo2 || '--'}<span className="text-[8px] text-zinc-400">%</span></span>
                           </div>
-                          <div className="bg-black/40 rounded-lg py-1 border border-zinc-950">
+                          <div className="settings-well rounded-lg py-1">
                             <span className="text-zinc-500 text-[8px] block font-bold">PRESIÓN</span>
                             <span className="text-white text-xs font-bold">
                               {m.systolic && m.diastolic ? `${m.systolic}/${m.diastolic}` : '--'}
@@ -769,9 +769,9 @@ export function SettingsModal({
 
           {/* TAB: CUENTA Y SINCRONIZACIÓN */}
           {activeTab === 'account' && (
-            <div className="space-y-4 animate-in fade-in duration-200">
+            <div className="settings-tab-panel space-y-4">
               {currentUser ? (
-                <div className="bg-zinc-950/60 border border-zinc-900/50 rounded-xl p-4 space-y-4 text-center">
+                <div className="settings-panel rounded-xl p-4 space-y-4 text-center">
                   <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mx-auto">
                     <Check className="w-6 h-6 text-emerald-400" />
                   </div>

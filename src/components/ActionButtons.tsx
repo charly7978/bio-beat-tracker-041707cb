@@ -24,7 +24,7 @@ export function ActionButtons({ isMonitoring, onStartMeasurement, onOpenStabiliz
         onClick={onStartMeasurement}
         className={`group flex items-center justify-center gap-2 font-bold text-xs tracking-widest uppercase transition-all duration-200 border-r border-white/5 active:scale-[0.98] ${
           isMonitoring
-            ? 'bg-red-500/15 hover:bg-red-500/25 text-red-400'
+            ? 'is-recording bg-red-500/15 hover:bg-red-500/25 text-red-400'
             : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400'
         }`}
       >
