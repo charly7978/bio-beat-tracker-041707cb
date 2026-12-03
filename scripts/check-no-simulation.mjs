@@ -86,7 +86,10 @@ const malformedMarkers = [];
 for (const file of walk(ROOT)) {
   const text = readFileSync(file, "utf8");
   const lines = text.split(/\r?\n/);
-  const fileRel = relative(".", file);
+  // Normalizar a '/' : en Windows relative() devuelve '\\' y la allowlist
+  // (rutas POSIX) nunca coincidiría, haciendo el guardrail inconsistente
+  // entre máquina local y CI (Linux).
+  const fileRel = relative(".", file).replace(/\\/g, "/");
   lines.forEach((line, i) => {
     const marker = inlineMarkerValid(line);
     if (marker.present) {

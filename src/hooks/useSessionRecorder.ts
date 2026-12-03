@@ -3,9 +3,9 @@ import type { ProcessedSignal } from '@/types/signal';
 import { SessionRecorder } from '@/lib/recording/sessionRecording';
 import { flushRecordings, isSessionRecordingEnabled, queueRecording } from '@/lib/recording/recordingUpload';
 import { createLogger } from '@/utils/logger';
+import { APP_VERSION } from '@/config/appInfo';
 
 const log = createLogger('SessionRecorder');
-const APP_VERSION = '1.0.0';
 /** Cuadro en el que se toma la foto de la configuración real de cámara. */
 const CAMERA_SNAPSHOT_ROW = 90;
 

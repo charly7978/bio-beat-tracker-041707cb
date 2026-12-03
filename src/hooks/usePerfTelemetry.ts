@@ -3,11 +3,11 @@ import { ppgPerf } from '@/utils/logger';
 import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
 import { bufferSnapshot, drainBuffer, deleteIds } from '@/lib/perf/indexedDbBuffer';
+import { APP_VERSION } from '@/config/appInfo';
 
 type PerfSnapshotInsert = Database['public']['Tables']['perf_snapshots']['Insert'];
 
 const CONSENT_KEY = 'perf_telemetry_consent';
-const APP_VERSION = '1.0.0';
 
 export function getPerfConsent(): boolean {
   try { return localStorage.getItem(CONSENT_KEY) === '1'; } catch { return false; }
