@@ -502,3 +502,70 @@ describe('fingerprintRidges — forma determinista y registrable', () => {
   });
 });
 
+describe('deriveWellGuide — guía responsiva y sin zonas ciegas', () => {
+  it('contacto parcial descentrado con presión LIGHT y acción CENTER entra en ALIGN con fantasma y dirección', () => {
+    const v = view({
+      acquisitionStage: 'STABILIZING',
+      evidence: evidence({
+        placement: 'EDGE',
+        readiness: 'ALIGNING',
+        pressure: 'LIGHT',
+        seal: 0.22,
+        centroid: { x: 0.85, y: 0.5 },
+        guidance: { ...evidence().guidance, action: 'CENTER' },
+      }),
+    });
+    expect(v.phase).toBe('ALIGN');
+    expect(v.ghostVisible).toBe(true);
+    expect(v.directionHint).toBe('← IZQ');
+    expect(v.detail).toContain('← IZQ');
+  });
+
+  it('toque en el borde durante SEARCH activa de inmediato el fantasma y el vector al centro', () => {
+    const v = view({
+      acquisitionStage: 'SEARCHING',
+      evidence: evidence({
+        placement: 'NO_FINGER',
+        readiness: 'NO_CONTACT',
+        seal: 0.05,
+        centroid: { x: 0.15, y: 0.8 },
+        guidance: { ...evidence().guidance, action: 'REPOSITION' },
+      }),
+    });
+    expect(v.phase).toBe('SEARCH');
+    expect(v.ghostVisible).toBe(true);
+    expect(v.directionHint).toBe('↗ ARR·DER');
+    expect(v.detail).toContain('BORDE');
+  });
+
+  it('oscuridad total con flash confirmado activo advierte sobre lente auxiliar cubierta', () => {
+    const v = view({
+      torchReliable: true,
+      wrongLensDark: true,
+      evidence: evidence({
+        placement: 'NO_FINGER',
+        readiness: 'NO_CONTACT',
+        seal: 0.01,
+        etiology: { ...evidence().etiology, cause: 'UNDEREXPOSED', action: 'FIX_LIGHT' },
+      }),
+    });
+    expect(v.wrongLensDark).toBe(true);
+    expect(v.instruction).toBe('OTRA LENTE CUBIERTA');
+    expect(v.detail).toMatch(/FLASH/);
+  });
+
+  it('SETTLING expone el porcentaje real de estabilización en el detalle', () => {
+    const v = view({
+      acquisitionStage: 'STABILIZING',
+      acquisitionProgress: 0.65,
+      evidence: evidence({
+        readiness: 'ALIGNING',
+        placement: 'CENTERED',
+        guidance: { ...evidence().guidance, action: 'HOLD' },
+      }),
+    });
+    expect(v.phase).toBe('SETTLING');
+    expect(v.detail).toBe('ESTABILIZANDO · 65%');
+  });
+});
+

@@ -495,6 +495,35 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
       for (let i = 0; i < 20; i++) fingerOut = roi.processFrame(finger, 3);
       expect(fingerOut.tissueRatio).toBeGreaterThan(0.9);
     });
+
+    it('detecta tejido en el borde periférico de un cuadro 16:9 y reporta sellado por cuadrante', () => {
+      const roi = new AdaptivePixelRoi();
+      // 320x180: scanSide centrado = 147px (x=86..233). Un dedo en x=0..50 queda
+      // fuera del recorte central inicial; el localizador de cuadro completo debe
+      // detectarlo de inmediato, reportar cuadrantes izquierdos cubiertos y atraer el ROI.
+      const edgeFinger = makeFrame(320, 180, (x) =>
+        x < 50 ? [190, 85, 65] : [120, 120, 120],
+      );
+      const first = roi.processFrame(edgeFinger, 3);
+      expect(first.centroidX).toBeLessThan(0.25);
+      expect(first.tissueRatio).toBeGreaterThan(0.1);
+      expect(first.quadrantSeal[0]).toBeGreaterThan(0.2); // TL
+      expect(first.quadrantSeal[2]).toBeGreaterThan(0.2); // BL
+      expect(first.quadrantSeal[1]).toBe(0); // TR
+      expect(first.quadrantSeal[3]).toBe(0); // BR
+      expect(first.trackedX).toBeLessThan(0.45);
+    });
+
+    it('mide luminancia media y oscuridad total del cuadro para diagnóstico de lente', () => {
+      const roi = new AdaptivePixelRoi();
+      const dark = roi.processFrame(makeFrame(160, 90, () => [4, 3, 2]), 3);
+      expect(dark.fullDarkRatio).toBe(1);
+      expect(dark.meanLuma).toBeLessThan(10);
+
+      const bright = roi.processFrame(makeFrame(160, 90, () => [180, 180, 180]), 3);
+      expect(bright.fullDarkRatio).toBe(0);
+      expect(bright.meanLuma).toBeGreaterThan(170);
+    });
   });
 });
 

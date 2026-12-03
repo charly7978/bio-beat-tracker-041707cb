@@ -1,4 +1,4 @@
-﻿export type ContactState = 'NO_CONTACT' | 'UNSTABLE_CONTACT' | 'STABLE_CONTACT';
+export type ContactState = 'NO_CONTACT' | 'UNSTABLE_CONTACT' | 'STABLE_CONTACT';
 
 export type FingerPlacementMode = 'tip' | 'pad' | 'hybrid';
 

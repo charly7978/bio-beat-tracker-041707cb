@@ -330,4 +330,19 @@ describe('fingerPlacementEvidence — veredicto READY de la ventana', () => {
     const evidence = feed(30, { ...GOOD, capture: 'SATURATED' });
     expect(evidence.readiness).not.toBe('READY');
   });
+
+  it('contacto parcial descentrado prioriza alinear sobre pedir más presión', () => {
+    const evidence = feed(30, {
+      sealRatio: 0.24,
+      perfusedFraction: 0.3,
+      centroidX: 0.88,
+      centroidY: 0.22,
+      perfusionIndex: 0.001,
+      dcLevel: 110,
+      roiRedCv: 0.025,
+    });
+    expect(evidence.pressure).toBe('LIGHT');
+    expect(evidence.etiology.action).toBe('CENTER');
+    expect(evidence.readiness).toBe('ALIGNING');
+  });
 });

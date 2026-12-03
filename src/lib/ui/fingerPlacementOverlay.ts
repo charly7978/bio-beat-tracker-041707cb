@@ -354,7 +354,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   if (phase === 'SETTLING') {
     if (wrongLensDark) {
       instruction = 'OTRA LENTE CUBIERTA';
-      detail = 'DESLIZÁ A LA LENTE JUNTO AL FLASH';
+      detail = 'MOVÉ AL LENTE CON FLASH';
     } else if (evidence.etiology.cause === 'MOTION') {
       instruction = 'APOYA LA MANO';
       detail = 'RECUPERANDO SEÑAL';
@@ -1032,8 +1032,14 @@ export function drawWellGuideText(
   ctx.fillText(view.instruction, anchor.x, anchor.y);
 
   // Punto de estado: el color no es el único canal (posición + texto lo dicen).
-  ctx.font = `${OV.TEXT_SUB}px ${font}`;
-  const detailW = ctx.measureText(view.detail).width;
+  let detailSize = OV.TEXT_SUB;
+  ctx.font = `${detailSize}px ${font}`;
+  let detailW = ctx.measureText(view.detail).width;
+  while (detailW > maxW && detailSize > 9.5) {
+    detailSize -= 0.5;
+    ctx.font = `${detailSize}px ${font}`;
+    detailW = ctx.measureText(view.detail).width;
+  }
   if (detailW <= maxW) {
     const dotY = anchor.y + 11;
     ctx.beginPath();
