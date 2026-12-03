@@ -3,7 +3,6 @@ import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 import type { PressureVerdict } from '@/lib/finger/fingerPlacementEvidence';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { logWarn } from './logger';
-import { clamp01 } from './math';
 
 const HAPTICS_SCOPE = 'Haptics';
 
@@ -111,6 +110,10 @@ export interface PressureHapticCue {
   nativeStyle: ImpactStyle;
   /** Repeticiones del impacto nativo (la severidad escala el número). */
   nativeRepeats: number;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 /**

@@ -27,7 +27,6 @@
  */
 
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { clamp01 } from '@/utils/math';
 
 const P = VITAL_THRESHOLDS.CARDIAC_MODE;
 const SCAN_FRACTION = VITAL_THRESHOLDS.FINGER.ROI_SIZE_FRACTION;
@@ -91,6 +90,10 @@ export interface CardiacModeReading {
   sustainedMs: number;
   guidance: CardiacModeGuidance;
   tileWeights: Float32Array;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 function ramp(v: number, lo: number, hi: number): number {

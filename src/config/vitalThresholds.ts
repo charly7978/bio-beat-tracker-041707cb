@@ -894,7 +894,10 @@ export const VITAL_THRESHOLDS = {
     HR_PUSH_THROTTLE_MS: 80,
     VITALS_PUSH_THROTTLE_MS: 300,
     RR_PUSH_THROTTLE_MS: 250,
+    SIGNAL_PUSH_THROTTLE_MS: 16,
     DIAG_PUSH_THROTTLE_MS: 200,
+    FACE_PUSH_THROTTLE_MS: 100,
+    DUAL_STREAM_PUSH_THROTTLE_MS: 250,
     /** Duración del marcador de latido en UI (ms) */
     BEAT_MARKER_MS: 300,
     /** Cooldown entre toasts de señal sospechosa (ms) */
@@ -905,12 +908,15 @@ export const VITAL_THRESHOLDS = {
     /** Escala y piso del PI mínimo aplicados en evaluateMeasurementReadiness */
     PI_MIN_READINESS_SCALE: 0.18,
     PI_MIN_READINESS_FLOOR: 0.04,
+    /** Confianza mínima de fusión dual-stream para usar su BPM de consenso (0–100) */
+    FUSION_CONSENSUS_MIN_CONF: 60,
     /** Confianza mínima del ensemble para alimentar arritmia desde el router */
     ARRHYTHMIA_MIN_CONF: 0.15,
   },
 };
 
 export const CALIBRATION_CONFIG = {
-  /** Vigencia de un perfil de calibración (días). */
+  SPO2_REQUIRED_SAMPLES: 15,
+  BP_REQUIRED_SAMPLES: 25,
   EXPIRATION_DAYS: 30,
 };

@@ -60,7 +60,6 @@
  */
 
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { clamp, clamp01 } from '@/utils/math';
 
 const P = VITAL_THRESHOLDS.PRESSURE;
 
@@ -168,6 +167,14 @@ export interface TransmuralModelState {
   state: TransmuralState;
   candidate: TransmuralState;
   candidateRun: number;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? clamp(v, 0, 1) : 0;
 }
 
 export function createTransmuralState(): TransmuralModelState {

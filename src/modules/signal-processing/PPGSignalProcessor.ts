@@ -41,7 +41,6 @@ import {
   type FingerPlacementEvidence,
 } from '../../lib/finger/fingerPlacementEvidence';
 import type { CaptureCondition } from '../../lib/pressure/signalEtiology';
-import { buildChannelQualityField } from '../../lib/measurement/channelQualityField';
 import {
   isExposureFlickerNotFingerPulse,
   isOpenFlashWithoutContact,
@@ -212,8 +211,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private epochBegunAtMs = 0;
   private contactLosses = 0;
   private lastCutCause = 'NONE';
-  /** Desglose por causa: cuántos cortes y cuánta señal invalidada acumula cada uno. */
-  private cutCauses: Record<string, { count: number; totalMs: number }> = {};
   private lastSpatialEpoch: number | null = null;
   private lastCameraRevision: number | null = null;
   private analysisValid = false;
@@ -272,7 +269,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   // IMU / Motion
   private motionScore = 0;
-
+  private motionListenerActive = false;
   private lastAcceleration = { x: 0, y: 0, z: 0 };
   /** Aceleración sin gravedad de la última muestra IMU (referencia del cancelador). */
   private readonly linearAccel = { x: 0, y: 0, z: 0 };
@@ -350,11 +347,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     if (this.isProcessing) return;
     this.isProcessing = true;
     this.initialize();
+    this.startMotionListener();
   }
 
   stop(): void {
     this.isProcessing = false;
-    this.resetMotionAcquisition();
+    this.stopMotionListener();
   }
 
   async calibrate(): Promise<boolean> {
@@ -1273,7 +1271,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private setNoContact(hardReset: boolean): void {
     if (this.fingerDetected) {
       this.contactLosses++;
-      this.recordCutCause('CONTACT_LOST', 0);
       log.warn(
         `CORTE CONTACT_LOST #${this.contactLosses}: sello=${(this.lastPlacementEvidence?.seal ?? 0).toFixed(2)} ` +
         `cob=${this.smoothedCoverage.toFixed(2)} rojo=${this.smoothedRed.toFixed(0)} verde=${this.smoothedGreen.toFixed(0)} ` +
@@ -1469,10 +1466,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         opticalSource: this.analysisReason === 'SPATIAL_TRANSFER'
           ? `region:${roi.spatialObservation.transfer?.groupId ?? 'unknown'}` : 'global',
         model: roi.spatialObservation.continuityModel,
-        cuts: { segmentBreaks: this.segmentBreaks, contactLosses: this.contactLosses, lastCause: this.lastCutCause,
-          byCause: Object.fromEntries(
-            Object.entries(this.cutCauses).map(([cause, s]) => [cause, { ...s }]),
-          ) } },
+        cuts: { segmentBreaks: this.segmentBreaks, contactLosses: this.contactLosses, lastCause: this.lastCutCause } },
       placementEvidence: this.lastPlacementEvidence ?? undefined,
       cardiacMode: field
         ? {
@@ -1513,15 +1507,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       sealRatio: roi.sealRatio,
       perfusedFraction: roi.perfusedFraction,
       photometry: { sealRatio: roi.sealRatio, tissueRed: roi.tissueRed, clippedRatio: roi.clippedRatio },
-      channelField: buildChannelQualityField({
-        timestamp: this.lastAcquisitionTimestampMs,
-        ac: { red: this.redAC, green: this.greenAC, blue: this.blueAC },
-        dc: { red: this.redDC, green: this.greenDC, blue: this.blueDC },
-        periodicity: this.cachedPeriodicity,
-        motion: Math.max(this.motionScore, this.signalMotionScore),
-        coverage: coverageRatio,
-        saturation: roi.clippedRatio,
-      }),
       placementMode: extras?.placementMode,
       placementHint: extras?.placementHint,
       status,
@@ -1583,17 +1568,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
    * el log y en los diagnósticos, para poder leer en una medición real qué la
    * provocó (no es una puerta: no cambia ninguna decisión).
    */
-  private recordCutCause(cause: string, durationMs: number): void {
-    const entry = (this.cutCauses[cause] ??= { count: 0, totalMs: 0 });
-    entry.count++;
-    entry.totalMs += Math.max(0, durationMs);
-  }
-
   private noteCut(cause: string, durationMs: number): void {
     if (this.contactState === 'NO_CONTACT') return;
     this.segmentBreaks++;
     this.lastCutCause = cause;
-    this.recordCutCause(cause, durationMs);
     log.warn(
       `CORTE ${cause} #${this.segmentBreaks}: ${durationMs.toFixed(0)}ms estado=${this.contactState} ` +
       `mov=${Math.max(this.motionScore, this.signalMotionScore).toFixed(2)} cob=${this.smoothedCoverage.toFixed(2)}`,
@@ -1815,7 +1793,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.segmentBreaks = 0;
     this.contactLosses = 0;
     this.lastCutCause = 'NONE';
-    this.cutCauses = {};
     this.pixelRoi.reset();
     this.cardiacMode.reset();
     this.cardiacModeReading = null;
@@ -1970,6 +1947,16 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.motionScore = this.motionScore * 0.85 + rawScore * 0.15;
   }
 
+  private handleMotionEvent = (event: DeviceMotionEvent) => {
+    this.ingestMotionSample({
+      timestampMs: event.timeStamp,
+      timeOriginMs: performance.timeOrigin,
+      clockDomain: 'page-performance',
+      accelerationIncludingGravity: event.accelerationIncludingGravity,
+      rotationRate: event.rotationRate,
+    });
+  };
+
   /** Lectura acotada a una ventana fresca en el mismo reloj que los frames. */
   getAccelRespirationEstimate(nowMs: number): { rpm: number; quality: number } | null {
     const cfg = IMU_RESPIRATION_DEFAULTS;
@@ -2025,6 +2012,38 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         ? { rpm, quality }
         : null;
     return this.accelRespEstimate;
+  }
+
+  private startMotionListener(): void {
+    if (this.motionListenerActive) return;
+    // No-op in Web Worker: motion arrives via postMessage
+    if (typeof window === 'undefined') return;
+    try {
+      if (typeof DeviceMotionEvent !== 'undefined') {
+        const dme = DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> };
+        if (typeof dme.requestPermission === 'function') {
+          dme.requestPermission()
+            .then((state: string) => {
+              if (state === 'granted') {
+                window.addEventListener('devicemotion', this.handleMotionEvent, { passive: true });
+                this.motionListenerActive = true;
+              }
+            })
+            .catch(() => { log.warn('DeviceMotion permission denied'); });
+        } else {
+          window.addEventListener('devicemotion', this.handleMotionEvent, { passive: true });
+          this.motionListenerActive = true;
+        }
+      }
+    } catch { log.debug('DeviceMotion not supported on this device'); }
+  }
+
+  private stopMotionListener(): void {
+    if (this.motionListenerActive && typeof window !== 'undefined') {
+      window.removeEventListener('devicemotion', this.handleMotionEvent);
+    }
+    this.motionListenerActive = false;
+    this.resetMotionAcquisition();
   }
 
   // clamp() importado desde utils/math.ts

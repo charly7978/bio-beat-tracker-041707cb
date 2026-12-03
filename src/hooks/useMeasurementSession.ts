@@ -6,7 +6,11 @@ import { inferCameraRuntimeHints } from '@/lib/device/cameraDeviceProfile';
 import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsResult';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import {
+  setActiveProfile as setAuditProfile,
+} from '@/lib/sanity/sanityAuditLog';
 import type { CameraViewHandle } from '@/components/CameraView';
+import type { ValidationFrame } from '@/lib/acquisition/MeasurementWindowValidator';
 import { healthBridge } from '@/lib/capacitor/healthBridge';
 
 interface UseMeasurementSessionInput {
@@ -50,6 +54,7 @@ interface UseMeasurementSessionInput {
   lastArrhythmiaData: React.MutableRefObject<{ timestamp: number; rmssd: number; rrVariation: number } | null>;
   isMonitoringRef: React.MutableRefObject<boolean>;
   lastSignal: import('@/types/signal').ProcessedSignal | null;
+  sanityProfileId: string;
   getBackpressureConfig: () => import('@/lib/perf/backpressureConfig').BackpressureConfig;
   setHeartBeatRuntimeHints: (hints: import('@/lib/device/cameraDeviceProfile').CameraRuntimeHints) => void;
 }
@@ -76,6 +81,7 @@ export function useMeasurementSession({
   lastArrhythmiaData,
   isMonitoringRef,
   lastSignal,
+  sanityProfileId,
   getBackpressureConfig: _getBackpressureConfig,
   setHeartBeatRuntimeHints,
 }: UseMeasurementSessionInput) {
@@ -89,10 +95,11 @@ export function useMeasurementSession({
     normalPercent: number;
   } | null>(null);
   const [showResults, setLocalShowResults] = useState(false);
+  const [validationVerdict, setValidationVerdict] = useState<import('@/lib/acquisition/MeasurementWindowValidator').ValidationVerdict | null>(null);
 
+  const validationBufferRef = useRef<ValidationFrame[]>([]);
   const measurementTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
-  const wakeLockRequestRef = useRef(0);
 
   const monitoringStartedAtRef = useRef<number>(0);
 
@@ -114,15 +121,9 @@ export function useMeasurementSession({
 
   // Wake lock
   const requestWakeLock = useCallback(async () => {
-    if (!wakeLockRef.current && 'wakeLock' in navigator && navigator.wakeLock) {
-      const requestId = ++wakeLockRequestRef.current;
+    if ('wakeLock' in navigator && navigator.wakeLock) {
       try {
-        const lock = await navigator.wakeLock.request('screen');
-        if (requestId !== wakeLockRequestRef.current) {
-          void lock.release().catch(() => undefined);
-          return;
-        }
-        wakeLockRef.current = lock;
+        wakeLockRef.current = await navigator.wakeLock.request('screen');
       } catch {
         logWarn('useMeasurementSession', 'WakeLock request failed');
       }
@@ -130,9 +131,8 @@ export function useMeasurementSession({
   }, []);
 
   const releaseWakeLock = useCallback(() => {
-    wakeLockRequestRef.current++;
     if (wakeLockRef.current) {
-      void wakeLockRef.current.release().catch(() => undefined);
+      wakeLockRef.current.release();
       wakeLockRef.current = null;
     }
   }, []);
@@ -154,7 +154,6 @@ export function useMeasurementSession({
     };
 
     if (isMonitoring) {
-      void requestWakeLock();
       document.body.addEventListener('touchmove', preventScroll, { passive: false });
       document.body.addEventListener('scroll', preventScroll, { passive: false });
     }
@@ -212,6 +211,8 @@ export function useMeasurementSession({
     enterFullScreen();
     setLocalShowResults(false);
     setLocalMeasurementSummary(null);
+    setValidationVerdict(null);
+    validationBufferRef.current = [];
     setElapsedTime(0);
     totalBeatsRef.current = 0;
     arrhythmiaBeatsRef.current = 0;
@@ -220,6 +221,7 @@ export function useMeasurementSession({
     startProcessing();
     setIsCameraOn(true);
     setIsMonitoring(true);
+    requestWakeLock();
 
     if (measurementTimerRef.current) {
       clearInterval(measurementTimerRef.current);
@@ -228,10 +230,12 @@ export function useMeasurementSession({
       setElapsedTime(prev => prev + 1);
     }, 1000);
 
+    setAuditProfile(sanityProfileId);
+
     startCalibration();
     resetFingerContactSession();
     setHeartBeatRuntimeHints(inferCameraRuntimeHints());
-  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, setHeartBeatRuntimeHints, totalBeatsRef, arrhythmiaBeatsRef, resetFingerContactSession]);
+  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, requestWakeLock, sanityProfileId, setHeartBeatRuntimeHints, totalBeatsRef, arrhythmiaBeatsRef, resetFingerContactSession]);
 
   // === CUANDO LA CÁMARA ESTÁ LISTA ===
   const handleStreamReady = useCallback((stream: MediaStream) => {
@@ -365,6 +369,8 @@ export function useMeasurementSession({
     isMonitoringRef.current = false;
     setLocalShowResults(false);
     setLocalMeasurementSummary(null);
+    setValidationVerdict(null);
+    validationBufferRef.current = [];
     setElapsedTime(0);
     setVitalSigns(createDefaultVitalSignsResult());
 
@@ -374,17 +380,6 @@ export function useMeasurementSession({
     setRRIntervals([]);
     lastArrhythmiaData.current = null;
   }, [cameraStream, stopFrameLoop, stopProcessing, fullResetVitalSigns, resetHeartBeat, resetSessionRefs, isMonitoringRef, setHeartbeatSignal, setBeatMarker, setRRIntervals, lastArrhythmiaData, setVitalSigns]);
-
-  // CameraView emits this only when camera startup fails. Cancel the attempted
-  // session without finalizing or persisting a measurement that never started.
-  useEffect(() => {
-    if (!isMonitoring) return;
-    const handleCameraError = () => {
-      if (isMonitoringRef.current) handleReset();
-    };
-    window.addEventListener('camera-error', handleCameraError);
-    return () => window.removeEventListener('camera-error', handleCameraError);
-  }, [isMonitoring, isMonitoringRef, handleReset]);
 
   // Auto-finalizar a los 90 segundos
   useEffect(() => {
@@ -418,6 +413,6 @@ export function useMeasurementSession({
     handleReset,
     enterFullScreen,
     setLocalShowResults,
-    setLocalMeasurementSummary,
+    setLocalMeasurementSummary, validationVerdict,
   };
 }

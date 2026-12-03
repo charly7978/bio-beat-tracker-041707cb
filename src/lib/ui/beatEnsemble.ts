@@ -1,6 +1,5 @@
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import { isPhysiologicalRR } from '@/utils/physio';
-import { median } from '@/utils/stats';
 import { traceMeasuredPath } from './measuredTrace';
 import type { PpgRenderState } from './ppgCanvasRenderer';
 
@@ -52,6 +51,12 @@ export const BEAT_ENSEMBLE = {
   /** Muestras mínimas para dibujar un latido. */
   MIN_SAMPLES: 5,
 } as const;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
 
 export function collectBeatEnsemble(
   points: readonly EnsemblePoint[],

@@ -1,6 +1,7 @@
 /**
  * Etiquetas de presentación del pulso óptico; no acreditan diagnósticos ECG.
  */
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { isPhysiologicalRR, calculateHRV } from '@/utils/physio';
 
 export type ClinicalLevel = 'normal' | 'warn' | 'danger' | 'dim';
@@ -9,6 +10,9 @@ export interface ClinicalLabel {
   text: string;
   level: ClinicalLevel;
 }
+
+const HR = VITAL_THRESHOLDS.HR;
+const SPO2 = VITAL_THRESHOLDS.SPO2;
 
 export function hrZoneLabel(bpm: number): ClinicalLabel {
   if (bpm <= 0) return { text: '—', level: 'dim' };
@@ -34,6 +38,52 @@ export function bpZoneLabel(sys: number, dia: number): ClinicalLabel {
   if (sys >= 130 || dia >= 80) return { text: 'EST. ≥130/80', level: 'warn' };
   if (sys < 90 || dia < 60) return { text: 'EST. <90/60', level: 'warn' };
   return { text: 'EST. EN RANGO', level: 'normal' };
+}
+
+export function formatContactState(state?: string): string {
+  switch (state) {
+    case 'STABLE_CONTACT':
+      return 'CONTACTO ESTABLE';
+    case 'UNSTABLE_CONTACT':
+      return 'CONTACTO INESTABLE';
+    case 'NO_CONTACT':
+      return 'SIN CONTACTO';
+    default:
+      return state?.replace(/_/g, ' ') ?? '—';
+  }
+}
+
+export function formatAcquisitionStatus(status?: string): string {
+  if (!status) return '—';
+  return status.replace(/_/g, ' ');
+}
+
+export function formatArrhythmiaStatus(status?: string, count = 0): string {
+  if (!status || status === 'NORMAL' || status === 'SINUS_RHYTHM') {
+    return count > 0 ? `PULSO · ${count} eventos marcados` : 'SIN EVENTOS MARCADOS';
+  }
+  return `${status.replace(/_/g, ' ')}${count > 0 ? ` · ${count}` : ''}`;
+}
+
+export function levelColor(level: ClinicalLevel): string {
+  switch (level) {
+    case 'normal':
+      return '#22c55e';
+    case 'warn':
+      return '#f59e0b';
+    case 'danger':
+      return '#ef4444';
+    default:
+      return 'rgba(148, 163, 184, 0.75)';
+  }
+}
+
+export function isHrInRange(bpm: number): boolean {
+  return bpm >= HR.MIN && bpm <= HR.MAX;
+}
+
+export function isSpo2InRange(spo2: number): boolean {
+  return spo2 >= SPO2.MIN_VALID && spo2 <= SPO2.MAX_VALID;
 }
 
 export interface RhythmPanelInfo {
@@ -110,4 +160,16 @@ export function buildRhythmPanel(
     level: 'normal',
     irregularityPct: irr,
   };
+}
+
+export function ibiSegmentLabel(ibiMs: number, meanIbiMs?: number): ClinicalLabel {
+  if (!isPhysiologicalRR(ibiMs)) return { text: '—', level: 'dim' };
+  const ms = Math.round(ibiMs);
+  if (!meanIbiMs || !isPhysiologicalRR(meanIbiMs)) {
+    return { text: `${ms} ms`, level: 'normal' };
+  }
+  const diffPct = (Math.abs(ibiMs - meanIbiMs) / meanIbiMs) * 100;
+  if (diffPct >= 25) return { text: `${ms} ms IRREG`, level: 'danger' };
+  if (diffPct >= 15) return { text: `${ms} ms VAR`, level: 'warn' };
+  return { text: `${ms} ms`, level: 'normal' };
 }

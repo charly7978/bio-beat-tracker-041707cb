@@ -22,7 +22,12 @@ import { VitalDisplayFilter } from '@/lib/measurement/displaySmoothing';
 import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsResult';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { VitalsSanityChecker } from '@/lib/sanity/vitalsSanity';
-import { resolveProfile } from '@/lib/sanity/sanityProfiles';
+import {
+  getActiveProfileId,
+  getCustomOverrides,
+  resolveProfile,
+} from '@/lib/sanity/sanityProfiles';
+import { recordVerdict as recordAuditVerdict } from '@/lib/sanity/sanityAuditLog';
 import { toast } from '@/hooks/use-toast';
 import { triggerArrhythmiaHaptic, triggerPressureHaptic } from '@/utils/haptics';
 import type { PressureVerdict } from '@/lib/finger/fingerPlacementEvidence';
@@ -148,7 +153,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const morphologyBatchRef = useRef<TimedSignalSample[]>([]);
   const morphologyStreamActiveRef = useRef(false);
   const unstableFrameCounter = useRef<number>(0);
-  const noContactClearedRef = useRef(false);
   const measurementLatchRef = useRef(createMeasurementSessionLatch());
   const lastRrSnapshotRef = useRef<{ intervals: number[]; lastPeakTime: number | null } | null>(null);
   const lastGoodBpmRef = useRef(0);
@@ -174,13 +178,24 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   // Throttle timers
   const lastHrPushRef = useRef(0);
   const lastVitalsPushRef = useRef(0);
+  const lastSignalPushRef = useRef(0);
   const lastRrPushRef = useRef(0);
   const lastDiagPushRef = useRef(0);
   const beatMarkerTimerRef = useRef<number | null>(null);
 
   // Sanity checker
+  const [sanityProfileId, setSanityProfileId] = useState<string>(() => getActiveProfileId());
+  const [customJSON, setCustomJSON] = useState<string>(() => {
+    const o = getCustomOverrides();
+    return Object.keys(o).length ? JSON.stringify(o, null, 2) : "";
+  });
   const bpmSanityRef = useRef<VitalsSanityChecker>(
-    new VitalsSanityChecker(resolveProfile().effective)
+    new VitalsSanityChecker({
+      ...resolveProfile(getActiveProfileId()).effective,
+      onVerdict: (sample, verdict, win) => {
+        recordAuditVerdict(sample, verdict, win);
+      },
+    })
   );
   // El verificador de cordura espera muestras POR LATIDO (~30 muestras ≈ 30 s),
   // no por frame. `bpmLive` sólo cambia cuando entra un RR nuevo, así que sin
@@ -204,6 +219,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     };
   }, []);
 
+  const applyLiveDisplaySmooth = useCallback((vitals: VitalSignsResult): VitalSignsResult => {
+    const shown = displayFilterRef.current.update(vitals);
+    displaySnapshotRef.current = shown;
+    return shown;
+  }, []);
+
   const resetFingerContactSession = useCallback(() => {
     processHeartBeat.reset();
     measurementLatchRef.current = createMeasurementSessionLatch();
@@ -211,7 +232,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     lastBpmSeenAtRef.current = 0;
     lastRrSnapshotRef.current = null;
     unstableFrameCounter.current = 0;
-    noContactClearedRef.current = false;
     contactStartedAtRef.current = 0;
     lastContactSeenAtRef.current = 0;
     pressureVerdictRef.current = 'NONE';
@@ -236,6 +256,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     lastHrPushRef.current = 0;
     lastVitalsPushRef.current = 0;
     lastRrPushRef.current = 0;
+    lastSignalPushRef.current = 0;
     lastDiagPushRef.current = 0;
     morphologyBatchRef.current = [];
     morphologyStreamActiveRef.current = false;
@@ -253,7 +274,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     arrhythmiaBeatsRef.current = 0;
     lastArrhythmiaCountForBeatsRef.current = 0;
     unstableFrameCounter.current = 0;
-    noContactClearedRef.current = false;
     measurementLatchRef.current = createMeasurementSessionLatch();
     lastGoodBpmRef.current = 0;
     lastBpmSeenAtRef.current = 0;
@@ -319,7 +339,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     const nowT = performance.now();
     const hasUsableContact =
       fingerConfirmed && contactState !== 'NO_CONTACT';
-    if (hasUsableContact) noContactClearedRef.current = false;
 
     // La sesión termina por TIEMPO sin contacto usable, una sola vez. Un
     // microcorte más breve no borra valores ni progreso.
@@ -726,10 +745,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       } else {
         unstableFrameCounter.current = Math.max(0, unstableFrameCounter.current - 2);
       }
-      if (unstableFrameCounter.current >= UNSTABLE_ZERO_THRESHOLD && !hasUsableContact && !noContactClearedRef.current) {
-        // Publicar la limpieza una sola vez por pérdida de contacto: los frames
-        // siguientes no aportan valores nuevos y no deben volver a renderizar Index.
-        noContactClearedRef.current = true;
+      if (unstableFrameCounter.current >= UNSTABLE_ZERO_THRESHOLD && !hasUsableContact) {
         vitalSignsFrameCounter.current = 0;
         setBeatMarker(0);
         setRRIntervals([]);
@@ -987,12 +1003,20 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     artifactCheckFramesRef,
     isMonitoringRef: isMonitoringRef,
 
+    // Sanity state
+    sanityProfileId,
+    setSanityProfileId,
+    customJSON,
+    setCustomJSON,
+
     // Callbacks
     handleSignalRealtime,
 
     resetFingerContactSession,
     resetSessionRefs,
     setIsMonitoringRef,
+    bpmSanityRef,
+    applyLiveDisplaySmooth,
   };
 }
 

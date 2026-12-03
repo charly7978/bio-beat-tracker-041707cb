@@ -36,7 +36,6 @@ import {
   type TransmuralModelState,
   type TransmuralState,
 } from '@/lib/pressure/transmuralPressureModel';
-import { clamp, clamp01 } from '@/utils/math';
 
 export type PressureVerdict = TransmuralState;
 export type PlacementVerdict = 'NO_FINGER' | 'EDGE' | 'OFF_CENTER' | 'CENTERED';
@@ -150,8 +149,16 @@ export function resetPlacementEvidence(): void {
   ev.cy = 0.5;
 }
 
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
 function norm(v: number, lo: number, hi: number): number {
   return v <= lo ? 0 : v >= hi ? 1 : (v - lo) / (hi - lo);
+}
+
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? clamp(v, 0, 1) : 0;
 }
 
 export interface EvidenceInput {

@@ -69,9 +69,8 @@ export interface ProcessedSignal {
     continuity?: { epoch: number; valid: boolean; reason: string; overlap: number; agreement: number;
       transferMargin?: number; transferActive?: boolean; opticalSource?: string;
       model?: { learnedPairs: number; selectedScore: number | null };
-      /** Registro de cortes de la sesión: cuántos, la causa del último y el desglose por causa. */
-      cuts?: { segmentBreaks: number; contactLosses: number; lastCause: string;
-        byCause?: Record<string, { count: number; totalMs: number }> } };
+      /** Registro de cortes de la sesión: cuántos y la causa del último. */
+      cuts?: { segmentBreaks: number; contactLosses: number; lastCause: string } };
     message: string;
     hasPulsatility: boolean;
     pulsatilityValue: number;
@@ -83,8 +82,6 @@ export interface ProcessedSignal {
     perfusedFraction?: number;
     /** Fotometría de todos los píxeles, incluso los rechazados por recorte. */
     photometry?: import('../lib/device/exposureRecovery').FingerExposurePhotometry;
-    /** Verdad física por canal RGB y por objetivo (FC/SpO₂/PA/respiración). */
-    channelField?: import('../lib/measurement/channelQualityField').ChannelQualityField;
     placementMode?: FingerPlacementMode;
     placementHint?: string;
     /**

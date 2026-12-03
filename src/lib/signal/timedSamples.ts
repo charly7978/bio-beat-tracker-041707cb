@@ -6,8 +6,6 @@
  * asumida por el router. Las brechas grandes/jitter excesivo invalidan la
  * ventana en vez de deformar silenciosamente las escalas temporales.
  */
-import { median } from '@/utils/stats';
-
 export interface TimedSignalSample {
   value: number;
   timestampMs: number;
@@ -27,6 +25,15 @@ export interface ResampleTimedSignalOptions {
   maxRateHz?: number;
   maxGapMultiple?: number;
   maxJitterRatio?: number;
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) / 2
+    : sorted[mid];
 }
 
 /**

@@ -2,7 +2,7 @@ import { traceMeasuredPath } from './measuredTrace';
 import { CircularBuffer } from '../../utils/CircularBuffer';
 import { isPhysiologicalRR } from '../../utils/physio';
 import { buildRhythmPanel } from './ppgMonitorClinical';
-import { drawInspectionCursor3D, drawWaveRibbon3D } from './ppg3dProjection';
+import { drawWaveRibbon3D } from './ppg3dProjection';
 
 export const FONT_MONO = '"SF Mono", Consolas, "Roboto Mono", monospace';
 
@@ -370,31 +370,6 @@ export interface PpgRenderProps {
   };
 }
 
-/**
- * Caché por frame-loop de objetos costosos del contexto (gradientes). Las
- * claves incluyen la geometría del plot, así un resize invalida solo lo
- * necesario. Los tests pueden omitir `fx` y cada dibujo crea lo suyo.
- */
-export interface FrameFxCache {
-  gradients: Map<string, CanvasGradient>;
-}
-
-/** Resuelve un CanvasGradient desde la caché del frame o lo crea (sin fx). */
-export function cachedGradient(
-  fx: FrameFxCache | undefined,
-  key: string,
-  make: () => CanvasGradient,
-): CanvasGradient {
-  if (!fx) return make();
-  let g = fx.gradients.get(key);
-  if (!g) {
-    g = make();
-    if (fx.gradients.size > 48) fx.gradients.clear();
-    fx.gradients.set(key, g);
-  }
-  return g;
-}
-
 export interface PpgRenderState {
   layout: PpgLayout;
   props: PpgRenderProps;
@@ -436,8 +411,6 @@ export interface PpgRenderState {
    * las MISMAS coords honestas → misma forma/amplitud/tiempo que el modo 2D.
    */
   threeD?: { enabled: boolean; intensity?: number };
-  /** Caché persistente de gradientes entre frames (la crea el componente). */
-  fx?: FrameFxCache;
 }
 
 /** Reduce sólo el tamaño tipográfico: nunca recorta una lectura ni sus unidades. */
@@ -559,15 +532,11 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const x = metrics.x + xInset + (stacked ? 0 : i * (cardW + gap));
     const y = metrics.y + (stacked ? i * (cardH + gap) : 4);
     const pad = stacked ? 14 : 5;
-    const mkey = `met|${i}|${x}|${y}|${cardW}|${cardH}`;
-    const glass = cachedGradient(state.fx, `${mkey}|glass`, () => {
-      const g = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
-      g.addColorStop(0, i === 0 ? 'rgba(28, 58, 70, 0.72)' : 'rgba(22, 38, 46, 0.66)');
-      g.addColorStop(1, 'rgba(6, 12, 15, 0.7)');
-      return g;
-    });
+    const glass = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
     const live = !r.value.startsWith('—');
     // Vidrio translúcido: deja pasar la luz del fondo en vez de taparla.
+    glass.addColorStop(0, i === 0 ? 'rgba(28, 58, 70, 0.72)' : 'rgba(22, 38, 46, 0.66)');
+    glass.addColorStop(1, 'rgba(6, 12, 15, 0.7)');
     ctx.fillStyle = glass;
     ctx.beginPath();
     ctx.roundRect(x, y, cardW, cardH, 10);
@@ -575,22 +544,16 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.save();
     ctx.clip();
     // Brillo superior del vidrio.
-    const sheen = cachedGradient(state.fx, `${mkey}|sheen`, () => {
-      const g = ctx.createLinearGradient(0, y, 0, y + cardH * .5);
-      g.addColorStop(0, 'rgba(200, 240, 255, 0.11)');
-      g.addColorStop(1, 'rgba(200, 240, 255, 0)');
-      return g;
-    });
+    const sheen = ctx.createLinearGradient(0, y, 0, y + cardH * .5);
+    sheen.addColorStop(0, 'rgba(200, 240, 255, 0.11)');
+    sheen.addColorStop(1, 'rgba(200, 240, 255, 0)');
     ctx.fillStyle = sheen;
     ctx.fillRect(x, y, cardW, cardH * .5);
     if (live) {
       // Resplandor del color del canal solo cuando hay un valor medido.
-      const glow = cachedGradient(state.fx, `${mkey}|glow|${r.chip}`, () => {
-        const g = ctx.createRadialGradient(x + cardW / 2, y + cardH, 0, x + cardW / 2, y + cardH, cardW * .75);
-        g.addColorStop(0, r.chip);
-        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        return g;
-      });
+      const glow = ctx.createRadialGradient(x + cardW / 2, y + cardH, 0, x + cardW / 2, y + cardH, cardW * .75);
+      glow.addColorStop(0, r.chip);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.globalAlpha = 0.16;
       ctx.fillStyle = glow;
       ctx.fillRect(x, y, cardW, cardH);
@@ -975,7 +938,6 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       }
       runStart = end;
     }
-    drawInspectionCursor3D(ctx, state, coords, { waveBaseY, waveH, midValue });
   } else {
   const segmentEnd = (start: number): { end: number; next: number } => {
     let boundary = start + 1;
@@ -1002,25 +964,14 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 
   // Waveform Fill — gradientes de área creados UNA vez por frame (antes uno por
   // segmento por frame: asignaciones de CanvasGradient innecesarias, MDN:
-  // cachear objetos costosos del contexto). Con `state.fx` se reutilizan entre
-  // frames: dependen sólo de la geometría del plot, que es estática por layout.
-  const fxGrads = state.fx;
-  const grad = (key: string, make: () => CanvasGradient): CanvasGradient =>
-    cachedGradient(fxGrads, key, make);
-  const gk = (n: string) => `${n}|${plot.x}|${plot.y}|${plot.w}|${plot.h}`;
-  const fillGradNormal = grad(gk('fillN'), () => {
-    const g = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
-    g.addColorStop(0, 'rgba(126, 224, 180, 0.20)');
-    g.addColorStop(0.55, 'rgba(126, 224, 180, 0.06)');
-    g.addColorStop(1, 'rgba(126, 224, 180, 0)');
-    return g;
-  });
-  const fillGradArr = grad(gk('fillA'), () => {
-    const g = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
-    g.addColorStop(0, 'rgba(248, 113, 113, 0.20)');
-    g.addColorStop(1, 'rgba(127, 29, 29, 0.02)');
-    return g;
-  });
+  // cachear objetos costosos del contexto).
+  const fillGradNormal = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
+  fillGradNormal.addColorStop(0, 'rgba(126, 224, 180, 0.20)');
+  fillGradNormal.addColorStop(0.55, 'rgba(126, 224, 180, 0.06)');
+  fillGradNormal.addColorStop(1, 'rgba(126, 224, 180, 0)');
+  const fillGradArr = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
+  fillGradArr.addColorStop(0, 'rgba(248, 113, 113, 0.20)');
+  fillGradArr.addColorStop(1, 'rgba(127, 29, 29, 0.02)');
   const fillSegment = (startIdx: number, endIdx: number, arrhythmia: boolean) => {
     if (!revealed) return; // Do not draw background fills when stabilizing
     if (endIdx <= startIdx) return;
@@ -1053,22 +1004,22 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     traceMeasuredPath(ctx, coords, startIdx, endIdx - 1);
   };
   const totalLen = coords.length;
-  // Los degradados de persistencia dependen sólo del ancho del plot: se resuelven
-  // una vez por layout (vía `state.fx`) y se reutilizan en las capas de trazo.
-  const aged = (name: string, rgb: string, oldAlpha: number, newAlpha: number): CanvasGradient =>
-    grad(gk(name), () => {
-      const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
-      g.addColorStop(0, `rgba(${rgb}, ${oldAlpha})`);
-      g.addColorStop(0.7, `rgba(${rgb}, ${(oldAlpha + (newAlpha - oldAlpha) * 0.55).toFixed(3)})`);
-      g.addColorStop(1, `rgba(${rgb}, ${newAlpha})`);
-      return g;
-    });
-  const haloFar = aged('haloFar', '126, 224, 180', 0.02, 0.09);
-  const haloFarArr = aged('haloFarArr', '239, 68, 68', 0.03, 0.12);
-  const haloMid = aged('haloMid', '126, 224, 180', 0.07, 0.26);
-  const haloMidArr = aged('haloMidArr', '239, 68, 68', 0.09, 0.30);
-  const coreGrad = aged('core', '150, 234, 194', 0.62, 1);
-  const coreArrGrad = aged('coreArr', '244, 92, 82', 0.66, 1);
+  // Los degradados de persistencia dependen sólo del ancho del plot: se crean
+  // una vez por frame y se reutilizan en las tres capas de trazo (antes cada
+  // `strokeRuns` allocaba dos gradientes nuevos → ~10 CanvasGradient/frame).
+  const aged = (rgb: string, oldAlpha: number, newAlpha: number): CanvasGradient => {
+    const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
+    g.addColorStop(0, `rgba(${rgb}, ${oldAlpha})`);
+    g.addColorStop(0.7, `rgba(${rgb}, ${(oldAlpha + (newAlpha - oldAlpha) * 0.55).toFixed(3)})`);
+    g.addColorStop(1, `rgba(${rgb}, ${newAlpha})`);
+    return g;
+  };
+  const haloFar = aged('126, 224, 180', 0.02, 0.09);
+  const haloFarArr = aged('239, 68, 68', 0.03, 0.12);
+  const haloMid = aged('126, 224, 180', 0.07, 0.26);
+  const haloMidArr = aged('239, 68, 68', 0.09, 0.30);
+  const coreGrad = aged('150, 234, 194', 0.62, 1);
+  const coreArrGrad = aged('244, 92, 82', 0.66, 1);
   const strokeRuns = (
     normal: string | CanvasGradient, arrhythmia: string | CanvasGradient, width: number,
   ) => {
@@ -1104,17 +1055,14 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     // 4) Núcleo nítido.
     strokeRuns(coreGrad, coreArrGrad, core);
     // 5) Filamento caliente sólo en el tramo más reciente.
-    const hot = grad(gk('hot'), () => {
-      const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
-      g.addColorStop(0, 'rgba(240, 255, 247, 0)');
-      g.addColorStop(0.78, 'rgba(240, 255, 247, 0)');
-      g.addColorStop(1, 'rgba(240, 255, 247, 0.92)');
-      return g;
-    });
+    const hot = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
+    hot.addColorStop(0, 'rgba(240, 255, 247, 0)');
+    hot.addColorStop(0.78, 'rgba(240, 255, 247, 0)');
+    hot.addColorStop(1, 'rgba(240, 255, 247, 0.92)');
     strokeRuns(hot, hot, Math.max(0.8, core * 0.45));
   } else {
     // Estabilizando: trazo neutro, sin halo ni relleno.
-    strokeRuns(aged('dim', '140, 178, 190', 0.22, 0.6), aged('dim', '140, 178, 190', 0.22, 0.6), core);
+    strokeRuns(aged('140, 178, 190', 0.22, 0.6), aged('140, 178, 190', 0.22, 0.6), core);
   }
 
   // La punta puede asomar al margen: se dibuja fuera del recorte del plot para
@@ -1278,12 +1226,9 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   ctx.save();
   ctx.fillStyle = 'rgba(140, 178, 190, 0.16)';
   ctx.fillRect(barX, barY, barW, barH);
-  const grad = cachedGradient(state.fx, `acq|${barX}|${barW}`, () => {
-    const g = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-    g.addColorStop(0, 'rgba(126, 224, 180, 0.9)');
-    g.addColorStop(1, 'rgba(143, 211, 232, 0.95)');
-    return g;
-  });
+  const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+  grad.addColorStop(0, 'rgba(126, 224, 180, 0.9)');
+  grad.addColorStop(1, 'rgba(143, 211, 232, 0.95)');
   ctx.fillStyle = grad;
   ctx.fillRect(barX, barY, barW * progress, barH);
   ctx.restore();
@@ -1436,12 +1381,9 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   for (const c of coords) ctx.lineTo(c.x, c.y);
   ctx.lineTo(coords[coords.length - 1].x, innerY + innerH);
   ctx.closePath();
-  const areaGrad = cachedGradient(state.fx, `foot|${innerY}|${innerH}`, () => {
-    const g = ctx.createLinearGradient(0, innerY, 0, innerY + innerH);
-    g.addColorStop(0, 'rgba(126, 224, 180, 0.22)');
-    g.addColorStop(1, 'rgba(126, 224, 180, 0.02)');
-    return g;
-  });
+  const areaGrad = ctx.createLinearGradient(0, innerY, 0, innerY + innerH);
+  areaGrad.addColorStop(0, 'rgba(126, 224, 180, 0.22)');
+  areaGrad.addColorStop(1, 'rgba(126, 224, 180, 0.02)');
   ctx.fillStyle = areaGrad;
   ctx.fill();
 

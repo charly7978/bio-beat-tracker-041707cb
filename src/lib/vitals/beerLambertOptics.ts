@@ -35,7 +35,6 @@
  *   https://omlc.org/spectra/hemoglobin/summary.html
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { clamp } from '@/utils/math';
 
 const O = VITAL_THRESHOLDS.OPTICAL;
 
@@ -54,6 +53,13 @@ export interface ChannelBand {
 export interface ChannelWavelengths {
   redNm: number;
   greenNm: number;
+}
+
+export interface OpticalRatioState {
+  saturation: number;
+  ratio: number;
+  pathRatio: number;
+  wavelengths: ChannelWavelengths;
 }
 
 /**
@@ -156,6 +162,11 @@ const HEMOGLOBIN_TABLE: ReadonlyArray<readonly [number, number, number]> = [
 
 const TABLE_MIN_NM = HEMOGLOBIN_TABLE[0][0];
 const TABLE_MAX_NM = HEMOGLOBIN_TABLE[HEMOGLOBIN_TABLE.length - 1][0];
+
+/** Clamp numérico local (evita dependencias de UI en un módulo puro). */
+function clamp(value: number, low: number, high: number): number {
+  return value < low ? low : value > high ? high : value;
+}
 
 function clampSaturation(value: number): number {
   return Number.isFinite(value) ? clamp(value, 0, 1) : 0;
@@ -317,4 +328,19 @@ export function opticalDensity(intensity: number): number {
   if (!Number.isFinite(intensity)) return 0;
   const clamped = clamp(intensity, 0, 255);
   return -Math.log((clamped + 1) / 256);
+}
+
+/** Estado óptico completo (R, k, longitudes de onda y saturación) en un punto. */
+export function opticalStateFromRatio(
+  ratio: number,
+  pathRatio: number,
+  wavelengths: ChannelWavelengths,
+): OpticalRatioState {
+  const k = Number.isFinite(pathRatio) && pathRatio > 0 ? pathRatio : O.NOMINAL_PATH_RATIO;
+  return {
+    saturation: saturationFromRatio(ratio, k, wavelengths),
+    ratio,
+    pathRatio: k,
+    wavelengths,
+  };
 }

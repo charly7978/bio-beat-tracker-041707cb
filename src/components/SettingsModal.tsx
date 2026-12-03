@@ -25,7 +25,6 @@ import { toast } from '@/hooks/use-toast';
 import { SessionRecordingSettings } from '@/components/SessionRecordingSettings';
 import { EmailAuthForm } from '@/components/EmailAuthForm';
 import { createLogger } from '@/utils/logger';
-import { CALIBRATION_CONFIG } from '@/config/vitalThresholds';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
 
 const log = createLogger('SettingsModal');
@@ -284,7 +283,7 @@ export function SettingsModal({
         referenceValues: { systolic: sysVal, diastolic: diaVal },
         optical,
         createdAt: now,
-        expiresAt: now + CALIBRATION_CONFIG.EXPIRATION_DAYS * 24 * 60 * 60 * 1000,
+        expiresAt: now + 30 * 24 * 60 * 60 * 1000,
         method: 'cuff_reference_windkessel',
       });
       calibratedBP = true;
@@ -347,7 +346,7 @@ export function SettingsModal({
         referenceValues: { spo2: spo2Val },
         optical: spo2Profile,
         createdAt: now,
-        expiresAt: now + CALIBRATION_CONFIG.EXPIRATION_DAYS * 24 * 60 * 60 * 1000,
+        expiresAt: now + 30 * 24 * 60 * 60 * 1000,
         method: 'oximeter_reference_mbll',
       });
       calibratedSpo2 = true;

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import { Sliders, Activity, ScanLine, Loader2 } from "lucide-react";
+import { Sliders, Activity, ScanLine } from "lucide-react";
 import CameraView, { CameraViewHandle } from "@/components/CameraView";
 import { useSignalProcessor } from "@/hooks/useSignalProcessor";
 import { useHeartBeatProcessor } from "@/hooks/useHeartBeatProcessor";
@@ -11,7 +11,9 @@ import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
+import { SignalStabilizationScreen } from "@/components/SignalStabilizationScreen";
 import { SettingsModal } from "@/components/SettingsModal";
+import { ResultsModal } from "@/components/ResultsModal";
 import { AIAnalysisModal } from "@/components/AIAnalysisModal";
 import { DisclaimerModal } from "@/components/DisclaimerModal";
 import { TelemedicineModal } from "@/components/TelemedicineModal";
@@ -25,26 +27,6 @@ import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
 
-// Pantallas pesadas y de apertura ocasional: se descargan bajo demanda para
-// no inflar el parseo inicial del bundle en dispositivos de gama media.
-const ResultsModal = React.lazy(() =>
-  import('@/components/ResultsModal').then((m) => ({ default: m.ResultsModal })),
-);
-const SignalStabilizationScreen = React.lazy(() =>
-  import('@/components/SignalStabilizationScreen').then((m) => ({ default: m.SignalStabilizationScreen })),
-);
-
-<<<<<<< HEAD
-// Mientras llega el chunk lazy se muestra un overlay neutro: un fallback nulo
-// haría parecer que el toque no respondió en conexiones lentas.
-const ChunkFallback = () => (
-  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
-    <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
-  </div>
-);
-
-=======
->>>>>>> 10b6fdb1f71a89d70fd0de2f19ae300b7b0a100b
 const log = createLogger('Index');
 
 const Index = () => {
@@ -179,6 +161,7 @@ const Index = () => {
     lastArrhythmiaData: router.lastArrhythmiaData,
     isMonitoringRef: router.isMonitoringRef,
     lastSignal,
+    sanityProfileId: router.sanityProfileId,
     getBackpressureConfig,
     setHeartBeatRuntimeHints,
   });
@@ -453,7 +436,7 @@ const Index = () => {
             <div className="welcome-instrument" aria-hidden="true"><div/><div/><div/><span>PPG</span></div>
             <p className="welcome-kicker">FOTOPLETISMOGRAFÍA POR CÁMARA</p>
             <h1>Monitor óptico <span>de pulso</span></h1>
-            <p className="welcome-description">Registra la señal de tu pulso y explora su forma en perspectiva 3D. La guía de captura te ayuda a ajustar el contacto con la cámara.</p>
+            <p className="welcome-description">Registra la señal de tu pulso y explora su forma en 2D o 3D. La guía de captura te ayuda a ajustar el contacto con la cámara.</p>
             <div className="welcome-steps">
               <p><b>01</b><span>Apoya el teléfono y la mano en una superficie cómoda.</span></p>
               <p><b>02</b><span>Cubre suavemente la cámara trasera y el flash con la yema, sin apretar.</span></p>
@@ -547,28 +530,17 @@ const Index = () => {
           </div>
 
           {showStabilization && (
-<<<<<<< HEAD
-            <React.Suspense fallback={<ChunkFallback />}>
-=======
-            <React.Suspense fallback={null}>
->>>>>>> 10b6fdb1f71a89d70fd0de2f19ae300b7b0a100b
-              <SignalStabilizationScreen
-                subscribe={subscribeToStabilization}
-                isMonitoring={session.isMonitoring}
-                onStart={session.startMonitoring}
-                onClose={closeStabilization}
-              />
-            </React.Suspense>
+            <SignalStabilizationScreen
+              subscribe={subscribeToStabilization}
+              isMonitoring={session.isMonitoring}
+              onStart={session.startMonitoring}
+              onClose={closeStabilization}
+            />
           )}
 
           {/* MODAL: RESUMEN DE MEDICIÓN */}
           {session.showResults && session.measurementSummary && (
-<<<<<<< HEAD
-            <React.Suspense fallback={<ChunkFallback />}>
-=======
-            <React.Suspense fallback={null}>
->>>>>>> 10b6fdb1f71a89d70fd0de2f19ae300b7b0a100b
-              <ResultsModal
+            <ResultsModal
               summary={session.measurementSummary}
               vitalSigns={router.vitalSigns}
               rrIntervals={router.rrIntervals}
@@ -583,7 +555,6 @@ const Index = () => {
                 setShowAIAnalysis(true);
               }}
             />
-            </React.Suspense>
           )}
 
           {/* MODAL: ANÁLISIS AI */}

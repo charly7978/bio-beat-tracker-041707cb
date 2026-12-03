@@ -13,19 +13,19 @@ import {
   drawBackground,
   drawHeader,
   drawMetricsBar,
+  drawECGGrid,
   drawPulseZoneGauge,
   drawPressureGauge,
   drawSignal,
   drawAcquisitionOverlay,
+  drawAmplitudeScale,
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
 import {
   buildPreviewWellScene,
   drawGrid3DBackdrop,
-  drawGrid3DStatic,
-  drawAmplitudeScale3D,
-  drawTimeScale3D,
+  drawGrid3DLines,
   drawPreviewWell3D,
   drawPreviewWellText,
   previewBeatEnvelope,
@@ -43,7 +43,6 @@ import { computeMonitorLayout, splitMorphologyPlot } from '@/lib/ui/monitorLayou
 import { drawPulseMorphology } from '@/lib/ui/pulseMorphologyRenderer';
 import { drawEstimatedEcg } from '@/lib/ui/estimatedEcgRenderer';
 import { drawBeatEnsemble } from '@/lib/ui/beatEnsemble';
-import { advanceRenderDeadline } from '@/lib/ui/renderFrameTiming';
 import { ANALYSIS_MODES, type AnalysisMode } from '@/lib/ui/monitorViewport';
 import type { EcgEstimate } from '@/types/signal';
 import { Info } from 'lucide-react';
@@ -135,9 +134,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const backgroundSizeRef = useRef({ width: 0, height: 0, cssWidth: 0, cssHeight: 0 });
   const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const gridCacheKeyRef = useRef('');
-  const backdrop3dCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const backdrop3dKeyRef = useRef('');
-  const fxCacheRef = useRef<import('@/lib/ui/ppgCanvasRenderer').FrameFxCache>({ gradients: new Map() });
   const animationRef = useRef<number | null>(null);
   const isRunningRef = useRef(false);
   const dataBufferRef = useRef<CircularBuffer | null>(null);
@@ -466,7 +462,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     // y liberan tiempo de CPU para cámara y Worker. Escritorio conserva 60 fps.
     const targetFps = isNative() || window.matchMedia('(pointer: coarse)').matches ? 30 : TARGET_FPS;
     const frameTime = 1000 / targetFps;
-    let nextRenderTime = 0;
+    let lastRenderTime = 0;
+    let wasVisible = !document.hidden;
     const initialClockOffset = Date.now() - performance.now();
 
     const render = (rafTimestamp: number) => {
@@ -476,6 +473,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (document.hidden) {
         animationRef.current = null;
         return;
+      }
+      if (!wasVisible) {
+        lastRenderTime = rafTimestamp;
+        wasVisible = true;
       }
       const canvas = canvasRef.current;
       const buffer = dataBufferRef.current;
@@ -492,12 +493,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         return;
       }
       // RAF provee un reloj monotónico para evitar jitter por Date.now().
-      const nextDeadline = advanceRenderDeadline(rafTimestamp, nextRenderTime, frameTime);
-      if (nextDeadline === nextRenderTime) {
+      if (rafTimestamp - lastRenderTime < frameTime - 0.25) {
         animationRef.current = requestAnimationFrame(render);
         return;
       }
-      nextRenderTime = nextDeadline;
+      lastRenderTime = rafTimestamp;
       const now = rafTimestamp + (clockOffsetRef.current ?? initialClockOffset);
 
       const p = propsRef.current;
@@ -571,8 +571,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         arrActiveUntil: arrActiveUntilRef.current,
         traceRevealed: traceRevealedRef.current,
         signalStrength: signalStrengthNow,
-        threeD: { enabled: true, intensity: threeDState.intensity },
-        fx: fxCacheRef.current,
+        threeD: { enabled: threeDState.enabled && !viewportRef.current.inspection, intensity: threeDState.intensity },
       };
 
       const { width, height } = layoutRef.current;
@@ -609,28 +608,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // 1) Sólo el fondo opaco del escenario 3D. La GRILLA se pinta DESPUÉS del
       //    pozo: la imagen del dedo llega desde el dorso del teléfono y queda
       //    detrás del papel milimetrado del monitor (ilusión de transmitancia).
-      //    El fondo es estático por layout → se rasteriza una vez y se reutiliza.
-      {
-        const plot = renderState.layout.plot;
-        const bk = [canvas.width, canvas.height, cacheWidth, cacheHeight,
-          plot.x, plot.y, plot.w, plot.h, threeDState.intensity].join(':');
-        let bd = backdrop3dCanvasRef.current;
-        if (!bd) {
-          bd = document.createElement('canvas');
-          backdrop3dCanvasRef.current = bd;
-        }
-        if (backdrop3dKeyRef.current !== bk || bd.width !== cacheWidth || bd.height !== cacheHeight) {
-          bd.width = cacheWidth;
-          bd.height = cacheHeight;
-          const bctx = bd.getContext('2d');
-          if (bctx) {
-            bctx.setTransform(cacheWidth / layoutRef.current.width, 0, 0,
-              cacheHeight / layoutRef.current.height, 0, 0);
-            drawGrid3DBackdrop(bctx, renderState);
-            backdrop3dKeyRef.current = bk;
-          }
-        }
-        ctx.drawImage(bd, 0, 0, layoutRef.current.width, layoutRef.current.height);
+      if (renderState.threeD?.enabled) {
+        drawGrid3DBackdrop(ctx, renderState);
       }
 
       // La ventana usa exclusivamente el vídeo de la cámara de medición.
@@ -705,38 +684,36 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
       // 3) La GRILLA se pinta ENCIMA del pozo: el dedo queda detrás del papel
       //    milimetrado, como una imagen que atraviesa el dorso del teléfono.
-      // La geometría en perspectiva no cambia por cuadro. Se cachea
-      // recortada al plot y a la resolución física del
-      // canvas, preservando la nitidez sin reservar otro lienzo completo.
-      const plot = renderState.layout.plot;
-      const transform = ctx.getTransform();
-      const scaleX = transform.a;
-      const scaleY = transform.d;
-      // Alinear la capa con píxeles físicos evita remuestrear líneas al copiarla.
-      const left = Math.floor(plot.x * scaleX);
-      const top = Math.floor(plot.y * scaleY);
-      const gridWidth = Math.max(1, Math.ceil((plot.x + plot.w) * scaleX) - left);
-      const gridHeight = Math.max(1, Math.ceil((plot.y + plot.h) * scaleY) - top);
-      const gridKey = ['3d', gridWidth, gridHeight, scaleX, scaleY, plot.x, plot.y, plot.w, plot.h, threeDState.intensity].join(':');
-      let grid = gridCanvasRef.current;
-      if (!grid) {
-        grid = document.createElement('canvas');
-        gridCanvasRef.current = grid;
-      }
-      if (gridCacheKeyRef.current !== gridKey || grid.width !== gridWidth || grid.height !== gridHeight) {
-        grid.width = gridWidth;
-        grid.height = gridHeight;
-        const gridCtx = grid.getContext('2d');
-        if (gridCtx) {
-          gridCtx.setTransform(scaleX, 0, 0, scaleY, -left, -top);
-          drawGrid3DStatic(gridCtx, renderState);
-          gridCacheKeyRef.current = gridKey;
+      if (renderState.threeD?.enabled) {
+        drawGrid3DLines(ctx, renderState);
+      } else {
+        // En 2D la retícula y sus escalas sólo cambian con el layout, el zoom o
+        // la escala de amplitud. Se rasterizan fuera de pantalla y se reutilizan
+        // durante el barrido, dejando el presupuesto por frame a la señal viva.
+        const plot = renderState.layout.plot;
+        const gridKey = [canvas.width, canvas.height, plot.x, plot.y, plot.w, plot.h,
+          renderState.windowMs].join(':');
+        let grid = gridCanvasRef.current;
+        if (!grid) {
+          grid = document.createElement('canvas');
+          gridCanvasRef.current = grid;
         }
+        if (gridCacheKeyRef.current !== gridKey || grid.width !== cacheWidth || grid.height !== cacheHeight) {
+          grid.width = cacheWidth;
+          grid.height = cacheHeight;
+          const gridCtx = grid.getContext('2d');
+          if (gridCtx) {
+            gridCtx.setTransform(cacheWidth / layoutRef.current.width, 0, 0,
+              cacheHeight / layoutRef.current.height, 0, 0);
+            drawECGGrid(gridCtx, renderState, false);
+            gridCacheKeyRef.current = gridKey;
+          }
+        }
+        ctx.drawImage(grid, 0, 0, layoutRef.current.width, layoutRef.current.height);
+        // Las etiquetas de amplitud siguen la escala observada y permanecen
+        // vectoriales/nítidas; sólo la retícula geométrica se reutiliza.
+        drawAmplitudeScale(ctx, renderState);
       }
-      ctx.drawImage(grid, left / scaleX, top / scaleY, gridWidth / scaleX, gridHeight / scaleY);
-      // Las escalas siguen vectoriales y en el mismo orden que el original.
-      drawAmplitudeScale3D(ctx, renderState);
-      drawTimeScale3D(ctx, renderState);
 
       // 4) HUD absorbido por el monitor: se pinta DESPUÉS de la grilla (el papel
       //    no atraviesa las tarjetas) pero ANTES de la onda, para que la cresta
@@ -797,11 +774,12 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
     const startRender = () => {
       if (!isRunningRef.current || document.hidden || animationRef.current !== null) return;
-      nextRenderTime = 0;
+      wasVisible = true;
       animationRef.current = requestAnimationFrame(render);
     };
     const onVisibilityChange = () => {
       if (document.hidden) {
+        wasVisible = false;
         if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
         animationRef.current = null;
         return;

@@ -91,6 +91,25 @@ export interface VitalMeasurement<T> {
   calibration?: CalibrationInfo;
 }
 
+export interface DeviceCapabilityReport {
+  browser: string;
+  userAgent: string;
+  supportedConstraints: string[];
+  capabilities: MediaTrackCapabilities;
+  settings: MediaTrackSettings;
+  appliedConstraints?: MediaTrackConstraints;
+  torchSupported: boolean;
+  torchActive: boolean;
+  torchApplyVerified?: boolean;
+  fpsRequested: number;
+  fpsEffective: number;
+  fpsMeasured?: number;
+  resolution: { width: number; height: number };
+  exposureMode?: string;
+  whiteBalanceMode?: string;
+  focusMode?: string;
+}
+
 /** Resultado del detector Elgendi de picos PPG (auditable). */
 export interface PeakDetectionResult {
   peaks: number[];

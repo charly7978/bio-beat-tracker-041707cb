@@ -332,10 +332,7 @@ describe('PPGSignalProcessor', () => {
       const after = signals[signals.length - 1];
       expect(after.contactState).not.toBe('NO_CONTACT');
       expect(after.diagnostics!.continuity!.epoch).toBeGreaterThan(epochBefore);
-      const cuts = after.diagnostics!.continuity!.cuts!;
-      expect(cuts).toMatchObject({ lastCause: 'FRAME_GAP', contactLosses: 0 });
-      expect(cuts.byCause!.FRAME_GAP.count).toBe(1);
-      expect(cuts.byCause!.FRAME_GAP.totalMs).toBeGreaterThan(500);
+      expect(after.diagnostics!.continuity!.cuts).toMatchObject({ lastCause: 'FRAME_GAP', contactLosses: 0 });
     });
 
     it('tras una pausa larga (4 s) sí reinicia y vuelve a exigir el dedo', () => {

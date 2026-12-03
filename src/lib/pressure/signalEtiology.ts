@@ -38,7 +38,6 @@
  */
 
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { clamp01 } from '@/utils/math';
 
 const P = VITAL_THRESHOLDS.PRESSURE;
 
@@ -133,6 +132,10 @@ export interface SignalEtiology {
   supporting: EtiologyFactor[];
   /** Evidencia que contradijo la decisión. */
   contradicting: EtiologyFactor[];
+}
+
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0;
 }
 
 /**

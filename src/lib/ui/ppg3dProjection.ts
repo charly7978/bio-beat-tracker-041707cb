@@ -18,7 +18,7 @@
  * Sólo importa el TIPO del renderer (erased en runtime) → sin ciclos de import.
  */
 import { traceMeasuredPath } from './measuredTrace';
-import { WINDOW_MS, cachedGradient, type PpgRenderState } from './ppgCanvasRenderer';
+import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import type { FingerSilhouette } from './fingerSilhouetteTracker';
 import {
   WELL_VEIL,
@@ -27,7 +27,6 @@ import {
   drawWellGuideText,
   wellVeilAt,
 } from './fingerPlacementOverlay';
-import { clamp } from '@/utils/math';
 
 /** Fuente monoespaciada (misma familia que el renderer 2D). */
 const FONT = '"SF Mono", Consolas, "Roboto Mono", monospace';
@@ -184,30 +183,13 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
 }
 
 /**
- * Capa estática de la grilla 3D (horizonte, baldosa en perspectiva y borde
- * frontal). Reemplaza `drawECGGrid` cuando 3D está activo y mantiene la
- * semántica ECG (líneas mayores/menores) con profundidad real.
+ * Dibuja la GRILLA-PISO en perspectiva (reemplaza `drawECGGrid` cuando 3D está activo).
+ * Mantiene la semántica ECG (líneas mayores/menores) pero con profundidad real.
  * Se pinta DESPUÉS de `drawPreviewWell3D`: sus trazos semitransparentes cruzan la
  * yema y la hacen leer como proyectada desde el dorso del teléfono, DETRÁS del
  * monitor. La onda se pinta después, por encima de grilla y pozo.
- * Depende sólo de `layout.plot` e `intensity`: el caller la rasteriza una vez
- * por layout y la reutiliza entre frames. Las referencias numéricas de los ejes
- * (`drawAmplitudeScale3D`/`drawTimeScale3D`) son dinámicas y se dibujan aparte.
  */
-<<<<<<< HEAD
-=======
 export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  drawGrid3DStatic(ctx, state);
-  drawGrid3DReferences(ctx, state);
-}
-
-/**
- * Capa estática de la grilla 3D (horizonte, baldosa en perspectiva y borde
- * frontal). Depende sólo de `layout.plot` e `intensity`: el caller puede
- * rasterizarla una vez por layout y reutilizarla entre frames.
- */
->>>>>>> 10b6fdb1f71a89d70fd0de2f19ae300b7b0a100b
-export function drawGrid3DStatic(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const proj = makeProjector(state);
   const { plot } = state.layout;
 
@@ -281,85 +263,9 @@ export function drawGrid3DStatic(ctx: CanvasRenderingContext2D, state: PpgRender
   ctx.lineTo(fr.x, fr.y);
   ctx.stroke();
 
-  ctx.restore();
-}
-/**
- * Referencias numéricas de los ejes 3D (amplitud + tiempo). Dinámicas: las
- * etiquetas de amplitud siguen `amplitudeStats`, que cambia con la señal viva,
- * por eso NO pueden hornearse en la capa estática.
- */
-export function drawGrid3DReferences(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  drawAmplitudeScale3D(ctx, state);
-  drawTimeScale3D(ctx, state);
-}
+  // Referencias numéricas de los ejes (amplitud + tiempo).
+  drawGridReferences3D(ctx, proj, plot, state.amplitudeStats, state.windowMs ?? WINDOW_MS);
 
-/** Escala viva, independiente de la retícula 3D cacheada. */
-export function drawAmplitudeScale3D(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  const proj = makeProjector(state);
-  const { plot } = state.layout;
-  const stats = state.inspection?.stats ?? state.amplitudeStats;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(plot.x, plot.y, plot.w, plot.h);
-  ctx.clip();
-  drawAmplitudeReferences3D(ctx, proj, plot, stats);
-  ctx.restore();
-}
-
-/** Guías de tiempo vectoriales, por encima de la escala como en el original. */
-export function drawTimeScale3D(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  const proj = makeProjector(state);
-  const { plot } = state.layout;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(plot.x, plot.y, plot.w, plot.h);
-  ctx.clip();
-  drawTimeReferences3D(ctx, proj, plot, state.windowMs ?? WINDOW_MS);
-  ctx.restore();
-}
-
-/** Marca la muestra medida más cercana al toque sobre la cresta proyectada. */
-export function drawInspectionCursor3D(
-  ctx: CanvasRenderingContext2D,
-  state: PpgRenderState,
-  coords: WaveCoord[],
-  geom: WaveGeom,
-): void {
-  if (state.inspection?.cursorFraction === undefined || !coords.length || geom.waveH <= 0) return;
-  const { plot } = state.layout;
-  const proj = makeProjector(state);
-  const targetX = plot.x + state.inspection.cursorFraction * plot.w;
-  let nearest = coords[0];
-  let point = proj.project(clamp((nearest.x - plot.x) / plot.w, 0, 1), WAVE_D_FRONT,
-    clamp((geom.waveBaseY - nearest.y) / geom.waveH, 0, 1));
-  let distance = Math.abs(point.x - targetX);
-  for (let i = 1; i < coords.length; i++) {
-    const c = coords[i];
-    const candidate = proj.project(clamp((c.x - plot.x) / plot.w, 0, 1), WAVE_D_FRONT,
-      clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1));
-    const nextDistance = Math.abs(candidate.x - targetX);
-    if (nextDistance < distance) {
-      nearest = c;
-      point = candidate;
-      distance = nextDistance;
-    }
-  }
-  ctx.save();
-  ctx.setLineDash([3, 5]);
-  ctx.strokeStyle = '#9fc4d4';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(point.x, plot.y);
-  ctx.lineTo(point.x, proj.nearY);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.beginPath();
-  ctx.arc(point.x, point.y, 4, 0, Math.PI * 2);
-  ctx.fillStyle = '#eef7f4';
-  ctx.fill();
-  ctx.font = `11px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText(`${nearest.val.toFixed(1)} u.a.`, Math.min(point.x + 10, plot.x + plot.w - 90), plot.y + 28);
   ctx.restore();
 }
 
@@ -370,11 +276,12 @@ export function drawInspectionCursor3D(
  *  - Tiempo: una guía por segundo recorre el piso desde el borde cercano hasta
  *    la base de la cinta y une cada etiqueta con su instante en la onda.
  */
-function drawAmplitudeReferences3D(
+function drawGridReferences3D(
   ctx: CanvasRenderingContext2D,
   proj: Projector,
   plot: { x: number; y: number; w: number; h: number },
   stats: { min: number; max: number; range: number },
+  windowMs: number,
 ): void {
   const range = stats.range > 1 ? stats.range : 1;
 
@@ -399,15 +306,7 @@ function drawAmplitudeReferences3D(
     ctx.fillStyle = 'rgba(198, 230, 240, 0.86)';
     ctx.fillText(val.toFixed(0), Math.max(plot.x + 26, p.x - 7), p.y + 3.5);
   }
-}
 
-function drawTimeReferences3D(
-  ctx: CanvasRenderingContext2D,
-  proj: Projector,
-  plot: { x: number; y: number; w: number; h: number },
-  windowMs: number,
-): void {
-  ctx.font = `600 10px ${FONT}`;
   const seconds = Math.floor(windowMs / 1000);
   const step = plot.w * 1000 / windowMs < 46 ? 2 : 1;
   for (let sBack = 0; sBack <= seconds; sBack += step) {
@@ -442,12 +341,6 @@ function drawTimeReferences3D(
  * Consume las MISMAS `coords` honestas del render 2D — la forma, la amplitud y el
  * tiempo son idénticos; sólo cambia la proyección.
  */
-/** Clave de caché para gradientes de la cinta: sólo geometría + intensidad. */
-function ribbonKey(state: PpgRenderState, name: string, extra = ''): string {
-  const { plot } = state.layout;
-  return `3d|${name}|${plot.x}|${plot.y}|${plot.w}|${plot.h}|${state.threeD?.intensity ?? 1}${extra}`;
-}
-
 export function drawWaveRibbon3D(
   ctx: CanvasRenderingContext2D,
   state: PpgRenderState,
@@ -458,7 +351,7 @@ export function drawWaveRibbon3D(
   if (coords.length < 2 || geom.waveH <= 0) return;
   const proj = makeProjector(state);
   const { plot } = state.layout;
-  const revealed = state.inspection?.traceRevealed ?? state.traceRevealed;
+  const revealed = state.traceRevealed;
 
   // Amplitud normalizada honesta [0..1] desde la coord 2D (idéntica a la del 2D).
   const hOf = (c: WaveCoord) => clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1);
@@ -491,20 +384,15 @@ export function drawWaveRibbon3D(
     ctx.beginPath();
     ctx.rect(plot.x, plot.y, plot.w, Math.max(0, proj.nearY - plot.y));
     ctx.clip();
+    const sheen = ctx.createLinearGradient(0, Pfloor[0].y, 0, proj.nearY);
+    sheen.addColorStop(0, `rgba(${C.signal}, 0.16)`);
+    sheen.addColorStop(1, `rgba(${C.signal}, 0)`);
     ctx.beginPath();
     ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
     ctx.lineTo(mirror[0].x, mirror[0].y);
     traceMeasuredPath(ctx, mirror);
     ctx.lineTo(Pfloor[n - 1].x, Pfloor[n - 1].y);
     ctx.closePath();
-    // El degradado del reflejo depende sólo del proyector (piso y horizonte):
-    // se cachea por layout como el resto de gradientes estáticos del frame.
-    const sheen = cachedGradient(state.fx, ribbonKey(state, 'sheen'), () => {
-      const g = ctx.createLinearGradient(0, Pfloor[0].y, 0, proj.nearY);
-      g.addColorStop(0, `rgba(${C.signal}, 0.16)`);
-      g.addColorStop(1, `rgba(${C.signal}, 0)`);
-      return g;
-    });
     ctx.fillStyle = sheen;
     ctx.fill();
     ctx.beginPath();
@@ -563,14 +451,10 @@ export function drawWaveRibbon3D(
   }
 
   // 3) Cara frontal (pared vertical de la cresta al piso) con degradado.
-  //    Depende del proyector y del latch `revealed`: cacheado por layout.
-  const wallGrad = cachedGradient(state.fx, ribbonKey(state, 'wall', `|${revealed ? 1 : 0}`), () => {
-    const g = ctx.createLinearGradient(0, proj.horizonY, 0, proj.nearY);
-    g.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.26 : 0.08})`);
-    g.addColorStop(0.6, `rgba(${C.signal}, ${revealed ? 0.09 : 0.04})`);
-    g.addColorStop(1, `rgba(${C.signal}, 0.02)`);
-    return g;
-  });
+  const wallGrad = ctx.createLinearGradient(0, proj.horizonY, 0, proj.nearY);
+  wallGrad.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.26 : 0.08})`);
+  wallGrad.addColorStop(0.6, `rgba(${C.signal}, ${revealed ? 0.09 : 0.04})`);
+  wallGrad.addColorStop(1, `rgba(${C.signal}, 0.02)`);
   ctx.beginPath();
   ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
   ctx.lineTo(Pf[0].x, Pf[0].y);
@@ -756,6 +640,10 @@ export function drawWaveRibbon3D(
   }
 
   ctx.restore();
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
 }
 
 /** Suavizado C¹ para la retroiluminación: arranca sin salto y se asienta sin tirones. */
