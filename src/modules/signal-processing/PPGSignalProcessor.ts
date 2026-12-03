@@ -269,7 +269,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   // IMU / Motion
   private motionScore = 0;
-  private motionListenerActive = false;
+
   private lastAcceleration = { x: 0, y: 0, z: 0 };
   /** Aceleración sin gravedad de la última muestra IMU (referencia del cancelador). */
   private readonly linearAccel = { x: 0, y: 0, z: 0 };
@@ -347,12 +347,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     if (this.isProcessing) return;
     this.isProcessing = true;
     this.initialize();
-    this.startMotionListener();
   }
 
   stop(): void {
     this.isProcessing = false;
-    this.stopMotionListener();
+    this.resetMotionAcquisition();
   }
 
   async calibrate(): Promise<boolean> {
@@ -1947,16 +1946,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.motionScore = this.motionScore * 0.85 + rawScore * 0.15;
   }
 
-  private handleMotionEvent = (event: DeviceMotionEvent) => {
-    this.ingestMotionSample({
-      timestampMs: event.timeStamp,
-      timeOriginMs: performance.timeOrigin,
-      clockDomain: 'page-performance',
-      accelerationIncludingGravity: event.accelerationIncludingGravity,
-      rotationRate: event.rotationRate,
-    });
-  };
-
   /** Lectura acotada a una ventana fresca en el mismo reloj que los frames. */
   getAccelRespirationEstimate(nowMs: number): { rpm: number; quality: number } | null {
     const cfg = IMU_RESPIRATION_DEFAULTS;
@@ -2012,38 +2001,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         ? { rpm, quality }
         : null;
     return this.accelRespEstimate;
-  }
-
-  private startMotionListener(): void {
-    if (this.motionListenerActive) return;
-    // No-op in Web Worker: motion arrives via postMessage
-    if (typeof window === 'undefined') return;
-    try {
-      if (typeof DeviceMotionEvent !== 'undefined') {
-        const dme = DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> };
-        if (typeof dme.requestPermission === 'function') {
-          dme.requestPermission()
-            .then((state: string) => {
-              if (state === 'granted') {
-                window.addEventListener('devicemotion', this.handleMotionEvent, { passive: true });
-                this.motionListenerActive = true;
-              }
-            })
-            .catch(() => { log.warn('DeviceMotion permission denied'); });
-        } else {
-          window.addEventListener('devicemotion', this.handleMotionEvent, { passive: true });
-          this.motionListenerActive = true;
-        }
-      }
-    } catch { log.debug('DeviceMotion not supported on this device'); }
-  }
-
-  private stopMotionListener(): void {
-    if (this.motionListenerActive && typeof window !== 'undefined') {
-      window.removeEventListener('devicemotion', this.handleMotionEvent);
-    }
-    this.motionListenerActive = false;
-    this.resetMotionAcquisition();
   }
 
   // clamp() importado desde utils/math.ts

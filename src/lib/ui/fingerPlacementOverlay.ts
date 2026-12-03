@@ -13,6 +13,7 @@
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import type { FloorPreviewGeometry, ProjPoint } from './ppg3dProjection';
+import { clamp, clamp01 } from '@/utils/math';
 
 const OV = VITAL_THRESHOLDS.PLACEMENT.OVERLAY;
 const { COVER_MIN, COVER_GOOD } = VITAL_THRESHOLDS.PRESSURE;
@@ -150,14 +151,6 @@ export interface WellGuideView {
 export function frameToCrop(n: number): number {
   const inset = (1 - WELL_CROP_FRAC) / 2;
   return (n - inset) / WELL_CROP_FRAC;
-}
-
-function clamp01(v: number): number {
-  return Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 const INSTRUCTION: Record<WellPhase, string> = {

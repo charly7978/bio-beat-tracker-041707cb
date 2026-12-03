@@ -27,6 +27,7 @@ import {
   drawWellGuideText,
   wellVeilAt,
 } from './fingerPlacementOverlay';
+import { clamp } from '@/utils/math';
 
 /** Fuente monoespaciada (misma familia que el renderer 2D). */
 const FONT = '"SF Mono", Consolas, "Roboto Mono", monospace';
@@ -640,10 +641,6 @@ export function drawWaveRibbon3D(
   }
 
   ctx.restore();
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 /** Suavizado C¹ para la retroiluminación: arranca sin salto y se asienta sin tirones. */

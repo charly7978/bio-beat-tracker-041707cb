@@ -28,6 +28,7 @@ import {
   saturationSensitivityToLogPathRatio,
   type ChannelWavelengths,
 } from './beerLambertOptics';
+import { clamp, clamp01 } from '@/utils/math';
 
 const O = VITAL_THRESHOLDS.OPTICAL;
 const BP = VITAL_THRESHOLDS.BP;
@@ -98,14 +99,6 @@ export const DEFAULT_OPTICAL_ENVIRONMENT: OpticalEnvironment = {
   blanching: 0,
   seal: 0,
 };
-
-function clamp(value: number, low: number, high: number): number {
-  return value < low ? low : value > high ? high : value;
-}
-
-function clamp01(value: number): number {
-  return Number.isFinite(value) ? clamp(value, 0, 1) : 0;
-}
 
 function finiteOr(value: number | null | undefined, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
