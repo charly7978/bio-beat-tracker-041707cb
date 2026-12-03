@@ -557,7 +557,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.liveFingerMissStreak = 0;
     }
 
-    const underInstant = (roi.rawRed < 12 && roi.rawGreen < 10) || roi.fullDarkRatio > 0.85 ? 1 : 0;
+    // La subexposición solo se evalúa con contacto: la escena ambiente sin
+    // dedo no es evidencia de un sensor subexpuesto. Acumularla en NO_CONTACT
+    // envenenaba el EMA y al apoyar el dedo la captura arrancaba UNDEREXPOSED,
+    // bloqueando READY de forma indefinida en ambientes oscuros.
+    const underInstant = this.contactState === 'NO_CONTACT'
+      ? 0
+      : ((roi.rawRed < 12 && roi.rawGreen < 10) || roi.fullDarkRatio > 0.85 ? 1 : 0);
     this.underexposureEma = this.underexposureEma * 0.92 + underInstant * 0.08;
 
     if (this.contactState === 'NO_CONTACT') {
