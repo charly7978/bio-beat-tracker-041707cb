@@ -434,6 +434,19 @@ export function drawBackground(ctx: CanvasRenderingContext2D, W: number, H: numb
   light.addColorStop(1, 'rgba(50, 120, 105, 0)');
   ctx.fillStyle = light;
   ctx.fillRect(0, 0, W, H);
+  // Luz de borde fría desde arriba a la derecha: separa el instrumento del fondo.
+  const rim = ctx.createRadialGradient(W * .92, -H * .05, 0, W * .92, -H * .05, Math.max(W, H) * .6);
+  rim.addColorStop(0, 'rgba(110, 190, 220, 0.11)');
+  rim.addColorStop(1, 'rgba(110, 190, 220, 0)');
+  ctx.fillStyle = rim;
+  ctx.fillRect(0, 0, W, H);
+  // Viñeta: lleva la mirada al trazado y da profundidad a los bordes.
+  const cx = W / 2, cy = H * .48, far = Math.hypot(W, H) * .62;
+  const vignette = ctx.createRadialGradient(cx, cy, Math.min(W, H) * .35, cx, cy, far);
+  vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  vignette.addColorStop(1, 'rgba(0, 0, 0, 0.5)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
 }
 
 export function drawHeader(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
@@ -520,15 +533,38 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const y = metrics.y + (stacked ? i * (cardH + gap) : 4);
     const pad = stacked ? 14 : 5;
     const glass = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
-    glass.addColorStop(0, i === 0 ? '#10222b' : '#0d161b');
-    glass.addColorStop(1, '#070d10');
+    const live = !r.value.startsWith('—');
+    // Vidrio translúcido: deja pasar la luz del fondo en vez de taparla.
+    glass.addColorStop(0, i === 0 ? 'rgba(28, 58, 70, 0.72)' : 'rgba(22, 38, 46, 0.66)');
+    glass.addColorStop(1, 'rgba(6, 12, 15, 0.7)');
     ctx.fillStyle = glass;
     ctx.beginPath();
     ctx.roundRect(x, y, cardW, cardH, 10);
     ctx.fill();
-    ctx.strokeStyle = i === 0 ? 'rgba(126, 224, 180, 0.4)' : 'rgba(140, 175, 185, 0.2)';
+    ctx.save();
+    ctx.clip();
+    // Brillo superior del vidrio.
+    const sheen = ctx.createLinearGradient(0, y, 0, y + cardH * .5);
+    sheen.addColorStop(0, 'rgba(200, 240, 255, 0.11)');
+    sheen.addColorStop(1, 'rgba(200, 240, 255, 0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(x, y, cardW, cardH * .5);
+    if (live) {
+      // Resplandor del color del canal solo cuando hay un valor medido.
+      const glow = ctx.createRadialGradient(x + cardW / 2, y + cardH, 0, x + cardW / 2, y + cardH, cardW * .75);
+      glow.addColorStop(0, r.chip);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = glow;
+      ctx.fillRect(x, y, cardW, cardH);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+    ctx.strokeStyle = live && i === 0 ? 'rgba(126, 224, 180, 0.55)' : i === 0 ? 'rgba(126, 224, 180, 0.4)' : 'rgba(150, 200, 215, 0.24)';
     ctx.lineWidth = 1;
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(210, 245, 255, 0.2)';
+    ctx.beginPath(); ctx.moveTo(x + 10, y + .5); ctx.lineTo(x + cardW - 10, y + .5); ctx.stroke();
     // Marca de canal: el color persiste en toda la sesión del monitor.
     ctx.fillStyle = r.chip;
     ctx.globalAlpha = 0.9;
