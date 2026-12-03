@@ -540,6 +540,85 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   ctx.restore();
 }
 
+/**
+ * ARCO DE ZONA DE PULSO (estilo monitor de paciente).
+ *
+ * Se dibuja sobre la esquina superior derecha del trazado cuando hay lectura
+ * revelada: zonas bradi/normal/taqui según `VITAL_THRESHOLDS.HR`, aguja en el
+ * BPM publicado y destello por latido con `sweepPulse`. Sólo presentación:
+ * no decide ni filtra nada. En inspección congelada se omite.
+ */
+export function drawPulseZoneGauge(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  const { plot } = state.layout;
+  const revealed = state.inspection?.traceRevealed ?? state.traceRevealed;
+  const bpm = state.displayBpm;
+  if (!revealed || bpm <= 0 || state.inspection) return;
+  if (plot.w < 200 || plot.h < 140) return;
+
+  const radius = Math.min(34, Math.max(24, plot.h * 0.09));
+  const cx = plot.x + plot.w - radius - 16;
+  const cy = plot.y + radius + 18;
+  const minBpm = 40;
+  const maxBpm = 180;
+  const startAngle = Math.PI * 0.75;
+  const sweep = Math.PI * 1.5;
+  const angleFor = (value: number) =>
+    startAngle + Math.max(0, Math.min(1, (value - minBpm) / (maxBpm - minBpm))) * sweep;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  // Zonas fisiológicas compartidas con la UI clínica (VITAL_THRESHOLDS.HR).
+  // Zonas de referencia clínica clásicas (bradi < 60, normal 60–100, taqui > 100);
+  // el etiquetado de zona vive en ppgMonitorClinical, aquí sólo se pintan límites.
+  const zones: { from: number; to: number; color: string }[] = [
+    { from: minBpm, to: 60, color: 'rgba(240, 177, 92, 0.75)' },
+    { from: 60, to: 100, color: 'rgba(126, 224, 180, 0.75)' },
+    { from: 100, to: maxBpm, color: 'rgba(239, 92, 72, 0.7)' },
+  ];
+  for (const zone of zones) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, angleFor(zone.from), angleFor(zone.to));
+    ctx.strokeStyle = zone.color;
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+  }
+  // Marcas de referencia en 60 y 100 lpm.
+  ctx.lineWidth = 1.5;
+  for (const ref of [60, 100]) {
+    const a = angleFor(ref);
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (radius - 4), cy + Math.sin(a) * (radius - 4));
+    ctx.lineTo(cx + Math.cos(a) * (radius + 4), cy + Math.sin(a) * (radius + 4));
+    ctx.strokeStyle = 'rgba(245, 238, 226, 0.55)';
+    ctx.stroke();
+  }
+
+  // Aguja en el BPM publicado + destello sincronizado con el latido real.
+  const needle = angleFor(bpm);
+  const beatPulse = state.reducedMotion ? 0 : Math.max(0, Math.min(1, state.sweepPulse));
+  const haloRadius = radius * 0.34 + beatPulse * radius * 0.22;
+  ctx.beginPath();
+  ctx.arc(cx + Math.cos(needle) * radius * 0.52, cy + Math.sin(needle) * radius * 0.52,
+    haloRadius, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(126, 224, 180, ${(0.16 + 0.3 * beatPulse).toFixed(3)})`;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx + Math.cos(needle) * (radius - 6), cy + Math.sin(needle) * (radius - 6));
+  ctx.lineTo(cx + Math.cos(needle) * (radius + 1), cy + Math.sin(needle) * (radius + 1));
+  ctx.strokeStyle = '#f5eee2';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f5eee2';
+  ctx.font = `600 ${Math.max(12, radius * 0.42).toFixed(0)}px ${FONT_MONO}`;
+  ctx.fillText(String(bpm), cx, cy + 3);
+  ctx.font = `8px ${FONT_MONO}`;
+  ctx.fillStyle = 'rgba(200, 185, 165, 0.85)';
+  ctx.fillText('LPM', cx, cy + radius * 0.62);
+  ctx.restore();
+}
+
 export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState, drawAmplitudeLabels = true): void {
   const { plot } = state.layout;
   // SIN relleno opaco: `drawBackground` ya aporta la superficie. El pozo se

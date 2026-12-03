@@ -14,6 +14,7 @@ import {
   drawHeader,
   drawMetricsBar,
   drawECGGrid,
+  drawPulseZoneGauge,
   drawPressureGauge,
   drawSignal,
   drawAcquisitionOverlay,
@@ -713,6 +714,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       //    no atraviesa las tarjetas) pero ANTES de la onda, para que la cresta
       //    quede SIEMPRE por encima y ninguna tarjeta opaque pueda taparla.
       drawMetricsBar(ctx, renderState);
+      // 4b) Arco de zona de pulso: lectura dinámica que late con la señal real.
+      drawPulseZoneGauge(ctx, renderState);
       // 5) Las ondas cardíacas fluyen por encima de grilla, pozo y HUD con total
       //    nitidez: vídeo, cavidad y relleno del zócalo nunca las tapan.
       drawSignal(ctx, renderState);
