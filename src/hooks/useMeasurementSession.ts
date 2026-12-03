@@ -11,6 +11,7 @@ import {
 } from '@/lib/sanity/sanityAuditLog';
 import type { CameraViewHandle } from '@/components/CameraView';
 import type { ValidationFrame } from '@/lib/acquisition/MeasurementWindowValidator';
+import type { IntegritySnapshot } from '@/lib/sanity/integritySentinel';
 import { healthBridge } from '@/lib/capacitor/healthBridge';
 
 interface UseMeasurementSessionInput {
@@ -33,6 +34,7 @@ interface UseMeasurementSessionInput {
       underexposureRatio: number;
       totalFrames: number;
     };
+    integritySnapshot?: IntegritySnapshot;
   }) => Promise<boolean>;
   setCameraRuntimeHints: (diag: Record<string, unknown> | null | undefined) => void;
   syncCameraHints: () => void;
@@ -57,6 +59,7 @@ interface UseMeasurementSessionInput {
   sanityProfileId: string;
   getBackpressureConfig: () => import('@/lib/perf/backpressureConfig').BackpressureConfig;
   setHeartBeatRuntimeHints: (hints: import('@/lib/device/cameraDeviceProfile').CameraRuntimeHints) => void;
+  getIntegritySnapshot?: () => IntegritySnapshot;
 }
 
 export function useMeasurementSession({
@@ -84,6 +87,7 @@ export function useMeasurementSession({
   sanityProfileId,
   getBackpressureConfig: _getBackpressureConfig,
   setHeartBeatRuntimeHints,
+  getIntegritySnapshot,
 }: UseMeasurementSessionInput) {
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
@@ -303,6 +307,7 @@ export function useMeasurementSession({
           vitalSigns: dataToSave,
           signalQuality: sqForSave,
           artifactMetrics,
+          integritySnapshot: getIntegritySnapshot?.(),
         });
         if (wasSaved) {
           healthBridge.checkAvailability().then(avail => {
@@ -344,7 +349,7 @@ export function useMeasurementSession({
       finalizingRef.current = false;
       throw error;
     }
-  }, [isMonitoring, cameraStream, stopFrameLoop, stopProcessing, forceCalibrationCompletion, resetVitalSigns, saveMeasurement, vitalSignsRef, lastSignal, releaseWakeLock, isMonitoringRef, totalBeatsRef, arrhythmiaBeatsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns]);
+  }, [isMonitoring, cameraStream, stopFrameLoop, stopProcessing, forceCalibrationCompletion, resetVitalSigns, saveMeasurement, vitalSignsRef, lastSignal, releaseWakeLock, isMonitoringRef, totalBeatsRef, arrhythmiaBeatsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns, getIntegritySnapshot]);
 
   // === RESET COMPLETO ===
   const handleReset = useCallback(() => {

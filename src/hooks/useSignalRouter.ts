@@ -22,6 +22,8 @@ import { VitalDisplayFilter } from '@/lib/measurement/displaySmoothing';
 import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsResult';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { VitalsSanityChecker } from '@/lib/sanity/vitalsSanity';
+import { IntegritySentinel } from '@/lib/sanity/integritySentinel';
+import type { IntegritySnapshot } from '@/lib/sanity/integritySentinel';
 import {
   getActiveProfileId,
   getCustomOverrides,
@@ -183,6 +185,21 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const lastDiagPushRef = useRef(0);
   const beatMarkerTimerRef = useRef<number | null>(null);
 
+  // App Integrity Sentinel: observa timestamps, ciclos del motor y display.
+  // Solo registra incidentes — no altera señal ni gates.
+  const integrityRef = useRef(new IntegritySentinel());
+  // Snapshot para diagnósticos en vivo y persistencia de intentos. Tail
+  // acotado: el registro circular puede llegar a INCIDENT_LOG_MAX.
+  const getIntegritySnapshot = useCallback((): IntegritySnapshot => {
+    const sentinel = integrityRef.current;
+    return {
+      report: sentinel.getReport(),
+      incidents: sentinel
+        .getIncidents()
+        .slice(-VITAL_THRESHOLDS.INTEGRITY.DIAGNOSTICS_INCIDENT_TAIL),
+    };
+  }, []);
+
   // Sanity checker
   const [sanityProfileId, setSanityProfileId] = useState<string>(() => getActiveProfileId());
   const [customJSON, setCustomJSON] = useState<string>(() => {
@@ -250,6 +267,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     sanityErrorRef.current = null;
     displayFilterRef.current.reset();
     lastHrFilterInputRef.current = '';
+    integrityRef.current.reset();
     vitalSignsRef.current = createDefaultVitalSignsResult();
     displaySnapshotRef.current = vitalSignsRef.current;
     setVitalSigns(displaySnapshotRef.current);
@@ -294,6 +312,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     processVitalSigns.resetMorphologyWindow();
     processVitalSigns.resetRespirationWindow();
     ppgMeterRef?.current?.clearBuffer();
+    integrityRef.current.reset();
 
   }, [processVitalSigns, ppgMeterRef]);
 
@@ -405,10 +424,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       statusForHeartbeat !== 'UNDEREXPOSED' &&
       statusForHeartbeat !== 'LOW_FPS' &&
       statusForHeartbeat !== 'NO_FINGER';
+    integrityRef.current.observeSampleValidity(sampleValid, hasUsableContact, nowT);
     const frameTimeMs =
       Number.isFinite(lastSignal.timestamp) && lastSignal.timestamp > 0
         ? lastSignal.timestamp
         : nowT;
+    integrityRef.current.observeFrameTimestamp(lastSignal.timestamp, nowT);
     const heartBeatResult = processHeartBeat.processSignal(
       sampleValid ? signalValue : 0,
       contactState,
@@ -510,6 +531,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     md.stabilizationReason = stab.reason;
     if (nowT - lastDiagPushRef.current >= DIAG_PUSH_THROTTLE_MS) {
       lastDiagPushRef.current = nowT;
+      md.integrity = getIntegritySnapshot();
       setCurrentDiagnostics(mergedDiag);
     }
 
@@ -936,6 +958,45 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
         ['spo2', 'bloodPressure'],
       );
 
+      integrityRef.current.observeEngineCycle(
+        {
+          heartRate: vitals.heartRate,
+          spo2: vitals.spo2,
+          bloodPressure: vitals.bloodPressure,
+          respiration: vitals.respiration,
+          arrhythmia: vitals.arrhythmia,
+        },
+        nowT,
+      );
+      // heartRate queda fuera de la auditoría de display: su valor en pantalla
+      // proviene de la política de retención del router (último BPM medido),
+      // no del campo `value` del procesador. El sanity checker de BPM ya lo cubre.
+      integrityRef.current.auditDisplayedMeasurements(
+        {
+          spo2: displaySnapshotRef.current.spo2,
+          bloodPressure: displaySnapshotRef.current.bloodPressure,
+          respiration: displaySnapshotRef.current.respiration,
+          arrhythmia: displaySnapshotRef.current.arrhythmia,
+        },
+        nowT,
+      );
+      // vitalSignsRef.current = salida del motor (pre-filtro de display);
+      // displaySnapshotRef = lo que la UI muestra. La divergencia sostenida
+      // entre ambos es un incidente de integridad, no un suavizado legítimo.
+      integrityRef.current.auditDisplayEngineDelta(
+        {
+          spo2: displaySnapshotRef.current.spo2,
+          bloodPressure: displaySnapshotRef.current.bloodPressure,
+          respiration: displaySnapshotRef.current.respiration,
+        },
+        {
+          spo2: vitals.spo2,
+          bloodPressure: vitals.bloodPressure,
+          respiration: vitals.respiration,
+        },
+        nowT,
+      );
+
       const uiDue = nowT - lastVitalsPushRef.current >= VITALS_PUSH_THROTTLE_MS;
       if (uiDue) {
         lastVitalsPushRef.current = nowT;
@@ -977,6 +1038,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     resetFingerContactSession,
     breakSignalSegment,
     ppgMeterRef,
+    getIntegritySnapshot,
   ]);
 
 
@@ -1019,6 +1081,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
     // Callbacks
     handleSignalRealtime,
+    getIntegritySnapshot,
 
     resetFingerContactSession,
     resetSessionRefs,

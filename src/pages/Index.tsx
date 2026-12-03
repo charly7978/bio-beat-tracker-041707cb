@@ -165,6 +165,7 @@ const Index = () => {
     sanityProfileId: router.sanityProfileId,
     getBackpressureConfig,
     setHeartBeatRuntimeHints,
+    getIntegritySnapshot: router.getIntegritySnapshot,
   });
 
   const setRouterIsMonitoringRef = router.setIsMonitoringRef;

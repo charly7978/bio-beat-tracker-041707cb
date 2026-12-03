@@ -11,6 +11,7 @@ import {
 import { ValidationDataset } from '@/modules/vital-signs/ValidationDataset';
 import { CalibrationManager } from '@/modules/vital-signs/CalibrationManager';
 import { createLogger } from '@/utils/logger';
+import type { IntegritySnapshot } from '@/lib/sanity/integritySentinel';
 
 const log = createLogger('useSaveMeasurement');
 
@@ -18,6 +19,7 @@ interface MeasurementData {
   vitalSigns: VitalSignsResult;
   signalQuality: number;
   artifactMetrics?: ArtifactMetrics;
+  integritySnapshot?: IntegritySnapshot;
 }
 
 const LOCAL_STORAGE_KEY = 'local_measurements';
@@ -179,6 +181,9 @@ export const useSaveMeasurement = () => {
         artifactMetrics,
       );
       const diagnostics = buildAttemptDiagnostics(data.vitalSigns, sq, reasons, artifactMetrics);
+      if (data.integritySnapshot) {
+        diagnostics.integrity = data.integritySnapshot;
+      }
 
       if (!canSaveFinal) {
         // Guardar intento si el usuario tiene sesión (auditoría en la nube)

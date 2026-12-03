@@ -78,6 +78,23 @@ export interface CalibrationInfo {
   method?: string;
 }
 
+/**
+ * Procedencia de una medición publicada: qué algoritmo la produjo, en qué
+ * versión y con qué evidencias. El App Integrity Sentinel exige este bloque
+ * en todo valor publicado como medible — un número sin trazabilidad hasta
+ * una señal y un algoritmo versionados no es una medición.
+ */
+export interface MeasurementProvenance {
+  /** Identificador del algoritmo que produjo el valor. */
+  algorithm: string;
+  /** Versión del algoritmo/modelo en el momento del cálculo. */
+  algorithmVersion: string;
+  /** Instante de cálculo (misma base temporal que `timestamp`). */
+  computedAt: number;
+  /** Evidencias que sustentan el valor (canales, ventanas, fuentes). */
+  evidence: string[];
+}
+
 export interface VitalMeasurement<T> {
   name: string;
   value: T | null;
@@ -89,6 +106,7 @@ export interface VitalMeasurement<T> {
   signalQuality: SignalQualityMetrics;
   diagnostics: Record<string, unknown>;
   calibration?: CalibrationInfo;
+  provenance?: MeasurementProvenance;
 }
 
 export interface DeviceCapabilityReport {

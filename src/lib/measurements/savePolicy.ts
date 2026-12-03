@@ -45,6 +45,7 @@ export function buildAttemptDiagnostics(
     status: m.status,
     reason: m.reason,
     confidence: m.confidence,
+    provenance: m.provenance,
   });
   return {
     signalQuality,
@@ -58,6 +59,7 @@ export function buildAttemptDiagnostics(
         reason: vitalSigns.bloodPressure.reason,
         confidence: vitalSigns.bloodPressure.confidence,
         value: vitalSigns.bloodPressure.value,
+        provenance: vitalSigns.bloodPressure.provenance,
       },
       respiration: snap('RR', vitalSigns.respiration as unknown as VitalSignsResult['heartRate']),
       arrhythmia: vitalSigns.arrhythmia.value,

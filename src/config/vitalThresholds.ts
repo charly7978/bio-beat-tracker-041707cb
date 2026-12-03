@@ -913,6 +913,48 @@ export const VITAL_THRESHOLDS = {
     /** Confianza mínima del ensemble para alimentar arritmia desde el router */
     ARRHYTHMIA_MIN_CONF: 0.15,
   },
+
+  /**
+   * APP INTEGRITY SENTINEL (src/lib/sanity/integritySentinel.ts): umbrales de
+   * los detectores de procedencia. Solo observan y registran incidentes —
+   * no alteran la señal ni los gates de "no reading".
+   */
+  INTEGRITY: {
+    /**
+     * Outputs bitwise-idénticos consecutivos del motor antes de declarar
+     * estimador congelado. Solo aplica a vitals float (spo2, bloodPressure):
+     * la respiración es entera y puede repetirse legítimamente.
+     */
+    FROZEN_REPEAT_COUNT: 60,
+    /**
+     * Edad máxima de la última muestra del motor para considerar viva la
+     * fuente de un valor en pantalla (ms). Holgado a propósito: las políticas
+     * de retención (último BPM medido, smoothing) muestran valores sostenidos
+     * por diseño.
+     */
+    DISPLAY_SOURCE_MAX_AGE_MS: 15000,
+    /** Frames consecutivos con muestra inválida antes del incidente de fallback prolongado. */
+    FALLBACK_PROLONGED_FRAMES: 300,
+    /** Cooldown de deduplicación de incidentes por tipo+sujeto (ms). */
+    INCIDENT_DEDUP_COOLDOWN_MS: 10000,
+    /** Tope del registro circular de incidentes. */
+    INCIDENT_LOG_MAX: 500,
+    /**
+     * Divergencia display/motor: cotas por vital por encima de las cuales el
+     * valor en pantalla no puede explicarse por el retardo legítimo del filtro
+     * de display (EMA + hold). Solo WARN: durante cambios fisiológicos rápidos
+     * el display siempre va a la zaga por diseño.
+     */
+    DISPLAY_ENGINE_MAX_DELTA: {
+      SPO2_POINTS: 6,
+      BP_MMHG: 20,
+      RESPIRATION_RPM: 4,
+    },
+    /** Ciclos consecutivos de divergencia antes del incidente (~2 s @ cadencia de vitals). */
+    DISPLAY_ENGINE_DIVERGENCE_CYCLES: 20,
+    /** Cuántos incidentes recientes se adjuntan al diagnóstico y a los intentos persistidos. */
+    DIAGNOSTICS_INCIDENT_TAIL: 10,
+  },
 };
 
 export const CALIBRATION_CONFIG = {
