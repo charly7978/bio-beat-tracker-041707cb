@@ -23,6 +23,7 @@ import { isNative } from "@/lib/device/platform";
 import type { ContactState, ProcessedSignal } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
+import { useFacePulseChannel } from '@/hooks/useFacePulseChannel';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
@@ -179,6 +180,8 @@ const Index = () => {
 
   // Conectar handleSignalRealtime al pipeline
   const recorder = useSessionRecorder(() => cameraRef.current?.getDiagnostics?.() ?? {});
+  // Canal cardíaco facial (rPPG): paralelo e independiente del dedo.
+  const facePulse = useFacePulseChannel(session.isMonitoring);
   const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
   const routeSignal = router.handleSignalRealtime;
   const recorderVitalsRef = router.vitalSignsRef;
@@ -525,6 +528,7 @@ const Index = () => {
                 ...(router.currentDiagnostics as import('@/components/PPGSignalMeter').PPGSignalMeterProps['diagnostics']),
                 roi: lastSignal?.roi,
                 frameSize: { width: canvasRef.current?.width ?? 320, height: canvasRef.current?.height ?? 240 },
+                facePulse: facePulse.getReading(),
               }}
             />
           </div>

@@ -81,7 +81,15 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
     ? [ancestor]
     : (dev ? ['https://lovable.dev', 'http://localhost:3000'] : ['https://lovable.dev']);
   const TIMEOUT = 2000;
-  const newId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const newId = () => {
+    try {
+      return crypto.randomUUID();
+    } catch {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes, b => b.toString(36).padStart(2, '0')).join('') + Date.now().toString(36);
+    }
+  };
 
   const request = (type: BrokerRequestType, key: string, value?: string): Promise<BrokerReply | null> =>
     new Promise((resolve) => {

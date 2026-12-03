@@ -359,6 +359,8 @@ export interface PpgRenderProps {
     roi?: { x: number; y: number; width: number; height: number };
     frameSize?: { width: number; height: number };
     sqm?: { fpsEffective?: number; timestampJitterMs?: number; underexposureRatio?: number; saturationRatio?: number; motionScore?: number; frameDropRatio?: number };
+    /** Canal cardíaco facial (rPPG) en paralelo al dedo; nunca bloquea la medición. */
+    facePulse?: import('../face/facePulseChannel').FacePulseReading;
     peakDetection?: {
       confidence?: number;
       agreement?: { elgendi?: number };
