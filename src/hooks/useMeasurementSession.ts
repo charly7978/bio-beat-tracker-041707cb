@@ -19,6 +19,7 @@ interface UseMeasurementSessionInput {
   stopFrameLoop: () => void;
   startProcessing: () => void;
   stopProcessing: () => void;
+  isLocalLabCapture?: () => boolean;
   startCalibration: () => void;
   forceCalibrationCompletion: () => void;
   resetVitalSigns: () => VitalSignsResult | null;
@@ -62,7 +63,7 @@ interface UseMeasurementSessionInput {
 export function useMeasurementSession({
   cameraRef,
   startFrameLoop, stopFrameLoop,
-  startProcessing, stopProcessing,
+  startProcessing, stopProcessing, isLocalLabCapture,
   startCalibration, forceCalibrationCompletion,
   resetVitalSigns, fullResetVitalSigns,
   resetHeartBeat,
@@ -261,6 +262,7 @@ export function useMeasurementSession({
     finalizingRef.current = true;
 
     try {
+      const localTrial = isLocalLabCapture?.() === true;
       playCompletionSound();
       void triggerSessionEndHaptic();
 
@@ -298,7 +300,7 @@ export function useMeasurementSession({
           }
         : undefined;
 
-      if (hasMeasurable) {
+      if (hasMeasurable && !localTrial) {
         const wasSaved = await saveMeasurement({
           vitalSigns: dataToSave,
           signalQuality: sqForSave,
@@ -326,9 +328,15 @@ export function useMeasurementSession({
       isMonitoringRef.current = false;
       releaseWakeLock();
 
-      if (savedResults) {
-        setVitalSigns(savedResults);
+      if (localTrial) {
+        fullResetVitalSigns();
+        setVitalSigns(createDefaultVitalSignsResult());
+        setLocalShowResults(false);
+        setElapsedTime(0);
+        return;
       }
+
+      if (savedResults) setVitalSigns(savedResults);
       setLocalShowResults(true);
 
       const total = totalBeatsRef.current;
@@ -344,7 +352,7 @@ export function useMeasurementSession({
       finalizingRef.current = false;
       throw error;
     }
-  }, [isMonitoring, cameraStream, stopFrameLoop, stopProcessing, forceCalibrationCompletion, resetVitalSigns, saveMeasurement, vitalSignsRef, lastSignal, releaseWakeLock, isMonitoringRef, totalBeatsRef, arrhythmiaBeatsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns]);
+  }, [isMonitoring, cameraStream, stopFrameLoop, stopProcessing, isLocalLabCapture, forceCalibrationCompletion, resetVitalSigns, fullResetVitalSigns, saveMeasurement, vitalSignsRef, lastSignal, releaseWakeLock, isMonitoringRef, totalBeatsRef, arrhythmiaBeatsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns]);
 
   // === RESET COMPLETO ===
   const handleReset = useCallback(() => {

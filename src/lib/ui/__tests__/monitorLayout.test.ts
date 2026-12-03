@@ -24,7 +24,8 @@ describe('monitor layout', () => {
         const layout = computeMonitorLayout(w, h, sb, focus);
         const { main, morphology } = splitMorphologyPlot(layout.plot, true, layout.contentBottom);
         const zones = [
-          layout.header, layout.metrics, layout.toolbar!, main,
+          layout.header, layout.metrics, layout.toolbar!,
+          ...(layout.feedback ? [layout.feedback] : []), main,
           ...(morphology.h > 0 ? [morphology] : []),
           layout.viewControls!,
           ...(layout.footer.h > 0 ? [layout.footer] : []),
@@ -50,6 +51,18 @@ describe('monitor layout', () => {
     expect(tall.h).toBeGreaterThanOrEqual(300);
     const small = splitMorphologyPlot(computeMonitorLayout(320, 568, 24).plot, true).main;
     expect(small.h).toBeGreaterThanOrEqual(170);
+  });
+
+  it('da a la guía una banda propia en pantallas normales y conserva el visor compacto', () => {
+    for (const [w, h, rect] of [[390, 844, 'toolbar'], [1280, 800, 'header']] as const) {
+      const layout = computeMonitorLayout(w, h);
+      expect(layout.feedback).toBeDefined();
+      expect(layout.feedback!.y).toBeGreaterThanOrEqual(layout[rect]!.y + layout[rect]!.h);
+      expect(layout.feedback!.y + layout.feedback!.h).toBeLessThanOrEqual(layout.plot.y);
+      expect(computeMonitorLayout(w, h, 0, true).feedback).toBeUndefined();
+    }
+    expect(computeMonitorLayout(320, 568).feedback).toBeUndefined();
+    expect(computeMonitorLayout(844, 390).feedback).toBeUndefined();
   });
 
   it('en escritorio los controles de vista no pisan la onda ni la tendencia', () => {

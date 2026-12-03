@@ -442,7 +442,27 @@ describe('visor de captura frontal', () => {
       const text = recordingContext();
       drawPreviewWellText(text.ctx, scene);
       expect(text.texts.length).toBeGreaterThanOrEqual(2);
-      expect(text.texts[0].text).toBe('APOYÁ PUNTA O YEMA');
+      expect(text.texts[0].text).toBe('Apoyá el dedo');
+    });
+
+    it('muestra la espera de cámara antes de recibir vídeo, salvo si la fila de estado ya es visible', () => {
+      const state = monitoringState();
+      const anim = { alpha: 1, expansion: 0.14 };
+      state.props.diagnostics = { opticalSignalVerified: true };
+      const pending = buildPreviewWellScene(state, null, anim);
+      const mobile = recordingContext();
+      drawPreviewWellText(mobile.ctx, pending);
+      expect(pending.isOptimal).toBe(false);
+      expect(mobile.texts.map(({ text }) => text)).toEqual(['Esperando cámara…']);
+
+      state.layout.feedback = { x: 30, y: 116, w: 500, h: 36 };
+      const desktop = recordingContext();
+      drawPreviewWellText(desktop.ctx, buildPreviewWellScene(state, null, anim));
+      expect(desktop.texts).toHaveLength(0);
+
+      const afterVideo = recordingContext();
+      drawPreviewWellText(afterVideo.ctx, buildPreviewWellScene(state, source(), anim));
+      expect(afterVideo.texts).toHaveLength(0);
     });
   });
 
@@ -691,6 +711,7 @@ describe('visor de captura frontal', () => {
       state.props = {
         isMonitoring: true, isFingerDetected: true, quality: 90,
         diagnostics: {
+          opticalSignalVerified: true,
           acquisitionStage: 'READY',
           placementEvidence: {
             pressure: 'IDEAL', pressureScore: 0.5, seal: 0.8, alignment: 0.95,

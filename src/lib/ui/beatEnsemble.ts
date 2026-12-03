@@ -126,7 +126,7 @@ export function collectBeatEnsemble(
 /** Ventana de historia que alimenta la superposición. */
 const ENSEMBLE_HISTORY_MS = 15_000;
 
-export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRenderState, showEmpty = true): void {
   const { plot } = state.layout;
   if (plot.w <= 0 || plot.h < 40) return;
   const endMs = state.inspection?.endMs ?? state.now;
@@ -136,6 +136,7 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
     ? buffer?.getRecentPointsSince(endMs - ENSEMBLE_HISTORY_MS).filter(p => p.time <= endMs) ?? []
     : [];
   const ensemble = collectBeatEnsemble(points, state.props.rrIntervals ?? []);
+  if (!showEmpty && !ensemble.beats.length) return;
 
   ctx.save();
   ctx.beginPath();

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import type { ProcessedSignal } from '@/types/signal';
@@ -7,7 +7,7 @@ import './SignalStabilizationScreen.css';
 interface SignalStabilizationScreenProps {
   subscribe: (listener: (signal: ProcessedSignal) => void) => () => void;
   isMonitoring: boolean;
-  onStart: () => void;
+  laboratory?: ReactNode;
   onClose: () => void;
 }
 
@@ -129,7 +129,7 @@ function drawTraces(
   }
 }
 
-export function SignalStabilizationScreen({ subscribe, isMonitoring, onStart, onClose }: SignalStabilizationScreenProps) {
+export function SignalStabilizationScreen({ subscribe, isMonitoring, laboratory, onClose }: SignalStabilizationScreenProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const historyRef = useRef<SignalFrame[]>([]);
@@ -187,6 +187,12 @@ export function SignalStabilizationScreen({ subscribe, isMonitoring, onStart, on
 
   useEffect(() => {
     if (!isMonitoring) return;
+    historyRef.current = [];
+    firstTimestampRef.current = null;
+    pausedRef.current = false;
+    setCameraError(null);
+    setLiveFrames([]);
+    setReplay(null);
 
     let paintRequest: number | null = null;
     const unsubscribe = subscribe(signal => {
@@ -245,16 +251,6 @@ export function SignalStabilizationScreen({ subscribe, isMonitoring, onStart, on
     });
   };
 
-  const startCapture = () => {
-    historyRef.current = [];
-    firstTimestampRef.current = null;
-    pausedRef.current = false;
-    setCameraError(null);
-    setLiveFrames([]);
-    setReplay(null);
-    onStart();
-  };
-
   const closeScreen = () => {
     dialogRef.current?.close();
     onClose();
@@ -264,7 +260,7 @@ export function SignalStabilizationScreen({ subscribe, isMonitoring, onStart, on
   const isLive = isMonitoring && !replay && !cameraError;
   const captureLabel = replay ? 'En pausa' : isLive ? 'En vivo' : 'Sin captura activa';
   const readingLabel = selected?.reading?.accepted ? 'Muestra publicada' : 'Muestra excluida';
-  let emptyMessage = 'Iniciá la captura para comparar la señal en vivo.';
+  let emptyMessage = 'Iniciá una prueba para comparar la señal en vivo.';
   if (cameraError) emptyMessage = cameraError;
   else if (isMonitoring && !selected) emptyMessage = 'Esperando los primeros cuadros de la cámara.';
   else if (isMonitoring && !selected?.contact) emptyMessage = 'Apoyá el dedo sobre la cámara trasera y el flash.';
@@ -293,6 +289,8 @@ export function SignalStabilizationScreen({ subscribe, isMonitoring, onStart, on
             </p>
           </div>
         </header>
+
+        {laboratory}
 
         <section className="stabilization-panel" aria-label="Comparación de la señal PPG">
           <div className="stabilization-panel-header">
@@ -324,11 +322,6 @@ export function SignalStabilizationScreen({ subscribe, isMonitoring, onStart, on
                 {!hasReadings && (
                   <div className="stabilization-empty">
                     <p role={cameraError ? 'alert' : undefined}>{emptyMessage}</p>
-                    {!isMonitoring && (
-                      <button type="button" className="instrument-primary-action" onClick={startCapture}>
-                        Iniciar captura
-                      </button>
-                    )}
                   </div>
                 )}
                 <div className="stabilization-time-axis" aria-hidden="true">

@@ -6,7 +6,7 @@ import { Ppg3DToggle } from './Ppg3DToggle';
 import type { AnalysisMode } from '@/lib/ui/monitorViewport';
 import { computeMonitorViewControls, hasInlineMonitorControls, splitMorphologyPlot } from '@/lib/ui/monitorLayout';
 
-type Props = { viewport: ReturnType<typeof useMonitorViewport>; layout: PpgLayout; quality: number; isMonitoring: boolean; hasSamples: boolean; hybrid: boolean; onToggleHybrid: () => void; analysisMode: AnalysisMode; onToggleAnalysisMode: () => void };
+type Props = { viewport: ReturnType<typeof useMonitorViewport>; layout: PpgLayout; quality: number; signalVerified: boolean; isMonitoring: boolean; hasSamples: boolean; hybrid: boolean; onToggleHybrid: () => void; analysisMode: AnalysisMode; onToggleAnalysisMode: () => void };
 
 const ANALYSIS_LABEL = { derivatives: 'VPG/APG', beats: 'LATIDOS', ecg: 'ECG IA' } as const;
 const ANALYSIS_NEXT = {
@@ -15,11 +15,14 @@ const ANALYSIS_NEXT = {
   ecg: 'Mostrar derivadas ópticas VPG y APG',
 } as const;
 
-export function MonitorControls({ viewport: v, layout, quality, isMonitoring, hasSamples, hybrid, onToggleHybrid, analysisMode, onToggleAnalysisMode }: Props) {
+export function MonitorControls({ viewport: v, layout, quality, signalVerified, isMonitoring, hasSamples, hybrid, onToggleHybrid, analysisMode, onToggleAnalysisMode }: Props) {
   const wide = layout.width >= 1024 && layout.height >= 600;
   const inline = hasInlineMonitorControls(layout.width, layout.height);
   const hybridAvailable = splitMorphologyPlot(layout.plot, true, layout.contentBottom).morphology.h > 0;
   const showHybrid = hybrid && hybridAvailable;
+  const showQuality = isMonitoring && Number.isFinite(quality) && (quality > 0 || hasSamples);
+  const qualityTone = !showQuality ? '' : quality < VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR ? 'quality-low'
+    : signalVerified && quality >= VITAL_THRESHOLDS.QUALITY.MIN_FOR_CLINICAL ? 'quality-strong' : 'quality-usable';
   const controlWidth = inline ? layout.width - layout.plot.x * 2 : layout.plot.w;
   const toolbarTop = wide ? layout.header.h : layout.metrics.y + layout.metrics.h;
   const toolbarStyle = layout.toolbar
@@ -29,12 +32,12 @@ export function MonitorControls({ viewport: v, layout, quality, isMonitoring, ha
   const { top: viewTop, left: viewLeft, width: viewWidth } = computeMonitorViewControls(layout);
   return <>
     <div className="monitor-toolbar" style={toolbarStyle}>
-      <div className="monitor-channel"><span className={`signal-dot ${isMonitoring ? quality < VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR ? 'quality-low' : quality < VITAL_THRESHOLDS.QUALITY.MIN_FOR_CLINICAL ? 'quality-usable' : 'quality-strong' : ''}`} aria-hidden="true" />
-        <span>SEÑAL <strong>PPG</strong></span>
+      <div className="monitor-channel"><span className={`signal-dot ${qualityTone}`} aria-hidden="true" />
+        <strong>PPG</strong>
         <span
-          className={`monitor-quality ${isMonitoring ? quality < VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR ? 'quality-low' : quality < VITAL_THRESHOLDS.QUALITY.MIN_FOR_CLINICAL ? 'quality-usable' : 'quality-strong' : ''}`}
-          aria-label={isMonitoring ? `Índice de calidad de señal ${Math.round(quality)} por ciento` : 'Calidad de señal no disponible'}
-        >SQI {isMonitoring ? `${Math.round(quality)}%` : '—'}</span>
+          className={`monitor-quality ${qualityTone}`}
+          aria-label={showQuality ? `Índice de calidad de señal ${Math.round(quality)} por ciento` : 'Calidad de señal no disponible'}
+        >SQI {showQuality ? `${Math.round(quality)}%` : '—'}</span>
       </div>
       <div className="monitor-modes">
         <button type="button" className="monitor-hybrid-toggle" disabled={!hybridAvailable} aria-pressed={showHybrid} onClick={onToggleHybrid} title={hybridAvailable ? 'Combinar PPG con el modelo entrenado o las derivadas ópticas' : 'La vista híbrida necesita más altura; gira el dispositivo'}>
@@ -50,7 +53,7 @@ export function MonitorControls({ viewport: v, layout, quality, isMonitoring, ha
         <button className="monitor-icon-button" aria-label="Acercar señal" disabled={v.windowMs <= 1000} onClick={() => v.changeWindow(v.windowMs / 1.5)}><Plus size={16} /></button>
       </div>
       <div className="monitor-control-group">
-        {showHybrid ? <button className="monitor-analysis-mode" aria-label={ANALYSIS_NEXT[analysisMode]} onClick={onToggleAnalysisMode} title="Cambiar el canal de análisis: derivadas, latidos superpuestos o ECG estimado">{ANALYSIS_LABEL[analysisMode]}</button> : <button className={`monitor-icon-button ${v.annotations ? 'selected' : ''}`} aria-label="Mostrar u ocultar anotaciones de onda" aria-pressed={v.annotations} onClick={v.toggleAnnotations}><Tags size={16}/></button>}
+        {showHybrid && hasSamples ? <button className="monitor-analysis-mode" aria-label={ANALYSIS_NEXT[analysisMode]} onClick={onToggleAnalysisMode} title="Cambiar el canal de análisis: derivadas, latidos superpuestos o ECG estimado">{ANALYSIS_LABEL[analysisMode]}</button> : <button className={`monitor-icon-button ${v.annotations ? 'selected' : ''}`} aria-label="Mostrar u ocultar anotaciones de onda" aria-pressed={v.annotations} onClick={v.toggleAnnotations}><Tags size={16}/></button>}
         <button className={`monitor-icon-button ${v.inspecting ? 'selected' : ''}`} disabled={!hasSamples && !v.inspecting} aria-label={v.inspecting ? 'Volver a señal en vivo' : 'Inspeccionar señal sin detener captura'} aria-pressed={v.inspecting} onClick={v.inspecting ? v.returnLive : v.inspect}>{v.inspecting ? <Radio size={17}/> : <ScanLine size={17}/>}</button>
         <button className="monitor-icon-button" disabled={layout.height < 650} aria-label={v.focus ? 'Restaurar panel completo' : 'Ampliar área del monitor'} aria-pressed={v.focus} onClick={v.toggleFocus}>{v.focus ? <Minimize2 size={17}/> : <Focus size={17}/>}</button>
       </div>
