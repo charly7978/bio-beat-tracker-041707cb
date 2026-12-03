@@ -18,7 +18,7 @@
  * Sólo importa el TIPO del renderer (erased en runtime) → sin ciclos de import.
  */
 import { traceMeasuredPath } from './measuredTrace';
-import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
+import { WINDOW_MS, cachedGradient, type PpgRenderState } from './ppgCanvasRenderer';
 import type { FingerSilhouette } from './fingerSilhouetteTracker';
 import {
   WELL_VEIL,
@@ -191,6 +191,16 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
  * monitor. La onda se pinta después, por encima de grilla y pozo.
  */
 export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  drawGrid3DStatic(ctx, state);
+  drawGrid3DReferences(ctx, state);
+}
+
+/**
+ * Capa estática de la grilla 3D (horizonte, baldosa en perspectiva y borde
+ * frontal). Depende sólo de `layout.plot` e `intensity`: el caller puede
+ * rasterizarla una vez por layout y reutilizarla entre frames.
+ */
+export function drawGrid3DStatic(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   const proj = makeProjector(state);
   const { plot } = state.layout;
 
@@ -264,7 +274,23 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.lineTo(fr.x, fr.y);
   ctx.stroke();
 
-  // Referencias numéricas de los ejes (amplitud + tiempo).
+  ctx.restore();
+}
+
+/**
+ * Referencias numéricas de los ejes 3D (amplitud + tiempo). Dinámicas: las
+ * etiquetas de amplitud siguen `amplitudeStats`, que cambia con la señal viva,
+ * por eso NO pueden hornearse en la capa estática.
+ */
+export function drawGrid3DReferences(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+  const proj = makeProjector(state);
+  const { plot } = state.layout;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plot.x, plot.y, plot.w, plot.h);
+  ctx.clip();
+
   drawGridReferences3D(ctx, proj, plot, state.amplitudeStats, state.windowMs ?? WINDOW_MS);
 
   ctx.restore();
@@ -342,6 +368,12 @@ function drawGridReferences3D(
  * Consume las MISMAS `coords` honestas del render 2D — la forma, la amplitud y el
  * tiempo son idénticos; sólo cambia la proyección.
  */
+/** Clave de caché para gradientes de la cinta: sólo geometría + intensidad. */
+function ribbonKey(state: PpgRenderState, name: string, extra = ''): string {
+  const { plot } = state.layout;
+  return `3d|${name}|${plot.x}|${plot.y}|${plot.w}|${plot.h}|${state.threeD?.intensity ?? 1}${extra}`;
+}
+
 export function drawWaveRibbon3D(
   ctx: CanvasRenderingContext2D,
   state: PpgRenderState,
@@ -385,15 +417,20 @@ export function drawWaveRibbon3D(
     ctx.beginPath();
     ctx.rect(plot.x, plot.y, plot.w, Math.max(0, proj.nearY - plot.y));
     ctx.clip();
-    const sheen = ctx.createLinearGradient(0, Pfloor[0].y, 0, proj.nearY);
-    sheen.addColorStop(0, `rgba(${C.signal}, 0.16)`);
-    sheen.addColorStop(1, `rgba(${C.signal}, 0)`);
     ctx.beginPath();
     ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
     ctx.lineTo(mirror[0].x, mirror[0].y);
     traceMeasuredPath(ctx, mirror);
     ctx.lineTo(Pfloor[n - 1].x, Pfloor[n - 1].y);
     ctx.closePath();
+    // El degradado del reflejo depende sólo del proyector (piso y horizonte):
+    // se cachea por layout como el resto de gradientes estáticos del frame.
+    const sheen = cachedGradient(state.fx, ribbonKey(state, 'sheen'), () => {
+      const g = ctx.createLinearGradient(0, Pfloor[0].y, 0, proj.nearY);
+      g.addColorStop(0, `rgba(${C.signal}, 0.16)`);
+      g.addColorStop(1, `rgba(${C.signal}, 0)`);
+      return g;
+    });
     ctx.fillStyle = sheen;
     ctx.fill();
     ctx.beginPath();
@@ -452,10 +489,14 @@ export function drawWaveRibbon3D(
   }
 
   // 3) Cara frontal (pared vertical de la cresta al piso) con degradado.
-  const wallGrad = ctx.createLinearGradient(0, proj.horizonY, 0, proj.nearY);
-  wallGrad.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.26 : 0.08})`);
-  wallGrad.addColorStop(0.6, `rgba(${C.signal}, ${revealed ? 0.09 : 0.04})`);
-  wallGrad.addColorStop(1, `rgba(${C.signal}, 0.02)`);
+  //    Depende del proyector y del latch `revealed`: cacheado por layout.
+  const wallGrad = cachedGradient(state.fx, ribbonKey(state, 'wall', `|${revealed ? 1 : 0}`), () => {
+    const g = ctx.createLinearGradient(0, proj.horizonY, 0, proj.nearY);
+    g.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.26 : 0.08})`);
+    g.addColorStop(0.6, `rgba(${C.signal}, ${revealed ? 0.09 : 0.04})`);
+    g.addColorStop(1, `rgba(${C.signal}, 0.02)`);
+    return g;
+  });
   ctx.beginPath();
   ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
   ctx.lineTo(Pf[0].x, Pf[0].y);

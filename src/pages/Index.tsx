@@ -11,9 +11,7 @@ import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
-import { SignalStabilizationScreen } from "@/components/SignalStabilizationScreen";
 import { SettingsModal } from "@/components/SettingsModal";
-import { ResultsModal } from "@/components/ResultsModal";
 import { AIAnalysisModal } from "@/components/AIAnalysisModal";
 import { DisclaimerModal } from "@/components/DisclaimerModal";
 import { TelemedicineModal } from "@/components/TelemedicineModal";
@@ -26,6 +24,15 @@ import { useSessionRecorder } from '@/hooks/useSessionRecorder';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
+
+// Pantallas pesadas y de apertura ocasional: se descargan bajo demanda para
+// no inflar el parseo inicial del bundle en dispositivos de gama media.
+const ResultsModal = React.lazy(() =>
+  import('@/components/ResultsModal').then((m) => ({ default: m.ResultsModal })),
+);
+const SignalStabilizationScreen = React.lazy(() =>
+  import('@/components/SignalStabilizationScreen').then((m) => ({ default: m.SignalStabilizationScreen })),
+);
 
 const log = createLogger('Index');
 
@@ -529,17 +536,20 @@ const Index = () => {
           </div>
 
           {showStabilization && (
-            <SignalStabilizationScreen
-              subscribe={subscribeToStabilization}
-              isMonitoring={session.isMonitoring}
-              onStart={session.startMonitoring}
-              onClose={closeStabilization}
-            />
+            <React.Suspense fallback={null}>
+              <SignalStabilizationScreen
+                subscribe={subscribeToStabilization}
+                isMonitoring={session.isMonitoring}
+                onStart={session.startMonitoring}
+                onClose={closeStabilization}
+              />
+            </React.Suspense>
           )}
 
           {/* MODAL: RESUMEN DE MEDICIÓN */}
           {session.showResults && session.measurementSummary && (
-            <ResultsModal
+            <React.Suspense fallback={null}>
+              <ResultsModal
               summary={session.measurementSummary}
               vitalSigns={router.vitalSigns}
               rrIntervals={router.rrIntervals}
@@ -554,6 +564,7 @@ const Index = () => {
                 setShowAIAnalysis(true);
               }}
             />
+            </React.Suspense>
           )}
 
           {/* MODAL: ANÁLISIS AI */}
