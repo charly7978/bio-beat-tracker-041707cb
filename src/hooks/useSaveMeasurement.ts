@@ -12,6 +12,10 @@ import { ValidationDataset } from '@/modules/vital-signs/ValidationDataset';
 import { CalibrationManager } from '@/modules/vital-signs/CalibrationManager';
 import { createLogger } from '@/utils/logger';
 import type { IntegritySnapshot } from '@/lib/sanity/integritySentinel';
+import { evaluateIntegrity } from '@/lib/sanity/integrityPolicy';
+import { interpretMeasurement } from '@/lib/sanity/measurementInterpreter';
+import { evaluateEscalation } from '@/lib/sanity/escalationPolicy';
+import { buildMeasurementWorld, worldHash } from '@/lib/sanity/measurementWorld';
 
 const log = createLogger('useSaveMeasurement');
 
@@ -175,14 +179,57 @@ export const useSaveMeasurement = () => {
     try {
       const sq = Math.round(data.signalQuality);
       const artifactMetrics = data.artifactMetrics;
-      const { canSaveFinal, outcome, reasons } = evaluateFinalMeasurementSave(
+      let { canSaveFinal, outcome, reasons } = evaluateFinalMeasurementSave(
         data.vitalSigns,
         sq,
         artifactMetrics,
       );
       const diagnostics = buildAttemptDiagnostics(data.vitalSigns, sq, reasons, artifactMetrics);
+      const vsInterp = data.vitalSigns;
+      const vitalsRecord = {
+        heartRate: vsInterp.heartRate,
+        spo2: vsInterp.spo2,
+        bloodPressure: vsInterp.bloodPressure,
+        respiration: vsInterp.respiration,
+        arrhythmia: {
+          status: vsInterp.arrhythmia.value?.status ?? 'MISSING',
+          value: vsInterp.arrhythmia.value,
+        },
+      };
+      const interpretation = interpretMeasurement({
+        vitals: vitalsRecord,
+        signalQuality: sq,
+        integrity: data.integritySnapshot,
+      });
+      diagnostics.interpretation = interpretation;
+      const escalation = evaluateEscalation(vitalsRecord, interpretation);
+      diagnostics.escalation = escalation;
+      const world = buildMeasurementWorld({
+        vitals: vitalsRecord,
+        perVitalUsable: Object.fromEntries(
+          interpretation.perVital.map((v) => [v.name, v.usable]),
+        ),
+        signalQuality: sq,
+        integrity: data.integritySnapshot,
+        interpretation,
+        escalation,
+        timestampMs: performance.now(),
+      });
+      diagnostics.world = world;
+      diagnostics.worldHash = worldHash(world);
       if (data.integritySnapshot) {
         diagnostics.integrity = data.integritySnapshot;
+        // Política de integridad: incidentes bloqueantes recientes vetan la
+        // fila final. El intento se audita igual (rejected_integrity).
+        const verdict = evaluateIntegrity(data.integritySnapshot, performance.now());
+        if (verdict.blockSave) {
+          if (canSaveFinal) {
+            canSaveFinal = false;
+            outcome = 'rejected_integrity';
+          }
+          reasons = [...reasons, ...verdict.blockReasons];
+          diagnostics.reasons = reasons;
+        }
       }
 
       if (!canSaveFinal) {

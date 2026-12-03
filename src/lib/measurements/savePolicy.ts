@@ -11,7 +11,8 @@ export type MeasurementAttemptOutcome =
   | 'rejected_low_quality'
   | 'rejected_incomplete'
   | 'rejected_status'
-  | 'rejected_artifact';
+  | 'rejected_artifact'
+  | 'rejected_integrity';
 
 export interface ArtifactMetrics {
   motionArtifactRatio: number;

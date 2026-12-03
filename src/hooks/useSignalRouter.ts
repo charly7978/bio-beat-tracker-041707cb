@@ -23,7 +23,7 @@ import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsRes
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { VitalsSanityChecker } from '@/lib/sanity/vitalsSanity';
 import { IntegritySentinel } from '@/lib/sanity/integritySentinel';
-import type { IntegritySnapshot } from '@/lib/sanity/integritySentinel';
+import type { IntegrityIncidentType, IntegritySnapshot } from '@/lib/sanity/integritySentinel';
 import {
   getActiveProfileId,
   getCustomOverrides,
@@ -127,6 +127,16 @@ const {
   CONTACT_LOST_FRAMES: PRESSURE_CONTACT_LOST_FRAMES,
 } = VITAL_THRESHOLDS.PRESSURE;
 
+// Títulos de usuario para incidentes del Integrity Sentinel (español, sin jerga).
+const INTEGRITY_INCIDENT_TITLES: Record<IntegrityIncidentType, string> = {
+  TIMESTAMP_INCOHERENT: 'Reloj de medición inconsistente',
+  ESTIMATOR_FROZEN: 'Estimador sin cambios',
+  DISPLAY_WITHOUT_SOURCE: 'Valor sin origen de señal',
+  DISPLAY_ENGINE_DIVERGENCE: 'Lectura inconsistente',
+  FALLBACK_PROLONGED: 'Señal débil sostenida',
+  VALUE_WITHOUT_PROVENANCE: 'Medición sin procedencia',
+};
+
 export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHintsRef, ppgMeterRef }: UseSignalRouterInput) {
   // Estados de salida
   const [vitalSigns, setVitalSigns] = useState<VitalSignsResult>(createDefaultVitalSignsResult);
@@ -188,6 +198,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   // App Integrity Sentinel: observa timestamps, ciclos del motor y display.
   // Solo registra incidentes — no altera señal ni gates.
   const integrityRef = useRef(new IntegritySentinel());
+  // Episodios de integridad ya avisados al usuario (clave tipo:sujeto:firstSeenAt).
+  const integrityNotifiedRef = useRef(new Set<string>());
   // Snapshot para diagnósticos en vivo y persistencia de intentos. Tail
   // acotado: el registro circular puede llegar a INCIDENT_LOG_MAX.
   const getIntegritySnapshot = useCallback((): IntegritySnapshot => {
@@ -268,6 +280,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     displayFilterRef.current.reset();
     lastHrFilterInputRef.current = '';
     integrityRef.current.reset();
+    integrityNotifiedRef.current.clear();
     vitalSignsRef.current = createDefaultVitalSignsResult();
     displaySnapshotRef.current = vitalSignsRef.current;
     setVitalSigns(displaySnapshotRef.current);
@@ -313,6 +326,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     processVitalSigns.resetRespirationWindow();
     ppgMeterRef?.current?.clearBuffer();
     integrityRef.current.reset();
+    integrityNotifiedRef.current.clear();
 
   }, [processVitalSigns, ppgMeterRef]);
 
@@ -531,7 +545,22 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     md.stabilizationReason = stab.reason;
     if (nowT - lastDiagPushRef.current >= DIAG_PUSH_THROTTLE_MS) {
       lastDiagPushRef.current = nowT;
-      md.integrity = getIntegritySnapshot();
+      const integritySnapshot = getIntegritySnapshot();
+      md.integrity = integritySnapshot;
+      // WARN_USER / CRITICAL → un toast por episodio (dedup por firstSeenAt).
+      for (const inc of integritySnapshot.incidents) {
+        if (inc.action !== 'WARN_USER' && inc.severity !== 'CRITICAL') continue;
+        const key = `${inc.incident}:${inc.subject}:${inc.firstSeenAt}`;
+        if (integrityNotifiedRef.current.has(key)) continue;
+        if (integrityNotifiedRef.current.size > 500) integrityNotifiedRef.current.clear();
+        integrityNotifiedRef.current.add(key);
+        toast({
+          title: INTEGRITY_INCIDENT_TITLES[inc.incident] ?? 'Incidencia de integridad',
+          description: inc.detail,
+          variant: inc.severity === 'CRITICAL' ? 'destructive' : 'default',
+          duration: 5000,
+        });
+      }
       setCurrentDiagnostics(mergedDiag);
     }
 

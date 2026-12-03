@@ -583,6 +583,7 @@ const Index = () => {
                 analyzeVitals({ vitalSigns: router.vitalSigns, quality: lastSignal?.quality || 0 });
                 setShowAIAnalysis(true);
               }}
+              integritySnapshot={router.getIntegritySnapshot()}
             />
           )}
 

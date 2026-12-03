@@ -954,6 +954,39 @@ export const VITAL_THRESHOLDS = {
     DISPLAY_ENGINE_DIVERGENCE_CYCLES: 20,
     /** Cuántos incidentes recientes se adjuntan al diagnóstico y a los intentos persistidos. */
     DIAGNOSTICS_INCIDENT_TAIL: 10,
+    /**
+     * Ventana de recencia para que un incidente bloquee el guardado final (ms).
+     * Un incidente viejo (p.ej. timestamp incoherente al inicio que luego se
+     * recuperó) no invalida una medición sana posterior; solo cuenta lo visto
+     * cerca del momento de guardar.
+     */
+    BLOCK_RECENCY_MS: 15000,
+  },
+  /**
+   * ESCALATION POLICY (src/lib/sanity/escalationPolicy.ts): umbrales
+   * versionados que deciden si una medición exige repetir, monitorear,
+   * consultar a un profesional, evaluación urgente o emergencias.
+   *
+   * Solo aplican sobre mediciones técnicamente válidas (nivel != NONE del
+   * intérprete): nunca se escala sobre una lectura sin evidencia. Son
+   * disparadores de prudencia, NO diagnósticos — el mensaje siempre deja
+   * claro que el instrumento no diagnostica.
+   */
+  ESCALATION: {
+    /** Versión de la política (se registra en cada decisión). */
+    POLICY_VERSION: 'escalation-v1',
+    /** PA sistólica/diastólica (mmHg) que amerita contacto con profesional. */
+    BP_CONTACT_SYSTOLIC: 180,
+    BP_CONTACT_DIASTOLIC: 120,
+    /** PA extrema que amerita evaluación urgente. */
+    BP_URGENT_SYSTOLIC: 200,
+    BP_URGENT_DIASTOLIC: 130,
+    /** SpO2 (%) umbrales: contacto profesional / evaluación urgente. */
+    SPO2_CONTACT: 90,
+    SPO2_URGENT: 88,
+    /** FC (lpm) fuera de rango que amerita consulta (con lectura válida). */
+    HR_CONTACT_MIN: 40,
+    HR_CONTACT_MAX: 150,
   },
 };
 
