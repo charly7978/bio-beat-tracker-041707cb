@@ -535,6 +535,26 @@ const Index = () => {
                 facePulse: facePulse.getReading(),
               }}
             />
+            {faceActive && (() => {
+              const fp = facePulse.getReading();
+              const label =
+                fp.state === 'TRACKING' ? `CARA ${Math.round(fp.bpm)} BPM`
+                : fp.state === 'WARMUP' ? 'CARA: CALENTANDO'
+                : fp.state === 'WEAK_SIGNAL' ? 'CARA: SEÑAL DEBIL'
+                : fp.state === 'NO_FACE' ? 'CARA: SIN ROSTRO'
+                : 'CARA: SIN CAMARA';
+              return (
+                <div
+                  className="absolute bottom-2 left-2 z-20 rounded-md px-2 py-1 text-[10px] font-mono"
+                  style={{
+                    background: 'rgba(0,0,0,0.55)',
+                    color: fp.state === 'TRACKING' ? '#7CFC98' : '#9fb3c8',
+                  }}
+                >
+                  {label}
+                </div>
+              );
+            })()}
           </div>
 
           {showStabilization && (
