@@ -181,7 +181,11 @@ const Index = () => {
   // Conectar handleSignalRealtime al pipeline
   const recorder = useSessionRecorder(() => cameraRef.current?.getDiagnostics?.() ?? {});
   // Canal cardíaco facial (rPPG): paralelo e independiente del dedo.
-  const facePulse = useFacePulseChannel(session.isMonitoring);
+  // Arranca solo cuando el dedo ya está en la cámara: pedir dos streams a la vez
+  // al abrir el monitoreo hace competir a los getUserMedia por el hardware y la
+  // trasera podía fallar. Con contacto confirmado, la trasera ya está establecida.
+  const faceActive = session.isMonitoring && !!lastSignal?.fingerDetected;
+  const facePulse = useFacePulseChannel(faceActive);
   const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
   const routeSignal = router.handleSignalRealtime;
   const recorderVitalsRef = router.vitalSignsRef;
