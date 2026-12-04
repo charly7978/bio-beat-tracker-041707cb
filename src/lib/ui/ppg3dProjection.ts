@@ -1173,6 +1173,30 @@ function profileCenterU(profile: FingerProfile): number {
  * proyección cambia, el vídeo y la huella guía siguen compartiendo plano.
  * La transparencia sale de `WELL_VEIL` y de `wellVeilAt` (fuentes únicas).
  */
+let videoFrameCanvas: HTMLCanvasElement | null = null;
+let videoFrameCtx: CanvasRenderingContext2D | null = null;
+
+/**
+ * Copia el cuadro de vídeo UNA vez a resolución nativa. Cada `drawImage(video)`
+ * obliga al navegador a convertir el cuadro completo; las franjas en perspectiva
+ * lo hacían una docena de veces por repintado y era el mayor costo del monitor.
+ * Sin canvas 2D disponible se dibuja directamente desde el vídeo.
+ */
+function snapshotVideoFrame(source: HTMLVideoElement): CanvasImageSource {
+  if (typeof document === 'undefined') return source;
+  if (!videoFrameCanvas) {
+    videoFrameCanvas = document.createElement('canvas');
+    try { videoFrameCtx = videoFrameCanvas.getContext('2d', { alpha: false }); } catch { videoFrameCtx = null; }
+  }
+  if (!videoFrameCtx) return source;
+  if (videoFrameCanvas.width !== source.videoWidth || videoFrameCanvas.height !== source.videoHeight) {
+    videoFrameCanvas.width = source.videoWidth;
+    videoFrameCanvas.height = source.videoHeight;
+  }
+  videoFrameCtx.drawImage(source, 0, 0);
+  return videoFrameCanvas;
+}
+
 function drawFloorWarpedVideoToFinger(
   ctx: CanvasRenderingContext2D,
   source: HTMLVideoElement,
@@ -1184,6 +1208,7 @@ function drawFloorWarpedVideoToFinger(
   if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
   const screenH = Math.max(1, nearY - farY);
   const step = Math.max(2, screenH / 12);
+  const image = snapshotVideoFrame(source);
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
@@ -1205,7 +1230,7 @@ function drawFloorWarpedVideoToFinger(
     const dw = Math.max(1, Math.round(left + width) - dx);
     const dh = Math.max(1, Math.round(y1) - dy + 1);
     ctx.drawImage(
-      source,
+      image,
       0,
       v0 * source.videoHeight,
       source.videoWidth,
