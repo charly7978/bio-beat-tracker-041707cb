@@ -1,7 +1,10 @@
 import React, { useMemo } from 'react';
-import { Heart, AlertTriangle, Activity, X, Shield, Clock, CheckCircle2, XCircle, Brain, Loader2 } from 'lucide-react';
+import { Heart, AlertTriangle, Activity, X, Shield, Clock, CheckCircle2, XCircle, Brain, Loader2, Siren } from 'lucide-react';
 import { PoincarePlot } from './PoincarePlot';
 import { healthRiskAnalyzer } from '@/lib/ml/riskAnalyzer';
+import { interpretMeasurement } from '@/lib/sanity/measurementInterpreter';
+import { evaluateEscalation } from '@/lib/sanity/escalationPolicy';
+import type { IntegritySnapshot } from '@/lib/sanity/integritySentinel';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
 
 interface MeasurementSummaryData {
@@ -20,6 +23,7 @@ interface VitalSignsState {
     diagnostics?: { featureQuality?: number };
   };
   arrhythmia: { value: { status: string; count: number } | null; status: string };
+  respiration?: { value: number | null; status: string };
   isCalibrating?: boolean;
 }
 
@@ -31,15 +35,19 @@ interface ResultsModalProps {
   isAnalyzing: boolean;
   onClose: () => void;
   onAnalyzeAI: () => void;
+  /** Snapshot del Integrity Sentinel de la sesión (opcional). */
+  integritySnapshot?: IntegritySnapshot;
 }
 
 export function ResultsModal({
   summary,
   vitalSigns,
   rrIntervals,
+  signalQuality,
   isAnalyzing,
   onClose,
   onAnalyzeAI,
+  integritySnapshot,
 }: ResultsModalProps) {
   const { totalBeats, arrhythmiaBeats, normalPercent } = summary;
   const normalBeats = totalBeats - arrhythmiaBeats;
@@ -57,6 +65,29 @@ export function ResultsModal({
       return null;
     }
   }, [vitalSigns]);
+
+  // Escalamiento determinista: intérprete + política versionada sobre las
+  // lecturas visibles. Solo escala sobre mediciones técnicamente válidas.
+  const escalation = useMemo(() => {
+    const vitalsRecord = {
+      heartRate: { status: vitalSigns.heartRate.status, value: vitalSigns.heartRate.value },
+      spo2: { status: vitalSigns.spo2.status, value: vitalSigns.spo2.value },
+      bloodPressure: { status: vitalSigns.bloodPressure.status, value: vitalSigns.bloodPressure.value },
+      respiration: vitalSigns.respiration
+        ? { status: vitalSigns.respiration.status, value: vitalSigns.respiration.value }
+        : undefined,
+      arrhythmia: {
+        status: vitalSigns.arrhythmia.status,
+        value: vitalSigns.arrhythmia.value,
+      },
+    };
+    const interpretation = interpretMeasurement({
+      vitals: vitalsRecord,
+      signalQuality,
+      integrity: integritySnapshot,
+    });
+    return evaluateEscalation(vitalsRecord, interpretation);
+  }, [vitalSigns, signalQuality, integritySnapshot]);
 
   const bgClass = statusColor === 'emerald' ? 'bg-emerald-500/10' : statusColor === 'yellow' ? 'bg-yellow-500/10' : 'bg-red-500/10';
   const textClass = statusColor === 'emerald' ? 'text-emerald-400' : statusColor === 'yellow' ? 'text-yellow-400' : 'text-red-400';
@@ -88,6 +119,37 @@ export function ResultsModal({
 
         {/* Métricas principales */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
+
+          {/* Banner de escalamiento (política versionada, no diagnóstico) */}
+          {escalation.level !== 'NONE' && (() => {
+            const urgent = escalation.level === 'URGENT_MEDICAL_EVALUATION' || escalation.level === 'EMERGENCY_SERVICES';
+            const label =
+              escalation.level === 'REPEAT_MEASUREMENT' ? 'REPETIR MEDICIÓN'
+              : escalation.level === 'MONITOR_TREND' ? 'SEGUIMIENTO'
+              : escalation.level === 'CONTACT_HEALTHCARE_PROFESSIONAL' ? 'CONSULTAR PROFESIONAL'
+              : escalation.level === 'URGENT_MEDICAL_EVALUATION' ? 'EVALUACIÓN URGENTE'
+              : 'ATENCIÓN INMEDIATA';
+            return (
+              <div
+                className={`rounded-xl p-3 border ${
+                  urgent
+                    ? 'bg-red-500/10 border-red-500/40'
+                    : 'bg-amber-500/10 border-amber-500/30'
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-1">
+                  <Siren className={`w-4 h-4 ${urgent ? 'text-red-400' : 'text-amber-400'}`} />
+                  <span className={`text-[10px] font-bold tracking-wider ${urgent ? 'text-red-300' : 'text-amber-300'}`}>
+                    {label}
+                  </span>
+                </div>
+                <p className="text-zinc-300 text-[11px] leading-snug">{escalation.message}</p>
+                <p className="text-zinc-600 text-[8px] mt-1.5">
+                  Política {escalation.policyVersion} · disparadores: {escalation.triggers.join(', ') || '—'}
+                </p>
+              </div>
+            );
+          })()}
 
           {/* BPM y SpO2 */}
           <div className="grid grid-cols-2 gap-2">

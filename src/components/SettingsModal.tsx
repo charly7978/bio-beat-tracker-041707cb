@@ -23,6 +23,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { clearLocalMeasurements, decryptLocalMeasurements } from '@/hooks/useSaveMeasurement';
 import { toast } from '@/hooks/use-toast';
 import { SessionRecordingSettings } from '@/components/SessionRecordingSettings';
+import { FacePulseSettings } from '@/components/FacePulseSettings';
 import { EmailAuthForm } from '@/components/EmailAuthForm';
 import { createLogger } from '@/utils/logger';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
@@ -718,6 +719,8 @@ export function SettingsModal({
               </div>
 
               <SessionRecordingSettings signedIn={!!currentUser} />
+
+              <FacePulseSettings />
 
               <div className="space-y-2 max-h-[50vh] overflow-y-auto pr-1">
                 {history.length > 0 ? (

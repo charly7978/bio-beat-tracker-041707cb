@@ -696,7 +696,13 @@ export class VitalSignsProcessor {
           ? "BPM desde detector Elgendi optimizado"
           : (sqi < 12 ? "SQI insuficiente para validar picos" : "Sin consenso fiable de detectores / frecuencia"),
         signalQuality: { ...commonSQM },
-        diagnostics: { bpmRaw: this.lastBPM }
+        diagnostics: { bpmRaw: this.lastBPM },
+        provenance: {
+          algorithm: 'CARDIAC_CYCLE_RR',
+          algorithmVersion: 'V1',
+          computedAt: now,
+          evidence: ['PEAK_TIMES', 'RR_INTERVALS', 'SQM'],
+        }
       },
       spo2: {
         name: "SpO2",
@@ -723,7 +729,13 @@ export class VitalSignsProcessor {
           opticalEnvironment: { ...this.opticalEnvironment },
           calibrationModel: 'MBLL_V1',
         },
-        calibration: spo2Calib
+        calibration: spo2Calib,
+        provenance: {
+          algorithm: 'MBLL_SPO2',
+          algorithmVersion: 'MBLL_V1',
+          computedAt: now,
+          evidence: ['AC_DC_RED_GREEN', 'OPTICAL_ENVIRONMENT'],
+        }
       },
       bloodPressure: {
         name: "Blood Pressure",
@@ -758,7 +770,13 @@ export class VitalSignsProcessor {
           opticalEnvironment: { ...this.opticalEnvironment },
           calibrationModel: 'WINDKESSEL_V1',
         },
-        calibration: bpCalib
+        calibration: bpCalib,
+        provenance: {
+          algorithm: 'PWA_WINDKESSEL',
+          algorithmVersion: 'WINDKESSEL_V1',
+          computedAt: now,
+          evidence: ['MORPHOLOGY_FEATURES', 'ANTHROPOMETRIC_PROFILE'],
+        }
       },
       respiration: {
         name: "Respiration",
@@ -777,6 +795,12 @@ export class VitalSignsProcessor {
           fusedCount: respFusion?.fusedCount ?? 0,
           agreement: respFusion?.agreement ?? 0,
           modalities: respFusion?.modalities,
+        },
+        provenance: {
+          algorithm: 'RESPIRATORY_SMART_FUSION',
+          algorithmVersion: 'V1',
+          computedAt: now,
+          evidence: ['RIAV_RIIV_RIFV_ACC_FUSION'],
         }
       },
       arrhythmia: {
@@ -792,7 +816,13 @@ export class VitalSignsProcessor {
         status: vitalUiGate ? "VALID" : "LOW_SIGNAL_QUALITY",
         reason: "RR interval variability analysis (RMSSD/Shannon)",
         signalQuality: { ...commonSQM },
-        diagnostics: { rmssd: this.measurements.lastArrhythmiaData?.rmssd }
+        diagnostics: { rmssd: this.measurements.lastArrhythmiaData?.rmssd },
+        provenance: {
+          algorithm: 'RR_VARIABILITY_RMSSD_SHANNON',
+          algorithmVersion: 'V1',
+          computedAt: now,
+          evidence: ['RR_INTERVALS'],
+        }
       },
       signalQuality: Math.round(sqi),
       isCalibrating: this.isCalibrating,
