@@ -445,6 +445,28 @@ describe('visor de captura frontal', () => {
       expect(text.texts[0].text).toBe('Apoyá el dedo');
     });
 
+    it('mantiene la diana fija aunque la ROI adaptativa siga al dedo', () => {
+      const state = monitoringState();
+      state.props.diagnostics = {
+        acquisitionStage: 'STABILIZING',
+        frameSize: { width: 1000, height: 1000 },
+        // Esta ROI representa una región observada desplazada; no es una
+        // referencia válida para mover la diana del usuario.
+        roi: { x: 720, y: 180, width: 180, height: 180 },
+        placementEvidence: {
+          pressure: 'IDEAL', pressureScore: 0.5, seal: 0.7, alignment: 0.4,
+          placement: 'EDGE', readiness: 'ALIGNING', pulsatility: 0.5,
+          centroid: { x: 0.72, y: 0.18 }, offset: { x: -0.22, y: 0.32 },
+          guidance: { action: 'REPOSITION' }, etiology: { cause: 'MISALIGNED' },
+        },
+      } as unknown as PpgRenderState['props'];
+      const scene = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.78 });
+      expect(scene.view.target).toEqual({ u: 0.5, v: 0.5 });
+      expect(scene.view.ghost).toEqual({ u: 0.72, v: 0.18 });
+      expect(scene.view.correction).toEqual({ u: -0.22, v: 0.32 });
+      expect(scene.view.phase).toBe('ALIGN');
+    });
+
     it('muestra la espera de cámara antes de recibir vídeo, salvo si la fila de estado ya es visible', () => {
       const state = monitoringState();
       const anim = { alpha: 1, expansion: 0.14 };

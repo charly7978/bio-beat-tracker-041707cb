@@ -1395,11 +1395,22 @@ export function buildPreviewWellScene(
   const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
   const photo = p.diagnostics?.previewOptics;
   const roi = mapCapturePreviewRoi(p.diagnostics?.roi, p.diagnostics?.frameSize, { x: 0, y: 0, w: 1, h: 1 });
+  // El router publica la corrección en el canal live para que la guía cambie
+  // sin render React extra. Si todavía no llegó ese paquete, usar el offset de
+  // la evidencia evita una diana muda durante el primer frame de contacto.
+  const placementCorrection = p.diagnostics?.placementCorrection
+    ?? (evidence?.offset
+      ? { u: evidence.offset.x, v: evidence.offset.y }
+      : undefined);
   const view = deriveWellGuide({
     evidence,
     opticalSignalVerified: p.diagnostics?.opticalSignalVerified,
-    placementCorrection: p.diagnostics?.placementCorrection,
-    opticalCenter: roi ? { u: roi.x + roi.w / 2, v: roi.y + roi.h / 2 } : undefined,
+    placementCorrection,
+    // La ROI es adaptativa: sigue al tejido encontrado y por eso NO puede ser
+    // la diana que el usuario debe alcanzar. La referencia de colocación es el
+    // centro fijo del plano óptico; la ROI se conserva sólo como evidencia de
+    // captura (y no mueve visualmente el objetivo).
+    opticalCenter: hasVideo ? { u: 0.5, v: 0.5 } : undefined,
     acquisitionProgress: p.diagnostics?.acquisitionProgress,
     quadrantSeal: roi ? undefined : photo?.quadrantSeal,
     wrongLensDark: photo?.wrongLensDark,
