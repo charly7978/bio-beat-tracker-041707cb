@@ -452,6 +452,15 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         video.srcObject = stream;
         if (!await waitForVideo(video) || !ownsCamera()) return;
 
+        // Publicar el stream apenas el primer cuadro es reproducible. La
+        // negociación de FPS, foco y flash continúa detrás de escena; esperar
+        // toda esa cola antes de avisar dejaba la guía congelada varios cientos
+        // de milisegundos (o segundos en algunos drivers Android) aunque el
+        // vídeo ya estuviera disponible. El estado de adquisición informa al
+        // procesador cuándo terminan los controles, así que no se adelanta
+        // ninguna validación fisiológica.
+        onStreamReady?.(stream);
+
         const track = stream.getVideoTracks()[0];
         if (track) {
           let torch = { active: false, verified: false };
@@ -493,7 +502,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             })
             .catch(error => log.debug('Escaneo lente/flash no disponible', error));
         }
-        if (ownsCamera()) onStreamReady?.(stream);
       } catch (error) {
         if (!ownsCamera()) return;
         const type = classifyCameraError(error);

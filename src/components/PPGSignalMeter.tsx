@@ -434,8 +434,14 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     const container = containerRef.current;
     if (!canvas || !container) return;
     const rect = container.getBoundingClientRect();
-    // Mantener nitidez en pantallas densas, con un presupuesto total de píxeles.
-    const maxDpr = Math.max(1, Math.min(3, Math.sqrt(8_000_000 / Math.max(1, rect.width * rect.height))));
+    // El monitor dibuja vídeo, gradientes y la onda en el mismo canvas. En
+    // Android la densidad física de la pantalla no justifica rasterizar ocho
+    // millones de píxeles por frame: ese presupuesto competía directamente con
+    // la cámara y el Worker PPG. La captura sigue en su canvas 320×240; aquí
+    // sólo reducimos resolución de presentación para recuperar fluidez.
+    const pixelBudget = isNative() ? 2_500_000 : 8_000_000;
+    const maxDpr = Math.max(1, Math.min(isNative() ? 1.5 : 3,
+      Math.sqrt(pixelBudget / Math.max(1, rect.width * rect.height))));
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     const cssW = Math.max(320, Math.floor(rect.width));
     const cssH = Math.max(320, Math.floor(rect.height));
