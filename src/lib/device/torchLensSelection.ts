@@ -32,7 +32,10 @@ export interface TorchLensDeps {
   isCurrent: () => boolean;
 }
 
-const MAX_PROBES = 4;
+// Keep startup bounded on multi-camera Android devices. The default stream is
+// retained if the first two plausible rear candidates do not expose torch;
+// exhaustive probing can block camera readiness for several seconds.
+const MAX_PROBES = 2;
 
 function stopStream(stream: MediaStream): void {
   for (const track of stream.getTracks()) track.stop();

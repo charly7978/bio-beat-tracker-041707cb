@@ -461,7 +461,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
             torch = await activateTorch(track, isCurrent, markChange);
             if (!torch.active && isCurrent()) {
               await new Promise<void>(resolve => {
-                const timer = setTimeout(resolve, 400);
+                // A second immediate attempt handles drivers that apply torch
+                // one event-loop turn late without blocking startup for 400 ms.
+                const timer = setTimeout(resolve, 0);
                 abort.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
               });
               torch = await activateTorch(track, isCurrent, markChange);
