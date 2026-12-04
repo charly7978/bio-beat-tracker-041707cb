@@ -6,6 +6,35 @@ import { BloodPressureProcessor } from '../BloodPressureProcessor';
 
 describe('VitalSignsProcessor', () => {
   afterEach(() => vi.restoreAllMocks());
+  it('does not mix a previous blue observation with a new red and green frame', () => {
+    const calculate = vi.spyOn(SpO2Calculator.prototype, 'calculate').mockReturnValue(0);
+    const processor = new VitalSignsProcessor();
+    processor.setRGBData({ redAC: 1, redDC: 100, greenAC: 1, greenDC: 80, blueAC: 2, blueDC: 50 });
+
+    processor.processSignal(1, 80, 72, undefined, 0.005, { sqi: 80 }, 1, {
+      spo2Channels: { acRed: 0.5, dcRed: 95, acGreen: 0.4, dcGreen: 75 },
+    }, undefined, undefined, undefined, undefined, [], 12_345);
+
+    expect(calculate).toHaveBeenCalledWith(
+      { redAC: 0.5, redDC: 95, greenAC: 0.4, greenDC: 75, blueAC: undefined, blueDC: undefined },
+      expect.any(Number),
+      12_345,
+      expect.any(Object),
+    );
+  });
+  it('preserves an observed zero from the morphology channel for older callers', () => {
+    const processor = new VitalSignsProcessor();
+    const internals = processor as unknown as {
+      updateMorphologyWindow: (sample: number) => void;
+    };
+    const update = vi.spyOn(internals, 'updateMorphologyWindow');
+
+    processor.processSignal(2, 80, 72, undefined, 0.005, { sqi: 80 }, 3, {
+      morphologyFiltered: 0,
+    });
+
+    expect(update).toHaveBeenCalledWith(0, undefined);
+  });
   it('passes the capture timestamp to SpO2 rather than the display clock', () => {
     const calculate = vi.spyOn(SpO2Calculator.prototype, 'calculate').mockReturnValue(0);
     const proc = new VitalSignsProcessor();
