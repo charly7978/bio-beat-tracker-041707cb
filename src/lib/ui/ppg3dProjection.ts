@@ -19,6 +19,7 @@
  */
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
+import { cachedGradient } from './gradientCache';
 import type { FingerSilhouette } from './fingerSilhouetteTracker';
 import {
   WELL_VEIL,
@@ -156,27 +157,37 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  const floor = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-  floor.addColorStop(0, '#0a1216');
-  floor.addColorStop(.46, '#0f1a20');
-  floor.addColorStop(.69, '#0c1418');
-  floor.addColorStop(1, '#030609');
+  const floor = cachedGradient(ctx, state, `f3|${Math.round(plot.y)}|${Math.round(plot.h)}`, () => {
+    const g = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
+    g.addColorStop(0, '#0a1216');
+    g.addColorStop(.46, '#0f1a20');
+    g.addColorStop(.69, '#0c1418');
+    g.addColorStop(1, '#030609');
+    return g;
+  });
   ctx.fillStyle = floor;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
   // Perspectiva aérea: una bruma fría en el horizonte aleja el fondo y el
   // piso se oscurece hacia el observador (viñeta), como en una escena real.
   const proj = makeProjector(state);
-  const haze = ctx.createLinearGradient(0, plot.y, 0, proj.horizonY + proj.floorSpanY * 0.42);
-  haze.addColorStop(0, 'rgba(110, 200, 220, 0.05)');
-  haze.addColorStop(0.2, 'rgba(110, 200, 220, 0.10)');
-  haze.addColorStop(1, 'rgba(110, 200, 220, 0)');
+  const hazeKey = `${Math.round(proj.horizonY)}|${Math.round(proj.floorSpanY)}`;
+  const haze = cachedGradient(ctx, state, `hz|${hazeKey}`, () => {
+    const g = ctx.createLinearGradient(0, plot.y, 0, proj.horizonY + proj.floorSpanY * 0.42);
+    g.addColorStop(0, 'rgba(110, 200, 220, 0.05)');
+    g.addColorStop(0.2, 'rgba(110, 200, 220, 0.10)');
+    g.addColorStop(1, 'rgba(110, 200, 220, 0)');
+    return g;
+  });
   ctx.fillStyle = haze;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-  const side = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
-  side.addColorStop(0, 'rgba(0, 0, 0, 0.34)');
-  side.addColorStop(0.22, 'rgba(0, 0, 0, 0)');
-  side.addColorStop(0.78, 'rgba(0, 0, 0, 0)');
-  side.addColorStop(1, 'rgba(0, 0, 0, 0.34)');
+  const side = cachedGradient(ctx, state, `sd|${Math.round(plot.x)}|${Math.round(plot.w)}`, () => {
+    const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
+    g.addColorStop(0, 'rgba(0, 0, 0, 0.34)');
+    g.addColorStop(0.22, 'rgba(0, 0, 0, 0)');
+    g.addColorStop(0.78, 'rgba(0, 0, 0, 0)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0.34)');
+    return g;
+  });
   ctx.fillStyle = side;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
   ctx.strokeStyle = '#33454f';
@@ -244,9 +255,13 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
     const near = proj.floorPoint(xw, proj.zNear);
     const far = proj.floorPoint(xw, proj.zFar);
     const isMajor = k % 5 === 0;
-    const g = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
-    g.addColorStop(0, `rgba(${C.gridMinor}, ${isMajor ? 0.48 : 0.25})`);
-    g.addColorStop(1, `rgba(${C.gridMinor}, 0.05)`);
+    const colKey = `${isMajor ? 1 : 0}|${near.x.toFixed(1)}|${near.y.toFixed(1)}|${far.x.toFixed(1)}|${far.y.toFixed(1)}`;
+    const g = cachedGradient(ctx, state, `gc|${colKey}`, () => {
+      const grad = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
+      grad.addColorStop(0, `rgba(${C.gridMinor}, ${isMajor ? 0.48 : 0.25})`);
+      grad.addColorStop(1, `rgba(${C.gridMinor}, 0.05)`);
+      return grad;
+    });
     ctx.strokeStyle = g;
     ctx.lineWidth = isMajor ? 1.1 : 0.65;
     ctx.beginPath();
@@ -266,7 +281,7 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
   ctx.stroke();
 
   // Referencias numéricas de los ejes (amplitud + tiempo).
-  drawGridReferences3D(ctx, proj, plot, state.amplitudeStats, state.windowMs ?? WINDOW_MS);
+  drawGridReferences3D(ctx, proj, plot, state, state.amplitudeStats, state.windowMs ?? WINDOW_MS);
 
   ctx.restore();
 }
@@ -282,6 +297,7 @@ function drawGridReferences3D(
   ctx: CanvasRenderingContext2D,
   proj: Projector,
   plot: { x: number; y: number; w: number; h: number },
+  state: PpgRenderState,
   stats: { min: number; max: number; range: number },
   windowMs: number,
 ): void {
@@ -316,10 +332,14 @@ function drawGridReferences3D(
     const near = proj.project(u, 0, 0);
     const base = proj.project(u, WAVE_D_FRONT, 0);
     const far = proj.project(u, 1, 0);
-    const guide = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
-    guide.addColorStop(0, 'rgba(140, 220, 240, 0.62)');
-    guide.addColorStop(Math.min(0.5, WAVE_D_FRONT * 2.4), 'rgba(140, 220, 240, 0.30)');
-    guide.addColorStop(1, 'rgba(140, 220, 240, 0)');
+    const guideKey = `${near.x.toFixed(1)}|${near.y.toFixed(1)}|${far.x.toFixed(1)}|${far.y.toFixed(1)}`;
+    const guide = cachedGradient(ctx, state, `gg|${guideKey}`, () => {
+      const g = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
+      g.addColorStop(0, 'rgba(140, 220, 240, 0.62)');
+      g.addColorStop(Math.min(0.5, WAVE_D_FRONT * 2.4), 'rgba(140, 220, 240, 0.30)');
+      g.addColorStop(1, 'rgba(140, 220, 240, 0)');
+      return g;
+    });
     ctx.strokeStyle = guide;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -386,9 +406,12 @@ export function drawWaveRibbon3D(
     ctx.beginPath();
     ctx.rect(plot.x, plot.y, plot.w, Math.max(0, proj.nearY - plot.y));
     ctx.clip();
-    const sheen = ctx.createLinearGradient(0, Pfloor[0].y, 0, proj.nearY);
-    sheen.addColorStop(0, `rgba(${C.signal}, 0.16)`);
-    sheen.addColorStop(1, `rgba(${C.signal}, 0)`);
+    const sheen = cachedGradient(ctx, state, `sn|${Math.round(Pfloor[0].y)}|${Math.round(proj.nearY)}`, () => {
+      const g = ctx.createLinearGradient(0, Pfloor[0].y, 0, proj.nearY);
+      g.addColorStop(0, `rgba(${C.signal}, 0.16)`);
+      g.addColorStop(1, `rgba(${C.signal}, 0)`);
+      return g;
+    });
     ctx.beginPath();
     ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
     ctx.lineTo(mirror[0].x, mirror[0].y);
@@ -453,10 +476,14 @@ export function drawWaveRibbon3D(
   }
 
   // 3) Cara frontal (pared vertical de la cresta al piso) con degradado.
-  const wallGrad = ctx.createLinearGradient(0, proj.horizonY, 0, proj.nearY);
-  wallGrad.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.26 : 0.08})`);
-  wallGrad.addColorStop(0.6, `rgba(${C.signal}, ${revealed ? 0.09 : 0.04})`);
-  wallGrad.addColorStop(1, `rgba(${C.signal}, 0.02)`);
+  const wallKey = `${revealed ? 1 : 0}|${Math.round(proj.horizonY)}|${Math.round(proj.nearY)}`;
+  const wallGrad = cachedGradient(ctx, state, `wg|${wallKey}`, () => {
+    const g = ctx.createLinearGradient(0, proj.horizonY, 0, proj.nearY);
+    g.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.26 : 0.08})`);
+    g.addColorStop(0.6, `rgba(${C.signal}, ${revealed ? 0.09 : 0.04})`);
+    g.addColorStop(1, `rgba(${C.signal}, 0.02)`);
+    return g;
+  });
   ctx.beginPath();
   ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
   ctx.lineTo(Pf[0].x, Pf[0].y);

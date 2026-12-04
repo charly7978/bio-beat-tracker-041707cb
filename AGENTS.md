@@ -2,6 +2,8 @@
 
 PPG por contacto (dedo sobre cámara trasera + flash) en Vite + React 18 + TS, con Capacitor (APK Android) y Supabase. El mapa técnico real es `docs/ARCHITECTURE.md`; `README.md` es boilerplate de Lovable: ignóralo. `.refact/`, `.kilo/`, `.agent-cache/` son estado de herramientas externas: no los edites ni los incluyas en commits.
 
+**Antes de proponer cualquier cambio de producto/UX, leer `docs/MISION-PRODUCTO.md`**: es la declaración de intención permanente del dueño (máxima fidelidad de onda, fluidez total en gama media, honestidad clínica, implementar sin "no se puede").
+
 ## Comandos
 - Verificación completa (este orden exacto): `npm run check:all` = lint → typecheck → check:orphans → check:architecture → check:no-sim → test → build → check:no-sim:dist.
 - CI (`.github/workflows/ci.yml`) instala con **bun** (`bun install` / `bun run …`); en local usa npm. `bun.lock` y `package-lock.json` coexisten: no mezcles gestores en el mismo cambio.

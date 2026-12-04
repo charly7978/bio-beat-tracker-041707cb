@@ -7,5 +7,10 @@
   },
   "terminal.integrated.accessibleViewFocusOnCommandExecution": true,
   "terminal.integrated.allowMnemonics": true,
-  "CodeGPT.apiKey": "CodeGPT Plus Beta"
+  "CodeGPT.apiKey": "CodeGPT Plus Beta",
+  "builder.serverUrl": "",
+  "builder.command": "npm run dev",
+  "builder.runDevServer": true,
+  "builder.autoDetectDevServer": true,
+  "builder.launchType": "editor"
 }

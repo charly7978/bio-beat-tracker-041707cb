@@ -15,9 +15,9 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
  * emerge gradualmente. Esto evita el "todo o nada" y da retroalimentación visual
  * incluso con señal débil, mientras sigue siendo honesto (no inventa ondas).
  *
- * La combinación lineal (perf 60% + per 40%) reemplaza el producto estricto
- * anterior que exigía AMBAS al máximo, causando que señales débiles pero reales
- * se vieran como línea plana.
+ * El producto perf×per es intencional (gate AND, ver tests): un objeto en
+ * MOVIMIENTO tiene perfusión alta pero periodicidad ~0 → onda plana. Una suma
+ * lineal dibujaría "ondas" de movimiento no cardíaco (violación no-sim).
  */
 export function realSignalStrength(perfusionIndex: number, periodicity: number): number {
   const Q = VITAL_THRESHOLDS.QUALITY;
