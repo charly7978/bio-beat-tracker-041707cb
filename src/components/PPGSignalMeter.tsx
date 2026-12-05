@@ -804,12 +804,17 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
       }
 
-      // Fantasma y haz de corrección anclados al contorno MEDIDO del vídeo:
-      // la evidencia del worker llega con doble suavizado y cola asíncrona, así
-      // que el marcador quedaba desfasado del dedo visible durante el gesto.
-      // Con la misma fuente y la misma cadencia, guía y contorno nunca se
-      // separan; sin silueta fiable se conserva la evidencia del procesador.
+      // Fantasma anclado al contorno MEDIDO del vídeo: la evidencia del worker
+      // llega con doble suavizado y cola asíncrona, así que el marcador quedaba
+      // desfasado del dedo visible durante el gesto. La corrección direccional,
+      // en cambio, conserva la fuente del procesador (EMA + histéresis de
+      // centrado): la silueta puede quedar retenida con el dedo cubriendo el
+      // cuadro o sesgada respecto al centroide de tejido, y ordenar mover el
+      // dedo con esa referencia hacía perder la señal. Sin corrección del
+      // worker sólo se usa la silueta cuando es `exact` (nunca `retained`).
       const fingerAnchor = silhouetteCentroid(silhouette);
+      const workerCorrection = renderState.props.diagnostics?.placementCorrection;
+      const silhouetteFresh = silhouette?.exact === true;
       const guideDiagnostics = fingerAnchor && renderState.props.diagnostics?.placementEvidence
         ? {
             ...renderState.props.diagnostics,
@@ -817,7 +822,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
               ...renderState.props.diagnostics.placementEvidence,
               centroid: { x: fingerAnchor.u, y: fingerAnchor.v },
             },
-            placementCorrection: { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v },
+            placementCorrection: workerCorrection
+              ?? (silhouetteFresh
+                ? { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v }
+                : undefined),
           }
         : renderState.props.diagnostics;
       renderState.props.diagnostics = guideDiagnostics;

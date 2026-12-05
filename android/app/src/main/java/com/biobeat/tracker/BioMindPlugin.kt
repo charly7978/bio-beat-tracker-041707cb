@@ -37,7 +37,13 @@ class BioMindPlugin : Plugin() {
     private val modelName = "gemma-4-E2B-it-gpu.litertlm"
     private val expectedSize = 2340870772L
     private val expectedHash = "d3cfec6ae2e027a994e51366d44dbf522ec7531a4a35fbbfcd3e9cc9b927afc1"
-    private val modelUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm"
+    // Espejos del mismo archivo: el CDN xet de HF pausa largamente en archivos
+    // de 2+ GB; hf-mirror sirve el mismo contenido y permite conmutar sin
+    // perder los bytes ya descargados (la verificación SHA-256 es la garantía).
+    private val modelUrls = listOf(
+        "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm",
+        "https://hf-mirror.com/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm",
+    )
 
     @PluginMethod
     fun status(call: PluginCall) {
@@ -266,10 +272,10 @@ class BioMindPlugin : Plugin() {
     private fun downloadModel(destination: File) {
         val temporary = File(context.filesDir, "$modelName.download")
         var lastFailure: Exception? = null
-        // Hasta 4 intentos: cada reintento reanuda desde los bytes ya escritos.
-        repeat(4) { attempt ->
+        // Hasta 6 intentos alternando espejo: cada reintento reanuda los bytes escritos.
+        repeat(6) { attempt ->
             try {
-                downloadAttempt(temporary)
+                downloadAttempt(temporary, modelUrls[attempt % modelUrls.size])
                 notifyProgress("verify", null, "Verificando el modelo descargado…")
                 if (!validModel(temporary)) throw IllegalStateException("No se pudo verificar el archivo del modelo.")
                 android.system.Os.rename(temporary.absolutePath, destination.absolutePath)
@@ -278,7 +284,7 @@ class BioMindPlugin : Plugin() {
             } catch (failure: Exception) {
                 lastFailure = failure
                 if (temporary.exists() && temporary.length() >= expectedSize) temporary.delete()
-                if (attempt < 3) {
+                if (attempt < 5) {
                     val percent = if (temporary.isFile) (temporary.length() * 100 / expectedSize).toInt() else 0
                     notifyProgress("download", percent.coerceIn(0, 99), "Conexión interrumpida; reanudando descarga…")
                     try { Thread.sleep(1500L * (attempt + 1)) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
@@ -289,7 +295,7 @@ class BioMindPlugin : Plugin() {
         throw lastFailure ?: IllegalStateException("No se pudo descargar el modelo.")
     }
 
-    private fun downloadAttempt(temporary: File) {
+    private fun downloadAttempt(temporary: File, modelUrl: String) {
         var connection: HttpURLConnection? = null
         try {
             // Reanuda una descarga parcial previa en lugar de empezar de cero.
@@ -301,8 +307,8 @@ class BioMindPlugin : Plugin() {
                 0L
             }
             connection = URL(modelUrl).openConnection() as HttpURLConnection
-            connection.connectTimeout = 20000
-            connection.readTimeout = 30000
+            connection.connectTimeout = 30000
+            connection.readTimeout = 60000
             connection.instanceFollowRedirects = true
             if (resumed > 0) connection.setRequestProperty("Range", "bytes=$resumed-")
             connection.connect()
@@ -329,10 +335,10 @@ class BioMindPlugin : Plugin() {
                         output.write(buffer, 0, count)
                         val percent = (total * 100 / expectedSize).toInt()
                         if (percent != lastPercent) {
-                            // Si cada 1% tarda más de 60 s la conexión está
+                            // Si cada 1% tarda más de 90 s la conexión está
                             // estrangulada: abortar para reintentar con otra ruta CDN.
                             val now = System.currentTimeMillis()
-                            if (lastPercent >= 0 && now - lastTickAt > 60_000) {
+                            if (lastPercent >= 0 && now - lastTickAt > 90_000) {
                                 throw java.io.IOException("La descarga avanza demasiado lento.")
                             }
                             lastTickAt = now
