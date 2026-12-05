@@ -429,6 +429,9 @@ export class FingerSilhouetteTracker {
     this.lastUpdate = Number.NEGATIVE_INFINITY;
     this.lastExactAt = Number.NEGATIVE_INFINITY;
     this.silhouette.size = 0;
+    // Evita que una nueva cámara pueda reutilizar por accidente una Path2D de
+    // la sesión anterior que tuviera la misma revisión numérica.
+    this.revision++;
   }
 
   private ensureCanvas(width: number, height: number): boolean {

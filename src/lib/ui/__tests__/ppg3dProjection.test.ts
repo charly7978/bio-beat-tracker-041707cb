@@ -18,6 +18,7 @@ import {
   previewBeatEnvelope,
   previewAdaptiveExpansion,
   previewOpticalImpulse,
+  previewVideoFrameKey,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 import type { FingerSilhouette } from '../fingerSilhouetteTracker';
@@ -61,6 +62,26 @@ describe('retroiluminación del dorso', () => {
     expect(closed.centerFrac).toBeGreaterThan(mid.centerFrac);
     expect(mid.centerFrac).toBeGreaterThan(open.centerFrac);
     expect(open.centerFrac).toBeCloseTo(0.4, 6);
+  });
+});
+
+describe('identidad de cuadros del visor', () => {
+  it('prefiere el contador de cuadros presentados y conserva la identidad', () => {
+    const source = {
+      currentTime: 12.345,
+      getVideoPlaybackQuality: () => ({ totalVideoFrames: 87 }),
+    };
+    expect(previewVideoFrameKey(source)).toBe('frames:87');
+    expect(previewVideoFrameKey({
+      currentTime: 12.345,
+      getVideoPlaybackQuality: () => ({ totalVideoFrames: 88 }),
+    })).not.toBe(previewVideoFrameKey(source));
+  });
+
+  it('usa el tiempo cuando el navegador no expone el contador y no inventa estabilidad', () => {
+    expect(previewVideoFrameKey({ currentTime: 1.234 })).toBe('time:1234');
+    expect(previewVideoFrameKey({ currentTime: 0 })).toBeNull();
+    expect(previewVideoFrameKey({ currentTime: Number.NaN })).toBeNull();
   });
 });
 
@@ -283,9 +304,11 @@ describe('visor de captura frontal', () => {
       expect(draws.length).toBeLessThanOrEqual(14);
       for (const d of draws) {
         expect(d.sx).toBe(0);
-        expect(d.sw).toBe(1920);
+        // En navegador se usa una copia acotada; jsdom no implementa canvas y
+        // por eso recae de forma segura en el vídeo original.
+        expect([480, 1920]).toContain(d.sw);
         expect(d.sh).toBeGreaterThan(0);
-        expect(d.sh).toBeLessThanOrEqual(1080);
+        expect(d.sh).toBeLessThanOrEqual(d.sw === 480 ? 270 : 1080);
         expect(d.alpha).toBeGreaterThan(0);
         expect(d.alpha).toBeLessThanOrEqual(0.5);
       }

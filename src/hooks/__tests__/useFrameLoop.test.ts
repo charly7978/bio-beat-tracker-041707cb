@@ -6,10 +6,11 @@ import type { CameraViewHandle } from '@/components/CameraView';
 
 function setup(captureState?: { revision: number; settling: boolean }) {
   let handle = 0;
+  let presentedFrames = 0;
   const callbacks = new Map<number, VideoFrameRequestCallback>();
   const video = {
     readyState: 2, videoWidth: 48, currentTime: 0,
-    getVideoPlaybackQuality: () => ({ totalVideoFrames: 0 }),
+    getVideoPlaybackQuality: () => ({ totalVideoFrames: presentedFrames }),
     requestVideoFrameCallback: (cb: VideoFrameRequestCallback) => { callbacks.set(++handle, cb); return handle; },
     cancelVideoFrameCallback: vi.fn(),
   };
@@ -26,10 +27,21 @@ function setup(captureState?: { revision: number; settling: boolean }) {
   const fire = (id: number, frame: number, time: number) => callbacks.get(id)!(time, {
     presentedFrames: frame, mediaTime: 0, presentationTime: time,
   } as VideoFrameCallbackMetadata);
-  return { loop, processFrame, ctx, callbacks, fire, root };
+  return {
+    loop,
+    processFrame,
+    ctx,
+    callbacks,
+    fire,
+    root,
+    advanceVideo: (frame: number) => {
+      presentedFrames = frame;
+      video.currentTime = frame / 30;
+    },
+  };
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
   it('conserva muestras nuevas con píxeles idénticos y omite sólo la misma identidad', () => {
@@ -76,6 +88,23 @@ describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
       expect(h.processFrame).not.toHaveBeenCalled();
       expect(h.callbacks.size).toBe(before);
       h.fire(2, 1, 5033);
+      expect(h.processFrame).toHaveBeenCalledTimes(1);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
+  it('recupera un callback rVFC estancado solo cuando el vídeo avanzó', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.useFakeTimers();
+    const h = setup();
+    try {
+      h.loop.startFrameLoop();
+      h.processFrame.mockClear();
+      h.advanceVideo(1);
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(h.processFrame).toHaveBeenCalledTimes(1);
+
+      // Un frame idéntico no se vuelve a publicar como una segunda muestra.
+      act(() => { vi.advanceTimersByTime(1500); });
       expect(h.processFrame).toHaveBeenCalledTimes(1);
     } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
   });

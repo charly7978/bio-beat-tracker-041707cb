@@ -160,7 +160,7 @@ function formatDirectionHint(u: number, v: number): string | undefined {
 }
 
 /** Comparte el mensaje de la cámara con la guía accesible del monitor. */
-function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacementStatus {
+export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacementStatus {
   if (!input.hasVideo) {
     return input.isMonitoring
       ? { phase: 'OPENING', instruction: 'Esperando cámara…', detail: '' }

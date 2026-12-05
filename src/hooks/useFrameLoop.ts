@@ -12,8 +12,10 @@ interface UseFrameLoopInput {
 }
 
 export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: UseFrameLoopInput) {
+  const FRAME_STALL_TIMEOUT_MS = 1500;
   const frameLoopRef = useRef<number | null>(null);
   const videoFrameLoopRef = useRef<number | null>(null);
+  const frameStallTimerRef = useRef<number | null>(null);
   const isProcessingRef = useRef(false);
   const frameIdentityRef = useRef(createVideoFrameIdentityState());
   const generationRef = useRef(0);
@@ -28,6 +30,20 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
     const generation = ++generationRef.current;
     frameIdentityRef.current = createVideoFrameIdentityState();
     lastRafTsRef.current = 0;
+    let videoCallbackToken = 0;
+
+    const clearStallWatchdog = () => {
+      if (frameStallTimerRef.current !== null) {
+        clearTimeout(frameStallTimerRef.current);
+        frameStallTimerRef.current = null;
+      }
+    };
+
+    const hasReliableVideoIdentity = (video: HTMLVideoElement): boolean => {
+      const presentedFrames = video.getVideoPlaybackQuality?.()?.totalVideoFrames;
+      return (typeof presentedFrames === 'number' && Number.isFinite(presentedFrames) && presentedFrames > 0) ||
+        (Number.isFinite(video.currentTime) && video.currentTime > 0);
+    };
 
     const captureOneFrame = (frameTimestampMs?: number, metadata?: { presentedFrames?: number; mediaTime?: number }) => {
       if (!isProcessingRef.current || generation !== generationRef.current) return;
@@ -37,8 +53,9 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
         return;
       }
       try {
+        const quality = video.getVideoPlaybackQuality?.();
         const identity = metadata ?? {
-          presentedFrames: video.getVideoPlaybackQuality?.().totalVideoFrames,
+          presentedFrames: quality?.totalVideoFrames,
           mediaTime: video.currentTime,
         };
         if (!acceptVideoFrame(frameIdentityRef.current, identity)) {
@@ -60,9 +77,13 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
       if (!isProcessingRef.current || generation !== generationRef.current) return;
       const vAny = video as HTMLVideoElement & {
         requestVideoFrameCallback?: (cb: (now: number, metadata: VideoFrameCallbackMetadata) => void) => number;
+        cancelVideoFrameCallback?: (handle: number) => void;
       };
       if (typeof vAny.requestVideoFrameCallback === 'function') {
+        const callbackToken = ++videoCallbackToken;
         videoFrameLoopRef.current = vAny.requestVideoFrameCallback((now, metadata) => {
+          if (callbackToken !== videoCallbackToken) return;
+          clearStallWatchdog();
           if (!isProcessingRef.current || generation !== generationRef.current) return;
           // Timestamp de sub-frame por hardware: `captureTime` es el instante real
           // de captura del sensor y `presentationTime` el de entrega a composición
@@ -74,6 +95,36 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
           ppgPerf.markFrame(metadata, clock.timestamp);
           captureOneFrame(clock.timestamp, metadata);
         });
+
+        clearStallWatchdog();
+        frameStallTimerRef.current = window.setTimeout(() => {
+          if (!isProcessingRef.current || generation !== generationRef.current) return;
+
+          // Invalidate the callback even on browsers that do not implement
+          // cancelVideoFrameCallback; a late callback then becomes harmless.
+          ++videoCallbackToken;
+          if (videoFrameLoopRef.current !== null && typeof vAny.cancelVideoFrameCallback === 'function') {
+            vAny.cancelVideoFrameCallback(videoFrameLoopRef.current);
+          }
+          videoFrameLoopRef.current = null;
+
+          // Do not turn a frozen video frame into a repeated physiological
+          // sample. The fallback is allowed only when the browser exposes a
+          // new video identity that rVFC failed to deliver.
+          if (!hasReliableVideoIdentity(video)) {
+            scheduleNext(video);
+            return;
+          }
+
+          const fallbackNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          ppgPerf.markFrame(undefined, fallbackNow);
+          const quality = video.getVideoPlaybackQuality?.();
+          const fallbackIdentity = {
+            presentedFrames: quality?.totalVideoFrames,
+            mediaTime: video.currentTime,
+          };
+          captureOneFrame(fallbackNow, fallbackIdentity);
+        }, FRAME_STALL_TIMEOUT_MS);
       } else {
         const tick = (ts: number) => {
           if (!isProcessingRef.current || generation !== generationRef.current) return;
@@ -95,6 +146,10 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
   const stopFrameLoop = useCallback(() => {
     isProcessingRef.current = false;
     generationRef.current++;
+    if (frameStallTimerRef.current !== null) {
+      clearTimeout(frameStallTimerRef.current);
+      frameStallTimerRef.current = null;
+    }
     const video = cameraRef.current?.getVideoElement() as (HTMLVideoElement & { cancelVideoFrameCallback?: (handle: number) => void }) | null;
     if (videoFrameLoopRef.current !== null && typeof video?.cancelVideoFrameCallback === 'function') {
       video.cancelVideoFrameCallback(videoFrameLoopRef.current);

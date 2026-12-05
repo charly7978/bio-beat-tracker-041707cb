@@ -30,7 +30,7 @@ import {
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
-import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
+import { deriveWellPlacementStatus, type WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
 import { PreviewStage, PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
@@ -773,13 +773,26 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 220));
       }
 
-      // Escena ÚNICA: la misma evidencia → vista → geometría alimentan el pozo y
-      // su texto. Se construye ANTES de la onda para que `sweepPulse` no cambie
-      // a mitad del frame (antes el zócalo recalculaba la escena ya decayído).
-      // Ampliada mientras se apoya o corrige el dedo (fase del cuadro anterior);
-      // se repliega cuando la señal ya se está capturando.
-      const placingPhase = previewStatusRef.current?.phase;
-      const placing = p.isMonitoring && hasVideo && (placingPhase === 'SEARCH' || placingPhase === 'ALIGN');
+      // La fase se deriva de la evidencia VIGENTE, no del estado React del
+      // cuadro anterior. React queda para el texto accesible; la coordinación
+      // visual de la guía no puede esperar a un render asíncrono.
+      const liveStatus = deriveWellPlacementStatus({
+        evidence: renderState.props.diagnostics?.placementEvidence,
+        opticalSignalVerified: renderState.props.diagnostics?.opticalSignalVerified,
+        placementCorrection: renderState.props.diagnostics?.placementCorrection
+          ?? (renderState.props.diagnostics?.placementEvidence?.offset
+            ? {
+                u: renderState.props.diagnostics.placementEvidence.offset.x,
+                v: renderState.props.diagnostics.placementEvidence.offset.y,
+              }
+            : undefined),
+        isMonitoring: p.isMonitoring,
+        hasVideo,
+      });
+      // Ampliada mientras se apoya o corrige el dedo; se repliega cuando la
+      // señal ya se está capturando. La histéresis sigue perteneciendo a
+      // PreviewStage, pero su entrada ya no tiene un frame de retraso.
+      const placing = p.isMonitoring && hasVideo && (liveStatus.phase === 'SEARCH' || liveStatus.phase === 'ALIGN');
       const stage = (previewStageRef.current ??= new PreviewStage())
         .update(placing, dt, reducedMotionRef.current);
       const wellAnim = {
