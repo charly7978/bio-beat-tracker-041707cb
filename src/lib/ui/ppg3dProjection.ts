@@ -982,6 +982,42 @@ export function silhouetteFingerProfile(sil: FingerSilhouette): FingerProfile {
   };
 }
 
+/** Anchura mínima de fila (u) para contar como tejido en el centroide. */
+const SILHOUETTE_CENTROID_MIN_WIDTH = 0.004;
+
+/**
+ * Centroide del contorno MEDIDO en coordenadas de cuadro (u/v ∈ [0,1]),
+ * ponderado por anchura de fila — la misma magnitud que el centroide de
+ * tejido de `placementEvidence`, pero derivada del `<video>` en vivo: misma
+ * fuente y misma latencia que el contorno dibujado, así el fantasma de la
+ * guía nunca queda desfasado respecto al dedo visible.
+ *
+ * `null` cuando la silueta no es fiable; el llamador debe conservar la
+ * evidencia del procesador como respaldo.
+ */
+export function silhouetteCentroid(
+  sil: FingerSilhouette | null,
+): { u: number; v: number } | null {
+  if (!sil || sil.size < 2) return null;
+  const reliable = (sil.exact && sil.confidence >= 0.3) || sil.retained === true;
+  if (!reliable) return null;
+  const n = sil.size;
+  const denom = n - 1;
+  let sumU = 0;
+  let sumV = 0;
+  let sumW = 0;
+  for (let i = 0; i < n; i++) {
+    const w = sil.right[i] - sil.left[i];
+    if (!(w > SILHOUETTE_CENTROID_MIN_WIDTH)) continue;
+    const cu = (sil.left[i] + sil.right[i]) * 0.5;
+    sumU += cu * w;
+    sumV += (i / denom) * w;
+    sumW += w;
+  }
+  if (sumW <= 0) return null;
+  return { u: sumU / sumW, v: sumV / sumW };
+}
+
 /**
  * Mezcla dos perfiles (0 = anatómico, 1 = medido). La transición es continua en
  * `vTop`/`vBottom` y en los bordes, así el dedo MÓRFIA sin saltos al aparecer.

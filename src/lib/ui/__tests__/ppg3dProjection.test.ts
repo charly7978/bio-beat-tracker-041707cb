@@ -11,6 +11,7 @@ import {
   anatomicalFingerPath,
   anatomicalFingerProfile,
   silhouetteFingerProfile,
+  silhouetteCentroid,
   blendFingerProfiles,
   drawWaveRibbon3D,
   backlightDepth,
@@ -743,6 +744,58 @@ describe('visor de captura frontal', () => {
       });
       expect(fallback.profile.vTop).toBeCloseTo(0, 6);
       expect(fallback.profile.vBottom).toBeCloseTo(1, 6);
+    });
+
+    it('silhouetteCentroid devuelve el centro del tejido ponderado por anchura', () => {
+      // Simétrico: centro exacto del encuadre.
+      const centered = silhouetteCentroid(
+        silhouette(
+          [0.5, 0.3, 0.3, 0.3, 0.5],
+          [0.5, 0.7, 0.7, 0.7, 0.5],
+          0.25,
+          0.75,
+        ),
+      );
+      expect(centered).not.toBeNull();
+      expect(centered!.u).toBeCloseTo(0.5, 5);
+      expect(centered!.v).toBeCloseTo(0.5, 5);
+
+      // Desplazado a la izquierda: el centroide acompaña al contorno.
+      const left = silhouetteCentroid(
+        silhouette(
+          [0.5, 0.1, 0.1, 0.1, 0.5],
+          [0.5, 0.5, 0.5, 0.5, 0.5],
+          0.25,
+          0.75,
+        ),
+      );
+      expect(left).not.toBeNull();
+      expect(left!.u).toBeCloseTo(0.3, 5);
+      expect(left!.v).toBeCloseTo(0.5, 5);
+    });
+
+    it('silhouetteCentroid rechaza siluetas no fiables y conserva las retenidas', () => {
+      const base = silhouette(
+        [0.5, 0.3, 0.3, 0.3, 0.5],
+        [0.5, 0.7, 0.7, 0.7, 0.5],
+        0.25,
+        0.75,
+      );
+      // Sin confianza ni marca exact: no hay ancla fiable.
+      expect(silhouetteCentroid({ ...base, exact: false, confidence: 0.1 })).toBeNull();
+      // Retenida tras sellar la lente: sigue siendo la última posición real.
+      const kept = silhouetteCentroid({ ...base, exact: false, retained: true });
+      expect(kept).not.toBeNull();
+      expect(kept!.u).toBeCloseTo(0.5, 5);
+      // Sin tejido (bordes colapsados al centro) no hay centroide.
+      const empty = silhouette(
+        [0.5, 0.5, 0.5, 0.5, 0.5],
+        [0.5, 0.5, 0.5, 0.5, 0.5],
+        0,
+        1,
+      );
+      expect(silhouetteCentroid(empty)).toBeNull();
+      expect(silhouetteCentroid(null)).toBeNull();
     });
   });
 

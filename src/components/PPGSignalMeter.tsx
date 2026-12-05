@@ -27,6 +27,7 @@ import {
   drawPreviewWell3D,
   drawPreviewWellText,
   previewAdaptiveExpansion,
+  silhouetteCentroid,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
@@ -768,6 +769,25 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (!ready && renderState.props.diagnostics?.opticalSignalVerified) {
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
       }
+
+      // Fantasma y haz de corrección anclados al contorno MEDIDO del vídeo:
+      // la evidencia del worker llega con doble suavizado y cola asíncrona, así
+      // que el marcador quedaba desfasado del dedo visible durante el gesto.
+      // Con la misma fuente y la misma cadencia, guía y contorno nunca se
+      // separan; sin silueta fiable se conserva la evidencia del procesador.
+      const fingerAnchor = silhouetteCentroid(silhouette);
+      const guideDiagnostics = fingerAnchor && renderState.props.diagnostics?.placementEvidence
+        ? {
+            ...renderState.props.diagnostics,
+            placementEvidence: {
+              ...renderState.props.diagnostics.placementEvidence,
+              centroid: { x: fingerAnchor.u, y: fingerAnchor.v },
+            },
+            placementCorrection: { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v },
+          }
+        : renderState.props.diagnostics;
+      renderState.props.diagnostics = guideDiagnostics;
+
       // Destello y onda salen del mismo seguidor de ritmo; sin señal verificada no hay ninguno.
       const pulse = (pulseFeedbackRef.current ??= new PulseFeedbackTracker())
         .sample(rafTimestamp, pulseFrameRef.current);

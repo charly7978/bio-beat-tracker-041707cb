@@ -19,7 +19,7 @@
  *   5. Extrae el contorno por filas: borde izquierdo y derecho por fila.
  *   6. Suaviza en el tiempo (EMA limitada por salto máximo).
  *
- * Coste: ≤12 k píxeles por actualización a ~11 Hz. El render del pozo sigue a
+ * Coste: ≤7 k píxeles por actualización a ~28 Hz. El render del pozo sigue a
  * 30–60 fps y sólo lee el perfil suavizado.
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
@@ -28,12 +28,14 @@ const P = VITAL_THRESHOLDS.PIXEL_ROI;
 
 /** Lado mayor del búfer de trabajo (px). 96×72 ≈ 7 k píxeles en 16:9. */
 export const SILHOUETTE_MAX_SIDE = 96;
-/** Intervalo mínimo entre lecturas del cuadro (ms). */
-export const SILHOUETTE_MIN_INTERVAL_MS = 55;
+/** Intervalo mínimo entre lecturas del cuadro (ms): cada cuadro nuevo de 30 fps. */
+export const SILHOUETTE_MIN_INTERVAL_MS = 36;
 /** Constante de tiempo del suavizado temporal (ms). */
-export const SILHOUETTE_SMOOTH_TAU_MS = 95;
+export const SILHOUETTE_SMOOTH_TAU_MS = 70;
 /** Si no hay silueta válida durante este tiempo, el siguiente frame válido arranca de cero. */
 const SILHOUETTE_HOLD_MS = 520;
+/** Anchura mínima (u) para considerar una fila parte del dedo al medir la extensión. */
+const SILHOUETTE_MIN_ROW_WIDTH = 0.004;
 
 /** Cobertura mínima del encuadre para considerar que hay un dedo (2 %). */
 const MIN_COVERAGE = 0.02;
@@ -395,8 +397,6 @@ export class FingerSilhouetteTracker {
   private lastFrameKey: string | null = null;
   private lastSource: MediaProvider | null = null;
   private lastExactAt = Number.NEGATIVE_INFINITY;
-  private lastVTop = 0;
-  private lastVBottom = 1;
   private revision = 0;
 
   private readonly maxSide: number;
@@ -543,10 +543,6 @@ export class FingerSilhouetteTracker {
         }
       }
       this.lastExactAt = nowMs;
-      // Guarda la extensión vertical del último contorno fiable: si la cámara
-      // pierde el dedo, el perfil no colapsa de golpe (la morfología decae suave).
-      this.lastVTop = analysis.vTop;
-      this.lastVBottom = analysis.vBottom;
     } else if (retained) {
       this.lastExactAt = nowMs;
     } else if (this.initialized && nowMs - this.lastExactAt > SILHOUETTE_HOLD_MS) {
@@ -559,8 +555,21 @@ export class FingerSilhouetteTracker {
     sil.left = this.smoothLeft;
     sil.right = this.smoothRight;
     sil.size = height;
-    sil.vTop = this.initialized ? this.lastVTop : 0;
-    sil.vBottom = this.initialized ? this.lastVBottom : 1;
+    // La extensión vertical se deriva del contorno YA suavizado: sigue al dedo
+    // con la misma constante temporal que los bordes. Guardarla aparte en la
+    // última silueta exacta la congelaba durante microcortes y descuadraba la
+    // guía respecto al dedo visible.
+    if (this.initialized) {
+      let vT = 0;
+      while (vT < height && this.smoothRight[vT] - this.smoothLeft[vT] <= SILHOUETTE_MIN_ROW_WIDTH) vT++;
+      let vB = height - 1;
+      while (vB > vT && this.smoothRight[vB] - this.smoothLeft[vB] <= SILHOUETTE_MIN_ROW_WIDTH) vB--;
+      sil.vTop = vT / Math.max(1, height - 1);
+      sil.vBottom = vB / Math.max(1, height - 1);
+    } else {
+      sil.vTop = 0;
+      sil.vBottom = 1;
+    }
     sil.coverage = analysis.coverage;
     sil.confidence = analysis.confidence;
     sil.exact = analysis.exact && this.initialized;
