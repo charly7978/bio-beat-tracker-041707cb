@@ -191,7 +191,7 @@ Cada maniobra es una **experiencia de calibración de 60 s una vez por semana** 
 
 ## Arquitectura meta resultante
 
-```
+```text
                     ┌─────────────────────────────────────┐
    CAPA SENSORIAL   │ Display programable (espectro+SFDI) │
    (lo NO usado)    │ Flash multiplexado · 240fps · rolling│
