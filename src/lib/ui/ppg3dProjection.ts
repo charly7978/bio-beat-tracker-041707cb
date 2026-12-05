@@ -1644,10 +1644,13 @@ export function drawPreviewWell3D(
     const core = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, centerZ);
     const glowR = Math.max(1, quad.halfW * (1.55 + 0.45 * expansion) * core.scale);
     const glowA = WELL_VEIL.BACKLIGHT_MAX * alpha * lead;
-    const glow = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, glowR);
-    glow.addColorStop(0, `rgba(255, 104, 66, ${glowA.toFixed(3)})`);
-    glow.addColorStop(0.45, `rgba(186, 44, 62, ${(glowA * 0.5).toFixed(3)})`);
-    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    const glow = cachedGradient(ctx, state, `gl|${Math.round(core.x)}|${Math.round(core.y)}|${Math.round(glowR)}|${Math.round(glowA * 200)}`, () => {
+      const g = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, glowR);
+      g.addColorStop(0, `rgba(255, 104, 66, ${glowA.toFixed(3)})`);
+      g.addColorStop(0.45, `rgba(186, 44, 62, ${(glowA * 0.5).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      return g;
+    });
     ctx.fillStyle = glow;
     ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
   }
@@ -1677,10 +1680,13 @@ export function drawPreviewWell3D(
   //    pulpejo ancho y fuste hacia la falange.
   ctx.save();
   traceFinger();
-  const glassGrad = ctx.createLinearGradient(0, farY, 0, nearY);
-  glassGrad.addColorStop(0, `rgba(10, 20, 27, ${(WELL_VEIL.BODY_MAX * 0.75).toFixed(3)})`);
-  glassGrad.addColorStop(0.45, `rgba(6, 13, 18, ${WELL_VEIL.BODY_MAX.toFixed(3)})`);
-  glassGrad.addColorStop(1, `rgba(3, 7, 11, ${(WELL_VEIL.BODY_MAX * 1.15).toFixed(3)})`);
+  const glassGrad = cachedGradient(ctx, state, `wv|${Math.round(farY)}|${Math.round(nearY)}`, () => {
+    const g = ctx.createLinearGradient(0, farY, 0, nearY);
+    g.addColorStop(0, `rgba(10, 20, 27, ${(WELL_VEIL.BODY_MAX * 0.75).toFixed(3)})`);
+    g.addColorStop(0.45, `rgba(6, 13, 18, ${WELL_VEIL.BODY_MAX.toFixed(3)})`);
+    g.addColorStop(1, `rgba(3, 7, 11, ${(WELL_VEIL.BODY_MAX * 1.15).toFixed(3)})`);
+    return g;
+  });
   ctx.fillStyle = glassGrad;
   fillFinger();
   ctx.restore();
@@ -1716,14 +1722,18 @@ export function drawPreviewWell3D(
     if (!showFullOpticalField) {
       const rCore = 8 * pulpCenter.scale;
       const rScattered = quad.halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
-      const sssGrad = ctx.createRadialGradient(
-        pulpCenter.x, pulpCenter.y, rCore,
-        pulpCenter.x, pulpCenter.y, Math.max(rCore + 15, rScattered),
-      );
-      sssGrad.addColorStop(0, `rgba(255, 215, 140, ${(WELL_VEIL.SSS_MAX + 0.03 * pulseMod).toFixed(3)})`);
-      sssGrad.addColorStop(0.25, `rgba(255, 115, 45, ${(WELL_VEIL.SSS_MAX * 0.75).toFixed(3)})`);
-      sssGrad.addColorStop(0.55, `rgba(215, 22, 48, ${(WELL_VEIL.SSS_MAX * 0.62).toFixed(3)})`);
-      sssGrad.addColorStop(1, `rgba(40, 4, 14, ${(WELL_VEIL.SSS_MAX * 1.1).toFixed(3)})`);
+      const sssA = WELL_VEIL.SSS_MAX + 0.03 * pulseMod;
+      const sssGrad = cachedGradient(ctx, state, `ss|${Math.round(pulpCenter.x)}|${Math.round(pulpCenter.y)}|${Math.round(rScattered)}|${Math.round(pulseMod * 50)}`, () => {
+        const g = ctx.createRadialGradient(
+          pulpCenter.x, pulpCenter.y, rCore,
+          pulpCenter.x, pulpCenter.y, Math.max(rCore + 15, rScattered),
+        );
+        g.addColorStop(0, `rgba(255, 215, 140, ${sssA.toFixed(3)})`);
+        g.addColorStop(0.25, `rgba(255, 115, 45, ${(WELL_VEIL.SSS_MAX * 0.75).toFixed(3)})`);
+        g.addColorStop(0.55, `rgba(215, 22, 48, ${(WELL_VEIL.SSS_MAX * 0.62).toFixed(3)})`);
+        g.addColorStop(1, `rgba(40, 4, 14, ${(WELL_VEIL.SSS_MAX * 1.1).toFixed(3)})`);
+        return g;
+      });
       ctx.fillStyle = sssGrad;
       ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
     }
@@ -1733,13 +1743,16 @@ export function drawPreviewWell3D(
     // Viñeta volumétrica muy suave: la yema se curva sin volverse opaca.
     const radInner = quad.halfW * 0.28 * pulpCenter.scale;
     const radOuter = quad.halfW * 1.12 * pulpCenter.scale;
-    const vignette = ctx.createRadialGradient(
-      pulpCenter.x, pulpCenter.y, radInner,
-      pulpCenter.x, pulpCenter.y, Math.max(radInner + 10, radOuter),
-    );
-    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vignette.addColorStop(0.65, `rgba(2, 6, 12, ${(WELL_VEIL.VIGNETTE_MAX * 0.6).toFixed(3)})`);
-    vignette.addColorStop(1, `rgba(2, 3, 6, ${WELL_VEIL.VIGNETTE_MAX.toFixed(3)})`);
+    const vignette = cachedGradient(ctx, state, `vg|${Math.round(pulpCenter.x)}|${Math.round(pulpCenter.y)}|${Math.round(radOuter)}`, () => {
+      const g = ctx.createRadialGradient(
+        pulpCenter.x, pulpCenter.y, radInner,
+        pulpCenter.x, pulpCenter.y, Math.max(radInner + 10, radOuter),
+      );
+      g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      g.addColorStop(0.65, `rgba(2, 6, 12, ${(WELL_VEIL.VIGNETTE_MAX * 0.6).toFixed(3)})`);
+      g.addColorStop(1, `rgba(2, 3, 6, ${WELL_VEIL.VIGNETTE_MAX.toFixed(3)})`);
+      return g;
+    });
     ctx.fillStyle = vignette;
     ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
     ctx.restore();
@@ -1765,10 +1778,14 @@ export function drawPreviewWell3D(
   const pulseMod = beatPulse;
   ctx.save();
   traceFinger();
-  const rimGrad = ctx.createLinearGradient(0, farY, 0, nearY);
-  rimGrad.addColorStop(0, `rgba(${tint}, ${(0.30 * frameAlpha).toFixed(3)})`);
-  rimGrad.addColorStop(0.5, `rgba(${accent}, ${((isOptimal ? 0.55 : 0.35) * frameAlpha * (0.88 + 0.12 * pulseMod)).toFixed(3)})`);
-  rimGrad.addColorStop(1, `rgba(${tint}, ${(0.45 * frameAlpha).toFixed(3)})`);
+  const rimMidAlpha = (isOptimal ? 0.55 : 0.35) * frameAlpha * (0.88 + 0.12 * pulseMod);
+  const rimGrad = cachedGradient(ctx, state, `rb|${Math.round(farY)}|${Math.round(nearY)}|${tint}|${accent}|${Math.round(frameAlpha * 100)}|${Math.round(pulseMod * 50)}`, () => {
+    const g = ctx.createLinearGradient(0, farY, 0, nearY);
+    g.addColorStop(0, `rgba(${tint}, ${(0.30 * frameAlpha).toFixed(3)})`);
+    g.addColorStop(0.5, `rgba(${accent}, ${rimMidAlpha.toFixed(3)})`);
+    g.addColorStop(1, `rgba(${tint}, ${(0.45 * frameAlpha).toFixed(3)})`);
+    return g;
+  });
   ctx.strokeStyle = rimGrad;
   ctx.lineWidth = isOptimal ? 1.4 : 1.1;
   strokeFinger();
