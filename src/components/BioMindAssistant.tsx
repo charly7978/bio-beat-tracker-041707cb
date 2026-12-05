@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Network } from '@capacitor/network';
 import {
   addBioMindProgressListener,
   analyzeBioMind,
@@ -26,7 +27,7 @@ interface BioMindAssistantProps {
   getGuideStatus?: () => WellPlacementStatus | undefined;
 }
 
-type Phase = 'checking' | 'download' | 'ready' | 'working' | 'error';
+type Phase = 'checking' | 'download' | 'metered' | 'ready' | 'working' | 'error';
 
 const DIRECTOR_TICK_MS = 1000;
 const SIGNAL_FRESH_MS = 2000;
@@ -54,8 +55,33 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
   captureRef.current = captureFrame;
   const guideRef = useRef(getGuideStatus);
   guideRef.current = getGuideStatus;
+  // La auto-activación corre una sola vez por montaje del panel.
+  const autoStartedRef = useRef(false);
+  const autoCheckingRef = useRef(false);
+
+  const prepare = async () => {
+    setPhase('working');
+    setProgress(null);
+    setMessage('');
+    try {
+      await prepareBioMind();
+      setStatus(await getBioMindStatus());
+      setProgress(null);
+      setMessage('BioMind está listo para analizar la captura.');
+      setPhase('ready');
+    } catch (error) {
+      setProgress(null);
+      setMessage(error instanceof Error ? error.message : 'No se pudo preparar BioMind.');
+      setPhase('error');
+    }
+  };
+  const prepareRef = useRef(prepare);
+  prepareRef.current = prepare;
 
   // Estado del modelo nativo + progreso de descarga (el plugin reporta bytes).
+  // Cuando el modelo no está listo ni ocupado, la activación arranca sola:
+  // en WiFi/desconocido directo; en datos móviles se pide confirmación
+  // porque el modelo pesa ~2.3 GB.
   useEffect(() => {
     if (!supported) return;
     let activeFlag = true;
@@ -64,9 +90,29 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
         if (!activeFlag) return;
         setStatus(next);
         setPhase(current => {
-          if (current === 'working' || current === 'error') return current;
+          if (current === 'working' || current === 'error' || current === 'metered') return current;
           return next.ready ? 'ready' : 'download';
         });
+        if (!next.ready && !next.busy && !autoStartedRef.current && !autoCheckingRef.current) {
+          autoCheckingRef.current = true;
+          void (async () => {
+            try {
+              const net = await Network.getStatus();
+              if (!activeFlag || autoStartedRef.current || !net.connected) return;
+              autoStartedRef.current = true;
+              const unmetered = net.connectionType === 'wifi' || net.connectionType === 'unknown';
+              if (unmetered) void prepareRef.current();
+              else setPhase('metered');
+            } catch {
+              if (activeFlag && !autoStartedRef.current) {
+                autoStartedRef.current = true;
+                void prepareRef.current();
+              }
+            } finally {
+              autoCheckingRef.current = false;
+            }
+          })();
+        }
       }).catch(() => {
         if (activeFlag) setPhase('error');
       });
@@ -126,23 +172,6 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
 
   if (!supported) return null;
 
-  const prepare = async () => {
-    setPhase('working');
-    setProgress(null);
-    setMessage('Preparando BioMind en el teléfono…');
-    try {
-      await prepareBioMind();
-      setStatus(await getBioMindStatus());
-      setProgress(null);
-      setMessage('BioMind está listo para analizar la captura.');
-      setPhase('ready');
-    } catch (error) {
-      setProgress(null);
-      setMessage(error instanceof Error ? error.message : 'No se pudo preparar BioMind.');
-      setPhase('error');
-    }
-  };
-
   const analyze = async () => {
     if (!signal || !Number.isFinite(signal.timestamp) || performance.now() - signal.timestamp > 1000) {
       setMessage('Esperando una observación reciente de la cámara.');
@@ -178,10 +207,18 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
         </div>
       </div>
       <div className="acquisition-lab-actions">
-        {(phase === 'download' || phase === 'error') && (
+        {phase === 'error' && (
           <button type="button" className="instrument-primary-action" onClick={() => void prepare()}>
-            Activar BioMind
+            Reintentar activación
           </button>
+        )}
+        {phase === 'metered' && (
+          <>
+            <p className="acquisition-lab-help">BioMind se activa solo con WiFi. Con datos móviles, la descarga del modelo (~2.3 GB) queda a tu criterio.</p>
+            <button type="button" className="instrument-primary-action" onClick={() => void prepare()}>
+              Descargar ahora
+            </button>
+          </>
         )}
         {phase === 'ready' && (
           <button type="button" className="instrument-primary-action" onClick={() => void analyze()} disabled={!signal}>
@@ -200,8 +237,8 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
         {(phase === 'download' || phase === 'working') && !status?.downloaded && downloadBytes > 0 && !(phase === 'working' && progress?.phase === 'download') && (
           <p className="acquisition-lab-help">Descargando modelo: {downloadPct}% ({(downloadBytes / 1e9).toFixed(2)} / {(downloadTotal / 1e9).toFixed(2)} GB)</p>
         )}
-        {phase === 'download' && !status?.downloaded && downloadBytes === 0 && (
-          <p className="acquisition-lab-help">La primera activación descarga ~2.3 GB.</p>
+        {(phase === 'checking' || phase === 'download') && !status?.downloaded && downloadBytes === 0 && (
+          <p className="acquisition-lab-help">BioMind se está preparando en este teléfono…</p>
         )}
         {phase === 'ready' && status?.vision === false && (
           <p className="acquisition-lab-help">Este teléfono ejecuta BioMind sin visión: el director automático no está disponible.</p>
