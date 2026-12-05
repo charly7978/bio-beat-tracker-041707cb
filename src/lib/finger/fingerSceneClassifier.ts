@@ -12,7 +12,7 @@ export function isOpenFlashWithoutContact(s: FingerRgbSnapshot): boolean {
   const total = r + g + b;
   if (total < 45) return false;
   const dom = r - (g + b) / 2;
-  if (dom > 20) return false;
+  if (dom > 30) return false;
   if (g > 0.8 * r && b > 0.7 * r && total > 200) return true;
   if (g > 0.75 * r && b > 0.65 * r && total > 150 && dom < 10) return true;
   return false;

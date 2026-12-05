@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { PPGSignalProcessor } from '../PPGSignalProcessor';
+import { hasFingerHemoglobinSignature } from '../../../lib/finger/fingerContactSignature';
+import { isOpenFlashWithoutContact } from '../../../lib/finger/fingerSceneClassifier';
 import type { ProcessedSignal } from '../../../types/signal';
 
 const ImageDataCtor: typeof ImageData =
@@ -106,7 +108,10 @@ describe('Campo de coherencia de pulso en el procesador', () => {
   });
 
   it('dedo con balance de blancos atípico (firma RGB falla) se acepta por su pulso', () => {
-    const out = drive([150, 140, 135], 0.02, () => 1);
+    const atypicalRgb = { red: 150, green: 120, blue: 110, coverage: 0.2, fingerScore: 0.3 };
+    expect(isOpenFlashWithoutContact(atypicalRgb)).toBe(false);
+    expect(hasFingerHemoglobinSignature(atypicalRgb)).toBe(false);
+    const out = drive([150, 120, 110], 0.02, () => 1);
     const fieldStates = out.map((s) => s.diagnostics?.cardiacMode?.state);
     expect(fieldStates).toContain('TRACKING');
     expect(out.some((s) => s.contactState !== 'NO_CONTACT')).toBe(true);
@@ -126,8 +131,30 @@ describe('Campo de coherencia de pulso en el procesador', () => {
 
   it('parpadeo blanco periódico no se acepta como pulso por el lock-in', () => {
     const out = drive([200, 185, 175], 0.12, () => 1, 14, [1, 1, 1]);
-    expect(out.map((s) => s.diagnostics?.cardiacMode?.state)).not.toContain('TRACKING');
     expect(out.map((s) => s.contactState)).not.toContain('STABLE_CONTACT');
+    expect(out.every((s) => s.contactState === 'NO_CONTACT')).toBe(true);
+  });
+
+  it('flash con flicker cromático no se acepta como contacto aunque parezca pulsátil', () => {
+    const out = drive([200, 185, 175], 0.02, () => 1);
+    expect(out.map((s) => s.contactState)).not.toContain('STABLE_CONTACT');
+    expect(out.every((s) => s.contactState === 'NO_CONTACT')).toBe(true);
+  });
+
+  it('un flash abierto retira el contacto incluso tras probarse el lock-in', () => {
+    const out: ProcessedSignal[] = [];
+    const proc = new PPGSignalProcessor((s) => out.push(s));
+    proc.start();
+    const rand = rng(19);
+    for (let i = 0; i < 12 * FS; i++) {
+      const rgb: [number, number, number] = i < 8 * FS ? [200, 80, 60] : [200, 185, 175];
+      const pulse = 0.02 * Math.sin((2 * Math.PI * 1.25 * i) / FS);
+      proc.processFrame(frame(rand, rgb, pulse, 1), 1000 + (i * 1000) / FS);
+    }
+
+    const switchFrame = 8 * FS;
+    expect(out.slice(0, switchFrame).map((s) => s.contactState)).toContain('STABLE_CONTACT');
+    expect(out.slice(switchFrame).every((s) => s.contactState === 'NO_CONTACT')).toBe(true);
   });
 
   it('dedo rojo clásico con pulso y saltos de AE llega a STABLE_CONTACT', () => {

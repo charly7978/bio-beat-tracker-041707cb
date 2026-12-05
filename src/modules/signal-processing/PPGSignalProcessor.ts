@@ -1287,8 +1287,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       const rawSnap = this.rawRgbSnapshotFromRoi(roi);
       const smoothSnap = this.rgbSnapshotFromSmoothed();
       const flashOpen =
-        !this.fingerDetected &&
-        (isOpenFlashWithoutContact(rawSnap) || isOpenFlashWithoutContact(smoothSnap));
+        isOpenFlashWithoutContact(rawSnap) || isOpenFlashWithoutContact(smoothSnap);
 
       if (flashOpen) {
         this.setNoContact(true);
@@ -1473,6 +1472,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const spatial = this.fingerSpatial(roi);
     const F = VITAL_THRESHOLDS.FINGER;
 
+    if (isOpenFlashWithoutContact(raw) || isOpenFlashWithoutContact(smoothed)) return false;
     if (this.cardiacModeReading?.proven === true) return true;
 
     if (this.fingerDetected) {
@@ -1526,6 +1526,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const smoothed = this.rgbSnapshotFromSmoothed();
     const spatial = this.fingerSpatial(roi);
 
+    if (isOpenFlashWithoutContact(raw) || isOpenFlashWithoutContact(smoothed)) return false;
     if (this.motionScore > F.ACQUIRE_MAX_MOTION_SOFT) return false;
     if (raw.red > 254 && raw.green > 254 && raw.blue > 254) return false;
 
@@ -1556,7 +1557,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // Contacto: vÃ­a COLOR (hemoglobina) o vÃ­a PULSATILIDAD (universal).
     // La vÃ­a pulsÃ¡til es prioritaria: un pulso claro + brillo mÃ­nimo = dedo, incluso
     // si la firma de color falla por balance de blancos/presiÃ³n/colocaciÃ³n.
-    const fingerByField = this.cardiacModeReading?.proven === true;
+    const fingerByField =
+      this.cardiacModeReading?.proven === true &&
+      !isOpenFlashWithoutContact(raw);
     const fingerByPulse =
       fingerByField ||
       (pulsatileContact && spatial.coverageRatio >= F.MIN_COVERAGE * 0.5);
