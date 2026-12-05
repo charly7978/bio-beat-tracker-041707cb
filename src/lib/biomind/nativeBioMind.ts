@@ -12,11 +12,19 @@ export interface BioMindStatus {
   downloadTotal?: number;
 }
 
+export interface BioMindProgress {
+  /** Fase del prepare: download | verify | engine | ready. */
+  phase: string;
+  percent?: number;
+  detail?: string;
+}
+
 interface BioMindNativePlugin {
   status(): Promise<BioMindStatus>;
   prepare(): Promise<{ ready: boolean; vision?: boolean }>;
   analyze(options: { evidence: string }): Promise<{ text: string }>;
   analyzeFrame(options: { image: string; evidence: string }): Promise<{ text: string }>;
+  addListener(event: 'progress', listener: (progress: BioMindProgress) => void): Promise<{ remove(): Promise<void> }>;
 }
 
 const plugin = registerPlugin<BioMindNativePlugin>('BioMind');
@@ -31,6 +39,13 @@ export function getBioMindStatus(): Promise<BioMindStatus> {
 
 export function prepareBioMind(): Promise<{ ready: boolean; vision?: boolean }> {
   return plugin.prepare();
+}
+
+/** Progreso del prepare nativo: descarga %, verificación y carga del engine. */
+export function addBioMindProgressListener(
+  listener: (progress: BioMindProgress) => void,
+): Promise<{ remove(): Promise<void> }> {
+  return plugin.addListener('progress', listener);
 }
 
 /** Resumen directo del procesador, sin datos de identidad ni vitales calculados. */

@@ -1,5 +1,7 @@
 package com.biobeat.tracker
 
+import android.app.ActivityManager
+import android.content.Context
 import android.os.Process
 import android.util.Base64
 import com.getcapacitor.JSObject
@@ -55,12 +57,19 @@ class BioMindPlugin : Plugin() {
     fun prepare(call: PluginCall) {
         runExclusive(call) {
             val model = File(context.filesDir, modelName)
-            if (!validModel(model)) downloadModel(model)
+            if (!modelReady(model)) {
+                notifyProgress("verify", null, "Verificando el modelo…")
+                if (!validModel(model)) downloadModel(model)
+                else modelMarker().writeText("ok")
+            }
             // El modelo anterior (Qwen3-0.6B, ~343 MB) queda inservible: libera el espacio.
             File(context.filesDir, "qwen3-0.6b-int4.litertlm").delete()
             File(context.filesDir, "qwen3-0.6b-int4.litertlm.download").delete()
             if (engine == null) {
+                notifyProgress("engine", null, "Cargando el modelo en memoria; la primera vez puede tardar varios minutos.")
+                ensureMemoryForEngine()
                 engine = createEngine(model)
+                notifyProgress("ready", 100, null)
             }
             JSObject().put("ready", true).put("vision", visionCapable)
         }
@@ -100,7 +109,8 @@ class BioMindPlugin : Plugin() {
                 cpu
             } catch (cpuFailure: Exception) {
                 cpu.close()
-                throw gpuFailure
+                throw IllegalStateException(
+                    "GPU: ${gpuFailure.message}. CPU: ${cpuFailure.message}", cpuFailure)
             }
         }
     }
@@ -210,6 +220,35 @@ class BioMindPlugin : Plugin() {
         }
     }
 
+    private fun modelMarker() = File(context.filesDir, "$modelName.ok")
+
+    /** El archivo ya superó la verificación SHA-256 en una preparación anterior. */
+    private fun modelReady(file: File): Boolean =
+        file.isFile && file.length() == expectedSize && modelMarker().isFile
+
+    private fun notifyProgress(phase: String, percent: Int?, detail: String?) {
+        val data = JSObject().put("phase", phase)
+        if (percent != null) data.put("percent", percent)
+        if (detail != null) data.put("detail", detail)
+        notifyListeners("progress", data)
+    }
+
+    /**
+     * El engine necesita los pesos (~2.3 GB) + KV cache + runtime. Por debajo
+     * de este margen el sistema mata el proceso (OOM) en lugar de fallar limpio.
+     */
+    private fun ensureMemoryForEngine() {
+        val activity = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        activity.getMemoryInfo(info)
+        val required = (expectedSize * 1.2).toLong()
+        if (info.availMem < required) {
+            throw IllegalStateException(
+                "Memoria insuficiente para BioMind: hay %.1f GB disponibles y se necesitan ~%.1f GB. " +
+                "Cerrá otras aplicaciones y reintentá.".format(info.availMem / 1e9, required / 1e9))
+        }
+    }
+
     private fun validModel(file: File): Boolean {
         if (!file.isFile || file.length() != expectedSize) return false
         val digest = MessageDigest.getInstance("SHA-256")
@@ -228,29 +267,52 @@ class BioMindPlugin : Plugin() {
         val temporary = File(context.filesDir, "$modelName.download")
         var connection: HttpURLConnection? = null
         try {
+            // Reanuda una descarga parcial previa en lugar de empezar de cero.
+            // Un parcial corrupto o sobredimensionado se descarta y se reinicia.
+            val resumed = if (temporary.isFile && temporary.length() < expectedSize) {
+                temporary.length()
+            } else {
+                if (temporary.exists()) temporary.delete()
+                0L
+            }
             connection = URL(modelUrl).openConnection() as HttpURLConnection
             connection.connectTimeout = 20000
             connection.readTimeout = 30000
             connection.instanceFollowRedirects = true
+            if (resumed > 0) connection.setRequestProperty("Range", "bytes=$resumed-")
             connection.connect()
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                throw IllegalStateException("La descarga del modelo devolvió HTTP ${connection.responseCode}.")
+            val code = connection.responseCode
+            val append = when {
+                code == HttpURLConnection.HTTP_OK -> {
+                    if (temporary.exists()) temporary.delete()
+                    false
+                }
+                code == HttpURLConnection.HTTP_PARTIAL && resumed > 0 -> true
+                else -> throw IllegalStateException("La descarga del modelo devolvió HTTP $code.")
             }
             connection.inputStream.buffered().use { input ->
-                temporary.outputStream().buffered().use { output ->
+                java.io.FileOutputStream(temporary, append).buffered().use { output ->
                     val buffer = ByteArray(65536)
-                    var total = 0L
+                    var total = if (append) resumed else 0L
+                    var lastPercent = -1
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
                         total += count
                         if (total > expectedSize) throw IllegalStateException("La descarga supera el tamaño esperado.")
                         output.write(buffer, 0, count)
+                        val percent = (total * 100 / expectedSize).toInt()
+                        if (percent != lastPercent) {
+                            lastPercent = percent
+                            notifyProgress("download", percent, null)
+                        }
                     }
                 }
             }
+            notifyProgress("verify", null, "Verificando el modelo descargado…")
             if (!validModel(temporary)) throw IllegalStateException("No se pudo verificar el archivo del modelo.")
             android.system.Os.rename(temporary.absolutePath, destination.absolutePath)
+            modelMarker().writeText("ok")
         } finally {
             connection?.disconnect()
             if (temporary.exists()) temporary.delete()

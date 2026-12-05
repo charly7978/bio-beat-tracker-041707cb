@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  addBioMindProgressListener,
   analyzeBioMind,
   analyzeBioMindFrame,
   describeOpticalState,
   getBioMindStatus,
   hasNativeBioMind,
   prepareBioMind,
+  type BioMindProgress,
   type BioMindStatus,
 } from '@/lib/biomind/nativeBioMind';
 import { BioMindDirector, type BioMindDirectorState } from '@/lib/biomind/bioMindDirector';
@@ -42,6 +44,7 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
   const [answer, setAnswer] = useState('');
   const [observedAt, setObservedAt] = useState<number | null>(null);
   const [status, setStatus] = useState<BioMindStatus | null>(null);
+  const [progress, setProgress] = useState<BioMindProgress | null>(null);
   const [director, setDirector] = useState<BioMindDirectorState>({ phase: 'idle', directive: null, failures: 0 });
   const supported = hasNativeBioMind();
 
@@ -71,6 +74,23 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
     poll();
     const timer = window.setInterval(poll, 1500);
     return () => { activeFlag = false; window.clearInterval(timer); };
+  }, [supported]);
+
+  // Progreso del prepare nativo (descarga %, verificación, carga del engine).
+  useEffect(() => {
+    if (!supported) return;
+    let handle: { remove(): Promise<void> } | null = null;
+    let activeFlag = true;
+    void addBioMindProgressListener(next => {
+      if (activeFlag) setProgress(next);
+    }).then(subscription => {
+      if (activeFlag) handle = subscription;
+      else void subscription.remove();
+    }).catch(() => { /* El plugin puede no emitir progreso en builds antiguas. */ });
+    return () => {
+      activeFlag = false;
+      if (handle) void handle.remove();
+    };
   }, [supported]);
 
   // Director: evalúa la escena con visión cada ~12 s mientras la colocación
@@ -108,13 +128,16 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
 
   const prepare = async () => {
     setPhase('working');
+    setProgress(null);
     setMessage('Preparando BioMind en el teléfono…');
     try {
       await prepareBioMind();
       setStatus(await getBioMindStatus());
+      setProgress(null);
       setMessage('BioMind está listo para analizar la captura.');
       setPhase('ready');
     } catch (error) {
+      setProgress(null);
       setMessage(error instanceof Error ? error.message : 'No se pudo preparar BioMind.');
       setPhase('error');
     }
@@ -165,7 +188,16 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
             Analizar captura
           </button>
         )}
-        {(phase === 'download' || phase === 'working') && !status?.downloaded && downloadBytes > 0 && (
+        {phase === 'working' && progress?.phase === 'download' && progress.percent !== undefined && (
+          <p className="acquisition-lab-help" role="status">Descargando modelo: {progress.percent}%</p>
+        )}
+        {phase === 'working' && progress?.phase === 'verify' && (
+          <p className="acquisition-lab-help" role="status">{progress.detail ?? 'Verificando el modelo…'}</p>
+        )}
+        {phase === 'working' && progress?.phase === 'engine' && (
+          <p className="acquisition-lab-help" role="status">{progress.detail ?? 'Cargando BioMind…'}</p>
+        )}
+        {(phase === 'download' || phase === 'working') && !status?.downloaded && downloadBytes > 0 && !(phase === 'working' && progress?.phase === 'download') && (
           <p className="acquisition-lab-help">Descargando modelo: {downloadPct}% ({(downloadBytes / 1e9).toFixed(2)} / {(downloadTotal / 1e9).toFixed(2)} GB)</p>
         )}
         {phase === 'download' && !status?.downloaded && downloadBytes === 0 && (
