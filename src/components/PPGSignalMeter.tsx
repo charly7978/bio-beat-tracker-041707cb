@@ -33,6 +33,7 @@ import {
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
+import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
 import { ActionButtons } from './ActionButtons';
@@ -47,7 +48,7 @@ import { ANALYSIS_MODES, type AnalysisMode } from '@/lib/ui/monitorViewport';
 import type { EcgEstimate } from '@/types/signal';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
-import { Info } from 'lucide-react';
+import { Camera, Info } from 'lucide-react';
 import { EcgModelInfo } from './EcgModelInfo';
 
 export interface PPGSignalMeterProps {
@@ -58,6 +59,7 @@ export interface PPGSignalMeterProps {
   onOpenStabilization: () => void;
   onReset: () => void;
   isMonitoring?: boolean;
+  isLabCapture?: boolean;
   arrhythmiaStatus?: string;
   rawArrhythmiaData?: {
     timestamp: number;
@@ -85,6 +87,8 @@ export interface PPGSignalMeterProps {
 
 export interface LivePreviewPlacement {
   placementEvidence?: FingerPlacementEvidence;
+  opticalSignalVerified?: boolean;
+  placementCorrection?: { u: number; v: number };
   acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
   acquisitionProgress?: number;
   previewOptics?: NonNullable<PpgRenderProps['diagnostics']>['previewOptics'];
@@ -121,6 +125,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   onOpenStabilization,
   onReset,
   isMonitoring = false,
+  isLabCapture = false,
   arrhythmiaStatus,
   rawArrhythmiaData,
   preserveResults = false,
@@ -159,6 +164,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({ readyAt: -Infinity, beatAt: -Infinity });
   const previewPlacementRef = useRef<LivePreviewPlacement | null>(null);
+  const previewStatusRef = useRef<WellPlacementStatus>();
+  const [previewStatus, setPreviewStatus] = useState<WellPlacementStatus>();
 
   const propsRef = useRef({
     value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
@@ -268,6 +275,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       previewAnimRef.current.morph = 0;
       previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
       previewPlacementRef.current = null;
+      previewStatusRef.current = undefined;
+      setPreviewStatus(undefined);
       hasSamplesRef.current = false; setHasSamples(false);
     }
   }));
@@ -394,7 +403,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const analysisModeRef = useRef<AnalysisMode>('derivatives');
   const [showModelInfo, setShowModelInfo] = useState(false);
   const toggleAnalysisMode = useCallback(() => {
-    // Con panel lateral, los latidos superpuestos ya están siempre a la vista.
+    // El escritorio reserva su panel lateral para los latidos superpuestos.
     const modes: readonly AnalysisMode[] = layoutRef.current.capturePreview ? ANALYSIS_MODES.filter(mode => mode !== 'beats') : ANALYSIS_MODES;
     analysisModeRef.current = modes[(modes.indexOf(analysisModeRef.current) + 1) % modes.length];
     setAnalysisMode(analysisModeRef.current);
@@ -558,6 +567,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         ? {
             ...p.diagnostics,
             placementEvidence: livePlacement.placementEvidence ?? p.diagnostics?.placementEvidence,
+            opticalSignalVerified: livePlacement.opticalSignalVerified === true,
+            placementCorrection: livePlacement.placementCorrection,
             acquisitionStage: livePlacement.acquisitionStage ?? p.diagnostics?.acquisitionStage,
             acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
             previewOptics: livePlacement.previewOptics ?? p.diagnostics?.previewOptics,
@@ -634,7 +645,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ctx.drawImage(background, 0, 0, width, height);
       drawHeader(ctx, renderState);
       const fullLayout = renderState.layout;
-      const channels = splitMorphologyPlot(fullLayout.plot, hybridRef.current, fullLayout.contentBottom);
+      const showAnalysis = hybridRef.current && (hasSamplesRef.current || !!renderState.inspection);
+      const channels = splitMorphologyPlot(fullLayout.plot, showAnalysis, fullLayout.contentBottom);
       renderState.layout = { ...fullLayout, plot: channels.main };
 
       // 1) Sólo el fondo opaco del escenario 3D. La GRILLA se pinta DESPUÉS del
@@ -645,10 +657,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
 
       // La ventana usa exclusivamente el vídeo de la cámara de medición.
-      const video = p.getPreviewVideo?.() ?? null;
-      const source = video?.srcObject ?? null;
-      const hasVideo = !!source && !!video && video.readyState >= 2 &&
-        video.videoWidth > 0 && video.videoHeight > 0;
+      const cameraVideo = p.getPreviewVideo?.() ?? null;
+      const source = cameraVideo?.srcObject ?? null;
+      const video = source && cameraVideo && cameraVideo.readyState >= 2 &&
+        cameraVideo.videoWidth > 0 && cameraVideo.videoHeight > 0 ? cameraVideo : null;
+      const hasVideo = video !== null;
       const ev = liveDiagnostics?.placementEvidence;
       const hasContact = p.isMonitoring && hasVideo && liveContactState !== 'NO_CONTACT' &&
         ((ev?.seal ?? 0) > 0.05 || liveFingerOn);
@@ -667,7 +680,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, rafTimestamp) : null;
       const targetMorph = hasContact && silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.retained) ? 1 : 0;
       const preview = previewSignalRef.current;
-      const ready = hasContact && liveFingerOn && rafTimestamp - preview.readyAt < 500;
+      const ready = p.isMonitoring && hasVideo && liveDiagnostics?.opticalSignalVerified === true
+        && rafTimestamp - preview.readyAt < 500;
+      if (!ready && renderState.props.diagnostics?.opticalSignalVerified) {
+        renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
+      }
       const beatPulse = ready ? previewBeatEnvelope(rafTimestamp, preview.beatAt) : 0;
       // La ventana abierta al iniciar cámara (GUIDE_FLOOR) permite ver el encuadre
       // completo y la diana desde el primer instante; luego crece con cobertura/calidad.
@@ -712,6 +729,12 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         beatPulse,
       };
       const wellScene = buildPreviewWellScene(renderState, video, wellAnim);
+      const { phase, instruction, detail } = wellScene.view;
+      if (phase !== previewStatusRef.current?.phase || detail !== previewStatusRef.current?.detail) {
+        const status = { phase, instruction, detail };
+        previewStatusRef.current = status;
+        setPreviewStatus(status);
+      }
       // Presencia real del pozo → contraste adaptativo de la onda. Sin vídeo no
       // hay imagen cálida que compita: el subtrazo no se activa.
       renderState.wellPresence = wellScene.hasVideo
@@ -761,9 +784,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // 5) Las ondas cardíacas fluyen por encima de grilla, pozo y HUD con total
       //    nitidez: vídeo, cavidad y relleno del zócalo nunca las tapan.
       drawSignal(ctx, renderState);
-      // 5b) Las líneas de texto de la guía (hasta cuatro) se repintan DESPUÉS de la onda: la
-      //     instrucción no queda cubierta por la cresta y ningún degradado vuelve
-      //     a oscurecer la señal. Es la única ruta de texto del monitor.
+      // 5b) En modo compacto, el texto del visor va encima de la onda.
       drawPreviewWellText(ctx, wellScene);
       // Bucle visual cerrado con el háptico, también por encima de la onda.
       drawPressureGauge(ctx, renderState);
@@ -784,18 +805,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         }
       }
 
-      // Panel lateral (escritorio y horizontal): latidos superpuestos permanentes.
+      // El panel lateral aparece cuando hay ciclos medidos para comparar.
       const side = fullLayout.capturePreview;
-      if (side && side.w >= 160) {
+      if (side && side.w >= 160 && (hasSamplesRef.current || renderState.inspection)) {
         const sideBottom = Math.min(side.y + (fullLayout.width >= 1024 ? 220 : side.h), fullLayout.footer.y - 12);
         if (sideBottom - side.y >= 90) {
           renderState.layout = { ...fullLayout, plot: { ...side, h: sideBottom - side.y, centerY: (side.y + sideBottom) / 2 } };
-          drawBeatEnsemble(ctx, renderState);
+          drawBeatEnsemble(ctx, renderState, false);
         }
       }
 
       renderState.layout = fullLayout;
-      if (layoutRef.current.trend.h > 0) drawTrendStrip(ctx, renderState);
+      if (fullLayout.trend.h > 0 && renderState.bpmTrend.length > 1) drawTrendStrip(ctx, renderState);
       if (layoutRef.current.footer.h > 0) drawFooter(ctx, renderState);
 
       sweepPulseRef.current = renderState.sweepPulse;
@@ -848,6 +869,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     previewAnimRef.current.morph = 0;
     previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
     previewPlacementRef.current = null;
+    previewStatusRef.current = undefined;
+    setPreviewStatus(undefined);
     hasSamplesRef.current = false; setHasSamples(false);
     amplitudeStatsRef.current = { min: -50, max: 50, range: 100 };
     beatHistoryRef.current = [];
@@ -868,23 +891,20 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     onReset();
   }, [onReset, returnLive]);
 
-  const guidance = isMonitoring ? diagnostics?.placementEvidence?.guidance : undefined;
   const stage = isMonitoring ? diagnostics?.acquisitionStage : undefined;
-  const ready = isMonitoring && isFingerDetected && stage === 'READY';
-  const needsAdjustment = guidance && ['RELEASE', 'REPOSITION', 'FIX_SATURATION', 'FIX_LIGHT', 'PRESS_MORE', 'CENTER', 'WARM', 'FIX_FPS'].includes(guidance.action);
+  const ready = isMonitoring && previewStatus?.phase === 'LOCKED';
+  const needsAdjustment = isMonitoring && previewStatus?.phase === 'ALIGN';
   const sessionLabel = viewport.inspecting ? 'Inspección' : !isMonitoring
-    ? preserveResults ? 'Registro guardado' : 'Listo para medir'
-    : needsAdjustment ? 'Ajusta el contacto' : ready ? 'Captura activa'
-    : stage === 'STABILIZING' ? 'Estabilizando' : 'Buscando señal';
+    ? preserveResults ? 'Registro guardado' : 'Cámara en espera'
+    : previewStatus && previewStatus.phase !== 'INACTIVE' ? previewStatus.instruction : 'Esperando cámara…';
   const sessionHint = viewport.inspecting ? (isMonitoring ? 'La captura continúa' : 'Registro de la sesión')
-    : !isMonitoring ? (preserveResults ? 'Puedes inspeccionar la onda' : 'Inicia la medición para activar la cámara')
-    : ready && diagnostics?.continuity?.valid && diagnostics.continuity.transferActive
-      ? 'La app sostiene la señal desde otra zona observada del dedo'
-    : guidance?.headline || (ready ? 'Mantén la mano quieta' : 'Cubre cámara y flash con la yema');
+    : !isMonitoring ? (preserveResults ? 'Podés inspeccionar la onda' : '')
+    : previewStatus?.detail ?? '';
   const feedback = layoutUi.feedback;
-  const { main: mainPlot, morphology } = splitMorphologyPlot(layoutUi.plot, hybrid, layoutUi.contentBottom);
+  const { morphology } = splitMorphologyPlot(layoutUi.plot, hybrid && hasSamples, layoutUi.contentBottom);
   const progress = diagnostics?.acquisitionProgress;
-  const showProgress = isMonitoring && stage === 'STABILIZING' && typeof progress === 'number' && Number.isFinite(progress);
+  const showProgress = isMonitoring && previewStatus?.phase === 'SETTLING' && stage === 'STABILIZING'
+    && typeof progress === 'number' && Number.isFinite(progress) && progress > 0;
   const acquisitionPercent = Math.round(Math.max(0, Math.min(1, progress ?? 0)) * 100);
 
   return (
@@ -895,52 +915,35 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         role="img" tabIndex={0} aria-label="Monitor de señal óptica PPG interactivo" aria-describedby="monitor-gestures"
         {...viewport.canvasHandlers}
       />
-      {showPulse && isMonitoring && isFingerDetected && !viewport.inspecting && <div
-          className="monitor-plot-pulse"
-          style={{ left: mainPlot.x, top: mainPlot.y, width: mainPlot.w, height: mainPlot.h }}
-          aria-hidden="true"
-        />}
       <dl className="sr-only" aria-label="Valores del monitor">
         <dt>Pulso</dt><dd>{isFingerDetected || preserveResults ? bpm || 'Sin lectura' : 'Sin lectura'} BPM</dd>
         <dt>Saturación estimada</dt><dd>{isFingerDetected || preserveResults ? spo2 || 'Sin lectura' : 'Sin lectura'} %</dd>
         <dt>Presión estimada</dt><dd>{(isFingerDetected || preserveResults) && pressure?.systolic && pressure?.diastolic ? `${pressure.systolic}/${pressure.diastolic} mmHg` : 'Sin lectura'} · {bpStatus}</dd>
         <dt>Respiración estimada</dt><dd>{(isFingerDetected || preserveResults) && respirationRate > 0 ? `${Math.round(respirationRate)} rpm` : 'Sin lectura'} · {respirationStatus}</dd>
       </dl>
-      {!feedback && <PulseIndicator showPulse={showPulse && isMonitoring && !viewport.inspecting} />}
-      {/* Guía de colocación: vive DENTRO de la ventana de previsualización
-          (canvas). Aquí sólo queda el anuncio accesible: la tarjeta flotante
-          tapaba la ventana y era el "cartel" que el usuario pidió retirar. */}
-      <PressureCoach
-        srOnly
-        evidence={
-          diagnostics?.placementEvidence as
-            | import('@/lib/finger/fingerPlacementEvidence').FingerPlacementEvidence
-            | undefined
-        }
-        isMonitoring={isMonitoring && !feedback}
-      />
-      <MonitorControls viewport={viewport} layout={layoutUi} quality={quality} isMonitoring={isMonitoring} hasSamples={hasSamples} hybrid={hybrid} onToggleHybrid={toggleHybrid} analysisMode={analysisMode} onToggleAnalysisMode={toggleAnalysisMode} />
+      {!feedback && <PulseIndicator showPulse={showPulse && ready && !viewport.inspecting} />}
+      <MonitorControls viewport={viewport} layout={layoutUi} quality={quality} signalVerified={ready} isMonitoring={isMonitoring} hasSamples={hasSamples} hybrid={hybrid} onToggleHybrid={toggleHybrid} analysisMode={analysisMode} onToggleAnalysisMode={toggleAnalysisMode} />
       {hybrid && analysisMode === 'ecg' && morphology.h > 0 && <button type="button" className="monitor-model-info" aria-label="Ver evaluación del modelo PPG a ECG" title="Resultados reales de evaluación del modelo" onClick={() => setShowModelInfo(true)} style={{ top: morphology.y, left: layoutUi.plot.x + layoutUi.plot.w - 36 }}><Info size={16}/></button>}
       {showModelInfo && <EcgModelInfo onClose={() => setShowModelInfo(false)}/>}
       <div
         className={feedback ? 'monitor-feedback' : 'sr-only'}
-        data-tone={needsAdjustment ? 'attention' : ready ? 'active' : 'neutral'}
+        data-tone={viewport.inspecting ? 'neutral' : needsAdjustment ? 'attention' : ready ? 'active' : 'neutral'}
         style={feedback ? { left: feedback.x, top: feedback.y, width: feedback.w, height: feedback.h } : undefined}
       >
-        <div className="monitor-feedback-copy" role="status" aria-atomic="true">
-          <strong>{sessionLabel}</strong>
-          <span>{sessionHint}</span>
+        <div className="monitor-feedback-main">
+          {feedback && <span className="monitor-feedback-icon"><Camera size={17} aria-hidden="true" /></span>}
+          <PressureCoach instruction={sessionLabel} detail={sessionHint} />
         </div>
         {feedback && showProgress && !viewport.inspecting && <div className="monitor-feedback-progress">
           <progress aria-label="Estabilización de la señal" max={100} value={acquisitionPercent} />
-          <span aria-hidden="true">{acquisitionPercent}%</span>
         </div>}
-        {feedback && !showProgress && isMonitoring && !viewport.inspecting && <span className="monitor-feedback-beat">
+        {feedback && ready && showPulse && !viewport.inspecting && <span className="monitor-feedback-beat">
           <PulseIndicator showPulse={showPulse} />
         </span>}
       </div>
       <ActionButtons
         isMonitoring={isMonitoring}
+        isLabCapture={isLabCapture}
         onStartMeasurement={onStartMeasurement}
         onOpenStabilization={onOpenStabilization}
         onReset={handleReset}

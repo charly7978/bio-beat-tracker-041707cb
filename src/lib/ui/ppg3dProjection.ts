@@ -1396,13 +1396,16 @@ export function buildPreviewWellScene(
   const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
   const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
   const photo = p.diagnostics?.previewOptics;
+  const roi = mapCapturePreviewRoi(p.diagnostics?.roi, p.diagnostics?.frameSize, { x: 0, y: 0, w: 1, h: 1 });
   const view = deriveWellGuide({
     evidence,
-    acquisitionStage: p.diagnostics?.acquisitionStage,
+    opticalSignalVerified: p.diagnostics?.opticalSignalVerified,
+    placementCorrection: p.diagnostics?.placementCorrection,
+    opticalCenter: roi ? { u: roi.x + roi.w / 2, v: roi.y + roi.h / 2 } : undefined,
     acquisitionProgress: p.diagnostics?.acquisitionProgress,
-    quadrantSeal: photo?.quadrantSeal,
-    torchReliable: photo?.torchReliable,
+    quadrantSeal: roi ? undefined : photo?.quadrantSeal,
     wrongLensDark: photo?.wrongLensDark,
+    isMonitoring: p.isMonitoring,
     hasVideo,
     nowMs: Number.isFinite(state.now) ? state.now : 0,
     beatPulse: clamp(anim?.beatPulse ?? 0, 0, 1),
@@ -1420,17 +1423,11 @@ export function buildPreviewWellScene(
   const geo = computeFloorPreviewGeometry(state, expansion);
   const isOptimal = view.phase === 'LOCKED';
   const palette = {
-    tint: isOptimal
-      ? C.signal
-      : view.wrongLensDark
-        ? '244, 63, 94'
-        : evidence
-          ? '125, 215, 240'
-          : '150, 175, 188',
+    tint: isOptimal ? C.signal : evidence ? '125, 215, 240' : '150, 175, 188',
     accent: isOptimal ? C.signal : '245, 158, 11',
   };
   const strength = clamp(state.signalStrength ?? 0, 0, 1);
-  const ready = hasVideo && p.isFingerDetected === true && view.readiness === 'READY';
+  const ready = isOptimal;
   const rawBeat = clamp(anim?.beatPulse ?? 0, 0, 1);
   const beatPulse = previewOpticalImpulse(
     rawBeat, strength, p.quality ?? 0, ready, state.reducedMotion === true,
@@ -1438,7 +1435,8 @@ export function buildPreviewWellScene(
   const beatProgress = rawBeat > 0 && ready ? 1 - Math.sqrt(rawBeat) : 0;
   return {
     hasVideo, evidence, alpha, view, expansion, morph, silhouette, profile,
-    geo, palette, isOptimal, plot: state.layout.plot, beatPulse, beatProgress,
+    geo, palette, isOptimal, plot: state.layout.plot, hasFeedback: !!state.layout.feedback,
+    beatPulse, beatProgress,
   };
 }
 
@@ -1446,7 +1444,7 @@ export function buildPreviewWellScene(
 export type PreviewWellScene = ReturnType<typeof buildPreviewWellScene>;
 
 /**
- * Las líneas de instrucción (hasta cuatro), DESPUÉS de la onda cardíaca.
+ * Instrucción dentro del visor compacto, dibujada después de la onda cardíaca.
  *
  * Sólo repinta glifos: el degradado de contraste ya quedó debajo de la onda en
  * `drawPreviewWell3D`, así que ninguna franja oscura vuelve a teñir la señal.
@@ -1458,14 +1456,21 @@ export function drawPreviewWellText(
   ctx: CanvasRenderingContext2D,
   scene: PreviewWellScene,
 ): void {
-  const { plot, geo, view, palette, alpha } = scene;
-  if (alpha <= 0.005 || view.phase === 'INACTIVE') return;
+  const { plot, geo, view, palette, alpha, hasFeedback } = scene;
+  if (alpha <= 0.005 || view.phase === 'INACTIVE' || hasFeedback) return;
   ctx.save();
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
   ctx.globalAlpha = alpha;
-  drawWellGuideText(ctx, geo, view, palette, GUIDE_FONT);
+  if (view.phase === 'OPENING') {
+    ctx.font = `600 14px ${GUIDE_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#e8f2f6';
+    ctx.fillText(view.instruction, plot.x + plot.w / 2, plot.centerY);
+  } else {
+    drawWellGuideText(ctx, geo, view, palette, GUIDE_FONT);
+  }
   ctx.restore();
 }
 
@@ -1476,7 +1481,7 @@ export function drawPreviewWellText(
  *
  * Todo —cavidad, vídeo, relleno del zócalo, diana/fantasma/haz y bisel— se pinta
  * ANTES de la onda cardíaca para que las señales fluyan por encima sin ser
- * tapadas. Las líneas de texto (hasta cuatro) se repintan DESPUÉS, con
+ * tapadas. El texto se repinta DESPUÉS, con
  * `drawPreviewWellText`, usando esta MISMA escena.
  */
 export function drawPreviewWell3D(
@@ -1602,12 +1607,11 @@ export function drawPreviewWell3D(
   ctx.restore();
 
   // 3) Vídeo real: cuadro completo, transparente y apoyado bajo el plano de la onda.
-  //    Durante SEARCH/ALIGN sin silueta confirmada, mostramos la apertura óptica
+  //    Durante la búsqueda y sin silueta confirmada, mostramos la apertura óptica
   //    completa (sin recortar a una yema estrecha) para que se vean los bordes
   //    de la lente y por dónde entra el dedo o fuga la luz.
   if (hasVideo && source) {
-    const showFullOpticalField =
-      (view.phase === 'SEARCH' || view.phase === 'ALIGN') && resolved.morph < 0.5;
+    const showFullOpticalField = !isOptimal && resolved.morph < 0.5;
     ctx.save();
     if (showFullOpticalField) {
       const { nearLeft, nearRight, farRight, farLeft } = geo.quad;
@@ -1676,7 +1680,7 @@ export function drawPreviewWell3D(
   // 4) Guía sutil y registrada: diana, fantasma en la posición MEDIDA, haz de
   //    corrección y relleno de contraste. El texto se repinta después de la onda
   //    con `drawPreviewWellText` (misma escena, sin recalcular proyección).
-  drawWellFingerprintGuide(ctx, geo, view, palette, FONT, 1);
+  drawWellFingerprintGuide(ctx, geo, view, palette, FONT, 1, !resolved.hasFeedback);
 
   // 5) Bisel ergonómico y marcas anatómicas; la geometría no se deforma.
   const pulseMod = beatPulse;

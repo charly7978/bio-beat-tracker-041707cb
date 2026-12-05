@@ -1,61 +1,10 @@
-/**
- * Guía de contacto dentro de la previsualización.
- *
- * Proyecta la evidencia canónica del pipeline; no impone una precisión
- * geométrica adicional. Si el contacto ya aporta pulso y adquisición READY,
- * confirma la señal aunque el centroide no coincida con la diana dibujada.
- * La corrección visual sólo aparece cuando hace falta recuperar cobertura;
- * reunir señal o recuperarse de movimiento no pide perseguir una huella.
- *
- * El centroide y el sellado medidos se conservan para dibujar y diagnosticar.
- * Las animaciones nunca avanzan modelos de presión, adquisición o medición.
- */
+/** Guía de contacto y confirmación de señal dentro de la previsualización. */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import type { FloorPreviewGeometry, ProjPoint } from './ppg3dProjection';
 
 const OV = VITAL_THRESHOLDS.PLACEMENT.OVERLAY;
 const { COVER_MIN, COVER_GOOD } = VITAL_THRESHOLDS.PRESSURE;
-
-/**
- * Etiquetas legibles de las causas de la etiología. Fuente única compartida con
- * `PressureCoach`: el texto visible del canvas y el anuncio accesible nombran
- * exactamente lo mismo, no dos leyendas distintas.
- */
-export const CAUSE_LABEL: Record<string, string> = {
-  NO_CONTACT: 'falta de contacto',
-  OFF_CENTER: 'dedo descentrado',
-  EXCESS_PRESSURE: 'presión excesiva',
-  INSUFFICIENT_CONTACT: 'apoyo insuficiente',
-  VASOCONSTRICTION: 'dedo frío',
-  MOTION: 'movimiento',
-  SATURATED: 'sensor saturado',
-  UNDEREXPOSED: 'poca luz',
-  LOW_FPS: 'cámara lenta',
-  OPTIMAL: 'contacto óptimo',
-};
-
-/**
- * ÚNICA derivación de la información complementaria del coach. La consumen el
- * texto pintado en el cristal y el anuncio `sr-only`: compartir la función (no
- * sólo la tabla de etiquetas) garantiza que no puedan divergir umbrales ni texto.
- */
-export function deriveCoachInsight(evidence: FingerPlacementEvidence): {
-  secondary?: string;
-  rivalNote?: string;
-} {
-  const guidance = evidence.guidance;
-  if (!guidance) return {};
-  const secondary = (evidence.failing ?? []).find(
-    (hint) => hint && !hint.toLowerCase().includes(guidance.headline.toLowerCase()),
-  );
-  const rival = evidence.etiology?.alternatives?.[0];
-  const rivalNote =
-    rival && rival.probability >= 0.18 && guidance.confidence < 0.6
-      ? `También encaja ${CAUSE_LABEL[rival.cause] ?? rival.cause} (${Math.round(rival.probability * 100)}%).`
-      : undefined;
-  return { secondary, rivalNote };
-}
 
 /**
  * Fracción del vídeo que se proyecta sobre la ventana. Se dibuja el CUADRO
@@ -111,23 +60,27 @@ export type WellReadiness =
   | 'READY';
 
 /** Fase de la guía: lo que la app sabe y lo que le dice al usuario. */
-export type WellPhase = 'INACTIVE' | 'SEARCH' | 'ALIGN' | 'PRESSURE' | 'SETTLING' | 'LOCKED';
+export type WellPhase = 'INACTIVE' | 'OPENING' | 'SEARCH' | 'ALIGN' | 'SETTLING' | 'LOCKED';
 
-export interface WellGuideInput {
-  /** Evidencia canónica del frame (undefined si el pipeline no entregó nada). */
+export interface WellPlacementInput {
   evidence?: FingerPlacementEvidence;
-  /** Estadio de adquisición del estabilizador (otra fuente canónica). */
-  acquisitionStage?: string;
+  /** Veredicto del router para la observación óptica vigente. */
+  opticalSignalVerified?: boolean;
+  /** Desplazamiento calibrado en coordenadas normalizadas del cuadro. */
+  placementCorrection?: { u: number; v: number };
+  isMonitoring?: boolean;
+  hasVideo: boolean;
+}
+
+export interface WellGuideInput extends WellPlacementInput {
+  /** Centro de la región que usa el procesador en el cuadro completo. */
+  opticalCenter?: { u: number; v: number };
   /** Progreso normalizado [0..1] de estabilización de la señal. */
   acquisitionProgress?: number;
   /** Cobertura por cuadrante [TL, TR, BL, BR] del cuadro completo. */
   quadrantSeal?: readonly [number, number, number, number];
-  /** Flash confirmado activo en la track actual. */
-  torchReliable?: boolean;
   /** Lente cubierta a oscuras con flash activo (probable lente auxiliar). */
   wrongLensDark?: boolean;
-  /** ¿Hay imagen de cámara disponible? Sin ella no hay nada que alinear. */
-  hasVideo: boolean;
   /** Reloj del render (ms) para la animación. */
   nowMs: number;
   /** Latido real [0..1] (barrido del monitor) para el pulso de confirmación. */
@@ -136,30 +89,22 @@ export interface WellGuideInput {
   reducedMotion: boolean;
 }
 
-export interface WellGuideView {
+export interface WellPlacementStatus {
   phase: WellPhase;
-  readiness: WellReadiness;
-  /** Instrucción corta (línea principal del zócalo). */
   instruction: string;
-  /** Detalle medido (línea secundaria): el "por qué". */
   detail: string;
-  /**
-   * Pista secundaria del modelo (quietud, centrado, cobertura) que no repetía
-   * `detail`. Antes sólo vivía en el `PressureCoach` sr-only: ahora se ve.
-   */
-  secondary?: string;
-  /**
-   * Ambigüedad declarada con su peso. Decir "también encaja X (Y %)" evita
-   * afirmar más de lo que la señal sostiene. Antes también era sr-only.
-   */
-  rivalNote?: string;
+  directionHint?: string;
+}
+
+export interface WellGuideView extends WellPlacementStatus {
+  readiness: WellReadiness;
   /** 1 = centrado perfecto. */
   alignment: number;
   /** Sellado normalizado [0..1]: 0 = nada de lente cubierta. */
   coverage: number;
   /** Centro MEDIDO del tejido, en coordenadas del recorte del vídeo. */
   ghost: { u: number; v: number };
-  /** Centro de la lente en el recorte: la diana. */
+  /** Centro de la región óptica observada o de la guía de colocación inicial. */
   target: { u: number; v: number };
   /** Dirección de corrección en coordenadas del recorte (sin normalizar). */
   correction: { u: number; v: number };
@@ -179,8 +124,6 @@ export interface WellGuideView {
   pulsatility: number;
   /** Progreso normalizado de estabilización [0..1]. */
   stabilizationProgress: number;
-  /** Dirección corta de corrección ('← IZQ', '↗ DER/ARR', etc.). */
-  directionHint?: string;
   /** Cobertura real por cuadrante [TL, TR, BL, BR]. */
   quadrantSeal?: readonly [number, number, number, number];
   /** Lente cubierta a oscuras con flash confirmado activo. */
@@ -207,202 +150,93 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-/** Traduce el vector de corrección (hacia el centro óptico) a una dirección legible. */
-function formatDirectionHint(cu: number, cv: number): string | undefined {
-  const dead = OV.DEADBAND;
-  const h = cu < -dead ? 'IZQ' : cu > dead ? 'DER' : '';
-  const v = cv < -dead ? 'ARR' : cv > dead ? 'ABJ' : '';
-  if (!h && !v) return undefined;
-  const arrow =
-    v === 'ARR' && h === 'IZQ' ? '↖'
-    : v === 'ARR' && h === 'DER' ? '↗'
-    : v === 'ABJ' && h === 'IZQ' ? '↙'
-    : v === 'ABJ' && h === 'DER' ? '↘'
-    : h === 'IZQ' ? '←'
-    : h === 'DER' ? '→'
-    : v === 'ARR' ? '↑'
-    : '↓';
-  return `${arrow} ${[v, h].filter(Boolean).join('·')}`;
+/** Traduce el desplazamiento calibrado a una indicación legible. */
+function formatDirectionHint(u: number, v: number): string | undefined {
+  if (!Number.isFinite(u) || !Number.isFinite(v) || Math.abs(u) > 1 || Math.abs(v) > 1) return;
+  const h = u < -OV.DEADBAND ? 'la izquierda' : u > OV.DEADBAND ? 'la derecha' : '';
+  const vert = v < -OV.DEADBAND ? 'arriba' : v > OV.DEADBAND ? 'abajo' : '';
+  if (!h && !vert) return;
+  return [vert, h].filter(Boolean).join(' y a ');
 }
 
-const INSTRUCTION: Record<WellPhase, string> = {
-  INACTIVE: 'SIN SEÑAL',
-  SEARCH: 'APOYÁ PUNTA O YEMA',
-  ALIGN: 'AJUSTÁ EL PUNTO DE APOYO',
-  PRESSURE: 'AJUSTA LA PRESIÓN',
-  SETTLING: 'MANTÉN UN APOYO CÓMODO',
-  LOCKED: 'SEÑAL ESTABLE',
-};
+/** Comparte el mensaje de la cámara con la guía accesible del monitor. */
+function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacementStatus {
+  if (!input.hasVideo) {
+    return input.isMonitoring
+      ? { phase: 'OPENING', instruction: 'Esperando cámara…', detail: '' }
+      : { phase: 'INACTIVE', instruction: 'Sin señal', detail: '' };
+  }
+  if (input.opticalSignalVerified === true) {
+    return { phase: 'LOCKED', instruction: 'Capturando', detail: '' };
+  }
 
-/**
- * Proyecta el veredicto a la vista de la ventana. Función PURA: misma entrada,
- * misma salida (el reloj sólo afecta a la fase de animación).
- */
-export function deriveWellGuide(input: WellGuideInput): WellGuideView {
-  const { evidence } = input;
-  const reduced = input.reducedMotion;
-  const scan = reduced ? 0.5 : (input.nowMs % OV.SCAN_PERIOD_MS) / OV.SCAN_PERIOD_MS;
-  const breath = reduced ? 1 : 0.9 + 0.1 * Math.sin(input.nowMs / 620);
-  const lock = clamp01(input.beatPulse);
-  const target = { u: 0.5, v: 0.5 };
+  const { evidence, placementCorrection } = input;
+  if (!evidence || (evidence.placement === 'NO_FINGER' && evidence.seal < COVER_MIN)) {
+    return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Sentate · Manos limpias' };
+  }
 
-  if (!evidence) {
+  const directionHint = placementCorrection
+    && formatDirectionHint(placementCorrection.u, placementCorrection.v);
+  if (directionHint) {
     return {
-      phase: 'INACTIVE',
-      readiness: 'INACTIVE',
-      instruction: INSTRUCTION.INACTIVE,
-      detail: 'INICIA LA MEDICIÓN',
-      alignment: 0,
-      coverage: 0,
-      ghost: target,
-      target,
-      correction: { u: 0, v: 0 },
-      offset: 0,
-      severity: 0,
-      ghostVisible: false,
-      ghostScale: 1,
-      ghostAlpha: 0,
-      targetAlpha: OV.TARGET_ALPHA,
-      pressure: 0.5,
-      pulsatility: 0,
-      stabilizationProgress: 0,
-      scan,
-      lock,
-      breath,
+      phase: 'ALIGN',
+      instruction: 'Mové apenas el dedo',
+      detail: `Hacia ${directionHint}.`,
+      directionHint,
     };
   }
 
-  const alignment = clamp01(evidence.alignment);
-  const rawU = frameToCrop(evidence.centroid.x);
-  const rawV = frameToCrop(evidence.centroid.y);
+  return { phase: 'SETTLING', instruction: 'Buscando señal…', detail: 'Dejá el dedo donde está.' };
+}
+
+/** Traduce el estado del router y la evidencia óptica a la vista del cristal. */
+export function deriveWellGuide(input: WellGuideInput): WellGuideView {
+  const { evidence, reducedMotion } = input;
+  const status = deriveWellPlacementStatus(input);
+  const center = { u: 0.5, v: 0.5 };
+  const target = status.phase !== 'SEARCH' && input.opticalCenter
+    ? { u: clamp01(input.opticalCenter.u), v: clamp01(input.opticalCenter.v) }
+    : center;
+  const rawU = frameToCrop(evidence?.centroid.x ?? 0.5);
+  const rawV = frameToCrop(evidence?.centroid.y ?? 0.5);
   const ghost = { u: clamp01(rawU), v: clamp01(rawV) };
-  const correction = { u: 0.5 - rawU, v: 0.5 - rawV };
-  const offset = Math.hypot(correction.u, correction.v);
-  const severity = clamp01(offset / OV.MAX_OFFSET);
-  // Índice relativo del acoplamiento óptico del modelo: NO es porcentaje
-  // de superficie física de lente o dedo que la cámara pueda medir.
+  const correction = status.phase === 'ALIGN' && input.placementCorrection
+    ? input.placementCorrection
+    : { u: 0, v: 0 };
   const coverage = clamp01(
-    (evidence.seal - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN),
+    ((evidence?.seal ?? 0) - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN),
   );
-  const pulsatility = clamp01(evidence.pulsatility);
-  const stabilizationProgress = clamp01(input.acquisitionProgress ?? 0);
-  const wrongLensDark =
-    input.wrongLensDark === true ||
-    (input.torchReliable === true &&
-      evidence.etiology?.cause === 'UNDEREXPOSED' &&
-      evidence.seal < COVER_MIN);
-
-  const canonicalReady =
-    evidence.readiness === 'READY' && input.acquisitionStage === 'READY';
-
-  const readiness: WellReadiness =
-    evidence.placement === 'NO_FINGER'
-      ? 'NO_CONTACT'
-      : canonicalReady
-        ? 'READY'
-        : evidence.readiness === 'PRESSURE'
-          ? 'PRESSURE'
-          : 'ALIGNING';
-
-  // Prioridad real de guía:
-  // 1) Lente oscura con flash encendido (lente auxiliar tapada) → avisar de inmediato.
-  // 2) Sin dedo → SEARCH (si aparece tejido en un borde, mostrar fantasma + vector).
-  // 3) READY → LOCKED.
-  // 4) Problemas de captura / movimiento / frío → SETTLING con instrucción específica.
-  // 5) Presión excesiva (HEAVY) → soltar SIEMPRE antes que mover.
-  // 6) Descentrado/borde (CENTER/REPOSITION) → ALIGN con fantasma + flecha de dirección.
-  // 7) Presión ligera (LIGHT) → PRESSURE.
-  let phase: WellPhase;
-  if (wrongLensDark) phase = 'SETTLING';
-  else if (evidence.placement === 'NO_FINGER') phase = 'SEARCH';
-  else if (readiness === 'READY') phase = 'LOCKED';
-  else if (['MOTION', 'SATURATED', 'UNDEREXPOSED', 'LOW_FPS', 'VASOCONSTRICTION'].includes(evidence.etiology.cause)) phase = 'SETTLING';
-  else if (evidence.pressure === 'HEAVY') phase = 'PRESSURE';
-  else if (
-    evidence.readiness !== 'READY' &&
-    (evidence.guidance.action === 'CENTER' || evidence.guidance.action === 'REPOSITION')
-  ) phase = 'ALIGN';
-  else if (evidence.pressure === 'LIGHT') phase = 'PRESSURE';
-  else phase = 'SETTLING';
-
-  const directionHint = offset > OV.DEADBAND ? formatDirectionHint(correction.u, correction.v) : undefined;
-  const edgeTouchInSearch =
-    phase === 'SEARCH' && evidence.seal >= 0.03 && offset > OV.DEADBAND;
-  const ghostVisible = phase === 'ALIGN' || edgeTouchInSearch;
-  const acqPct = Math.round(stabilizationProgress * 100);
-
-  let instruction =
-    phase === 'PRESSURE'
-      ? evidence.pressure === 'HEAVY'
-        ? 'SUELTA UN POCO'
-        : 'APOYÁ SUAVE, SIN APRETAR'
-      : INSTRUCTION[phase];
-
-  let detail =
-    phase === 'SEARCH'
-      ? edgeTouchInSearch
-        ? `DEDO EN BORDE${directionHint ? ` · ${directionHint}` : ' · DESLIZÁ AL CENTRO'}`
-        : 'CÁMARA TRASERA · PUNTA O YEMA'
-      : phase === 'ALIGN'
-        ? `ÍNDICE DE CONTACTO ${Math.round(coverage * 100)}%${directionHint ? ` · ${directionHint}` : ''}`
-        : phase === 'PRESSURE'
-          ? evidence.pressure === 'HEAVY' ? 'AFLOJÁ SIN RETIRAR EL DEDO' : 'PROBÁ PUNTA O YEMA CON CONTACTO SUAVE'
-          : phase === 'SETTLING'
-            ? acqPct > 0 ? `ESTABILIZANDO · ${acqPct}%` : 'REUNIENDO SEÑAL'
-          : 'MANTÉN EL DEDO ASÍ';
-
-  if (phase === 'SETTLING') {
-    if (wrongLensDark) {
-      instruction = 'OTRA LENTE CUBIERTA';
-      detail = 'MOVÉ AL LENTE CON FLASH';
-    } else if (evidence.etiology.cause === 'MOTION') {
-      instruction = 'APOYA LA MANO';
-      detail = 'RECUPERANDO SEÑAL';
-    } else if (evidence.guidance.action === 'WARM') {
-      instruction = 'PRUEBA OTRO DEDO';
-      detail = 'PULSO DÉBIL · NO APRIETES MÁS';
-    } else if (evidence.guidance.action === 'FIX_SATURATION') {
-      instruction = 'MUCHO BRILLO';
-      detail = 'REVISA LA LUZ DE LA CÁMARA';
-    } else if (evidence.guidance.action === 'FIX_LIGHT') {
-      instruction = 'FALTA LUZ';
-      detail = 'COMPRUEBA EL FLASH';
-    } else if (evidence.guidance.action === 'FIX_FPS') {
-      instruction = 'CÁMARA LENTA';
-      detail = 'CIERRA OTRAS APLICACIONES';
-    }
-  }
-
-  // Misma derivación que el anuncio accesible (fuente única, ver arriba).
-  const { secondary, rivalNote } = deriveCoachInsight(evidence);
+  const pulsatility = clamp01(evidence?.pulsatility ?? 0);
+  const readiness: WellReadiness = status.phase === 'LOCKED'
+    ? 'READY'
+    : !input.hasVideo
+      ? 'INACTIVE'
+      : status.phase === 'SEARCH'
+        ? 'NO_CONTACT'
+        : evidence?.readiness === 'PRESSURE' ? 'PRESSURE' : 'ALIGNING';
 
   return {
-    phase,
+    ...status,
     readiness,
-    instruction,
-    detail,
-    secondary,
-    rivalNote,
-    alignment,
+    alignment: clamp01(evidence?.alignment ?? 0),
     coverage,
     ghost,
     target,
     correction,
-    offset,
-    severity,
-    ghostVisible,
-    ghostScale: Math.max(0.58, 0.58 + 0.42 * coverage),
+    offset: Math.hypot(center.u - rawU, center.v - rawV),
+    severity: clamp01(Math.hypot(correction.u, correction.v) / OV.MAX_OFFSET),
+    ghostVisible: status.phase === 'ALIGN',
+    ghostScale: 0.58 + 0.42 * coverage,
     ghostAlpha: OV.GHOST_ALPHA * (0.65 + 0.35 * pulsatility),
     targetAlpha: OV.TARGET_ALPHA,
-    pressure: clamp01(evidence.pressureScore),
+    pressure: clamp01(evidence?.pressureScore ?? 0.5),
     pulsatility,
-    stabilizationProgress,
-    directionHint,
+    stabilizationProgress: clamp01(input.acquisitionProgress ?? 0),
     quadrantSeal: input.quadrantSeal,
-    wrongLensDark,
-    scan,
-    lock,
-    breath,
+    wrongLensDark: input.wrongLensDark === true,
+    scan: reducedMotion ? 0.5 : (input.nowMs % OV.SCAN_PERIOD_MS) / OV.SCAN_PERIOD_MS,
+    lock: status.phase === 'LOCKED' ? clamp01(input.beatPulse) : 0,
+    breath: reducedMotion ? 1 : 0.9 + 0.1 * Math.sin(input.nowMs / 620),
   };
 }
 
@@ -684,7 +518,11 @@ function drawCorrectionBeam(
   palette: WellGuidePalette,
 ): void {
   const from = projectWellUV(geo, view.ghost.u, view.ghost.v);
-  const to = projectWellUV(geo, view.target.u, view.target.v);
+  const to = projectWellUV(
+    geo,
+    clamp01(view.ghost.u + view.correction.u),
+    clamp01(view.ghost.v + view.correction.v),
+  );
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const dist = Math.hypot(dx, dy);
@@ -709,7 +547,7 @@ function drawCorrectionBeam(
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Marcador vivo del centroide del dedo: confirma dónde apoya exactamente.
+  // Marca el origen en el cuadro desde el que se aplica el desplazamiento.
   ctx.beginPath();
   ctx.arc(from.x, from.y, 4.5, 0, Math.PI * 2);
   ctx.fillStyle = `rgba(${palette.accent}, ${(0.85 * view.breath).toFixed(3)})`;
@@ -720,7 +558,7 @@ function drawCorrectionBeam(
   ctx.strokeStyle = `rgba(${palette.accent}, ${(0.55 * view.breath).toFixed(3)})`;
   ctx.stroke();
 
-  // Punta de flecha clara en la diana.
+  // Punta de flecha en la dirección calibrada.
   const head = 9;
   ctx.beginPath();
   ctx.moveTo(to.x + ux * head, to.y + uy * head);
@@ -730,7 +568,7 @@ function drawCorrectionBeam(
   ctx.fillStyle = `rgba(${palette.accent}, ${(0.82 * view.breath).toFixed(3)})`;
   ctx.fill();
 
-  // Trazos que corren hacia la diana: la dirección se lee sin texto.
+  // Trazos que acompañan el desplazamiento.
   const travel = (view.scan * 2) % 1;
   ctx.setLineDash([3, 7]);
   ctx.lineDashOffset = -travel * 10;
@@ -815,7 +653,7 @@ function drawOpticalTargetRing(
       44,
     );
     ctx.lineWidth = 2.6;
-    ctx.strokeStyle = 'rgba(126, 224, 180, 0.88)';
+    ctx.strokeStyle = `rgba(${palette.tint}, 0.88)`;
     ctx.stroke();
   }
 
@@ -868,7 +706,7 @@ function drawOpticalMeterBars(
   const pulseX = anchorR.x - barW;
   ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
   ctx.fillRect(pulseX, anchorR.y, barW, barH);
-  ctx.fillStyle = view.pulsatility >= 0.4 ? 'rgba(126, 224, 180, 0.90)' : 'rgba(245, 158, 11, 0.85)';
+  ctx.fillStyle = `rgba(${palette.tint}, 0.85)`;
   ctx.fillRect(pulseX, anchorR.y, barW * clamp01(view.pulsatility), barH);
   ctx.restore();
 }
@@ -896,40 +734,6 @@ function drawSearchReticle(
     );
     ctx.lineWidth = 1.2;
     ctx.strokeStyle = `rgba(${palette.tint}, ${(0.34 * (1 - t)).toFixed(3)})`;
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-/**
- * "Ponlo aquí": chevrones que caen hacia la diana mientras no hay tejido.
- *
- * Es la respuesta al problema real del primer contacto: el usuario no ve la
- * lente (está bajo su dedo) y la ventana es lo único que la localiza. La diana
- * sola es un dibujo; los chevrones dicen "hacia aquí" sin texto y sin color.
- */
-function drawPlaceHint(
-  ctx: CanvasRenderingContext2D,
-  geo: FloorPreviewGeometry,
-  view: WellGuideView,
-  palette: WellGuidePalette,
-): void {
-  const cycle = view.scan;
-  const target = projectWellUV(geo, view.target.u, view.target.v);
-  const top = projectWellUV(geo, view.target.u, view.target.v - 0.30);
-  ctx.save();
-  ctx.lineWidth = 1.8;
-  ctx.lineCap = 'round';
-  for (let i = 0; i < 2; i++) {
-    const t = (cycle + i * 0.5) % 1;
-    const y = top.y + (target.y - top.y) * (0.15 + 0.55 * t);
-    const alpha = 0.55 * (1 - t) * view.breath;
-    if (alpha <= 0.02) continue;
-    ctx.beginPath();
-    ctx.moveTo(target.x - 7, y - 4);
-    ctx.lineTo(target.x, y + 2);
-    ctx.lineTo(target.x + 7, y - 4);
-    ctx.strokeStyle = `rgba(${palette.tint}, ${alpha.toFixed(3)})`;
     ctx.stroke();
   }
   ctx.restore();
@@ -966,7 +770,7 @@ function drawWellScrimFill(
 }
 
 /**
- * Las líneas de texto de la guía (hasta cuatro), DENTRO del cristal y DESPUÉS de la onda.
+ * El texto de la guía, DENTRO del cristal y DESPUÉS de la onda.
  *
  * Es la única ruta de texto DE LA GUÍA de la ventana; el HUD (cabecera, métricas,
  * gauge, tendencia y pie) pinta el suyo. El recorte al trapecio es interno,
@@ -1005,30 +809,10 @@ export function drawWellGuideText(
     return;
   }
 
-  // Información que antes sólo existía para lectores de pantalla: la pista
-  // secundaria y la ambigüedad declarada. Se sitúan ARRIBA de la instrucción
-  // pero NUNCA por encima del zócalo, y se omiten si no caben. Nunca una fuente
-  // por debajo de 11 px ni un cartel flotante sobre el vídeo.
-  const scrimTop = projectWellUV(geo, 0.5, OV.SCRIM_V).y;
-  const metaL = projectWellUV(geo, 0, OV.SCRIM_V);
-  const metaR = projectWellUV(geo, 1, OV.SCRIM_V);
-  const maxMetaW = Math.max(0, (metaR.x - metaL.x) * 0.88);
-  let metaY = Math.max(scrimTop + 11, anchor.y - 13);
-  ctx.font = `${OV.TEXT_SUB}px ${font}`;
-  if (view.rivalNote && metaY >= scrimTop + 11 && ctx.measureText(view.rivalNote).width <= maxMetaW) {
-    ctx.fillStyle = TEXT_SUB;
-    ctx.fillText(view.rivalNote, anchor.x, metaY);
-    metaY -= 12;
-  }
-  if (view.secondary && metaY >= scrimTop + 11 && ctx.measureText(`→ ${view.secondary}`).width <= maxMetaW) {
-    ctx.fillStyle = `rgba(${palette.tint}, 0.82)`;
-    ctx.fillText(`→ ${view.secondary}`, anchor.x, metaY);
-  }
-
   // El relleno del zócalo ya aporta contraste: nada de `shadowBlur` en el texto
   // (caro por glifo en móvil y aquí se pinta en cada frame).
   ctx.font = `bold ${size}px ${font}`;
-  ctx.fillStyle = view.phase === 'LOCKED' ? palette.tint : TEXT_MAIN;
+  ctx.fillStyle = view.phase === 'LOCKED' ? `rgb(${palette.tint})` : TEXT_MAIN;
   ctx.fillText(view.instruction, anchor.x, anchor.y);
 
   // Punto de estado: el color no es el único canal (posición + texto lo dicen).
@@ -1040,7 +824,7 @@ export function drawWellGuideText(
     ctx.font = `${detailSize}px ${font}`;
     detailW = ctx.measureText(view.detail).width;
   }
-  if (detailW <= maxW) {
+  if (view.detail && detailW <= maxW) {
     const dotY = anchor.y + 11;
     ctx.beginPath();
     ctx.arc(anchor.x - detailW / 2 - 8, dotY - 3, 2.2, 0, Math.PI * 2);
@@ -1066,12 +850,12 @@ export function drawWellFingerprintGuide(
   palette: WellGuidePalette,
   _font?: string,
   marksAlpha = 1,
+  drawScrim = true,
 ): void {
   const locked = view.phase === 'LOCKED';
   const searching = view.phase === 'SEARCH';
-  // Sin evidencia no hay nada que alinear: no se pinta ni la diana ni el zócalo
-  // (evita cualquier texto flotante cuando el monitor está parado).
-  if (view.phase === 'INACTIVE') return;
+  // Sin cámara activa se retira la guía junto con la previsualización.
+  if (view.phase === 'INACTIVE' || view.phase === 'OPENING') return;
 
   const baseAlpha = ctx.globalAlpha;
   const markFade = clamp01(marksAlpha);
@@ -1100,7 +884,6 @@ export function drawWellFingerprintGuide(
 
   if (searching) {
     drawSearchReticle(ctx, geo, view, palette);
-    drawPlaceHint(ctx, geo, view, palette);
   }
   drawOpticalTargetRing(ctx, geo, view, palette);
   if (!locked) {
@@ -1119,7 +902,7 @@ export function drawWellFingerprintGuide(
       contract: 0,
     });
     ctx.restore();
-    if (view.offset > OV.DEADBAND) drawCorrectionBeam(ctx, geo, view, palette);
+    drawCorrectionBeam(ctx, geo, view, palette);
   }
 
   // 3) CONFIRMACIÓN: onda que colapsa con el latido cuando todo está OK.
@@ -1139,7 +922,7 @@ export function drawWellFingerprintGuide(
   //    pinta el monitor DESPUÉS con `drawWellGuideText`: ni la onda tapa la
   //    instrucción ni un degradado vuelve a teñir la señal.
   ctx.globalAlpha = baseAlpha;
-  drawWellScrimFill(ctx, geo);
+  if (drawScrim) drawWellScrimFill(ctx, geo);
 
   ctx.restore();
 }

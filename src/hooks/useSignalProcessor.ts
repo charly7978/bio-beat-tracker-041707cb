@@ -8,6 +8,7 @@ import {
   type BackpressureConfig,
 } from '../lib/perf/backpressureConfig';
 import { createLogger } from '../utils/logger';
+import type { AcquisitionLabMessage, AcquisitionLabOptions } from '../lib/finger/acquisitionLabEvents';
 
 const log = createLogger('useSignalProcessor');
 
@@ -49,6 +50,9 @@ export const useSignalProcessor = () => {
 
   // Hot-path callback: corre por cada frame SIN pasar por React.
   const realtimeCbRef = useRef<((s: ProcessedSignal) => void) | null>(null);
+  const acquisitionLabOptions = useRef<AcquisitionLabOptions | null>(null);
+  const acquisitionLabListener = useRef<((message: AcquisitionLabMessage) => void) | null>(null);
+  const acquisitionLabEndListener = useRef<((token: number) => void) | null>(null);
   // Una imagen en proceso y, como máximo, la más reciente en espera.
   const frameInFlightRef = useRef(false);
   const pendingFrameRef = useRef<PendingPpgFrame | null>(null);
@@ -116,6 +120,9 @@ export const useSignalProcessor = () => {
 
         if (type === 'initialized') {
           initializationState.current = 'READY';
+          if (isProcessingRef.current) {
+            workerRef.current?.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
+          }
         } else if (type === 'signalReady') {
           if (initializationState.current !== 'READY') return;
           const { signal, rgbStats, backpressureState } = data;
@@ -158,6 +165,9 @@ export const useSignalProcessor = () => {
         } else if (type === 'frameProcessed') {
           // ACK separado del payload: libera exactamente una imagen por captura.
           releaseFrameAndFlushLatest();
+          if (data) acquisitionLabListener.current?.(data as AcquisitionLabMessage);
+        } else if (type === 'acquisitionLabEvent') {
+          acquisitionLabListener.current?.(data as AcquisitionLabMessage);
         } else if (type === 'backpressureConfigChanged') {
           if (data) {
             backpressureStateRef.current.config = data;
@@ -168,6 +178,9 @@ export const useSignalProcessor = () => {
         } else if (type === 'stopped') {
           pendingFrameRef.current = null;
           frameInFlightRef.current = false;
+          if (typeof data?.acquisitionLabToken === 'number') {
+            acquisitionLabEndListener.current?.(data.acquisitionLabToken);
+          }
         }
       };
 
@@ -254,17 +267,30 @@ export const useSignalProcessor = () => {
   }, [isProcessing]);
 
   const startProcessing = useCallback(() => {
-    if (!workerRef.current || initializationState.current !== 'READY') {
-      return;
-    }
-    if (isProcessing) {
-      return;
-    }
+    if (!workerRef.current || initializationState.current === 'ERROR' || isProcessingRef.current) return;
     pendingFrameRef.current = null;
     isProcessingRef.current = true;
     setIsProcessing(true);
-    workerRef.current.postMessage({ type: 'start' });
-  }, [isProcessing]);
+    if (initializationState.current === 'READY') {
+      workerRef.current.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
+    }
+  }, []);
+
+  const configureAcquisitionLab = useCallback((options: AcquisitionLabOptions | null) => {
+    acquisitionLabOptions.current = options;
+  }, []);
+
+  const listenToAcquisitionLab = useCallback((
+    onEvent: (message: AcquisitionLabMessage) => void,
+    onEnd: (token: number) => void,
+  ) => {
+    acquisitionLabListener.current = onEvent;
+    acquisitionLabEndListener.current = onEnd;
+    return () => {
+      acquisitionLabListener.current = null;
+      acquisitionLabEndListener.current = null;
+    };
+  }, []);
 
   const stopProcessing = useCallback(() => {
     if (!workerRef.current) {
@@ -355,6 +381,8 @@ export const useSignalProcessor = () => {
     currentStride,
     startProcessing,
     stopProcessing,
+    configureAcquisitionLab,
+    listenToAcquisitionLab,
     processFrame,
     getRGBStats,
     getBackpressureState,

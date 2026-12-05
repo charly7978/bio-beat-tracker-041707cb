@@ -76,7 +76,6 @@ function evidence(
 function view(overrides: Partial<WellGuideInput> = {}) {
   const base: WellGuideInput = {
     evidence: evidence(),
-    acquisitionStage: 'READY',
     hasVideo: true,
     nowMs: 1000,
     beatPulse: 0,
@@ -86,271 +85,99 @@ function view(overrides: Partial<WellGuideInput> = {}) {
   return deriveWellGuide(base);
 }
 
-describe('deriveWellGuide — la ventana sólo dice OK si es verdad', () => {
-  it('sin evidencia no afirma nada y no dibuja fantasma', () => {
+describe('deriveWellGuide — colocación asistida por la señal observada', () => {
+  it('inicia con una única instrucción cuando hay cámara y todavía no llega evidencia', () => {
     const v = view({ evidence: undefined });
-    expect(v.readiness).toBe('INACTIVE');
-    expect(v.phase).toBe('INACTIVE');
-    expect(v.ghostVisible).toBe(false);
-    expect(v.instruction).toBe('SIN SEÑAL');
-  });
-
-  it('dedo bien colocado + adquisición READY → READY, sin fantasma', () => {
-    const v = view();
-    expect(v.readiness).toBe('READY');
-    expect(v.phase).toBe('LOCKED');
-    expect(v.ghostVisible).toBe(false);
-    expect(v.instruction).toMatch(/ESTABLE/);
-    expect(v.alignment).toBe(1);
-  });
-
-  it('colocación perfecta pero adquisición aún buscando → NO dice READY', () => {
-    const v = view({ acquisitionStage: 'SEARCHING' });
-    expect(v.readiness).not.toBe('READY');
-    expect(v.phase).not.toBe('LOCKED');
-    expect(v.phase).toBe('SETTLING');
-    expect(v.instruction).toMatch(/CÓMODO/);
-    expect(v.ghostVisible).toBe(false);
-  });
-
-  it('pérdida temporal por movimiento pide apoyar la mano, no perseguir la diana', () => {
-    const v = view({
-      evidence: evidence({
-        readiness: 'ALIGNING', placement: 'OFF_CENTER', centroid: { x: 0.8, y: 0.5 },
-        etiology: { ...evidence().etiology, cause: 'MOTION', action: 'WAIT' },
-      }),
-      acquisitionStage: 'STABILIZING',
-    });
-    expect(v.phase).toBe('SETTLING');
-    expect(v.instruction).toBe('APOYA LA MANO');
-    expect(v.detail).toBe('RECUPERANDO SEÑAL');
-    expect(v.ghostVisible).toBe(false);
-  });
-
-  it('la presión excesiva se corrige antes de pedir un ajuste geométrico', () => {
-    const v = view({ evidence: evidence({
-      readiness: 'PRESSURE', pressure: 'HEAVY', placement: 'EDGE', centroid: { x: 0.9, y: 0.5 },
-    }) });
-    expect(v.phase).toBe('PRESSURE');
-    expect(v.instruction).toBe('SUELTA UN POCO');
-    expect(v.ghostVisible).toBe(false);
-  });
-
-  it('una captura saturada no pide apretar o recentrar para compensarla', () => {
-    const v = view({ evidence: evidence({
-      readiness: 'ALIGNING', pressure: 'LIGHT', placement: 'EDGE',
-      guidance: { ...evidence().guidance, action: 'FIX_SATURATION' },
-      etiology: { ...evidence().etiology, cause: 'SATURATED' },
-    }) });
-    expect(v.phase).toBe('SETTLING');
-    expect(v.instruction).toBe('MUCHO BRILLO');
-    expect(v.ghostVisible).toBe(false);
-  });
-
-  it('READY canónico no exige además coincidir con una diana visual estrecha', () => {
-    const v = view({
-      evidence: evidence({
-        readiness: 'READY',
-        placement: 'CENTERED',
-        centroid: { x: 0.68, y: 0.5 },
-        offset: { x: -0.18, y: 0 },
-        alignment: 0.95,
-      }),
-    });
-    expect(v.offset).toBeGreaterThan(VITAL_THRESHOLDS.PLACEMENT.OVERLAY.DEADBAND);
-    expect(v.phase).toBe('LOCKED');
-    expect(v.readiness).toBe('READY');
-    expect(v.ghostVisible).toBe(false);
-  });
-
-  it('sin tejido sobre la lente → SEARCH: dice dónde está la lente', () => {
-    const v = view({
-      evidence: evidence({
-        placement: 'NO_FINGER',
-        readiness: 'NO_CONTACT',
-        seal: 0.02,
-        alignment: 0,
-        centroid: { x: 0.5, y: 0.5 },
-      }),
-    });
-    expect(v.readiness).toBe('NO_CONTACT');
     expect(v.phase).toBe('SEARCH');
-    expect(v.ghostVisible).toBe(false);
-    expect(v.instruction).toBe('APOYÁ PUNTA O YEMA');
-    expect(v.detail).toMatch(/CÁMARA TRASERA/);
-  });
-
-  it('contacto insuficiente pide cubrir la yema sin exigir precisión geométrica', () => {
-    const v = view({
-      evidence: evidence({
-        placement: 'EDGE',
-        readiness: 'PRESSURE',
-        pressure: 'LIGHT',
-        alignment: 0.1,
-        centroid: { x: 0.8, y: 0.5 },
-        seal: 0.3,
-      }),
-    });
-    expect(v.phase).toBe('PRESSURE');
-    expect(v.instruction).toMatch(/SIN APRETAR/);
-  });
-
-  it('centrado y con presión no óptima → PRESSURE con instrucción de presión', () => {
-    const v = view({
-      evidence: evidence({ pressure: 'LIGHT', readiness: 'PRESSURE', pressureScore: 0.2 }),
-    });
-    expect(v.phase).toBe('PRESSURE');
-    expect(v.instruction).toMatch(/SIN APRETAR/);
+    expect(v.instruction).toBe('Apoyá el dedo');
     expect(v.ghostVisible).toBe(false);
   });
 
-  it('expone un índice óptico relativo sin llamarlo superficie real de lente', () => {
+  it('sin vídeo, no declara captura aunque conserve un veredicto anterior', () => {
+    const v = view({ hasVideo: false, opticalSignalVerified: true });
+    expect(v.phase).toBe('INACTIVE');
+    expect(v.readiness).toBe('INACTIVE');
+    expect(v.ghostVisible).toBe(false);
+  });
+
+  it('un dedo centrado con readiness READY no confirma pulso por sí solo', () => {
+    const v = view();
+    expect(v.phase).toBe('SETTLING');
+    expect(v.instruction).toBe('Buscando señal…');
+    expect(v.detail).toBe('Dejá el dedo donde está.');
+    expect(v.ghostVisible).toBe(false);
+  });
+
+  it('confirma contacto de punta y descentrado al verificar el pulso', () => {
     const v = view({
+      opticalSignalVerified: true,
+      placementCorrection: { u: -0.3, v: 0.2 },
       evidence: evidence({
         placement: 'EDGE',
         readiness: 'ALIGNING',
-        alignment: 0.2,
-        centroid: { x: 0.8, y: 0.5 },
-        seal: 0.28,
-        guidance: { ...evidence().guidance, action: 'CENTER' },
+        seal: 0.18,
+        alignment: 0.28,
+        centroid: { x: 0.73, y: 0.42 },
       }),
     });
-    expect(v.detail).toMatch(/ÍNDICE DE CONTACTO \d+%/);
-    expect(v.detail).not.toContain('LENTE CUBIERTA');
-    expect(v.coverage).toBeGreaterThan(0.4);
-    expect(v.coverage).toBeLessThan(0.7);
+    expect(v.readiness).toBe('READY');
+    expect(v.phase).toBe('LOCKED');
+    expect(v.instruction).toBe('Capturando');
+    expect(v.ghostVisible).toBe(false);
+    expect(v.directionHint).toBeUndefined();
   });
 
-  it('dedo descentrado → ALIGN con fantasma y corrección hacia el centro', () => {
-    const v = view({
-      evidence: evidence({
-        placement: 'EDGE',
-        readiness: 'ALIGNING',
-        alignment: 0,
-        centroid: { x: 0.78, y: 0.5 },
-        offset: { x: -0.28, y: 0 },
-        seal: 0.4,
-        guidance: { ...evidence().guidance, action: 'CENTER' },
-      }),
-    });
-
-    expect(v.readiness).toBe('ALIGNING');
-    expect(v.phase).toBe('ALIGN');
-    expect(v.ghostVisible).toBe(true);
-    // El fantasma se dibuja donde el tejido está de verdad (derecha del centro).
-    expect(v.ghost.u).toBeGreaterThan(0.7);
-    expect(v.ghost.v).toBeCloseTo(0.5, 5);
-    // La corrección apunta al centro: u negativa, v nula.
-    expect(v.correction.u).toBeLessThan(0);
-    expect(v.correction.v).toBeCloseTo(0, 5);
-    expect(v.offset).toBeGreaterThan(0);
-    expect(v.severity).toBeGreaterThan(0);
+  it('retira la confirmación cuando el router deja de verificar la señal', () => {
+    const v = view({ opticalSignalVerified: false, beatPulse: 1 });
+    expect(v.phase).toBe('SETTLING');
+    expect(v.lock).toBe(0);
   });
 
-  it('la corrección es simétrica en los cuatro cuadrantes', () => {
-    const cases: Array<[number, number, number, number]> = [
-      [0.8, 0.5, -1, 0],
-      [0.2, 0.5, 1, 0],
-      [0.5, 0.8, 0, -1],
-      [0.5, 0.2, 0, 1],
-    ];
-    for (const [cx, cy, signU, signV] of cases) {
+  it.each(['CENTER', 'REPOSITION', 'PRESS_MORE', 'RELEASE', 'FIX_SATURATION'] as const)(
+    'una etiqueta diagnóstica %s no interrumpe la búsqueda con una orden',
+    action => {
       const v = view({
         evidence: evidence({
           placement: 'EDGE',
           readiness: 'ALIGNING',
-          alignment: 0.2,
-          centroid: { x: cx, y: cy },
-          seal: 0.35,
-          guidance: { ...evidence().guidance, action: 'CENTER' },
+          centroid: { x: 0.85, y: 0.5 },
+          guidance: { ...evidence().guidance, action },
         }),
       });
-      if (signU !== 0) {
-        expect(Math.sign(v.correction.u)).toBe(signU);
-        expect(v.correction.v).toBeCloseTo(0, 5);
-      } else {
-        expect(Math.sign(v.correction.v)).toBe(signV);
-        expect(v.correction.u).toBeCloseTo(0, 5);
-      }
-    }
-  });
+      expect(v.phase).toBe('SETTLING');
+      expect(v.ghostVisible).toBe(false);
+      expect(v.directionHint).toBeUndefined();
+      expect(v.correction).toEqual({ u: 0, v: 0 });
+    },
+  );
 
-  it('un descentrado mínimo queda en la zona muerta: no se pide corrección', () => {
-    const dead = VITAL_THRESHOLDS.PLACEMENT.OVERLAY.DEADBAND;
+  it('la corrección calibrada puede apuntar en dirección contraria al centro', () => {
     const v = view({
-      evidence: evidence({
-        placement: 'CENTERED',
-        readiness: 'ALIGNING',
-        alignment: 0.95,
-        centroid: { x: 0.5 + dead * WELL_CROP_FRAC * 0.5, y: 0.5 },
-        seal: 0.6,
-      }),
-    });
-    expect(v.offset).toBeLessThanOrEqual(dead);
-    expect(v.severity).toBeLessThan(0.2);
-  });
-
-  it('apoyo inclinado o de punta con pulso confirmado no exige centrado ni cobertura total', () => {
-    const v = view({
-      evidence: evidence({
-        placement: 'EDGE',
-        readiness: 'READY',
-        seal: 0.18,
-        alignment: 0.28,
-        centroid: { x: 0.73, y: 0.42 },
-        guidance: { ...evidence().guidance, action: 'HOLD' },
-      }),
-    });
-    expect(v.readiness).toBe('READY');
-    expect(v.phase).toBe('LOCKED');
-    expect(v.ghostVisible).toBe(false);
-    expect(v.instruction).toBe('SEÑAL ESTABLE');
-  });
-
-  it('área pequeña con pulso presente y sin orden de recentrar no impone más cobertura', () => {
-    const v = view({
-      acquisitionStage: 'STABILIZING',
-      evidence: evidence({
-        placement: 'EDGE', readiness: 'ALIGNING',
-        seal: 0.16, pulsatility: 0.83,
-        guidance: { ...evidence().guidance, action: 'HOLD' },
-      }),
-    });
-    expect(v.phase).toBe('SETTLING');
-    expect(v.instruction).not.toMatch(/CUBRE|CENTRA|DESPLAZÁ/);
-    expect(v.ghostVisible).toBe(false);
-  });
-
-  it('sólo al pedirlo el diagnóstico se muestra el vector de corrección', () => {
-    const v = view({
-      acquisitionStage: 'STABILIZING',
-      evidence: evidence({
-        placement: 'EDGE', readiness: 'ALIGNING', seal: 0.16,
-        centroid: { x: 0.8, y: 0.5 },
-        guidance: { ...evidence().guidance, action: 'CENTER' },
-      }),
+      evidence: evidence({ placement: 'EDGE', centroid: { x: 0.75, y: 0.4 } }),
+      placementCorrection: { u: 0.15, v: -0.12 },
     });
     expect(v.phase).toBe('ALIGN');
     expect(v.ghostVisible).toBe(true);
-    expect(v.instruction).toMatch(/APOYO/);
+    expect(v.ghost).toEqual({ u: 0.75, v: 0.4 });
+    expect(v.correction).toEqual({ u: 0.15, v: -0.12 });
+    expect(v.detail).toBe('Hacia arriba y a la derecha.');
   });
 
-  it('presión no óptima se declara PRESSURE, no READY', () => {
-    const v = view({
-      evidence: evidence({ pressure: 'LIGHT', readiness: 'PRESSURE' }),
-    });
-    expect(v.readiness).toBe('PRESSURE');
+  it.each([{ u: Number.NaN, v: 0 }, { u: 1.1, v: 0.3 }, { u: 0.01, v: -0.01 }])(
+    'suprime una corrección inválida o imperceptible',
+    placementCorrection => expect(view({ placementCorrection }).phase).toBe('SETTLING'),
+  );
+
+  it('la mira de exploración sigue el centro de la región óptica observada', () => {
+    const opticalCenter = { u: 0.68, v: 0.22 };
+    expect(view({ opticalCenter }).target).toEqual(opticalCenter);
+    expect(view({ opticalCenter, evidence: undefined }).target).toEqual({ u: 0.5, v: 0.5 });
   });
 
-  it('el sellado codifica el tamaño del fantasma y el pulso su opacidad', () => {
-    const low = view({
-      evidence: evidence({ seal: 0.12, pulsatility: 0.1, readiness: 'ALIGNING' }),
-    });
-    const high = view({
-      evidence: evidence({ seal: 0.9, pulsatility: 0.95, readiness: 'ALIGNING' }),
-    });
-    expect(high.ghostScale).toBeGreaterThan(low.ghostScale);
-    expect(high.ghostAlpha).toBeGreaterThan(low.ghostAlpha);
+  it('la búsqueda puede mostrar el progreso medido sin añadir texto', () => {
+    const v = view({ acquisitionProgress: 0.65 });
+    expect(v.stabilizationProgress).toBe(0.65);
+    expect(v.instruction).toBe('Buscando señal…');
   });
 
   it('con movimiento reducido el barrido se congela', () => {
@@ -501,71 +328,3 @@ describe('fingerprintRidges — forma determinista y registrable', () => {
     expect(h).toBeGreaterThan(w);
   });
 });
-
-describe('deriveWellGuide — guía responsiva y sin zonas ciegas', () => {
-  it('contacto parcial descentrado con presión LIGHT y acción CENTER entra en ALIGN con fantasma y dirección', () => {
-    const v = view({
-      acquisitionStage: 'STABILIZING',
-      evidence: evidence({
-        placement: 'EDGE',
-        readiness: 'ALIGNING',
-        pressure: 'LIGHT',
-        seal: 0.22,
-        centroid: { x: 0.85, y: 0.5 },
-        guidance: { ...evidence().guidance, action: 'CENTER' },
-      }),
-    });
-    expect(v.phase).toBe('ALIGN');
-    expect(v.ghostVisible).toBe(true);
-    expect(v.directionHint).toBe('← IZQ');
-    expect(v.detail).toContain('← IZQ');
-  });
-
-  it('toque en el borde durante SEARCH activa de inmediato el fantasma y el vector al centro', () => {
-    const v = view({
-      acquisitionStage: 'SEARCHING',
-      evidence: evidence({
-        placement: 'NO_FINGER',
-        readiness: 'NO_CONTACT',
-        seal: 0.05,
-        centroid: { x: 0.15, y: 0.8 },
-        guidance: { ...evidence().guidance, action: 'REPOSITION' },
-      }),
-    });
-    expect(v.phase).toBe('SEARCH');
-    expect(v.ghostVisible).toBe(true);
-    expect(v.directionHint).toBe('↗ ARR·DER');
-    expect(v.detail).toContain('BORDE');
-  });
-
-  it('oscuridad total con flash confirmado activo advierte sobre lente auxiliar cubierta', () => {
-    const v = view({
-      torchReliable: true,
-      wrongLensDark: true,
-      evidence: evidence({
-        placement: 'NO_FINGER',
-        readiness: 'NO_CONTACT',
-        seal: 0.01,
-        etiology: { ...evidence().etiology, cause: 'UNDEREXPOSED', action: 'FIX_LIGHT' },
-      }),
-    });
-    expect(v.wrongLensDark).toBe(true);
-    expect(v.instruction).toBe('OTRA LENTE CUBIERTA');
-    expect(v.detail).toMatch(/FLASH/);
-  });
-
-  it('SETTLING expone el porcentaje real de estabilización en el detalle', () => {
-    const v = view({
-      acquisitionStage: 'STABILIZING',
-      acquisitionProgress: 0.65,
-      evidence: evidence({
-        readiness: 'ALIGNING',
-        placement: 'CENTERED',
-        guidance: { ...evidence().guidance, action: 'HOLD' },
-      }),
-    });
-    expect(v.phase).toBe('SETTLING');
-    expect(v.detail).toBe('ESTABILIZANDO · 65%');
-  });
-});
-

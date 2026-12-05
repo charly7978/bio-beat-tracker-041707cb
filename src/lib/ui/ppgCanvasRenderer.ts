@@ -353,6 +353,8 @@ export interface PpgRenderProps {
       model?: { learnedPairs: number; selectedScore: number | null } };
     /** Modelo único de presión (presión transmural): gauge, guía y hápticos. */
     placementEvidence?: import('../finger/fingerPlacementEvidence').FingerPlacementEvidence;
+    opticalSignalVerified?: boolean;
+    placementCorrection?: { u: number; v: number };
     hasPulsatility?: boolean;
     acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
     acquisitionProgress?: number;
@@ -513,10 +515,10 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   // persistente (verde=HR, cian=SpO₂, ámbar=PA, hielo=respiración). El color
   // identifica la lectura antes que la etiqueta.
   const readings = [
-    { label: 'PULSO', short: 'PULSO', value: state.displayBpm > 0 ? String(state.displayBpm) : '—', unit: 'BPM', color: COLORS.TEXT_PRIMARY, chip: COLORS.SIGNAL, note: 'Frecuencia del pulso' },
-    { label: 'SpO₂ · EXPERIMENTAL', short: 'SpO₂ EXP.', value: state.displaySpo2 > 0 ? String(state.displaySpo2) : '—', unit: '%', color: COLORS.SPO2, chip: COLORS.SPO2, note: 'Sin validación clínica' },
-    { label: 'PRESIÓN · EXPERIMENTAL', short: 'PA EXP.', value: state.displaySys > 0 && state.displayDia > 0 ? `${state.displaySys}/${state.displayDia}` : '—/—', unit: 'mmHg', color: COLORS.BP, chip: COLORS.BP, note: state.props.bpStatus === 'REQUIRES_CALIBRATION' || state.props.bpStatus === 'CALIBRATION_EXPIRED' ? 'Requiere calibración' : 'Sin validación clínica' },
-    { label: 'RESPIRACIÓN', short: 'RESP.', value: rr > 0 ? String(Math.round(rr)) : '—', unit: 'rpm', color: '#cfe8f2', chip: '#cfe8f2', note: rr > 0 ? 'Estimación desde PPG' : state.props.isMonitoring ? 'Adquiriendo señal' : 'En espera' },
+    { label: 'Pulso', short: 'Pulso', value: state.displayBpm > 0 ? String(state.displayBpm) : '—', unit: 'BPM', color: COLORS.TEXT_PRIMARY, chip: COLORS.SIGNAL },
+    { label: 'SpO₂ · experimental', short: 'SpO₂ exp.', value: state.displaySpo2 > 0 ? String(state.displaySpo2) : '—', unit: '%', color: COLORS.SPO2, chip: COLORS.SPO2 },
+    { label: 'Presión · experimental', short: 'PA exp.', value: state.displaySys > 0 && state.displayDia > 0 ? `${state.displaySys}/${state.displayDia}` : '—/—', unit: 'mmHg', color: COLORS.BP, chip: COLORS.BP },
+    { label: 'Respiración', short: 'Resp.', value: rr > 0 ? String(Math.round(rr)) : '—', unit: 'rpm', color: '#cfe8f2', chip: '#cfe8f2' },
   ];
   ctx.save();
   ctx.textAlign = 'left';
@@ -553,18 +555,16 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const geoKey = `${Math.round(x)}|${Math.round(y)}|${Math.round(cardW)}|${Math.round(cardH)}`;
     const glass = cachedGradient(ctx, state, `mg|${i}|${i === 0 ? 'a' : 'b'}|${geoKey}`, () => {
       const g = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
-      // Vidrio translúcido: deja pasar la luz del fondo en vez de taparla.
-      g.addColorStop(0, i === 0 ? 'rgba(28, 58, 70, 0.72)' : 'rgba(22, 38, 46, 0.66)');
+      g.addColorStop(0, live && i === 0 ? 'rgba(17, 39, 33, 0.82)' : i === 0 ? 'rgba(28, 58, 70, 0.72)' : 'rgba(22, 38, 46, 0.66)');
       g.addColorStop(1, 'rgba(6, 12, 15, 0.7)');
       return g;
     });
     ctx.fillStyle = glass;
     ctx.beginPath();
-    ctx.roundRect(x, y, cardW, cardH, 10);
+    ctx.roundRect(x, y, cardW, cardH, 8);
     ctx.fill();
     ctx.save();
     ctx.clip();
-    // Brillo superior del vidrio.
     const sheen = cachedGradient(ctx, state, `ms|${geoKey}`, () => {
       const g = ctx.createLinearGradient(0, y, 0, y + cardH * .5);
       g.addColorStop(0, 'rgba(200, 240, 255, 0.11)');
@@ -574,7 +574,6 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.fillStyle = sheen;
     ctx.fillRect(x, y, cardW, cardH * .5);
     if (live) {
-      // Resplandor del color del canal solo cuando hay un valor medido.
       const glow = cachedGradient(ctx, state, `mglow|${i}|${geoKey}`, () => {
         const g = ctx.createRadialGradient(x + cardW / 2, y + cardH, 0, x + cardW / 2, y + cardH, cardW * .75);
         g.addColorStop(0, r.chip);
@@ -590,13 +589,6 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.strokeStyle = live && i === 0 ? 'rgba(126, 224, 180, 0.55)' : i === 0 ? 'rgba(126, 224, 180, 0.4)' : 'rgba(150, 200, 215, 0.24)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(210, 245, 255, 0.2)';
-    ctx.beginPath(); ctx.moveTo(x + 10, y + .5); ctx.lineTo(x + cardW - 10, y + .5); ctx.stroke();
-    // Marca de canal: el color persiste en toda la sesión del monitor.
-    ctx.fillStyle = r.chip;
-    ctx.globalAlpha = 0.9;
-    ctx.fillRect(x + pad - 2, y + pad - 1, 3, cardH - pad * 2 + 2);
-    ctx.globalAlpha = 1;
 
     const center = x + cardW / 2;
     const label = stacked ? r.label : r.short;
@@ -816,11 +808,10 @@ export function drawAmplitudeScale(ctx: CanvasRenderingContext2D, state: PpgRend
 }
 
 export function drawPressureGauge(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  // La guía ergonómica de presión reside de forma nítida en el componente React PressureCoach.
-  // En el canvas mantenemos una barra lineal discreta en la base del gráfico.
+  // El indicador de presión acompaña una captura verificada.
   const p = state.props;
   const evidence = p.diagnostics?.placementEvidence;
-  if (!evidence || evidence.pressure === 'NONE' || !p.isMonitoring) return;
+  if (!p.isMonitoring || !p.diagnostics?.opticalSignalVerified || !evidence || evidence.pressure === 'NONE') return;
 
   const { plot } = state.layout;
   const score = typeof evidence.pressureScore === 'number'
@@ -1269,7 +1260,7 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   ctx.fillRect(barX, barY, barW, barH);
   const grad = cachedGradient(ctx, state, `pb|${Math.round(barX)}|${Math.round(barW)}`, () => {
     const g = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-    g.addColorStop(0, 'rgba(126, 224, 180, 0.9)');
+    g.addColorStop(0, 'rgba(125, 215, 240, 0.9)');
     g.addColorStop(1, 'rgba(143, 211, 232, 0.95)');
     return g;
   });
@@ -1530,8 +1521,10 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.fillStyle = c.color;
     ctx.fillText(c.value, x, footer.y + 29);
   });
-  if (wide) {
-    const rhythm = buildRhythmPanel(state.props.arrhythmiaStatus, state.props.arrhythmiaCount, state.props.rrIntervals, state.hrv);
+  const rhythm = wide
+    ? buildRhythmPanel(state.props.arrhythmiaStatus, state.props.arrhythmiaCount, state.props.rrIntervals, state.hrv)
+    : undefined;
+  if (rhythm && rhythm.level !== 'dim') {
     ctx.textAlign = 'right';
     ctx.font = `10px ${FONT_MONO}`;
     ctx.fillStyle = rhythm.level === 'danger' ? '#fca5a5' : '#a9c2b6';

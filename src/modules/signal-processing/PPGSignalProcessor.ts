@@ -26,6 +26,15 @@ import {
   redSeriesCoefficientOfVariation,
 } from '../../lib/signal/adaptivePixelRoi';
 import { FrameCadence } from '../../lib/device/frameCadence';
+import {
+  ACQUISITION_PROBE_TTL_MS,
+  ACQUISITION_PROBE_WINDOW_MS,
+  ACQUISITION_SAMPLE_MS,
+  acquisitionQuadrant,
+  hasAcquisitionSupport,
+  type AcquisitionProbe,
+  type AcquisitionSnapshot,
+} from '../../lib/finger/acquisitionReasoner';
 import { PulseSourceRanker, type PulseSourceContext } from './PulseSourceRanker';
 import { CardiacModeLockIn, type CardiacModeReading } from '../../lib/finger/cardiacModeLockIn';
 import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '../../lib/finger/fingerMotionContinuity';
@@ -87,6 +96,9 @@ const MIN_ACCEPTABLE_PPG_FPS = 12;
 
 interface ROIMetrics {
   spatialObservation: AdaptivePixelRoiFrame['spatialObservation'];
+  acquisitionOptics?: AdaptivePixelRoiFrame['acquisitionOptics'];
+  trackedX: number;
+  trackedY: number;
   rawRed: number;
   rawGreen: number;
   rawBlue: number;
@@ -210,6 +222,17 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private blueBaseline = 0;
   private estimatedSampleRate: number = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE;
   private lastAcquisitionTimestampMs = 0;
+  private acquisitionAssistEnabled = false;
+  private acquisitionTraceEnabled = false;
+  private acquisitionRegime = 0;
+  private acquisitionSampledAt = -Infinity;
+  private acquisitionFrameAt = 0;
+  private acquisitionInterruptedAt = 0;
+  private acquisitionBlocked = true;
+  private acquisitionFinished = false;
+  private acquisitionSnapshot: AcquisitionSnapshot | null = null;
+  private lastSampledAcquisition: AcquisitionSnapshot | null = null;
+  private acquisitionTrial: { probe: AcquisitionProbe; previousAnchor: AcquisitionSnapshot['anchor'] } | null = null;
 
   private analysisAnchor: { red: number; green: number; blue: number } | null = null;
   private analysisEpoch = 0;
@@ -370,6 +393,69 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.cameraHints = inferCameraRuntimeHints(diag);
   }
 
+  setAcquisitionAssistEnabled(enabled: boolean): void {
+    this.acquisitionAssistEnabled = enabled;
+    if (!this.acquisitionTraceEnabled) this.resetAcquisitionAssist();
+  }
+
+  setAcquisitionTraceEnabled(enabled: boolean): void {
+    this.acquisitionTraceEnabled = enabled;
+  }
+
+  takeAcquisitionSnapshot(): AcquisitionSnapshot | null {
+    const snapshot = this.acquisitionSnapshot;
+    this.acquisitionSnapshot = null;
+    return snapshot;
+  }
+
+  tryAcquisitionProbe(probe: AcquisitionProbe): boolean {
+    const snapshot = this.lastSampledAcquisition;
+    if (!this.isProcessing || !this.acquisitionAssistEnabled || this.acquisitionBlocked ||
+        this.acquisitionFinished || this.contactState === 'STABLE_CONTACT' ||
+        !snapshot || probe.regime !== this.acquisitionRegime ||
+        !Number.isFinite(probe.timestamp) || probe.timestamp > this.acquisitionFrameAt ||
+        probe.timestamp <= this.acquisitionInterruptedAt ||
+        this.acquisitionFrameAt - probe.timestamp > ACQUISITION_PROBE_TTL_MS ||
+        !Number.isInteger(probe.region) || probe.region < 0 || probe.region > 3) return false;
+
+    const region = snapshot.optics.quadrants[probe.region];
+    const point = region.centroid;
+    if (!point || !hasAcquisitionSupport(region) ||
+        !Number.isFinite(probe.centroid?.x) || !Number.isFinite(probe.centroid?.y) ||
+        Math.hypot(probe.centroid.x - point.x, probe.centroid.y - point.y) > 0.08) return false;
+    if (!this.pixelRoi.seedAcquisitionRegion(point.x, point.y)) return false;
+    this.acquisitionTrial = { probe, previousAnchor: snapshot.anchor };
+    return true;
+  }
+
+  restoreAcquisitionProbe(probe: AcquisitionProbe): boolean {
+    const trial = this.acquisitionTrial;
+    if (!trial || trial.probe.timestamp !== probe.timestamp || trial.probe.regime !== probe.regime ||
+        this.acquisitionFrameAt - trial.probe.timestamp < ACQUISITION_PROBE_WINDOW_MS) return false;
+    this.acquisitionTrial = null;
+    const current = this.lastSampledAcquisition;
+    if (!this.isProcessing || !this.acquisitionAssistEnabled || this.acquisitionBlocked ||
+        this.acquisitionFinished || this.contactState === 'STABLE_CONTACT' || !current ||
+        this.acquisitionRegime !== probe.regime || this.acquisitionInterruptedAt >= probe.timestamp ||
+        this.acquisitionFrameAt - current.timestamp > ACQUISITION_PROBE_TTL_MS ||
+        acquisitionQuadrant(current.anchor) !== probe.region) return false;
+
+    const previous = trial.previousAnchor;
+    const region = current.optics.quadrants[acquisitionQuadrant(previous)];
+    return hasAcquisitionSupport(region) && this.pixelRoi.seedAcquisitionRegion(previous.x, previous.y);
+  }
+
+  private resetAcquisitionAssist(): void {
+    this.acquisitionRegime++;
+    this.acquisitionSampledAt = -Infinity;
+    this.acquisitionFrameAt = 0;
+    this.acquisitionInterruptedAt = 0;
+    this.acquisitionBlocked = true;
+    this.acquisitionFinished = false;
+    this.acquisitionTrial = null;
+    this.acquisitionSnapshot = this.lastSampledAcquisition = null;
+  }
+
   processFrame(imageData: ImageData, frameTimestampMs?: number, captureState?: CameraCaptureState): void {
     if (!this.isProcessing || !this.onSignalReady) return;
 
@@ -389,6 +475,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           const gapMs = timestamp - this.lastAcquisitionTimestampMs;
           if (gapMs <= CAPTURE_TIMING_DEFAULTS.maxResumeGapMs && this.contactState !== 'NO_CONTACT') {
             this.noteCut('FRAME_GAP', gapMs);
+            this.acquisitionInterruptedAt = timestamp;
             this.beginAnalysisEpoch();
             this.epochBegunAtMs = timestamp;
             this.cadence.breakSegment();
@@ -409,9 +496,17 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       captureState.revision !== this.lastCameraRevision;
     // La revisión de cámara pertenece al cuadro entrante. Invalidar la historia
     // antes de comparar píxeles evita mezclar dos regímenes fotométricos.
-    if (cameraChanged) this.pixelRoi.reset();
+    if (cameraChanged) {
+      this.pixelRoi.reset();
+      this.resetAcquisitionAssist();
+    }
+    const acquisitionUnderLoad = this.lowFpsSinceMs > 0 ||
+      this.cadence.dropRatio >= BACKPRESSURE_MIN_DROP_RATIO;
+    const trackAcquisition = this.acquisitionAssistEnabled || this.acquisitionTraceEnabled;
+    const sampleAcquisitionOptics = trackAcquisition && !this.acquisitionFinished &&
+      !acquisitionUnderLoad && timestamp - this.acquisitionSampledAt >= ACQUISITION_SAMPLE_MS;
     const endRoi = ppgPerf.start('roi');
-    const roi = this.extractROI(imageData, timestamp, captureState?.settling !== true);
+    const roi = this.extractROI(imageData, timestamp, captureState?.settling !== true, sampleAcquisitionOptics);
     endRoi();
     this.cardiacModeReading = this.cardiacMode.observe(
       imageData.data,
@@ -526,6 +621,23 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // hace falta cuando NO hay señal válida. Si la evidencia se anulara en cada
     // rechazo, el usuario no recibiría ninguna instrucción al colocar el dedo.
     this.updatePlacementEvidence(roi, motionArtifact, !!transfer);
+    if (trackAcquisition) {
+      this.acquisitionFrameAt = timestamp;
+      const maskedByCamera = cameraChanged || captureState?.settling === true || photometricStep;
+      const interrupted = acquisitionUnderLoad || maskedByCamera || motionArtifact;
+      if (interrupted) this.acquisitionInterruptedAt = timestamp;
+      this.acquisitionBlocked = interrupted || this.contactState === 'STABLE_CONTACT';
+      if (roi.acquisitionOptics) {
+        this.acquisitionSampledAt = timestamp;
+        const anchor = { x: roi.trackedX, y: roi.trackedY };
+        this.acquisitionSnapshot = this.lastSampledAcquisition = {
+          regime: this.acquisitionRegime, timestamp, optics: roi.acquisitionOptics, anchor,
+          maskedByCamera, moving: motionArtifact, interruptedAt: this.acquisitionInterruptedAt, verified: false,
+        };
+      } else if (interrupted) {
+        this.acquisitionSnapshot = this.lastSampledAcquisition = null;
+      }
+    }
     const fingerEnsemble = updateFingerDetection(
       { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue, coverage: roi.coverageRatio, fingerScore: roi.fingerScore },
       { red: this.smoothedRed, green: this.smoothedGreen, blue: this.smoothedBlue, coverage: this.smoothedCoverage, fingerScore: this.smoothedFingerScore },
@@ -949,9 +1061,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const mc = this.motionCanceller.snapshot();
     diagnostics.continuity.valid = this.analysisValid && signalPathActive;
     if (!signalPathActive && this.analysisValid) diagnostics.continuity.reason = 'NO_CARDIAC_EVIDENCE';
-    if (!transfer && diagnostics.continuity.valid && fingerUi &&
-      this.acquisitionState.stage === 'READY' && diagnostics.hasPulsatility) {
+    const acceptedGlobalPulse = !transfer && diagnostics.continuity.valid && fingerUi && diagnostics.hasPulsatility;
+    if (acceptedGlobalPulse && this.acquisitionState.stage === 'READY') {
       this.lastAcceptedGlobalPulseMs = timestamp;
+    }
+    if (acceptedGlobalPulse && this.contactState === 'STABLE_CONTACT' &&
+        (this.acquisitionState.stage === 'READY' || this.cardiacModeReading.proven)) {
+      this.finishAcquisitionAssist(roi, timestamp);
     }
     this.onSignalReady({
       timestamp,
@@ -1451,6 +1567,21 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     );
   }
 
+  private finishAcquisitionAssist(roi: ROIMetrics, timestamp: number): void {
+    const last = this.lastSampledAcquisition;
+    if ((!this.acquisitionAssistEnabled && !this.acquisitionTraceEnabled) || this.acquisitionFinished || !last ||
+        last.maskedByCamera || last.moving || timestamp - last.timestamp > ACQUISITION_SAMPLE_MS ||
+        last.timestamp <= this.acquisitionInterruptedAt) return;
+
+    this.acquisitionFinished = true;
+    this.acquisitionTrial = null;
+    this.acquisitionSnapshot = {
+      ...last, timestamp, verified: true,
+      anchor: { x: roi.trackedX, y: roi.trackedY },
+      verifiedRegion: acquisitionQuadrant({ x: roi.centroidX, y: roi.centroidY }),
+    };
+  }
+
   private signalRoiFromMetrics(roi: ROIMetrics) {
     return { x: roi.roiX, y: roi.roiY, width: roi.roiW, height: roi.roiH };
   }
@@ -1563,10 +1694,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
   }
 
-  private extractROI(imageData: ImageData, timestamp: number, allowTransfer: boolean): ROIMetrics {
-    const frame = this.pixelRoi.processFrame(imageData, this.pixelStride, timestamp, allowTransfer);
+  private extractROI(imageData: ImageData, timestamp: number, allowTransfer: boolean, sampleAcquisitionOptics: boolean): ROIMetrics {
+    const frame = this.pixelRoi.processFrame(imageData, this.pixelStride, timestamp, allowTransfer, sampleAcquisitionOptics);
     return {
       spatialObservation: frame.spatialObservation,
+      acquisitionOptics: frame.acquisitionOptics,
+      trackedX: frame.trackedX,
+      trackedY: frame.trackedY,
       rawRed: frame.rawRed,
       rawGreen: frame.rawGreen,
       rawBlue: frame.rawBlue,
@@ -1820,6 +1954,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   }
 
   reset(): void {
+    this.resetAcquisitionAssist();
     this.segmentBreaks = 0;
     this.contactLosses = 0;
     this.lastCutCause = 'NONE';

@@ -1,0 +1,89 @@
+.acquisition-lab {
+  display: grid;
+  gap: 16px;
+  padding: clamp(14px, 3vw, 23px);
+  border: 1px solid var(--instrument-line);
+  border-radius: 14px;
+  background: #10191d;
+}
+
+.acquisition-lab-header {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.acquisition-lab-header > svg { color: var(--instrument-accent); margin-block-start: 3px; }
+.acquisition-lab-header h2 { margin: 0 0 4px; font-size: 1.125rem; letter-spacing: -.025em; font-weight: 650; }
+.acquisition-lab-header p, .acquisition-lab-help {
+  margin: 0;
+  color: var(--instrument-muted);
+  font-size: .8125rem;
+  line-height: 1.52;
+  max-width: 62ch;
+}
+
+.acquisition-lab-variants {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.acquisition-lab-option {
+  min-width: 0;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--instrument-line);
+  background: #0d1518;
+  cursor: pointer;
+}
+
+.acquisition-lab-option:has(:checked) { border-color: var(--instrument-accent); background: #122723; }
+.acquisition-lab-option input { margin-top: 3px; accent-color: var(--instrument-accent); }
+.acquisition-lab-option strong, .acquisition-lab-option small { display: block; }
+.acquisition-lab-option strong { font-size: .875rem; font-weight: 625; }
+.acquisition-lab-option small { margin-top: 2px; color: var(--instrument-muted); font-size: .75rem; line-height: 1.4; }
+.acquisition-lab-variants:disabled .acquisition-lab-option { cursor: default; }
+
+.acquisition-lab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.acquisition-lab-actions button { min-height: 44px; }
+.acquisition-lab-actions button:disabled { opacity: .58; cursor: default; }
+
+.acquisition-lab-export {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--instrument-line);
+  border-radius: 8px;
+  padding-inline: 12px;
+  color: var(--instrument-ink);
+  background: #111d23;
+  font-size: .8125rem;
+}
+
+.acquisition-lab-export:hover { border-color: var(--instrument-accent); }
+.acquisition-lab-result { border-top: 1px solid var(--instrument-line); padding-top: 12px; }
+.acquisition-lab-result p { margin: 0; line-height: 1.5; color: var(--instrument-muted); font-size: .8125rem; }
+.acquisition-lab-result strong { color: var(--instrument-ink); font-weight: 650; }
+.acquisition-lab-result dl { margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 10px 26px; }
+.acquisition-lab-result dt { color: var(--instrument-muted); font-size: .75rem; }
+.acquisition-lab-result dd { margin: 2px 0 0; font-family: var(--font-mono); font-size: 1rem; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 510px) {
+  .acquisition-lab-variants { grid-template-columns: minmax(0, 1fr); }
+}

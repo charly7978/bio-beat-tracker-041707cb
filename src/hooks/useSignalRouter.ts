@@ -103,6 +103,8 @@ interface UseSignalRouterInput {
   processHeartBeat: HeartBeatProcessorAPI;
   processVitalSigns: VitalSignsProcessorAPI;
   cameraHintsRef: React.MutableRefObject<CameraRuntimeHints>;
+  onOpticalSignalVerified?: (epoch?: number) => void;
+  isLocalLabCapture?: () => boolean;
   ppgMeterRef?: React.RefObject<import('@/components/PPGSignalMeter').PPGSignalMeterHandle | null>;
 }
 
@@ -137,7 +139,7 @@ const INTEGRITY_INCIDENT_TITLES: Record<IntegrityIncidentType, string> = {
   VALUE_WITHOUT_PROVENANCE: 'Medición sin procedencia',
 };
 
-export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHintsRef, ppgMeterRef }: UseSignalRouterInput) {
+export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHintsRef, ppgMeterRef, onOpticalSignalVerified, isLocalLabCapture }: UseSignalRouterInput) {
   // Estados de salida
   const [vitalSigns, setVitalSigns] = useState<VitalSignsResult>(createDefaultVitalSignsResult);
   const [heartbeatSignal, setHeartbeatSignal] = useState(0);
@@ -222,7 +224,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     new VitalsSanityChecker({
       ...resolveProfile(getActiveProfileId()).effective,
       onVerdict: (sample, verdict, win) => {
-        recordAuditVerdict(sample, verdict, win);
+        if (!isLocalLabCapture?.()) recordAuditVerdict(sample, verdict, win);
       },
     })
   );
@@ -539,10 +541,22 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
     // Sobreescribe el stage/progress del diag con el criterio REAL de convergencia
     // (la UI revela la onda con ESTO, no con el warm-up por tiempo del procesador).
+    const status = typeof diag?.status === 'string' ? diag.status : '';
+    const staleStatus = status === 'SATURATED' || status === 'UNDEREXPOSED' ||
+      status === 'LOW_FPS' || status === 'MOTION_ARTIFACT';
+    const previewQualityReady =
+      rawSqi >= VITAL_THRESHOLDS.STABILIZATION.MIN_SQI &&
+      (lastSignal.perfusionIndex ?? 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PI &&
+      (typeof sqm.periodicity === 'number' ? sqm.periodicity : 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PERIODICITY &&
+      (typeof sqm.motionScore === 'number' ? sqm.motionScore : Infinity) <= VITAL_THRESHOLDS.STABILIZATION.MAX_MOTION;
+    const opticalSignalVerified = diag?.continuity?.valid === true && sampleValid && !staleStatus &&
+      contactState === 'STABLE_CONTACT' && stab.stage === 'READY' && previewQualityReady;
     const md = mergedDiag as Record<string, unknown>;
     md.acquisitionStage = hasUsableContact ? stab.stage : 'SEARCHING';
     md.acquisitionProgress = stab.progress;
     md.stabilizationReason = stab.reason;
+    md.opticalSignalVerified = opticalSignalVerified;
+    if (opticalSignalVerified) onOpticalSignalVerified?.(epoch);
     if (nowT - lastDiagPushRef.current >= DIAG_PUSH_THROTTLE_MS) {
       lastDiagPushRef.current = nowT;
       const integritySnapshot = getIntegritySnapshot();
@@ -568,11 +582,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     // actualiza por frame y el diagnóstico va throttled: se lee aquí para que
     // el háptico reaccione con la cadencia real de la señal, no con la UI.
     const pressureEvidence = diag?.placementEvidence;
-    // Gate por estado: no disparar hápticos con evidencia stale (saturación,
-    // subexposición, fps bajo, artefacto de movimiento).
-    const status = typeof diag?.status === 'string' ? diag.status : '';
-    const staleStatus = status === 'SATURATED' || status === 'UNDEREXPOSED' ||
-      status === 'LOW_FPS' || status === 'MOTION_ARTIFACT';
     if (pressureEvidence && !staleStatus) {
       const verdict = pressureEvidence.pressure;
       if (verdict === 'NONE' || !hasUsableContact) {
@@ -602,7 +611,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
           // IDEAL solo confirma la transición desde un estado corregible.
           fire = globalOk && isTransition && (prev === 'LIGHT' || prev === 'HEAVY');
         }
-        if (fire) {
+        if (fire && opticalSignalVerified) {
           lastPressureHapticAtRef.current = nowT;
           // El grado continuo del modelo transmural gradúa el patrón: no es un
           // aviso on/off, la severidad cambia con la distancia al óptimo.
@@ -831,13 +840,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     }
 
     const emittedPeak = hasUsableContact && heartBeatResult.isPeak;
-    const previewPlacementReady = pressureEvidence?.readiness === 'READY';
-    const previewQualityReady =
-      rawSqi >= VITAL_THRESHOLDS.STABILIZATION.MIN_SQI &&
-      (lastSignal.perfusionIndex ?? 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PI &&
-      (typeof sqm.periodicity === 'number' ? sqm.periodicity : 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PERIODICITY &&
-      (typeof sqm.motionScore === 'number' ? sqm.motionScore : Infinity) <= VITAL_THRESHOLDS.STABILIZATION.MAX_MOTION;
     ppgMeterRef?.current?.updatePreviewPlacement({
+      opticalSignalVerified,
       placementEvidence: diag?.placementEvidence,
       acquisitionStage: hasUsableContact ? stab.stage : 'SEARCHING',
       acquisitionProgress: stab.progress,
@@ -846,8 +850,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       isFingerDetected: fingerConfirmed,
     });
     ppgMeterRef?.current?.updatePreviewSignal(
-      sampleValid && !staleStatus && contactState === 'STABLE_CONTACT' &&
-        stab.stage === 'READY' && previewPlacementReady && previewQualityReady,
+      opticalSignalVerified,
       emittedPeak,
       nowT,
     );
@@ -1047,7 +1050,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
           if (isArrhythmiaDetected !== arrhythmiaDetectedRef.current) {
             arrhythmiaDetectedRef.current = isArrhythmiaDetected;
 
-            if (isArrhythmiaDetected) {
+            if (isArrhythmiaDetected && !isLocalLabCapture?.()) {
               triggerArrhythmiaHaptic().catch(() => undefined);
               toast({
                 title: "⚠️ Arritmia detectada",
@@ -1061,6 +1064,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       }
     }
   }, [
+    onOpticalSignalVerified,
+    isLocalLabCapture,
     processHeartBeat,
     processVitalSigns,
     cameraHintsRef,

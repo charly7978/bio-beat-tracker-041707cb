@@ -12,6 +12,9 @@ import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
 import { SignalStabilizationScreen } from "@/components/SignalStabilizationScreen";
+import { AcquisitionLabPanel } from "@/components/AcquisitionLabPanel";
+import { useAcquisitionLab } from "@/hooks/useAcquisitionLab";
+import type { AcquisitionVariant } from "@/lib/finger/acquisitionLabEvents";
 import { SettingsModal } from "@/components/SettingsModal";
 import { ResultsModal } from "@/components/ResultsModal";
 import { AIAnalysisModal } from "@/components/AIAnalysisModal";
@@ -51,6 +54,8 @@ const Index = () => {
   const { 
     startProcessing, 
     stopProcessing, 
+    configureAcquisitionLab,
+    listenToAcquisitionLab,
     lastSignal, 
     processFrame, 
     isProcessing: _isProcessing, 
@@ -89,6 +94,14 @@ const Index = () => {
   const { saveMeasurement } = useSaveMeasurement();
   const { analysis, isAnalyzing, analyzeVitals, clearAnalysis } = useHealthAnalysis();
 
+  const lab = useAcquisitionLab();
+  const {
+    start: startLabAttempt, startNormal, record: recordLabEvent, finish: finishLabAttempt,
+    acknowledgeStop, markCameraReady, markSignalConfirmed, isLocalCapture,
+  } = lab;
+  useEffect(() => listenToAcquisitionLab(recordLabEvent, acknowledgeStop),
+    [listenToAcquisitionLab, recordLabEvent, acknowledgeStop]);
+
   // Camera hints (shared)
   const cameraHintsRef = useRef(inferCameraRuntimeHints());
   const syncCameraHints = useCallback(() => {
@@ -120,6 +133,8 @@ const Index = () => {
     },
     cameraHintsRef,
     ppgMeterRef,
+    onOpticalSignalVerified: markSignalConfirmed,
+    isLocalLabCapture: isLocalCapture,
   });
 
   // Frame loop
@@ -137,6 +152,7 @@ const Index = () => {
     stopFrameLoop,
     startProcessing,
     stopProcessing,
+    isLocalLabCapture: isLocalCapture,
     startCalibration,
     forceCalibrationCompletion,
     resetVitalSigns,
@@ -169,6 +185,12 @@ const Index = () => {
     getIntegritySnapshot: router.getIntegritySnapshot,
   });
 
+  const handleStreamReady = session.handleStreamReady;
+  const streamReady = useCallback((stream: MediaStream) => {
+    markCameraReady();
+    handleStreamReady(stream);
+  }, [markCameraReady, handleStreamReady]);
+
   const setRouterIsMonitoringRef = router.setIsMonitoringRef;
   const setRouterVitalSigns = router.setVitalSigns;
   const setSessionResultsVisible = session.setLocalShowResults;
@@ -189,7 +211,7 @@ const Index = () => {
   // La segunda cámara (frontal) es opt-in: en gama media duplica la carga del
   // sensor/ISP y puede saturar el pipeline completo durante la medición.
   const facePulseEnabled = useFacePulseEnabled();
-  const faceActive = session.isMonitoring && !!lastSignal?.fingerDetected && facePulseEnabled;
+  const faceActive = session.isMonitoring && !isLocalCapture() && !!lastSignal?.fingerDetected && facePulseEnabled;
   const facePulse = useFacePulseChannel(faceActive);
   const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
   const routeSignal = router.handleSignalRealtime;
@@ -210,13 +232,17 @@ const Index = () => {
   useEffect(() => {
     if (session.isMonitoring === wasMonitoringRef.current) return;
     wasMonitoringRef.current = session.isMonitoring;
-    if (session.isMonitoring) { startRecording(); return; }
+    if (session.isMonitoring) {
+      if (!isLocalCapture()) startRecording();
+      return;
+    }
+    if (isLocalCapture()) return;
     finishRecording({
       heartRate: { value: finalVitals.heartRate.value, status: finalVitals.heartRate.status },
       spo2: { value: finalVitals.spo2.value, status: finalVitals.spo2.status },
       bloodPressure: { value: finalVitals.bloodPressure.value, status: finalVitals.bloodPressure.status },
     });
-  }, [session.isMonitoring, startRecording, finishRecording, finalVitals]);
+  }, [session.isMonitoring, startRecording, finishRecording, finalVitals, isLocalCapture]);
 
   // Sincronizar isMonitoringRef
   useEffect(() => {
@@ -371,11 +397,18 @@ const Index = () => {
     return () => clearInterval(interval);
   }, [router.vitalSigns.isCalibrating, getCalibrationProgress]);
 
+  const resetMeasurement = session.handleReset;
+
   // Toasts de error de cámara
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       const errType = detail?.type;
+      if (isLocalCapture()) {
+        finishLabAttempt('camera_error');
+        resetMeasurement();
+        return;
+      }
       const titles: Record<string, string> = {
         permission_denied: "Permiso de cámara denegado",
         not_found: "No se encontró cámara trasera",
@@ -398,20 +431,34 @@ const Index = () => {
     };
     window.addEventListener('camera-error', handler);
     return () => window.removeEventListener('camera-error', handler);
-  }, []);
+  }, [isLocalCapture, finishLabAttempt, resetMeasurement]);
+
+  const stopCapture = () => {
+    void session.finalizeMeasurement().catch(err => {
+      log.error('Error finalizing measurement:', err);
+      finishLabAttempt('interrupted');
+    });
+  };
 
   const handleToggleMonitoring = () => {
     if (session.isMonitoring) {
-      void session.finalizeMeasurement().catch(err => {
-        log.error('Error finalizing measurement:', err);
-      });
+      stopCapture();
     } else {
+      startNormal();
+      configureAcquisitionLab(null);
       session.startMonitoring();
     }
   };
 
+  const startLabCapture = (variant: AcquisitionVariant) => {
+    if (session.isMonitoring || lab.isRecording) return;
+    configureAcquisitionLab(startLabAttempt(variant));
+    session.startMonitoring();
+  };
+
   const handleReset = () => {
-    session.handleReset();
+    finishLabAttempt('interrupted');
+    resetMeasurement();
   };
 
   const handleCalibrationUpdated = useCallback((updatedSigns: Partial<VitalSignsResult>) => {
@@ -448,11 +495,11 @@ const Index = () => {
             <div className="welcome-instrument" aria-hidden="true"><div/><div/><div/><span>PPG</span></div>
             <p className="welcome-kicker">FOTOPLETISMOGRAFÍA POR CÁMARA</p>
             <h1>Monitor óptico <span>de pulso</span></h1>
-            <p className="welcome-description">Registra la señal de tu pulso y explora su forma en 2D o 3D. La guía de captura te ayuda a ajustar el contacto con la cámara.</p>
+            <p className="welcome-description">Registrá la señal de tu pulso y explorá su forma en 2D o 3D.</p>
             <div className="welcome-steps">
-              <p><b>01</b><span>Apoya el teléfono y la mano en una superficie cómoda.</span></p>
-              <p><b>02</b><span>Cubre suavemente la cámara trasera y el flash con la yema, sin apretar.</span></p>
-              <p><b>03</b><span>Cuando se estabilice la señal, mantén el dedo quieto.</span></p>
+              <p><b>01</b><span>Sentate.</span></p>
+              <p><b>02</b><span>Asegurate de tener las manos limpias.</span></p>
+              <p><b>03</b><span>Apoyá el dedo cuando lo indique la ventana de cámara.</span></p>
             </div>
             <button onClick={session.enterFullScreen} className="welcome-start">Abrir monitor <ScanLine size={18} aria-hidden="true" /></button>
             <p className="welcome-note">Estimaciones orientativas · Sin validación clínica</p>
@@ -466,7 +513,7 @@ const Index = () => {
         <div className="absolute inset-0">
           <CameraView 
             ref={cameraRef}
-            onStreamReady={session.handleStreamReady}
+            onStreamReady={streamReady}
             isMonitoring={session.isCameraOn}
           />
         </div>
@@ -503,6 +550,7 @@ const Index = () => {
                 !!lastSignal?.fingerDetected &&
                 lastSignal?.contactState !== 'NO_CONTACT'
               }
+              isLabCapture={session.isMonitoring && isLocalCapture()}
               onStartMeasurement={handleToggleMonitoring}
               onOpenStabilization={() => setShowStabilization(true)}
               onReset={handleReset}
@@ -566,7 +614,15 @@ const Index = () => {
             <SignalStabilizationScreen
               subscribe={subscribeToStabilization}
               isMonitoring={session.isMonitoring}
-              onStart={session.startMonitoring}
+              laboratory={
+                <AcquisitionLabPanel
+                  isMonitoring={session.isMonitoring}
+                  isRecording={lab.isRecording}
+                  completed={lab.completed}
+                  onStart={startLabCapture}
+                  onStop={stopCapture}
+                />
+              }
               onClose={closeStabilization}
             />
           )}

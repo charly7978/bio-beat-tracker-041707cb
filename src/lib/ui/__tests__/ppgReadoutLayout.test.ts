@@ -44,7 +44,7 @@ describe('legibilidad de lecturas del monitor', () => {
       const ctx = new ReadoutContext();
       const state = readoutState(width, height);
       drawMetricsBar(ctx as unknown as CanvasRenderingContext2D, state);
-      expect(ctx.texts.some(t => t.text.includes('EXP.')) || ctx.texts.some(t => t.text.includes('EXPERIMENTAL'))).toBe(true);
+      expect(ctx.texts.filter(t => /exp(?:erimental|\.)/i.test(t.text))).toHaveLength(2);
       expect(ctx.texts.some(t => t.text.includes('mmHg'))).toBe(true);
       for (const text of ctx.texts) {
         expect(text.x).toBeGreaterThanOrEqual(0);

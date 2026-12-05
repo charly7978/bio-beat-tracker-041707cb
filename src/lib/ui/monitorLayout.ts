@@ -4,6 +4,7 @@ import type { PpgLayout } from './ppgCanvasRenderer';
 export const MONITOR_ACTIONS_H = 64;
 /** Altura real de una fila de controles DOM (botones de 44 px + borde). */
 export const MONITOR_CONTROL_ROW_H = 46;
+const MONITOR_FEEDBACK_H = 46;
 export function monitorActionsTop(height: number, safeBottom: number): number {
   return height - (MONITOR_ACTIONS_H + safeBottom);
 }
@@ -38,7 +39,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
     const sideX = width - margin - sidebarWidth;
     const metrics = { x: sideX, y: 80, w: sidebarWidth, h: Math.min(396, Math.max(232, footerY - 260)) };
     const toolbarEnd = 114;
-    const feedbackHeight = !focus ? 36 : 0;
+    const feedbackHeight = !focus ? MONITOR_FEEDBACK_H : 0;
     const plotY = toolbarEnd + feedbackHeight + 10;
     const plotW = sideX - margin - 18;
     // Fila propia para los controles de vista entre la onda y la tendencia.
@@ -87,7 +88,11 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const stripH = focus ? 0 : footerH;
   const footer = { x: 0, y: actionsTop - stripH - (stripH ? 2 : 0), w: width, h: stripH };
   const viewControls = { x: margin, y: footer.y - 4 - MONITOR_CONTROL_ROW_H, w: width - margin * 2, h: MONITOR_CONTROL_ROW_H };
-  const plotY = toolbar.y + toolbar.h + 4;
+  const feedbackY = toolbar.y + toolbar.h + 6;
+  const feedback = !focus && !short
+    ? { x: margin, y: feedbackY, w: width - margin * 2, h: MONITOR_FEEDBACK_H }
+    : undefined;
+  const plotY = feedback ? feedback.y + feedback.h + 8 : toolbar.y + toolbar.h + 4;
   const plotBottom = viewControls.y - 6;
   const plotH = Math.max(60, plotBottom - plotY);
   const plot = { x: margin, y: plotY, w: width - margin * 2, h: plotH, centerY: plotY + plotH / 2 };
@@ -99,7 +104,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
     viewControls,
     capturePreview: undefined,
     captureLane: { x: margin, y: plotY + 6, w: plot.w, h: captureLaneH },
-    feedback: undefined,
+    feedback,
     trend: { x: margin, y: plotBottom, w: plot.w, h: 0 },
     footer,
   };

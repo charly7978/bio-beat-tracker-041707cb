@@ -1,67 +1,57 @@
-name: Aplicar mejoras y construir APK
+name: Construir APK Android
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  apply-and-build:
+  build-apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main
+      - name: Descargar el commit solicitado
         uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
 
-      - name: Aplicar parche con el codigo real
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -f biobeatmejorasyapk.patch ] && git apply --check biobeatmejorasyapk.patch 2>/dev/null; then
-            git apply biobeatmejorasyapk.patch
-            rm -f .github/workflows/build-apk.yml
-            git rm -f biobeatmejorasyapk.patch ridethroughdedoimpecable.patch 2>/dev/null || true
-            git add -A
-            git commit -m "feat(ppg): aplica ride-through + biofeedback"
-            git push origin main
-          else
-            echo "Ya estaba aplicado. Continuo al build."
-          fi
-
-      - name: Setup Node
+      - name: Configurar Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+          cache: npm
 
       - name: Instalar dependencias
-        run: npm install
+        run: npm ci
 
-      - name: Build web
-        run: npm run build
+      - name: Verificar y compilar la aplicación
+        run: npm run check:all
 
-      - name: Setup Java 21
+      - name: Configurar Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Instalar Android SDK packages
+      - name: Instalar Android SDK
         run: |
-          ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Capacitor sync
+      - name: Sincronizar aplicación Android
         run: npx cap sync android
 
-      - name: Build APK debug
+      - name: Compilar APK debug
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Subir APK
+      - name: Identificar APK y commit
+        run: |
+          mkdir -p apk-output
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/bio-beat-debug.apk
+          git rev-parse HEAD > apk-output/commit.txt
+          (cd apk-output && sha256sum bio-beat-debug.apk > SHA256SUMS.txt)
+
+      - name: Publicar APK y procedencia
         uses: actions/upload-artifact@v4
         with:
-          name: bio-beat-tracker-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: bio-beat-android-${{ github.sha }}
+          path: apk-output/
           if-no-files-found: error

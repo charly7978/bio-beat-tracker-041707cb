@@ -119,7 +119,6 @@ function paint(overrides: Partial<WellGuideInput>, width = 390): { ctx: Recordin
   const geo = computeFloorPreviewGeometry(makeState(width), 1);
   const input: WellGuideInput = {
     evidence: evidence({}),
-    acquisitionStage: 'READY',
     hasVideo: true,
     nowMs: 1600,
     beatPulse: 0.4,
@@ -139,8 +138,8 @@ function paint(overrides: Partial<WellGuideInput>, width = 390): { ctx: Recordin
 const textCalls = (ctx: RecordingContext): Call[] => ctx.calls.filter((c) => c.op === 'T');
 
 describe('contrato de pintado de la guía', () => {
-  it('sin evidencia no pinta texto: no hay cartel', () => {
-    const { ctx } = paint({ evidence: undefined });
+  it('sin vídeo no pinta un cartel ni una confirmación', () => {
+    const { ctx } = paint({ hasVideo: false, opticalSignalVerified: true });
     expect(textCalls(ctx)).toHaveLength(0);
   });
 
@@ -163,8 +162,8 @@ describe('contrato de pintado de la guía', () => {
   it('la instrucción principal es la primera línea y el detalle la segunda', () => {
     const { ctx } = paint({});
     const texts = textCalls(ctx);
-    expect(texts[0].text).toMatch(/ESTABLE/);
-    expect(texts[1].text).toMatch(/MANTÉN/);
+    expect(texts[0].text).toBe('Buscando señal…');
+    expect(texts[1].text).toBe('Dejá el dedo donde está.');
   });
 
   it('SEARCH: sin fantasma (no hay tejido) y con instrucción de colocación', () => {
@@ -172,12 +171,12 @@ describe('contrato de pintado de la guía', () => {
       evidence: evidence({ placement: 'NO_FINGER', readiness: 'NO_CONTACT', seal: 0.02, alignment: 0 }),
     });
     const texts = textCalls(ctx);
-    expect(texts[0].text).toBe('APOYÁ PUNTA O YEMA');
+    expect(texts[0].text).toBe('Apoyá el dedo');
     // Sin línea discontinua: el fantasma (que se dibuja con [5,5]) no existe.
     expect(ctx.calls.some((c) => c.op === 'S' && c.dash?.length === 2)).toBe(false);
   });
 
-  it('ALIGN: el fantasma se pinta en la posición MEDIDA y el haz une fantasma y diana', () => {
+  it('ALIGN: el fantasma se pinta en la posición MEDIDA y el haz sigue la dirección calibrada', () => {
     const centroid = { x: 0.82, y: 0.68 };
     const evidenceValue = evidence({
       placement: 'EDGE',
@@ -190,7 +189,7 @@ describe('contrato de pintado de la guía', () => {
     });
     const input: WellGuideInput = {
       evidence: evidenceValue,
-      acquisitionStage: 'STABILIZING',
+      placementCorrection: { u: -0.13, v: -0.08 },
       hasVideo: true,
       nowMs: 1600,
       beatPulse: 0.4,
@@ -240,43 +239,23 @@ describe('contrato de pintado de la guía', () => {
     expect(fingerprintRidges(0, 0, 1).length).toBe(VITAL_THRESHOLDS.PLACEMENT.OVERLAY.RIDGES);
   });
 
-  it('LOCKED: sin trazo discontinuo (el fantasma desaparece) y con color de confirmación', () => {
-    const { ctx } = paint({});
+  it('LOCKED: el verde y la confirmación aparecen sólo con verificación', () => {
+    const { ctx } = paint({ opticalSignalVerified: true });
     expect(ctx.calls.some((c) => c.op === 'S' && c.dash?.length === 2)).toBe(false);
-    const texts = textCalls(ctx);
-    expect(texts[0].text).toMatch(/ESTABLE/);
+    expect(textCalls(ctx).map((t) => t.text)).toEqual(['Capturando']);
   });
 
-  it('pinta la pista secundaria y la ambigüedad si caben en el zócalo', () => {
-    const input: WellGuideInput = {
+  it('una inferencia de centrado sin corrección calibrada no agrega flechas ni instrucciones', () => {
+    const { ctx } = paint({
       evidence: evidence({
+        placement: 'EDGE',
+        centroid: { x: 0.82, y: 0.68 },
+        guidance: { action: 'CENTER', headline: 'CENTRÁ EL DEDO', detail: '', progress: 0.4, confidence: 0.9 },
         failing: ['Sostén el dedo quieto'],
-        guidance: { action: 'PRESS_MORE', headline: 'PRESIONA MÁS', detail: 'Apoya más superficie', progress: 0.4, confidence: 0.45 },
-        etiology: {
-          cause: 'OFF_CENTER', confidence: 0.45,
-          alternatives: [{ cause: 'MOTION', probability: 0.32 }],
-          explanation: 'Apoya más superficie', headline: '', action: 'PRESS_MORE', evidence: [],
-        },
       }),
-      acquisitionStage: 'STABILIZING',
-      hasVideo: true, nowMs: 1600, beatPulse: 0.4, reducedMotion: false,
-    };
-    const view = deriveWellGuide(input);
-    expect(view.secondary).toMatch(/quieto/);
-    expect(view.rivalNote).toMatch(/movimiento \(32%\)/);
-
-    const mobileTexts = textCalls(paint(input).ctx).map((t) => t.text);
-    expect(mobileTexts).toContain('→ Sostén el dedo quieto');
-    expect(mobileTexts).not.toContain(view.rivalNote);
-
-    const { ctx, geo } = paint(input, 560);
-    const meta = textCalls(ctx).filter((t) => t.text === view.rivalNote || t.text === '→ Sostén el dedo quieto');
-    expect(meta.map((t) => t.text)).toEqual([view.rivalNote, '→ Sostén el dedo quieto']);
-    const scrimTop = projectWellUV(geo, 0.5, VITAL_THRESHOLDS.PLACEMENT.OVERLAY.SCRIM_V).y;
-    for (const t of meta) {
-      expect(t.args[1]).toBeGreaterThan(scrimTop);
-      expect(t.args[1]).toBeLessThan(geo.nearY);
-    }
+    }, 560);
+    expect(ctx.calls.some((c) => c.op === 'S' && c.dash?.length === 2)).toBe(false);
+    expect(textCalls(ctx).map((t) => t.text)).toEqual(['Buscando señal…', 'Dejá el dedo donde está.']);
   });
 
   it('el texto vive dentro de la banda del zócalo, no por encima de la ventana', () => {

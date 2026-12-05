@@ -524,6 +524,46 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
       expect(bright.fullDarkRatio).toBe(0);
       expect(bright.meanLuma).toBeGreaterThan(170);
     });
+
+    it('observa tejido y exposición por cuadrante solo cuando se solicita', () => {
+      const roi = new AdaptivePixelRoi();
+      const pixels = makeFrame(96, 64, (x, y) => {
+        if (y < 32) return x < 48 ? [255, 110, 65] : [5, 4, 3];
+        return x < 48 ? [200, 90, 60] : [120, 120, 120];
+      });
+      const sampled = roi.processFrame(pixels, 2, 1_000, false, true);
+      expect(sampled.acquisitionOptics?.quadrants).toEqual([
+        { sampledPixels: 96, tissuePixels: 96, tissueRatio: 1, meanRed: 255, meanGreen: 110,
+          clippedRatio: 1, underexposedRatio: 0, centroid: { x: 22 / 96, y: 14 / 64 } },
+        { sampledPixels: 96, tissuePixels: 0, tissueRatio: 0, meanRed: 5, meanGreen: 4,
+          clippedRatio: 0, underexposedRatio: 1, centroid: null },
+        { sampledPixels: 96, tissuePixels: 96, tissueRatio: 1, meanRed: 200, meanGreen: 90,
+          clippedRatio: 0, underexposedRatio: 0, centroid: { x: 22 / 96, y: 46 / 64 } },
+        { sampledPixels: 96, tissuePixels: 0, tissueRatio: 0, meanRed: 120, meanGreen: 120,
+          clippedRatio: 0, underexposedRatio: 0, centroid: null },
+      ]);
+      const unsampled = roi.processFrame(pixels, 2, 1_033);
+      expect(unsampled.acquisitionOptics).toBeUndefined();
+      expect(unsampled.quadrantSeal).toEqual(sampled.quadrantSeal);
+    });
+
+    it('reinicia el soporte espacial al reubicar la búsqueda del dedo', () => {
+      const roi = new AdaptivePixelRoi();
+      const pixels = makeFrame(160, 120, () => [200, 90, 60]);
+      roi.processFrame(pixels, 3, 1_000);
+      const previous = roi.processFrame(pixels, 3, 1_033);
+
+      expect(previous.spatialObservation.matchedPixels).toBeGreaterThan(0);
+      expect(roi.seedAcquisitionRegion(Number.NaN, 0.8)).toBe(false);
+      expect(roi.seedAcquisitionRegion(0.2, 0.8)).toBe(true);
+      expect(roi.seedAcquisitionRegion(0.22, 0.78)).toBe(false);
+
+      const seeded = roi.processFrame(pixels, 3, 1_066);
+      expect(seeded.spatialObservation.epoch).toBe(previous.spatialObservation.epoch + 1);
+      expect(seeded.spatialObservation.matchedPixels).toBe(0);
+      expect(seeded.centroidX).toBeLessThan(previous.centroidX);
+      expect(seeded.centroidY).toBeGreaterThan(previous.centroidY);
+    });
   });
 });
 

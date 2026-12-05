@@ -2,9 +2,19 @@ import { PPGSignalProcessor } from '../modules/signal-processing/PPGSignalProces
 import type { ProcessedSignal, ProcessingError } from '../types/signal';
 import type { CameraCaptureState, MotionObservation } from '../types/measurements';
 import { PpgToEcgEstimator } from '../lib/models/ppgToEcg';
+import { AcquisitionBroker } from '../lib/finger/acquisitionBroker';
+import type { AcquisitionLabEvent, AcquisitionLabOptions } from '../lib/finger/acquisitionLabEvents';
 
 let processor: PPGSignalProcessor | null = null;
 let ecgEstimator: PpgToEcgEstimator | null = null;
+let acquisitionBroker: AcquisitionBroker | null = null;
+let labOptions: AcquisitionLabOptions | null = null;
+let labFrameId = 0;
+
+function recordLabEvent(event: AcquisitionLabEvent): void {
+  if (!labOptions) return;
+  self.postMessage({ type: 'acquisitionLabEvent', data: { token: labOptions.token, event } });
+}
 
 // Escuchar mensajes del hilo principal
 self.onmessage = async (event: MessageEvent) => {
@@ -13,6 +23,8 @@ self.onmessage = async (event: MessageEvent) => {
   try {
     switch (type) {
       case 'init': {
+        acquisitionBroker?.stop();
+        labOptions = null;
         try {
           ecgEstimator = new PpgToEcgEstimator();
         } catch {
@@ -49,6 +61,7 @@ self.onmessage = async (event: MessageEvent) => {
         };
 
         processor = new PPGSignalProcessor(onSignalReady, onError);
+        acquisitionBroker = new AcquisitionBroker(processor, recordLabEvent);
         if (data?.backpressureConfig) {
           processor.setBackpressureConfig(data.backpressureConfig);
         }
@@ -59,7 +72,11 @@ self.onmessage = async (event: MessageEvent) => {
       case 'start':
         if (processor) {
           ecgEstimator?.reset();
+          labOptions = data?.acquisitionLab ?? null;
+          labFrameId = 0;
+          processor.setAcquisitionTraceEnabled(labOptions !== null);
           processor.start();
+          if (labOptions?.variant !== 'baseline') acquisitionBroker?.start();
           self.postMessage({ type: 'started' });
         }
         break;
@@ -67,8 +84,12 @@ self.onmessage = async (event: MessageEvent) => {
       case 'stop':
         if (processor) {
           ecgEstimator?.reset();
+          acquisitionBroker?.stop();
+          processor.setAcquisitionTraceEnabled(false);
           processor.stop();
-          self.postMessage({ type: 'stopped' });
+          const token = labOptions?.token;
+          labOptions = null;
+          self.postMessage({ type: 'stopped', data: { acquisitionLabToken: token } });
         }
         break;
 
@@ -83,8 +104,13 @@ self.onmessage = async (event: MessageEvent) => {
         } finally {
           // ACK único por frame: signalReady es dato, frameProcessed es control
           // de flujo. Así un error accesorio nunca libera dos veces la misma imagen.
-          self.postMessage({ type: 'frameProcessed' });
+          const data = labOptions ? {
+            token: labOptions.token,
+            event: { type: 'frame', frameId: ++labFrameId, captureTimestamp: timestamp } satisfies AcquisitionLabEvent,
+          } : undefined;
+          self.postMessage({ type: 'frameProcessed', data });
         }
+        acquisitionBroker?.afterFrame(labOptions !== null);
         break;
       }
 
