@@ -72,7 +72,7 @@ export interface Projector {
    *  - d  [0..1] profundidad (0 = cerca/frente, 1 = lejos/horizonte)
    *  - h  [0..1] altura sobre el piso (0 = piso, 1 = altura máxima)
    */
-  project: (u: number, d: number, h: number) => ProjPoint;
+  project: (u: number, d: number, h: number, out?: ProjPoint) => ProjPoint;
   scaleAt: (d: number) => number;
   /**
    * Proyecta un punto del PISO en coordenadas-mundo:
@@ -117,11 +117,12 @@ export function makeProjector(state: PpgRenderState): Projector {
   const zAt = (d: number) => Z_NEAR + clamp(d, 0, 1) * (Z_FAR - Z_NEAR);
   const scaleAt = (d: number) => Z_NEAR / zAt(d); // 1 cerca → pequeño lejos
 
-  const project = (u: number, d: number, h: number): ProjPoint => {
+  const project = (u: number, d: number, h: number, out?: ProjPoint): ProjPoint => {
     const s = scaleAt(d);
     const x = vpX + (u - 0.5) * plot.w * s;
     const groundY = horizonY + floorSpanY * s; // s=1 → nearY ; s→0 → horizonY
     const y = groundY - h * maxLift * s;
+    if (out) { out.x = x; out.y = y; out.scale = s; return out; }
     return { x, y, scale: s };
   };
 
@@ -363,6 +364,18 @@ function drawGridReferences3D(
  * Consume las MISMAS `coords` honestas del render 2D — la forma, la amplitud y el
  * tiempo son idénticos; sólo cambia la proyección.
  */
+// Pools de puntos proyectados: la cinta se rasteriza por frame y por tramo;
+// reutilizar los objetos evita ~4n allocaciones por llamada (presión de GC).
+// El consumo es síncrono dentro de la función, así que la reutilización es segura.
+const RIBBON_POOL_PF: ProjPoint[] = [];
+const RIBBON_POOL_PB: ProjPoint[] = [];
+const RIBBON_POOL_PFLOOR: ProjPoint[] = [];
+const RIBBON_POOL_MIRROR: ProjPoint[] = [];
+
+function ensureProjPool(pool: ProjPoint[], n: number): void {
+  for (let i = pool.length; i < n; i++) pool.push({ x: 0, y: 0, scale: 1 });
+}
+
 export function drawWaveRibbon3D(
   ctx: CanvasRenderingContext2D,
   state: PpgRenderState,
@@ -379,17 +392,21 @@ export function drawWaveRibbon3D(
   const hOf = (c: WaveCoord) => clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1);
   const uOf = (c: WaveCoord) => clamp((c.x - plot.x) / plot.w, 0, 1);
 
-  const Pf: ProjPoint[] = []; // cresta frontal (la onda honesta)
-  const Pb: ProjPoint[] = []; // cresta trasera (grosor de la cinta)
-  const Pfloor: ProjPoint[] = []; // huella en el piso (sombra)
-  for (const c of coords) {
+  const n = coords.length;
+  ensureProjPool(RIBBON_POOL_PF, n);
+  ensureProjPool(RIBBON_POOL_PB, n);
+  ensureProjPool(RIBBON_POOL_PFLOOR, n);
+  const Pf = RIBBON_POOL_PF; // cresta frontal (la onda honesta)
+  const Pb = RIBBON_POOL_PB; // cresta trasera (grosor de la cinta)
+  const Pfloor = RIBBON_POOL_PFLOOR; // huella en el piso (sombra)
+  for (let i = 0; i < n; i++) {
+    const c = coords[i];
     const u = uOf(c);
     const h = hOf(c);
-    Pf.push(proj.project(u, WAVE_D_FRONT, h));
-    Pb.push(proj.project(u, WAVE_D_BACK, h));
-    Pfloor.push(proj.project(u, WAVE_D_FRONT, 0));
+    proj.project(u, WAVE_D_FRONT, h, Pf[i]);
+    proj.project(u, WAVE_D_BACK, h, Pb[i]);
+    proj.project(u, WAVE_D_FRONT, 0, Pfloor[i]);
   }
-  const n = Pf.length;
 
   ctx.save();
   ctx.beginPath();
@@ -401,7 +418,12 @@ export function drawWaveRibbon3D(
   // 1) Reflejo en el piso pulido: la MISMA cresta medida, espejada y atenuada.
   //    Ancla la cinta a la superficie y da profundidad sin inventar muestras.
   if (revealed) {
-    const mirror: ProjPoint[] = coords.map(c => proj.project(uOf(c), WAVE_D_FRONT, -hOf(c) * 0.24));
+    ensureProjPool(RIBBON_POOL_MIRROR, n);
+    const mirror = RIBBON_POOL_MIRROR;
+    for (let i = 0; i < n; i++) {
+      const c = coords[i];
+      proj.project(uOf(c), WAVE_D_FRONT, -hOf(c) * 0.24, mirror[i]);
+    }
     ctx.save();
     ctx.beginPath();
     ctx.rect(plot.x, plot.y, plot.w, Math.max(0, proj.nearY - plot.y));
@@ -415,14 +437,14 @@ export function drawWaveRibbon3D(
     ctx.beginPath();
     ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
     ctx.lineTo(mirror[0].x, mirror[0].y);
-    traceMeasuredPath(ctx, mirror);
+    traceMeasuredPath(ctx, mirror, 0, n - 1);
     ctx.lineTo(Pfloor[n - 1].x, Pfloor[n - 1].y);
     ctx.closePath();
     ctx.fillStyle = sheen;
     ctx.fill();
     ctx.beginPath();
     ctx.moveTo(mirror[0].x, mirror[0].y);
-    traceMeasuredPath(ctx, mirror);
+    traceMeasuredPath(ctx, mirror, 0, n - 1);
     ctx.strokeStyle = `rgba(${C.signal}, 0.16)`;
     ctx.lineWidth = 1;
     ctx.stroke();
@@ -467,7 +489,7 @@ export function drawWaveRibbon3D(
   if (revealed) {
     ctx.beginPath();
     ctx.moveTo(Pf[0].x, Pf[0].y);
-    traceMeasuredPath(ctx, Pf);
+    traceMeasuredPath(ctx, Pf, 0, n - 1);
     ctx.lineTo(Pb[n - 1].x, Pb[n - 1].y);
     traceMeasuredPath(ctx, Pb, 0, n - 1, true);
     ctx.closePath();
@@ -487,7 +509,7 @@ export function drawWaveRibbon3D(
   ctx.beginPath();
   ctx.moveTo(Pfloor[0].x, Pfloor[0].y);
   ctx.lineTo(Pf[0].x, Pf[0].y);
-  traceMeasuredPath(ctx, Pf);
+  traceMeasuredPath(ctx, Pf, 0, n - 1);
   for (let i = n - 1; i >= 0; i--) ctx.lineTo(Pfloor[i].x, Pfloor[i].y);
   ctx.closePath();
   ctx.fillStyle = wallGrad;
@@ -514,7 +536,7 @@ export function drawWaveRibbon3D(
   if (revealed) {
     ctx.beginPath();
     ctx.moveTo(Pb[0].x, Pb[0].y);
-    traceMeasuredPath(ctx, Pb);
+    traceMeasuredPath(ctx, Pb, 0, n - 1);
     ctx.strokeStyle = `rgba(${C.signal}, 0.16)`;
     ctx.lineWidth = 1;
     ctx.stroke();

@@ -23,7 +23,6 @@ import { DisclaimerModal } from "@/components/DisclaimerModal";
 import { TelemedicineModal } from "@/components/TelemedicineModal";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
 import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
-import { isNative } from "@/lib/device/platform";
 import type { ContactState, ProcessedSignal } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
@@ -48,7 +47,7 @@ const Index = () => {
     c.width = 320;
     c.height = 240;
     canvasRef.current = c;
-    ctxRef.current = c.getContext('2d', { willReadFrequently: !isNative(), alpha: false });
+    ctxRef.current = c.getContext('2d', { willReadFrequently: true, alpha: false });
   }
 
   // Hooks de procesamiento
