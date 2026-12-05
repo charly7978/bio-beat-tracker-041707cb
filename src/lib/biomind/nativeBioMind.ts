@@ -59,6 +59,10 @@ export function describeOpticalState(signal: ProcessedSignal): string {
     contact: signal.contactState,
     fingerDetected: signal.fingerDetected,
     movement: signal.motionArtifact === true,
+    quality: signal.quality,
+    perfusionIndex: signal.perfusionIndex ?? null,
+    hasPulsatility: signal.diagnostics?.hasPulsatility ?? null,
+    pulsatilityValue: signal.diagnostics?.pulsatilityValue ?? null,
     captureStatus: signal.diagnostics?.status ?? null,
     acquisitionStage: signal.diagnostics?.acquisitionStage ?? null,
     coverage: signal.diagnostics?.coverageRatio ?? null,
@@ -69,7 +73,22 @@ export function describeOpticalState(signal: ProcessedSignal): string {
     placement: placement?.placement ?? null,
     sampleObserved: continuity?.valid ?? null,
     segmentEpoch: continuity?.epoch ?? null,
-    cardiacEvidence: cardiac?.proven ?? null,
+    cardiacEvidence: cardiac
+      ? {
+          state: cardiac.state,
+          proven: cardiac.proven,
+          phaseCoherence: cardiac.phaseCoherence,
+          timeCoherence: cardiac.timeCoherence,
+          artifactRejection: cardiac.artifactRejection,
+        }
+      : null,
+    stabilization: signal.diagnostics?.stabilizationFrame
+      ? {
+          accepted: signal.diagnostics.stabilizationFrame.accepted,
+          input: signal.diagnostics.stabilizationFrame.input,
+          output: signal.diagnostics.stabilizationFrame.output,
+        }
+      : null,
   });
 }
 

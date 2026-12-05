@@ -187,8 +187,10 @@ class BioMindPlugin : Plugin() {
                 Reglas: action=guidance si hay que mover/corregir el dedo; pressure si el problema es
                 fuerza de apoyo; wait si conviene esperar. region solo si sugerís mover el dedo hacia
                 ese cuadrante (0=arriba-izquierda,1=arriba-derecha,2=abajo-izquierda,3=abajo-derecha).
-                Si la señal ya es buena, action=wait con instruction de confirmación. No inventes
-                mediciones: razoná solo con la imagen y los datos recibidos.
+                Si la señal está verificada o la evidencia no indica una corrección clara, action=wait.
+                La sugerencia de región es solo una candidata: el DSP la volverá a validar con datos
+                actuales y puede descartarla. No afirmes que una acción se aplicó ni que la medición
+                es clínicamente válida. No inventes mediciones: razoná solo con la imagen y los datos recibidos.
             """.trimIndent()
             val prompt = "ESTADO ÓPTICO: $evidence"
             val contents = Contents.of(listOf(

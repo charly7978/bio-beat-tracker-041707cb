@@ -9,6 +9,7 @@ import {
 } from '../lib/perf/backpressureConfig';
 import { createLogger } from '../utils/logger';
 import type { AcquisitionLabMessage, AcquisitionLabOptions } from '../lib/finger/acquisitionLabEvents';
+import type { BioMindAcquisitionResult } from '../lib/finger/acquisitionBroker';
 
 const log = createLogger('useSignalProcessor');
 
@@ -28,6 +29,7 @@ export const useSignalProcessor = () => {
   const isProcessingRef = useRef(false);
   const [lastSignal, setLastSignal] = useState<ProcessedSignal | null>(null);
   const [currentStride, setCurrentStride] = useState<number>(3);
+  const [lastBioMindActionResult, setLastBioMindActionResult] = useState<BioMindAcquisitionResult | null>(null);
 
   // Guardar estadísticas recibidas del Worker para resolver getters síncronos
   const rgbStatsRef = useRef({
@@ -53,6 +55,7 @@ export const useSignalProcessor = () => {
   const acquisitionLabOptions = useRef<AcquisitionLabOptions | null>(null);
   const acquisitionLabListener = useRef<((message: AcquisitionLabMessage) => void) | null>(null);
   const acquisitionLabEndListener = useRef<((token: number) => void) | null>(null);
+  const bioMindActionRequestId = useRef(0);
   // Una imagen en proceso y, como máximo, la más reciente en espera.
   const frameInFlightRef = useRef(false);
   const pendingFrameRef = useRef<PendingPpgFrame | null>(null);
@@ -217,6 +220,8 @@ export const useSignalProcessor = () => {
           if (data) acquisitionLabListener.current?.(data as AcquisitionLabMessage);
         } else if (type === 'acquisitionLabEvent') {
           acquisitionLabListener.current?.(data as AcquisitionLabMessage);
+        } else if (type === 'bioMindActionResult') {
+          setLastBioMindActionResult(data as BioMindAcquisitionResult);
         } else if (type === 'backpressureConfigChanged') {
           if (data) {
             backpressureStateRef.current.config = data;
@@ -470,6 +475,24 @@ export const useSignalProcessor = () => {
     });
   }, []);
 
+  const submitBioMindRegion = useCallback((region: number, observedAtMs: number): number | null => {
+    const worker = workerRef.current;
+    if (!Number.isInteger(region) || region < 0 || region > 3 || !Number.isFinite(observedAtMs) ||
+        !worker || initializationState.current !== 'READY' || !isProcessingRef.current) return null;
+
+    const requestId = ++bioMindActionRequestId.current;
+    try {
+      worker.postMessage({
+        type: 'bioMindRegion',
+        data: { requestId, region, observedAtMs },
+      });
+      return requestId;
+    } catch (error) {
+      log.error('Could not send BioMind acquisition proposal to the DSP Worker:', error);
+      return null;
+    }
+  }, []);
+
   const setBackpressureConfig = useCallback((partial: Partial<BackpressureConfig>): BackpressureConfig => {
     const nextCfg = { ...backpressureStateRef.current.config, ...partial };
     saveBackpressureConfig(nextCfg);
@@ -505,6 +528,8 @@ export const useSignalProcessor = () => {
     getBackpressureConfig,
     setBackpressureConfig,
     setCameraRuntimeHints,
+    submitBioMindRegion,
+    lastBioMindActionResult,
     setSignalCallback,
     setProcessingGapCallback,
   };

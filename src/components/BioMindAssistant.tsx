@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Network } from '@capacitor/network';
 import {
   addBioMindProgressListener,
   analyzeBioMind,
@@ -15,6 +14,7 @@ import { BioMindDirector, type BioMindDirectorState } from '@/lib/biomind/bioMin
 import type { BioMindDirective } from '@/lib/biomind/bioMindDirective';
 import type { ProcessedSignal } from '@/types/signal';
 import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
+import type { BioMindAcquisitionResult } from '@/lib/finger/acquisitionBroker';
 import './AcquisitionLabPanel.css';
 
 interface BioMindAssistantProps {
@@ -25,12 +25,17 @@ interface BioMindAssistantProps {
   captureFrame?: () => string | null;
   /** Estado vigente de la guía de colocación (fase + instrucción). */
   getGuideStatus?: () => WellPlacementStatus | undefined;
+  /** Envía una sugerencia de cuadrante al árbitro determinista del DSP. */
+  submitAcquisitionRegion?: (region: number, observedAtMs: number) => number | null;
+  /** Resultado de la última propuesta que el worker recibió. */
+  actionResult?: BioMindAcquisitionResult | null;
 }
 
-type Phase = 'checking' | 'download' | 'metered' | 'ready' | 'working' | 'error';
+type Phase = 'checking' | 'consent' | 'download' | 'ready' | 'working' | 'error';
 
 const DIRECTOR_TICK_MS = 1000;
 const SIGNAL_FRESH_MS = 2000;
+const MIN_ACTION_CONFIDENCE = 0.35;
 
 const ACTION_LABEL: Record<BioMindDirective['action'], string> = {
   guidance: 'Guía',
@@ -39,7 +44,14 @@ const ACTION_LABEL: Record<BioMindDirective['action'], string> = {
 };
 
 /** El modelo recibe el último estado real y trabaja fuera del hilo de captura. */
-export function BioMindAssistant({ signal, active = false, captureFrame, getGuideStatus }: BioMindAssistantProps) {
+export function BioMindAssistant({
+  signal,
+  active = false,
+  captureFrame,
+  getGuideStatus,
+  submitAcquisitionRegion,
+  actionResult,
+}: BioMindAssistantProps) {
   const [phase, setPhase] = useState<Phase>('checking');
   const [message, setMessage] = useState('');
   const [answer, setAnswer] = useState('');
@@ -47,6 +59,7 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
   const [status, setStatus] = useState<BioMindStatus | null>(null);
   const [progress, setProgress] = useState<BioMindProgress | null>(null);
   const [director, setDirector] = useState<BioMindDirectorState>({ phase: 'idle', directive: null, failures: 0 });
+  const [actionStatus, setActionStatus] = useState('');
   const supported = hasNativeBioMind();
 
   const signalRef = useRef(signal);
@@ -55,9 +68,8 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
   captureRef.current = captureFrame;
   const guideRef = useRef(getGuideStatus);
   guideRef.current = getGuideStatus;
-  // La auto-activación corre una sola vez por montaje del panel.
-  const autoStartedRef = useRef(false);
-  const autoCheckingRef = useRef(false);
+  const submittedObservationRef = useRef<number | null>(null);
+  const pendingActionRequestRef = useRef<number | null>(null);
 
   const prepare = async () => {
     setPhase('working');
@@ -75,13 +87,7 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
       setPhase('error');
     }
   };
-  const prepareRef = useRef(prepare);
-  prepareRef.current = prepare;
-
-  // Estado del modelo nativo + progreso de descarga (el plugin reporta bytes).
-  // Cuando el modelo no está listo ni ocupado, la activación arranca sola:
-  // en WiFi/desconocido directo; en datos móviles se pide confirmación
-  // porque el modelo pesa ~2.3 GB.
+  // La descarga del modelo (~2.34 GB) siempre requiere una acción explícita.
   useEffect(() => {
     if (!supported) return;
     let activeFlag = true;
@@ -90,29 +96,10 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
         if (!activeFlag) return;
         setStatus(next);
         setPhase(current => {
-          if (current === 'working' || current === 'error' || current === 'metered') return current;
-          return next.ready ? 'ready' : 'download';
+          if (current === 'working' || current === 'error') return current;
+          if (next.ready) return 'ready';
+          return next.downloaded ? 'download' : 'consent';
         });
-        if (!next.ready && !next.busy && !autoStartedRef.current && !autoCheckingRef.current) {
-          autoCheckingRef.current = true;
-          void (async () => {
-            try {
-              const net = await Network.getStatus();
-              if (!activeFlag || autoStartedRef.current || !net.connected) return;
-              autoStartedRef.current = true;
-              const unmetered = net.connectionType === 'wifi' || net.connectionType === 'unknown';
-              if (unmetered) void prepareRef.current();
-              else setPhase('metered');
-            } catch {
-              if (activeFlag && !autoStartedRef.current) {
-                autoStartedRef.current = true;
-                void prepareRef.current();
-              }
-            } finally {
-              autoCheckingRef.current = false;
-            }
-          })();
-        }
       }).catch(() => {
         if (activeFlag) setPhase('error');
       });
@@ -165,10 +152,49 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
       const current = signalRef.current;
       const fresh = !!current && Number.isFinite(current.timestamp) &&
         Math.abs(performance.now() - current.timestamp) < SIGNAL_FRESH_MS;
-      engine.tick(active && fresh);
+      const verified = current?.contactState === 'STABLE_CONTACT' ||
+        current?.diagnostics?.cardiacMode?.proven === true;
+      engine.tick(active && fresh && !verified);
     }, DIRECTOR_TICK_MS);
     return () => { window.clearInterval(timer); engine.dispose(); };
   }, [supported, status?.ready, status?.vision, active]);
+
+  useEffect(() => {
+    const directive = director.directive;
+    const current = signalRef.current;
+    const verified = current?.contactState === 'STABLE_CONTACT' ||
+      current?.diagnostics?.cardiacMode?.proven === true;
+    if (!active || verified || !directive || directive.action !== 'guidance' ||
+        directive.region === null || directive.confidence < MIN_ACTION_CONFIDENCE ||
+        submittedObservationRef.current === directive.observedAtMs) return;
+
+    submittedObservationRef.current = directive.observedAtMs;
+    const requestId = submitAcquisitionRegion?.(directive.region, directive.observedAtMs) ?? null;
+    if (requestId === null) {
+      setActionStatus('La adquisición local continúa; no se pudo enviar esta sugerencia al DSP.');
+      return;
+    }
+    pendingActionRequestRef.current = requestId;
+    setActionStatus('Sugerencia enviada; el DSP verificará la zona antes de mover el ROI.');
+  }, [active, director.directive, submitAcquisitionRegion]);
+
+  useEffect(() => {
+    if (!actionResult || pendingActionRequestRef.current !== actionResult.requestId) return;
+    pendingActionRequestRef.current = null;
+    setActionStatus(actionResult.applied
+      ? 'El DSP aplicó la sonda de ROI; la señal aún debe verificarse.'
+      : actionResult.reason === 'busy'
+        ? 'El DSP ya está verificando otra acción; esta sugerencia se descartó.'
+        : actionResult.reason === 'inactive'
+          ? 'La adquisición ya no está activa; la sugerencia se descartó.'
+          : actionResult.reason === 'stopped'
+            ? 'La adquisición terminó antes de aplicar la sugerencia.'
+                : actionResult.reason === 'cooldown'
+                  ? 'El DSP limita la frecuencia de cambios; mantiene la zona actual y volverá a evaluar después.'
+                  : actionResult.reason === 'limit'
+                    ? 'Se alcanzó el límite de correcciones automáticas de esta sesión; el DSP sigue funcionando.'
+            : 'La evidencia actual no autorizó el movimiento; el rastreador continúa sin cambios.');
+  }, [actionResult]);
 
   if (!supported) return null;
 
@@ -212,11 +238,21 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
             Reintentar activación
           </button>
         )}
-        {phase === 'metered' && (
+        {phase === 'consent' && (
           <>
-            <p className="acquisition-lab-help">BioMind se activa solo con WiFi. Con datos móviles, la descarga del modelo (~2.3 GB) queda a tu criterio.</p>
+            <p className="acquisition-lab-help">
+              El modelo ocupa aproximadamente 2.34 GB. No se descargará hasta que lo autorices; revisá tu conexión y almacenamiento.
+            </p>
             <button type="button" className="instrument-primary-action" onClick={() => void prepare()}>
-              Descargar ahora
+              Descargar y activar BioMind
+            </button>
+          </>
+        )}
+        {phase === 'download' && (
+          <>
+            <p className="acquisition-lab-help">El modelo ya está descargado y verificado, pero todavía no está cargado en memoria.</p>
+            <button type="button" className="instrument-primary-action" onClick={() => void prepare()}>
+              Activar BioMind
             </button>
           </>
         )}
@@ -253,6 +289,7 @@ export function BioMindAssistant({ signal, active = false, captureFrame, getGuid
           <p><strong>BioMind · {ACTION_LABEL[directive.action]}</strong></p>
           <p>{directive.instruction}</p>
           {directive.rationale && <p><em>{directive.rationale}</em></p>}
+          {actionStatus && <p>{actionStatus}</p>}
         </div>
       )}
       {(message || answer) && <div className="acquisition-lab-result" role="status">

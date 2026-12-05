@@ -2,10 +2,17 @@ import AcquisitionReasonerWorker from '../../workers/acquisitionReasoner.worker?
 import type { AcquisitionLabEvent, AcquisitionTrialOutcome } from './acquisitionLabEvents';
 import {
   ACQUISITION_PROBE_TTL_MS,
+  createBioMindAcquisitionProbe,
   type AcquisitionPrior,
   type AcquisitionProbe,
   type AcquisitionSnapshot,
 } from './acquisitionReasoner';
+
+export interface BioMindAcquisitionResult {
+  requestId: number;
+  applied: boolean;
+  reason: 'applied' | 'inactive' | 'busy' | 'cooldown' | 'invalid' | 'limit' | 'not_authorized' | 'stopped';
+}
 
 interface AcquisitionProcessor {
   setAcquisitionAssistEnabled(enabled: boolean): void;
@@ -21,6 +28,8 @@ interface AcquisitionEvaluation {
 }
 
 const EVALUATION_TIMEOUT_MS = 1500;
+const BIOMIND_MAX_PROBES = 3;
+const BIOMIND_PROBE_COOLDOWN_MS = 15_000;
 
 /** Sends current optical evidence to the accessory worker without queuing frames. */
 export class AcquisitionBroker {
@@ -37,13 +46,23 @@ export class AcquisitionBroker {
   } | null = null;
   private applied: { requestId: number; probe: AcquisitionProbe } | null = null;
   private queuedVerification: { requestId: number; snapshot: AcquisitionSnapshot } | null = null;
+  private latestSnapshot: AcquisitionSnapshot | null = null;
+  private pendingBioMindProposal: { requestId: number; region: number; observedAtMs: number } | null = null;
+  private lastBioMindRequestId = 0;
+  private bioMindProbeCount = 0;
+  private lastBioMindProbeAtMs: number | null = null;
 
   constructor(
     private readonly processor: AcquisitionProcessor,
     private readonly record?: (event: AcquisitionLabEvent) => void,
+    private readonly reportBioMindResult?: (result: BioMindAcquisitionResult) => void,
   ) {}
 
   start(): void {
+    if (!this.active) {
+      this.bioMindProbeCount = 0;
+      this.lastBioMindProbeAtMs = null;
+    }
     this.active = true;
   }
 
@@ -51,6 +70,15 @@ export class AcquisitionBroker {
     this.active = false;
     this.clearPending();
     this.queuedVerification = null;
+    this.latestSnapshot = null;
+    if (this.pendingBioMindProposal) {
+      this.reportBioMindResult?.({
+        requestId: this.pendingBioMindProposal.requestId,
+        applied: false,
+        reason: 'stopped',
+      });
+      this.pendingBioMindProposal = null;
+    }
     const worker = this.worker;
     this.worker = null;
     worker?.terminate();
@@ -62,13 +90,41 @@ export class AcquisitionBroker {
     this.processor.setAcquisitionAssistEnabled(false);
   }
 
+  submitBioMindRegion(requestId: number, region: number, observedAtMs: number): void {
+    if (!Number.isSafeInteger(requestId) || requestId <= this.lastBioMindRequestId ||
+        !Number.isInteger(region) || region < 0 || region > 3 || !Number.isFinite(observedAtMs)) {
+      this.reportBioMindResult?.({ requestId, applied: false, reason: 'invalid' });
+      return;
+    }
+    this.lastBioMindRequestId = requestId;
+
+    if (!this.active) {
+      this.reportBioMindResult?.({ requestId, applied: false, reason: 'inactive' });
+      return;
+    }
+    if (this.bioMindProbeCount >= BIOMIND_MAX_PROBES) {
+      this.reportBioMindResult?.({ requestId, applied: false, reason: 'limit' });
+      return;
+    }
+    if (this.pendingBioMindProposal || this.applied) {
+      this.reportBioMindResult?.({ requestId, applied: false, reason: 'busy' });
+      return;
+    }
+    this.pendingBioMindProposal = { requestId, region, observedAtMs };
+
+    if (!this.pending && this.worker && this.latestSnapshot) {
+      this.applyBioMindProposal(this.worker, this.latestSnapshot);
+    }
+  }
+
   afterFrame(recording = false): void {
-    if (!recording && (!this.active || this.pending)) return;
+    if (!recording && !this.active) return;
 
     try {
       const worker = this.active ? this.worker ?? this.openWorker() : null;
       const snapshot = this.processor.takeAcquisitionSnapshot();
       if (!snapshot) return;
+      this.latestSnapshot = snapshot;
 
       const requestId = ++this.requestId;
       if (recording) this.record?.({ type: 'observation', requestId, snapshot });
@@ -77,6 +133,7 @@ export class AcquisitionBroker {
         if (snapshot.verified) this.queuedVerification = { requestId, snapshot };
         return;
       }
+      this.applyBioMindProposal(worker, snapshot);
       this.send(worker, requestId, snapshot);
     } catch {
       this.stop();
@@ -129,8 +186,11 @@ export class AcquisitionBroker {
           return;
         }
 
+        const bioMindApplied = this.latestSnapshot
+          ? this.applyBioMindProposal(worker, this.latestSnapshot)
+          : false;
         const probe = reply.data?.probe;
-        if (probe) {
+        if (probe && !bioMindApplied) {
           this.record?.({ type: 'proposal', requestId: id, probe });
           const applied = !restored && performance.now() - sentAt <= ACQUISITION_PROBE_TTL_MS &&
             this.processor.tryAcquisitionProbe(probe);
@@ -158,6 +218,49 @@ export class AcquisitionBroker {
     };
     this.processor.setAcquisitionAssistEnabled(true);
     return worker;
+  }
+
+  private applyBioMindProposal(worker: Worker, snapshot: AcquisitionSnapshot): boolean {
+    const proposal = this.pendingBioMindProposal;
+    if (!proposal) return false;
+    this.pendingBioMindProposal = null;
+
+    if (this.bioMindProbeCount >= BIOMIND_MAX_PROBES) {
+      this.reportBioMindResult?.({
+        requestId: proposal.requestId,
+        applied: false,
+        reason: 'limit',
+      });
+      return false;
+    }
+    if (this.lastBioMindProbeAtMs !== null &&
+        snapshot.timestamp - this.lastBioMindProbeAtMs < BIOMIND_PROBE_COOLDOWN_MS) {
+      this.reportBioMindResult?.({
+        requestId: proposal.requestId,
+        applied: false,
+        reason: 'cooldown',
+      });
+      return false;
+    }
+
+    const probe = createBioMindAcquisitionProbe(snapshot, proposal.region, proposal.observedAtMs);
+    const applied = !!probe && this.processor.tryAcquisitionProbe(probe);
+    if (!probe || !applied) {
+      this.reportBioMindResult?.({
+        requestId: proposal.requestId,
+        applied: false,
+        reason: 'not_authorized',
+      });
+      return false;
+    }
+
+    const requestId = ++this.requestId;
+    this.applied = { requestId, probe };
+    this.bioMindProbeCount++;
+    this.lastBioMindProbeAtMs = snapshot.timestamp;
+    worker.postMessage({ type: 'probeApplied', data: probe });
+    this.reportBioMindResult?.({ requestId: proposal.requestId, applied: true, reason: 'applied' });
+    return true;
   }
 
   private clearPending(): void {

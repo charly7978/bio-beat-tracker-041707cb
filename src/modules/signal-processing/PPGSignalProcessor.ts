@@ -1139,10 +1139,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const P = VITAL_THRESHOLDS.CARDIAC_MODE;
     const dt = this.pulseFieldBlendTs > 0 ? Math.max(0, timestamp - this.pulseFieldBlendTs) : 0;
     this.pulseFieldBlendTs = timestamp;
-    const up = field?.proven === true;
+    const up = field?.proven === true && field.settling !== true && Number.isFinite(field.pulse);
     const step = dt / (up ? P.BLEND_IN_MS : P.BLEND_OUT_MS);
     this.pulseFieldBlend = clamp(this.pulseFieldBlend + (up ? step : -step), 0, 1);
-    return observed;
+    if (!field || this.pulseFieldBlend <= 0 || !Number.isFinite(field.pulse)) return observed;
+    return observed * (1 - this.pulseFieldBlend) + field.pulse * this.pulseFieldBlend;
   }
 
   /** Distancia [0..1] del cursor de presión al punto óptimo (0.5). */
@@ -1647,6 +1648,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
             phaseGradient: field.phaseGradient,
             reason: field.reason,
             settling: field.settling,
+            sustainedMs: field.sustainedMs,
             guidance: field.guidance,
             tileWeights: field.tileWeights,
           }

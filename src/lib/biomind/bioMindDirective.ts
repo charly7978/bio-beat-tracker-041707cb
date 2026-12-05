@@ -9,6 +9,8 @@
 
 export type BioMindAction = 'guidance' | 'pressure' | 'wait';
 
+export const BIOMIND_DIRECTIVE_TTL_MS = 15_000;
+
 export interface BioMindDirective {
   action: BioMindAction;
   /** Qué decirle al usuario (español, corto). */
@@ -39,7 +41,7 @@ function clampText(value: unknown, max: number): string {
  * resultado no cumple el contrato (acción desconocida, instrucción vacía).
  */
 export function parseBioMindDirective(text: string, observedAtMs: number): BioMindDirective | null {
-  if (typeof text !== 'string' || !text) return null;
+  if (typeof text !== 'string' || !text || !Number.isFinite(observedAtMs)) return null;
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
@@ -86,5 +88,6 @@ export function bioMindDirectiveExpired(
   nowMs: number,
   ttlMs: number,
 ): boolean {
-  return !Number.isFinite(nowMs) || nowMs - directive.observedAtMs > ttlMs;
+  return !Number.isFinite(nowMs) || nowMs < directive.observedAtMs ||
+    nowMs - directive.observedAtMs > ttlMs;
 }

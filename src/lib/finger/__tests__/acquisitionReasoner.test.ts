@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { AcquisitionOptics, AcquisitionQuadrantOptics } from '../acquisitionOptics';
-import { AcquisitionReasoner, type AcquisitionProbe, type AcquisitionSnapshot } from '../acquisitionReasoner';
+import {
+  AcquisitionReasoner,
+  createBioMindAcquisitionProbe,
+  type AcquisitionProbe,
+  type AcquisitionSnapshot,
+} from '../acquisitionReasoner';
 
 const CENTROIDS = [
   { x: 0.24, y: 0.24 }, { x: 0.76, y: 0.24 },
@@ -64,6 +69,24 @@ function firstProbe(reasoner: AcquisitionReasoner, evidence = optics()): Acquisi
 }
 
 describe('AcquisitionReasoner', () => {
+  it('only turns a fresh, supported, off-anchor Gemma region into a DSP probe', () => {
+    const snapshot: AcquisitionSnapshot = {
+      regime: 1, timestamp: 1400, optics: optics(), anchor: DEFAULT_ANCHOR,
+      maskedByCamera: false, moving: false, verified: false,
+    };
+
+    expect(createBioMindAcquisitionProbe(snapshot, 1, 1300)).toEqual({
+      regime: 1, timestamp: 1400, region: 1, centroid: CENTROIDS[1],
+    });
+    expect(createBioMindAcquisitionProbe({ ...snapshot, verified: true }, 1, 1300)).toBeNull();
+    expect(createBioMindAcquisitionProbe({ ...snapshot, moving: true }, 1, 1300)).toBeNull();
+    expect(createBioMindAcquisitionProbe({ ...snapshot, maskedByCamera: true }, 1, 1300)).toBeNull();
+    expect(createBioMindAcquisitionProbe({ ...snapshot, timestamp: 20_000 }, 1, 1300)).toBeNull();
+    expect(createBioMindAcquisitionProbe({ ...snapshot, timestamp: 1000 }, 1, 4000)).toBeNull();
+    expect(createBioMindAcquisitionProbe(snapshot, 3, 1300)).toBeNull();
+    expect(createBioMindAcquisitionProbe(snapshot, 4, 1300)).toBeNull();
+  });
+
   it('proposes the strongest stable off-center region after observing its support', () => {
     const reasoner = new AcquisitionReasoner();
     const stable = optics(0.79, 0.97);

@@ -61,7 +61,11 @@ self.onmessage = async (event: MessageEvent) => {
         };
 
         processor = new PPGSignalProcessor(onSignalReady, onError);
-        acquisitionBroker = new AcquisitionBroker(processor, recordLabEvent);
+        acquisitionBroker = new AcquisitionBroker(
+          processor,
+          recordLabEvent,
+          (result) => self.postMessage({ type: 'bioMindActionResult', data: result }),
+        );
         if (data?.backpressureConfig) {
           processor.setBackpressureConfig(data.backpressureConfig);
         }
@@ -136,6 +140,12 @@ self.onmessage = async (event: MessageEvent) => {
           });
         }
         break;
+
+      case 'bioMindRegion': {
+        const request = data as { requestId: number; region: number; observedAtMs: number };
+        acquisitionBroker?.submitBioMindRegion(request.requestId, request.region, request.observedAtMs);
+        break;
+      }
 
       default:
         // Tipo de mensaje no reconocido - ignorado silenciosamente

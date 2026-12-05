@@ -1,5 +1,6 @@
 import type { AcquisitionTrialOutcome } from './acquisitionLabEvents';
 import type { AcquisitionOptics, AcquisitionQuadrantOptics } from './acquisitionOptics';
+import { BIOMIND_DIRECTIVE_TTL_MS } from '../biomind/bioMindDirective';
 
 interface SensorPoint {
   x: number;
@@ -32,6 +33,7 @@ const MIN_TRACK_MS = 180;
 const MIN_ADVANTAGE = 0.09;
 const MIN_ANCHOR_DISTANCE = 0.09;
 const MAX_PROBES = 3;
+const ACQUISITION_CLOCK_SKEW_MS = 2000;
 
 export type AcquisitionPrior = readonly [number, number, number, number];
 
@@ -46,6 +48,35 @@ export function acquisitionQuadrant(point: SensorPoint): number {
 export function hasAcquisitionSupport(region: AcquisitionQuadrantOptics): boolean {
   return region.centroid !== null && region.tissuePixels >= 12 &&
     region.tissueRatio >= 0.12 && region.clippedRatio < 0.24 && region.underexposedRatio < 0.50;
+}
+
+/** Revalidates a model-selected quadrant against the latest DSP snapshot. */
+export function createBioMindAcquisitionProbe(
+  snapshot: AcquisitionSnapshot,
+  region: number,
+  observedAtMs: number,
+): AcquisitionProbe | null {
+  if (!Number.isInteger(region) || region < 0 || region > 3 ||
+      !Number.isFinite(observedAtMs) || !Number.isFinite(snapshot.timestamp) ||
+      !Number.isFinite(snapshot.regime) || snapshot.verified || snapshot.maskedByCamera ||
+      snapshot.moving) return null;
+
+  const observationAge = snapshot.timestamp - observedAtMs;
+  if (observationAge > BIOMIND_DIRECTIVE_TTL_MS || observationAge < -ACQUISITION_CLOCK_SKEW_MS) return null;
+  if (acquisitionQuadrant(snapshot.anchor) === region) return null;
+
+  const candidate = snapshot.optics.quadrants[region];
+  const point = candidate.centroid;
+  if (!point || !hasAcquisitionSupport(candidate) ||
+      Math.max(Math.abs(point.x - snapshot.anchor.x), Math.abs(point.y - snapshot.anchor.y)) <
+        MIN_ANCHOR_DISTANCE) return null;
+
+  return {
+    regime: snapshot.regime,
+    timestamp: snapshot.timestamp,
+    region,
+    centroid: { x: point.x, y: point.y },
+  };
 }
 
 interface RegionBelief {

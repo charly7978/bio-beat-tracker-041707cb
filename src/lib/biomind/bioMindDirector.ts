@@ -1,8 +1,10 @@
 import {
+  BIOMIND_DIRECTIVE_TTL_MS,
   bioMindDirectiveExpired,
   parseBioMindDirective,
   type BioMindDirective,
 } from './bioMindDirective';
+export { BIOMIND_DIRECTIVE_TTL_MS } from './bioMindDirective';
 
 /**
  * BioMind Director — nivel estratégico del loop de adquisición.
@@ -23,7 +25,6 @@ export const BIOMIND_DIRECTOR_MIN_INTERVAL_MS = 5_000;
 export const BIOMIND_DIRECTOR_MAX_INTERVAL_MS = 60_000;
 /** Margen sobre la duración real de la última inferencia antes de re-evaluar. */
 const BIOMIND_DIRECTOR_INTERVAL_MARGIN_MS = 2_500;
-export const BIOMIND_DIRECTIVE_TTL_MS = 15_000;
 const MIN_DIRECTIVE_CONFIDENCE = 0.35;
 
 export type BioMindDirectorPhase = 'idle' | 'evaluating' | 'ready' | 'error';
@@ -113,7 +114,7 @@ export class BioMindDirector {
     this.deps.analyzeFrame(base64, evidence)
       .then((text) => {
         if (this.disposed) return;
-        const parsed = parseBioMindDirective(text, this.deps.now?.() ?? performance.now());
+        const parsed = parseBioMindDirective(text, evalStartedAt);
         if (parsed && parsed.confidence >= MIN_DIRECTIVE_CONFIDENCE) {
           this.directive = parsed;
           this.failures = 0;

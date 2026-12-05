@@ -80,6 +80,8 @@ const Index = () => {
     setSignalCallback,
     setProcessingGapCallback,
     setCameraRuntimeHints,
+    submitBioMindRegion,
+    lastBioMindActionResult,
   } = useSignalProcessor();
 
   const {
@@ -650,9 +652,13 @@ const Index = () => {
                 <>
                   <BioMindAssistant
                     signal={lastSignal}
-                    active={session.isMonitoring}
+                    active={session.isMonitoring &&
+                      lastSignal?.contactState !== 'STABLE_CONTACT' &&
+                      lastSignal?.diagnostics?.cardiacMode?.proven !== true}
                     captureFrame={capturePreviewFrame}
                     getGuideStatus={getGuideStatus}
+                    submitAcquisitionRegion={submitBioMindRegion}
+                    actionResult={lastBioMindActionResult}
                   />
                   <AcquisitionLabPanel
                     isMonitoring={session.isMonitoring}
