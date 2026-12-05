@@ -265,6 +265,31 @@ class BioMindPlugin : Plugin() {
 
     private fun downloadModel(destination: File) {
         val temporary = File(context.filesDir, "$modelName.download")
+        var lastFailure: Exception? = null
+        // Hasta 4 intentos: cada reintento reanuda desde los bytes ya escritos.
+        repeat(4) { attempt ->
+            try {
+                downloadAttempt(temporary)
+                notifyProgress("verify", null, "Verificando el modelo descargado…")
+                if (!validModel(temporary)) throw IllegalStateException("No se pudo verificar el archivo del modelo.")
+                android.system.Os.rename(temporary.absolutePath, destination.absolutePath)
+                modelMarker().writeText("ok")
+                return
+            } catch (failure: Exception) {
+                lastFailure = failure
+                if (temporary.exists() && temporary.length() >= expectedSize) temporary.delete()
+                if (attempt < 3) {
+                    val percent = if (temporary.isFile) (temporary.length() * 100 / expectedSize).toInt() else 0
+                    notifyProgress("download", percent.coerceIn(0, 99), "Conexión interrumpida; reanudando descarga…")
+                    try { Thread.sleep(1500L * (attempt + 1)) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                }
+            }
+        }
+        if (temporary.exists()) temporary.delete()
+        throw lastFailure ?: IllegalStateException("No se pudo descargar el modelo.")
+    }
+
+    private fun downloadAttempt(temporary: File) {
         var connection: HttpURLConnection? = null
         try {
             // Reanuda una descarga parcial previa en lugar de empezar de cero.
@@ -295,6 +320,7 @@ class BioMindPlugin : Plugin() {
                     val buffer = ByteArray(65536)
                     var total = if (append) resumed else 0L
                     var lastPercent = -1
+                    var lastTickAt = System.currentTimeMillis()
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
@@ -303,19 +329,21 @@ class BioMindPlugin : Plugin() {
                         output.write(buffer, 0, count)
                         val percent = (total * 100 / expectedSize).toInt()
                         if (percent != lastPercent) {
+                            // Si cada 1% tarda más de 60 s la conexión está
+                            // estrangulada: abortar para reintentar con otra ruta CDN.
+                            val now = System.currentTimeMillis()
+                            if (lastPercent >= 0 && now - lastTickAt > 60_000) {
+                                throw java.io.IOException("La descarga avanza demasiado lento.")
+                            }
+                            lastTickAt = now
                             lastPercent = percent
                             notifyProgress("download", percent, null)
                         }
                     }
                 }
             }
-            notifyProgress("verify", null, "Verificando el modelo descargado…")
-            if (!validModel(temporary)) throw IllegalStateException("No se pudo verificar el archivo del modelo.")
-            android.system.Os.rename(temporary.absolutePath, destination.absolutePath)
-            modelMarker().writeText("ok")
         } finally {
             connection?.disconnect()
-            if (temporary.exists()) temporary.delete()
         }
     }
 
