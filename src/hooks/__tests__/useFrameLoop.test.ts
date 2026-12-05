@@ -137,6 +137,31 @@ describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
     } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
   });
 
+  it('conserva la identidad de startFrameLoop aunque onFrameStall se recree por render', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const ctx = { drawImage: vi.fn(), getImageData: vi.fn() };
+    const video = { readyState: 2, videoWidth: 1, currentTime: 0, srcObject: null };
+    const cameraRef = { current: { getVideoElement: () => video } as unknown as CameraViewHandle };
+    const canvasRef = { current: { width: 1, height: 1 } as HTMLCanvasElement };
+    const ctxRef = { current: ctx as unknown as CanvasRenderingContext2D };
+    const processFrame = vi.fn();
+    let loop!: ReturnType<typeof useFrameLoop>;
+    // El padre puede entregar un callback nuevo en cada render; el bucle no
+    // debe propagar esa inestabilidad a los efectos que poseen hardware.
+    function Harness() {
+      loop = useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFrameStall: () => undefined });
+      return null;
+    }
+    const root = createRoot(document.createElement('div'));
+    try {
+      act(() => root.render(createElement(Harness)));
+      const first = loop.startFrameLoop;
+      act(() => root.render(createElement(Harness)));
+      act(() => root.render(createElement(Harness)));
+      expect(loop.startFrameLoop).toBe(first);
+    } finally { act(() => root.unmount()); }
+  });
+
   it('no procesa el último píxel cuando el stream queda desconectado', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const h = setup();

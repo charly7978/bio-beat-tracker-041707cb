@@ -223,6 +223,13 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [cameraRestartToken, setCameraRestartToken] = useState(0);
+  // El efecto de ciclo de vida de la cámara solo debe reaccionar a isMonitoring
+  // y al reinicio por pista caída; la identidad del callback puede cambiar en
+  // cada render del padre sin desarmar el hardware en plena adquisición.
+  const onStreamReadyRef = useRef(onStreamReady);
+  useEffect(() => {
+    onStreamReadyRef.current = onStreamReady;
+  });
 
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -461,7 +468,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         // vídeo ya estuviera disponible. El estado de adquisición informa al
         // procesador cuándo terminan los controles, así que no se adelanta
         // ninguna validación fisiológica.
-        onStreamReady?.(stream);
+        onStreamReadyRef.current?.(stream);
 
         const track = stream.getVideoTracks()[0];
         if (track) {
@@ -541,7 +548,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       abort.abort();
       releaseCamera();
     };
-  }, [isMonitoring, onStreamReady, cameraRestartToken]);
+  }, [isMonitoring, cameraRestartToken]);
 
   return (
     <>

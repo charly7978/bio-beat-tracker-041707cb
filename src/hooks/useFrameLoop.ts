@@ -1,5 +1,5 @@
 import type { CameraCaptureState } from '@/types/measurements';
-import { useRef, useCallback } from 'react';
+import { useRef, useCallback, useEffect } from 'react';
 import type { CameraViewHandle } from '@/components/CameraView';
 import { acceptVideoFrame, createVideoFrameIdentityState, resolveFrameClock } from '@/lib/device/frameClock';
 import { ppgPerf, logWarn } from '@/utils/logger';
@@ -22,6 +22,12 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
   const frameIdentityRef = useRef(createVideoFrameIdentityState());
   const generationRef = useRef(0);
   const lastRafTsRef = useRef<number>(0);
+  // El callback puede llegar con identidad nueva en cada render del padre;
+  // el bucle lee siempre la versión más reciente sin reiniciar la captura.
+  const onFrameStallRef = useRef<(() => void) | undefined>(onFrameStall);
+  useEffect(() => {
+    onFrameStallRef.current = onFrameStall;
+  });
 
   const startFrameLoop = useCallback(() => {
     if (isProcessingRef.current) return;
@@ -62,7 +68,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       ++videoCallbackToken;
       clearStallWatchdog();
       if (hadActiveSource && source !== null) {
-        try { onFrameStall?.(); } catch { /* el cambio de stream no debe detener la captura */ }
+        try { onFrameStallRef.current?.(); } catch { /* el cambio de stream no debe detener la captura */ }
       }
       return true;
     };
@@ -149,7 +155,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
           // sample. The fallback is allowed only when the browser exposes a
           // new video identity that rVFC failed to deliver.
           if (video.readyState < 2 || video.videoWidth <= 0 || !hasReliableVideoIdentity(video)) {
-            try { onFrameStall?.(); } catch { /* el watchdog no debe detener el bucle */ }
+            try { onFrameStallRef.current?.(); } catch { /* el watchdog no debe detener el bucle */ }
             scheduleNext(video);
             return;
           }
@@ -163,7 +169,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
           };
           const captured = captureOneFrame(fallbackNow, fallbackIdentity);
           if (!captured) {
-            try { onFrameStall?.(); } catch { /* el watchdog no debe detener el bucle */ }
+            try { onFrameStallRef.current?.(); } catch { /* el watchdog no debe detener el bucle */ }
           }
         }, FRAME_STALL_TIMEOUT_MS);
       } else {
@@ -184,7 +190,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
             ts - lastStallNotifiedAt >= FRAME_STALL_TIMEOUT_MS
           ) {
             lastStallNotifiedAt = ts;
-            try { onFrameStall?.(); } catch { /* el watchdog no debe detener el bucle */ }
+            try { onFrameStallRef.current?.(); } catch { /* el watchdog no debe detener el bucle */ }
           }
         };
         frameLoopRef.current = requestAnimationFrame(tick);
@@ -193,7 +199,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
 
     const initialTimestamp = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (captureOneFrame(initialTimestamp)) lastAcceptedFrameAt = initialTimestamp;
-  }, [cameraRef, canvasRef, ctxRef, processFrame, onFrameStall]);
+  }, [cameraRef, canvasRef, ctxRef, processFrame]);
 
   const stopFrameLoop = useCallback(() => {
     isProcessingRef.current = false;
