@@ -21,7 +21,7 @@ Todo lo que el dispositivo puede sentir, mapeado a lo que un clínico evalúa:
 ### 2.1 La sangre misma (lo que pediste: colores, densidades, flujos, rapidez, iluminación)
 
 | Lo que la sangre ES | Canal físico | Qué informa |
-|---|---|---|
+| --- | --- | --- |
 | **Color** (hemoglobina, oxigenación, bilirrubina, palidez) | Cámara + display con espectro conocido → colorimetría de yema, lecho ungueal, esclera (modo rostro) | Anemia, ictericia, cianosis, oxigenación tisular — validado: cribado de anemia 92.9% sens / 89.7% esp sin hardware (PLOS One 2023) |
 | **Densidad** (volumen sanguíneo) | Componente DC de la PPG multicanal | Perfusión basal, tono vascular |
 | **Flujo / rapidez** | Onset del pulso por micro-ROI, PTT entre sitios de la mano, PWV digital | Velocidad de onda, rigidez arterial → correlato de PA |
@@ -31,7 +31,7 @@ Todo lo que el dispositivo puede sentir, mapeado a lo que un clínico evalúa:
 ### 2.2 La bomba (corazón)
 
 | Lo que el corazón HACE | Canal físico | Qué informa |
-|---|---|---|
+| --- | --- | --- |
 | **Latido óptico** | PPG multicanal (actual) | HR, morfología, HRV con 240fps |
 | **Latido mecánico** | IMU del teléfono en la mano → BCG/GCG de extremidad | Segundo reloj cardiaco → verificación cruzada, PTT |
 | **Sonidos** | Micrófono con teléfono sobre el pecho → fonocardiograma | S1/S2, soplos — literatura: detección de estenosis aórtica severa 89% vs 95% fonendoscopio digital; clasificación de sonidos 87-90% accuracy |
@@ -41,7 +41,7 @@ Todo lo que el dispositivo puede sentir, mapeado a lo que un clínico evalúa:
 ### 2.3 Los vasos (tubería)
 
 | Lo que los vasos SON | Canal físico | Qué informa |
-|---|---|---|
+| --- | --- | --- |
 | **Rigidez** | PWV local (multi-sitio de la mano, 240fps) + sonoelastografía del motor háptico | Edad vascular, correlato de PA |
 | **Reserva de perfusión** | **Tiempo de relleno capilar (CRT)** — prueba clínica real: presionar y medir el retorno del color con la cámara | Perfusión periférica — validado con smartphone (J Biophotonics 2023, 80% dentro de 20% del valor esperado) |
 | **Estado de presión** | VFE continuo + firma óptica de presión | Presión de contacto estimada, no adivinada |
@@ -49,7 +49,7 @@ Todo lo que el dispositivo puede sentir, mapeado a lo que un clínico evalúa:
 ### 2.4 La respiración
 
 | Lo que la respiración ES | Canal físico | Qué informa |
-|---|---|---|
+| --- | --- | --- |
 | **Tasa** | Triple canal: amplitud PPG + RSA en HRV + GCG torácico opcional | RR robusta >20 rpm sin ventanas de 60s |
 | **Sonidos** | Micrófono (modo auscultación pulmonar) | Sonidos adventicios — literatura: acuerdo 90% con fonendoscopio digital en niños |
 | **Patrón** | Sonar activo (altavoz+micrófono, frecuencia modulada) | Respiración torácica/abdominal, fases, apnea |
@@ -57,7 +57,7 @@ Todo lo que el dispositivo puede sentir, mapeado a lo que un clínico evalúa:
 ### 2.5 El sistema nervioso (el "piloto")
 
 | Lo que el SN controla | Canal físico | Qué informa |
-|---|---|---|
+| --- | --- | --- |
 | **Tono autonómico** | HRV + RSA + **reflejo fotomotor pupilar (PLR)** — la cámara frontal filma la pupila mientras el display/emisión la estimula; latencia, velocidad de constricción, amplitud | Función autonómica — validado: pupilómetros smartphone existen como dispositivos clínicos (Reflex, PupiLUX) |
 | **Estrés / carga alostática** | **Biomarcadores de voz**: micrófono durante habla → jitter, shimmer, F0, ritmo → correlación con cortisol/HR/frecuencia respiratoria (literatura: ρ=0.77 cortisol, mejora 12-33% sobre SOTA en HR/RR) | Estrés agudo, fatiga autonómica |
 | **Estado de alerta** | Derivado del compendio completo | El producto final |
@@ -65,7 +65,7 @@ Todo lo que el dispositivo puede sentir, mapeado a lo que un clínico evalúa:
 ### 2.6 El terreno (piel y contexto)
 
 | Lo que la piel/contexto DA | Canal físico | Qué informa |
-|---|---|---|
+| --- | --- | --- |
 | **Colorimetría** | Display calibrado + cámara → índices de palidez (a*/L*), ictericia (yellow index), cianosis | Anemia, hígado, oxigenación tisular |
 | **Temperatura** | Derivada de colorimetría (perfusión + tono) — sin sensor térmico, honesto como estimación indirecta | Perfusión, tono vascular |
 | **Movimiento** | Flujo óptico del dedo (no del teléfono) + IMU | Estado real de movimiento |
@@ -123,7 +123,7 @@ Esto es exactamente "la parte fuerte que la ciencia ortodoxa no hace": **el núm
 ## 4. Lo que esto cambia en la práctica
 
 | Antes | Ahora |
-|---|---|
+| --- | --- |
 | 5 signos, 5 números, 5 algoritmos aislados | ~20 canales físicos → ~10 signos vitales, cada uno con cadena de evidencia |
 | "No se pudo medir" | "No se pudo medir **porque** el canal X falló y los canales Y,Z discrepan" |
 | HR/RR/SpO₂/PA separados | Compendio: "estado cardiovascular compensado", "posible anemia", "estrés autonómico" — cuadros clínicos, no solo signos |
