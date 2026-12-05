@@ -89,42 +89,6 @@ export const MOTION_CANCELLER = {
   maxImuAgeMs: 250,
 } as const;
 
-/**
- * Copiloto de medición: filtro bayesiano de 7 condiciones sobre la evidencia por
- * cuadro. Decide la ÚNICA indicación al usuario, cuenta el tiempo útil y pide
- * reajustar la luz. Las escalas son de la evidencia ya normalizada del pipeline.
- */
-export const MEASUREMENT_COPILOT = {
-  /** Constante de tiempo de permanencia en una condición (inercia del modelo). */
-  stickinessMs: 900,
-  /** Cuadro de referencia para templar la verosimilitud por dt (independiente del fps). */
-  frameRefMs: 33,
-  maxStepMs: 250,
-  /** Tiempo sostenido antes de cambiar la indicación visible. */
-  dwellMs: { NO_FINGER: 450, CLEAN: 700, OTHER: 1_400 },
-  /**
-   * Una condición física (presión, movimiento) solo se le comunica al usuario si
-   * persiste este tiempo SIN ningún segundo útil: la app absorbe lo transitorio.
-   */
-  userCueAfterMs: 6_000,
-  /** Probabilidad de "señal limpia" a partir de la cual un cuadro cuenta como útil. */
-  usefulPosterior: 0.6,
-  /** Segundos útiles que completan la medición y techo de duración total. */
-  usefulTargetS: 60,
-  maxSessionS: 150,
-  /** Recorte sostenido que dispara un reajuste de exposición, y su enfriamiento. */
-  relightAfterMs: 2_500,
-  relightCooldownMs: 9_000,
-  relockAfterMs: 2_500,
-  /** Referencias personales (trackers de cuantil): semillas y velocidades. */
-  pulseRefSeed: 0.2, pulseRefFloor: 0.04, pulseRefRiseTauMs: 700, pulseRefFallTauMs: 15_000,
-  motionFloorSeed: 0.08, motionFloorFallTauMs: 700, motionFloorRiseTauMs: 4_000,
-  /** Movimiento mínimo absoluto que se considera "mover", sobre el piso aprendido. */
-  motionAbs: 0.12,
-  sqiRefSeed: 0.6, sqiRefRiseTauMs: 1_000, sqiRefFallTauMs: 20_000,
-  timelineSeconds: 150,
-} as const;
-
 /** Recuperación óptica previa al bloqueo manual, sin presuponer marca de cámara. */
 export const CAMERA_EXPOSURE_RECOVERY_DEFAULTS = {
   clippingDwellMs: 600,

@@ -17,6 +17,7 @@
  * Sin dependencias de Three.js / React-Three-Fiber (no compilan en móvil, son pesadas).
  * Sólo importa el TIPO del renderer (erased en runtime) → sin ciclos de import.
  */
+import { clamp, smoothstep01 } from '@/utils/math';
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import { cachedGradient } from './gradientCache';
@@ -694,16 +695,6 @@ export function drawWaveRibbon3D(
   }
 
   ctx.restore();
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-/** Suavizado C¹ para la retroiluminación: arranca sin salto y se asienta sin tirones. */
-function smoothstep01(t: number): number {
-  const x = clamp(t, 0, 1);
-  return x * x * (3 - 2 * x);
 }
 
 /**

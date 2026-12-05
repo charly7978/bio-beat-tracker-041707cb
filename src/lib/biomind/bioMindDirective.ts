@@ -7,9 +7,13 @@
  * acción que el validador no haya aprobado.
  */
 
+import { clamp } from '@/utils/math';
+
 export type BioMindAction = 'guidance' | 'pressure' | 'wait';
 
 export const BIOMIND_DIRECTIVE_TTL_MS = 15_000;
+/** Confianza mínima para ejecutar una directiva del modelo. */
+export const BIOMIND_MIN_CONFIDENCE = 0.35;
 
 export interface BioMindDirective {
   action: BioMindAction;
@@ -69,7 +73,7 @@ export function parseBioMindDirective(text: string, observedAtMs: number): BioMi
     : null;
 
   const confidence = typeof obj.confidence === 'number' && Number.isFinite(obj.confidence)
-    ? Math.min(1, Math.max(0, obj.confidence))
+    ? clamp(obj.confidence, 0, 1)
     : 0.5;
 
   return {

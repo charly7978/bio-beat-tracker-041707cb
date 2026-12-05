@@ -3,6 +3,7 @@ import { useRef, useCallback, useEffect } from 'react';
 import type { CameraViewHandle } from '@/components/CameraView';
 import { acceptVideoFrame, createVideoFrameIdentityState, resolveFrameClock } from '@/lib/device/frameClock';
 import { ppgPerf, logWarn } from '@/utils/logger';
+import { getMonotonicNow } from '@/utils/time';
 
 interface UseFrameLoopInput {
   cameraRef: React.RefObject<CameraViewHandle>;
@@ -38,7 +39,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
     const generation = ++generationRef.current;
     frameIdentityRef.current = createVideoFrameIdentityState();
     lastRafTsRef.current = 0;
-    let lastAcceptedFrameAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let lastAcceptedFrameAt = getMonotonicNow();
     let lastStallNotifiedAt = Number.NEGATIVE_INFINITY;
     let videoCallbackToken = 0;
     // Un callback rVFC pertenece al elemento <video>, pero el elemento puede
@@ -160,7 +161,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
             return;
           }
 
-          const fallbackNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          const fallbackNow = getMonotonicNow();
           ppgPerf.markFrame(undefined, fallbackNow);
           const quality = video.getVideoPlaybackQuality?.();
           const fallbackIdentity = {
@@ -197,7 +198,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       }
     };
 
-    const initialTimestamp = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const initialTimestamp = getMonotonicNow();
     if (captureOneFrame(initialTimestamp)) lastAcceptedFrameAt = initialTimestamp;
   }, [cameraRef, canvasRef, ctxRef, processFrame]);
 

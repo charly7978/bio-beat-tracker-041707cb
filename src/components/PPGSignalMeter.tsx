@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useCallback, useState, useLayoutEffect, useIm
 import { CircularBuffer } from '../utils/CircularBuffer';
 import { isNative } from '@/lib/device/platform';
 import { calculateHRV, isPhysiologicalRR } from '../utils/physio';
+import { getMonotonicNow } from '../utils/time';
 import {
   TARGET_FPS,
   BUFFER_SIZE,
@@ -282,7 +283,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const suppliedAtMs = placement.updatedAtMs;
       const updatedAtMs = typeof suppliedAtMs === 'number' && Number.isFinite(suppliedAtMs)
         ? suppliedAtMs
-        : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        : getMonotonicNow();
       const previous = previewPlacementRef.current;
       // Una recuperación de Worker/cámara puede dejar mensajes viejos en
       // tránsito. La guía nunca debe retroceder a una posición anterior.

@@ -23,6 +23,7 @@
  * 30–60 fps y sólo lee el perfil suavizado.
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { clamp, clamp01Finite, smoothstep } from '@/utils/math';
 
 const P = VITAL_THRESHOLDS.PIXEL_ROI;
 
@@ -112,21 +113,6 @@ export function createSilhouetteScratch(width: number, height: number): Silhouet
     right: new Float32Array(height),
     counts: new Uint16Array(height),
   };
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function clamp01(v: number): number {
-  return Number.isFinite(v) ? clamp(v, 0, 1) : 0;
-}
-
-/** Suavizado C¹ (smoothstep) para convertir umbrales en confianza continua. */
-function smoothstep(v: number, lo: number, hi: number): number {
-  if (hi <= lo) return v >= hi ? 1 : 0;
-  const t = clamp01((v - lo) / (hi - lo));
-  return t * t * (3 - 2 * t);
 }
 
 /**
@@ -333,7 +319,7 @@ export function analyzeSilhouetteMask(
     coverage <= MAX_COVERAGE &&
     solidity >= MIN_SOLIDITY &&
     verticalFraction >= MIN_VERTICAL_FRACTION;
-  const confidence = clamp01(
+  const confidence = clamp01Finite(
     smoothstep(coverage, MIN_COVERAGE, MIN_COVERAGE * 2.6) *
       (0.35 + 0.65 * smoothstep(solidity, MIN_SOLIDITY, 0.86)),
   );

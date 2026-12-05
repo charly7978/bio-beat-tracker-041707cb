@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { VitalSignsProcessor } from '../VitalSignsProcessor';
-import { DisplaySmoothing } from '../DisplaySmoothing';
+import { DisplayHold } from '../DisplayHold';
 import { SpO2Calculator } from '../SpO2Calculator';
 import { BloodPressureProcessor } from '../BloodPressureProcessor';
 
@@ -60,7 +60,7 @@ describe('VitalSignsProcessor', () => {
   });
 
   it('display hold preserves accepted values without an EMA', () => {
-    const hold = new DisplaySmoothing();
+    const hold = new DisplayHold();
     expect(hold.updateSpO2Hold(97.25, true)).toBe(97.25);
     expect(hold.updateSpO2Hold(93.75, true)).toBe(93.75);
     expect(hold.updateBPHold(120.4, 76.6, true)).toEqual({ systolic: 120.4, diastolic: 76.6 });

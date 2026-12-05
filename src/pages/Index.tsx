@@ -24,6 +24,7 @@ import { useFacePulseEnabled } from '@/hooks/useFacePulseEnabled';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
+import { getMonotonicNow } from "@/utils/time";
 
 // Code-splitting: modales y paneles pesados se cargan bajo demanda para
 // reducir el parse/execución del chunk inicial en dispositivos gama media.
@@ -392,7 +393,7 @@ const Index = () => {
     const cs: ContactState =
       lastSignal.contactState ??
       (lastSignal.fingerDetected ? "UNSTABLE_CONTACT" : "NO_CONTACT");
-    const diagNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const diagNow = getMonotonicNow();
     const diagCache = cameraDiagCacheRef.current;
     let cam = diagCache.value;
     if (!diagCache.value || diagNow - diagCache.at >= 500) {

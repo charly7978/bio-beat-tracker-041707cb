@@ -5,6 +5,7 @@ import { PPGSignalSplitter } from './PPGSignalSplitter';
 import { createLogger, ppgPerf } from '../../utils/logger';
 import { clamp } from '../../utils/math';
 import { RingF32 } from '../../utils/RingBuffer';
+import { getMonotonicNow } from '../../utils/time';
 import {
   BACKPRESSURE_CLEAR_DROP_RATIO,
   BACKPRESSURE_MIN_DROP_RATIO,
@@ -448,7 +449,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
     const timestamp = typeof frameTimestampMs === 'number' && Number.isFinite(frameTimestampMs)
       ? frameTimestampMs
-      : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      : getMonotonicNow();
     if (frameTimestampMs !== undefined) {
       if (!Number.isFinite(frameTimestampMs) || frameTimestampMs <= 0) return;
       if (this.lastAcquisitionTimestampMs > 0) {
@@ -2274,7 +2275,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.backpressureConfig = sanitizeBackpressureConfig({ ...this.backpressureConfig, ...partial });
     // Forzar re-evaluaciÃ³n inmediata
     this.lastBackpressureCheck = 0;
-    this.maybeAdaptBackpressure(typeof performance !== 'undefined' ? performance.now() : Date.now());
+    this.maybeAdaptBackpressure(getMonotonicNow());
     return { ...this.backpressureConfig };
   }
 

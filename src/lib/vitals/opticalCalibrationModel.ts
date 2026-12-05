@@ -21,6 +21,7 @@
  * la app no extrapola una calibración fuera de su dominio de validez.
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { clamp, clamp01Finite } from '@/utils/math';
 import {
   channelWavelengths,
   pathRatioForReference,
@@ -100,14 +101,6 @@ export const DEFAULT_OPTICAL_ENVIRONMENT: OpticalEnvironment = {
   seal: 0,
 };
 
-function clamp(value: number, low: number, high: number): number {
-  return value < low ? low : value > high ? high : value;
-}
-
-function clamp01(value: number): number {
-  return Number.isFinite(value) ? clamp(value, 0, 1) : 0;
-}
-
 function finiteOr(value: number | null | undefined, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
@@ -122,9 +115,9 @@ export function normalizeOpticalEnvironment(
     : null;
   return {
     illuminantCctK: cct,
-    contactPressureScore: clamp01(finiteOr(input?.contactPressureScore, 0.5)),
-    blanching: clamp01(finiteOr(input?.blanching, 0)),
-    seal: clamp01(finiteOr(input?.seal, 0)),
+    contactPressureScore: clamp01Finite(finiteOr(input?.contactPressureScore, 0.5)),
+    blanching: clamp01Finite(finiteOr(input?.blanching, 0)),
+    seal: clamp01Finite(finiteOr(input?.seal, 0)),
   };
 }
 
@@ -151,13 +144,13 @@ export function calibrationConditionWeight(
     // equivalentes aunque el ISP no publique el valor.
     temperatureWeight = 1;
   }
-  return clamp01(pressureWeight * temperatureWeight);
+  return clamp01Finite(pressureWeight * temperatureWeight);
 }
 
 /** Calidad del apoyo en presión para morfología PWA (0.5 = óptimo). */
 export function pressureMorphologyQuality(pressureScore: number): number {
-  const p = clamp01(pressureScore);
-  return clamp01(1 - Math.abs(p - 0.5) / 0.5);
+  const p = clamp01Finite(pressureScore);
+  return clamp01Finite(1 - Math.abs(p - 0.5) / 0.5);
 }
 
 /**
@@ -282,7 +275,7 @@ export function buildBpPhysicalCalibration(input: {
   const mapRef = diastolic + pp / 3;
   if (mapRef < BP.MAP_MIN || mapRef > BP.MAP_MAX) return null;
 
-  const reflection = clamp01(finiteOr(input.indices.reflectionIndex, 0));
+  const reflection = clamp01Finite(finiteOr(input.indices.reflectionIndex, 0));
   const resistanceRef = clamp(
     (mapRef - BP.MAP_MIN) / (BP.MAP_MAX - BP.MAP_MIN),
     0,
@@ -324,9 +317,9 @@ export function applyBpPhysicalCalibration(input: {
   const pressureQuality = pressureMorphologyQuality(environment.contactPressureScore);
   if (!calibration) {
     return {
-      resistanceIndex: clamp01(input.indices.resistanceIndex),
-      complianceIndex: clamp(clamp01(input.indices.complianceIndex), 0.05, 1),
-      reflectionIndex: clamp01(input.indices.reflectionIndex),
+      resistanceIndex: clamp01Finite(input.indices.resistanceIndex),
+      complianceIndex: clamp(clamp01Finite(input.indices.complianceIndex), 0.05, 1),
+      reflectionIndex: clamp01Finite(input.indices.reflectionIndex),
       calibrationWeight: 0,
       pressureQuality,
     };
@@ -336,9 +329,9 @@ export function applyBpPhysicalCalibration(input: {
     ? 1
     : clamp((input.signalQuality - 30) / 50, 0, 1);
   const condition = calibrationConditionWeight(environment, calibration.referenceEnvironment);
-  const weight = clamp01(condition * O.CALIBRATION_MAX_WEIGHT * signalGate);
+  const weight = clamp01Finite(condition * O.CALIBRATION_MAX_WEIGHT * signalGate);
   return {
-    resistanceIndex: clamp01(
+    resistanceIndex: clamp01Finite(
       input.indices.resistanceIndex +
       (calibration.resistanceRef - input.indices.resistanceIndex) * weight,
     ),
@@ -348,7 +341,7 @@ export function applyBpPhysicalCalibration(input: {
       0.05,
       1,
     ),
-    reflectionIndex: clamp01(input.indices.reflectionIndex),
+    reflectionIndex: clamp01Finite(input.indices.reflectionIndex),
     calibrationWeight: weight,
     pressureQuality,
   };

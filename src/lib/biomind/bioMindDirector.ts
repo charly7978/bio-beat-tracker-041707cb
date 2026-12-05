@@ -1,5 +1,6 @@
 import {
   BIOMIND_DIRECTIVE_TTL_MS,
+  BIOMIND_MIN_CONFIDENCE,
   bioMindDirectiveExpired,
   parseBioMindDirective,
   type BioMindDirective,
@@ -25,7 +26,6 @@ export const BIOMIND_DIRECTOR_MIN_INTERVAL_MS = 5_000;
 export const BIOMIND_DIRECTOR_MAX_INTERVAL_MS = 60_000;
 /** Margen sobre la duración real de la última inferencia antes de re-evaluar. */
 const BIOMIND_DIRECTOR_INTERVAL_MARGIN_MS = 2_500;
-const MIN_DIRECTIVE_CONFIDENCE = 0.35;
 
 export type BioMindDirectorPhase = 'idle' | 'evaluating' | 'ready' | 'error';
 
@@ -115,7 +115,7 @@ export class BioMindDirector {
       .then((text) => {
         if (this.disposed) return;
         const parsed = parseBioMindDirective(text, evalStartedAt);
-        if (parsed && parsed.confidence >= MIN_DIRECTIVE_CONFIDENCE) {
+        if (parsed && parsed.confidence >= BIOMIND_MIN_CONFIDENCE) {
           this.directive = parsed;
           this.failures = 0;
           this.phase = 'ready';

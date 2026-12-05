@@ -991,7 +991,6 @@ export const VITAL_THRESHOLDS = {
 };
 
 export const CALIBRATION_CONFIG = {
-  SPO2_REQUIRED_SAMPLES: 15,
-  BP_REQUIRED_SAMPLES: 25,
+  /** Vigencia de un perfil de calibración; fuera de ella no se aplica. */
   EXPIRATION_DAYS: 30,
 };

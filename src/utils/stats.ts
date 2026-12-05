@@ -3,6 +3,15 @@
  */
 import { clamp } from './math';
 
+/** Media aritmética; devuelve 0 para una serie vacía (nunca NaN). */
+export function mean(values: ArrayLike<number>): number {
+  const n = values.length;
+  if (n === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += values[i]!;
+  return sum / n;
+}
+
 export function median(values: number[] | Float32Array): number {
   if (values.length === 0) return 0;
   const sorted = Array.from(values).sort((a, b) => a - b);

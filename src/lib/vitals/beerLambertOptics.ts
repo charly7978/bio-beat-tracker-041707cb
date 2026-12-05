@@ -35,6 +35,7 @@
  *   https://omlc.org/spectra/hemoglobin/summary.html
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { clamp, clamp01Finite } from '@/utils/math';
 
 const O = VITAL_THRESHOLDS.OPTICAL;
 
@@ -163,13 +164,8 @@ const HEMOGLOBIN_TABLE: ReadonlyArray<readonly [number, number, number]> = [
 const TABLE_MIN_NM = HEMOGLOBIN_TABLE[0][0];
 const TABLE_MAX_NM = HEMOGLOBIN_TABLE[HEMOGLOBIN_TABLE.length - 1][0];
 
-/** Clamp numérico local (evita dependencias de UI en un módulo puro). */
-function clamp(value: number, low: number, high: number): number {
-  return value < low ? low : value > high ? high : value;
-}
-
 function clampSaturation(value: number): number {
-  return Number.isFinite(value) ? clamp(value, 0, 1) : 0;
+  return clamp01Finite(value);
 }
 
 /** Coeficientes de extinción molar interpolados linealmente en λ (nm). */

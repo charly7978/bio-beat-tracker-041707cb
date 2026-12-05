@@ -8,6 +8,7 @@ import {
   type BackpressureConfig,
 } from '../lib/perf/backpressureConfig';
 import { createLogger } from '../utils/logger';
+import { getMonotonicNow } from '../utils/time';
 import type { AcquisitionLabMessage, AcquisitionLabOptions } from '../lib/finger/acquisitionLabEvents';
 import type { BioMindAcquisitionResult } from '../lib/finger/acquisitionBroker';
 
@@ -134,7 +135,7 @@ export const useSignalProcessor = () => {
         ) return;
 
         frameInFlightRef.current = true;
-        lastFrameSentAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        lastFrameSentAtRef.current = getMonotonicNow();
         try {
           const buffer = frame.imageData.data.buffer;
           worker.postMessage({
@@ -198,7 +199,7 @@ export const useSignalProcessor = () => {
           }
 
           // 2) Snapshot UI throttleado a ~10 Hz para HUD/diagnóstico.
-          const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          const nowMs = getMonotonicNow();
           const contactChanged =
             signal.fingerDetected !== lastUiContactRef.current.finger ||
             signal.contactState !== lastUiContactRef.current.contact;
@@ -215,7 +216,7 @@ export const useSignalProcessor = () => {
           }
         } else if (type === 'frameProcessed') {
           // ACK separado del payload: libera exactamente una imagen por captura.
-          lastFrameAckAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          lastFrameAckAtRef.current = getMonotonicNow();
           releaseFrameAndFlushLatest();
           if (data) acquisitionLabListener.current?.(data as AcquisitionLabMessage);
         } else if (type === 'acquisitionLabEvent') {
@@ -309,7 +310,7 @@ export const useSignalProcessor = () => {
     if (!isProcessing) return;
     const watchdog = window.setInterval(() => {
       if (!isProcessingRef.current || !workerRef.current) return;
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const now = getMonotonicNow();
       if (!frameInFlightRef.current) return;
       const lastProgress = Math.max(lastFrameAckAtRef.current, lastFrameSentAtRef.current);
       if (lastProgress > 0 && now - lastProgress > 5000) {
@@ -438,7 +439,7 @@ export const useSignalProcessor = () => {
     }
 
     frameInFlightRef.current = true;
-    lastFrameSentAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    lastFrameSentAtRef.current = getMonotonicNow();
     try {
       // Transferir el ArrayBuffer de píxeles sin copiar.
       const buffer = imageData.data.buffer;

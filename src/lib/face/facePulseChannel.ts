@@ -14,11 +14,10 @@
  *  - cadencia por autocorrelación sobre ventana deslizante;
  *  - PI = std(AC)/media(DC) en unidades de cámara — índice interno, no clínico.
  */
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { clamp01 } from '@/utils/math';
+import { mean } from '@/utils/stats';
 import { BandpassFilter } from '@/modules/signal-processing/BandpassFilter';
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
 
 export type FacePulseState =
   | 'UNAVAILABLE'   // sin cámara frontal o stream falló
@@ -52,8 +51,8 @@ const MIN_SKIN_FRACTION = 0.25;
 const WINDOW_MS = 8000;
 const TARGET_FPS = 15;
 const MIN_SAMPLES = 90;
-const BPM_MIN = 30;
-const BPM_MAX = 220;
+const BPM_MIN = VITAL_THRESHOLDS.HR.MIN;
+const BPM_MAX = VITAL_THRESHOLDS.HR.MAX;
 /** PI (stdAC/mediaDC) que se considera modulación plena en este canal. */
 const PI_FULL = 0.02;
 
@@ -261,8 +260,8 @@ export class FacePulseChannel {
     const len = this.timestamps.length - start;
     if (len < MIN_SAMPLES) return 0;
     const sig = this.samples.slice(start);
-    const mean = sig.reduce((a, b) => a + b, 0) / len;
-    const centered = sig.map(v => v - mean);
+    const average = mean(sig);
+    const centered = sig.map(v => v - average);
     const energy = centered.reduce((a, v) => a + v * v, 0);
     if (energy <= 1e-9) return 0;
     const dt = (this.timestamps[this.timestamps.length - 1] - this.timestamps[start]) / (len - 1);

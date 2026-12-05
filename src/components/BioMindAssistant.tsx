@@ -11,7 +11,7 @@ import {
   type BioMindStatus,
 } from '@/lib/biomind/nativeBioMind';
 import { BioMindDirector, type BioMindDirectorState } from '@/lib/biomind/bioMindDirector';
-import type { BioMindDirective } from '@/lib/biomind/bioMindDirective';
+import { BIOMIND_MIN_CONFIDENCE, type BioMindDirective } from '@/lib/biomind/bioMindDirective';
 import type { ProcessedSignal } from '@/types/signal';
 import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
 import type { BioMindAcquisitionResult } from '@/lib/finger/acquisitionBroker';
@@ -35,7 +35,6 @@ type Phase = 'checking' | 'consent' | 'download' | 'ready' | 'working' | 'error'
 
 const DIRECTOR_TICK_MS = 1000;
 const SIGNAL_FRESH_MS = 2000;
-const MIN_ACTION_CONFIDENCE = 0.35;
 
 const ACTION_LABEL: Record<BioMindDirective['action'], string> = {
   guidance: 'Guía',
@@ -165,7 +164,7 @@ export function BioMindAssistant({
     const verified = current?.contactState === 'STABLE_CONTACT' ||
       current?.diagnostics?.cardiacMode?.proven === true;
     if (!active || verified || !directive || directive.action !== 'guidance' ||
-        directive.region === null || directive.confidence < MIN_ACTION_CONFIDENCE ||
+        directive.region === null || directive.confidence < BIOMIND_MIN_CONFIDENCE ||
         submittedObservationRef.current === directive.observedAtMs) return;
 
     submittedObservationRef.current = directive.observedAtMs;

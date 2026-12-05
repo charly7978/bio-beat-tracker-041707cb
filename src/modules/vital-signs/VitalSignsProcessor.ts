@@ -2,10 +2,11 @@ import { ArrhythmiaProcessor } from './arrhythmia-processor';
 import { BloodPressureProcessor } from './BloodPressureProcessor';
 import { SpO2Calculator, type RGBData } from './SpO2Calculator';
 export type { RGBData };
-import { DisplaySmoothing } from './DisplaySmoothing';
+import { DisplayHold } from './DisplayHold';
 
 import { createLogger } from '../../utils/logger';
-import { isPhysiologicalRR, getMonotonicNow } from '../../utils/physio';
+import { isPhysiologicalRR } from '../../utils/physio';
+import { getMonotonicNow } from '../../utils/time';
 import { VitalMeasurement, MeasurementStatus, SignalQualityMetrics } from '../../types/measurements';
 import { CalibrationManager } from './CalibrationManager';
 import { SignalQualityIndex } from '../signal-quality/SignalQualityIndex';
@@ -48,8 +49,6 @@ interface RRData {
   lastPeakTime: number | null;
   timestampNow?: number;
 }
-
-// getMonotonicNow importado desde utils/physio.ts
 
 /**
  * PROCESADOR DE SIGNOS VITALES - SIN CLAMPS
@@ -136,13 +135,13 @@ export class VitalSignsProcessor {
 
   // Módulos extraídos para reducir tamaño del procesador
   private readonly spo2Calculator: SpO2Calculator;
-  private readonly displaySmoothing: DisplaySmoothing;
+  private readonly displayHold: DisplayHold;
 
   constructor() {
     this.arrhythmiaProcessor = new ArrhythmiaProcessor();
     this.bloodPressureProcessor = new BloodPressureProcessor();
     this.spo2Calculator = new SpO2Calculator();
-    this.displaySmoothing = new DisplaySmoothing();
+    this.displayHold = new DisplayHold();
     this.arrhythmiaProcessor.setArrhythmiaDetectionCallback((detected) => {
       log.info(`Estado arritmia → ${detected ? 'ARRITMIA' : 'NORMAL'}`);
     });
@@ -185,7 +184,7 @@ export class VitalSignsProcessor {
     this.bpDiaWeightedSum = 0;
     this.bpTotalWeight = 0;
     this.spo2Calculator.reset();
-    this.displaySmoothing.reset();
+    this.displayHold.reset();
   }
 
   forceCalibrationCompletion(): void {
@@ -618,7 +617,7 @@ export class VitalSignsProcessor {
     const bpUiReady =
       vitalUiGate || (this.validPulseCount >= 2 && sqi >= 12);
 
-    const spo2Shown = this.displaySmoothing.updateSpO2Hold(
+    const spo2Shown = this.displayHold.updateSpO2Hold(
       this.measurements.spo2,
       spo2UiReady && this.measurements.spo2 >= 70 && this.measurements.spo2 <= 100,
     );
@@ -634,7 +633,7 @@ export class VitalSignsProcessor {
             ? "VALID"
             : "REQUIRES_CALIBRATION";
 
-    const bpShown = this.displaySmoothing.updateBPHold(
+    const bpShown = this.displayHold.updateBPHold(
       this.measurements.systolicPressure,
       this.measurements.diastolicPressure,
       bpUiReady && this.measurements.systolicPressure > 0 && this.measurements.diastolicPressure > 0,
@@ -1033,7 +1032,7 @@ export class VitalSignsProcessor {
     this.lastBpCalibrationWeight = 0;
     this.lastBpPressureQuality = 1;
     this.lastPpgPerfusionIndex = 0;
-    this.displaySmoothing.reset();
+    this.displayHold.reset();
     this.isCalibrating = false;
     this.calibrationSamples = 0;
     this.arrhythmiaProcessor.reset();
