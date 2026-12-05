@@ -179,6 +179,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   });
 
   const sweepPulseRef = useRef(0);
+  // Contador de frames elegibles para dormir el raster: la escena vacía es
+  // pixel-estática, pero las EMA visuales (alpha/morph/ripple) necesitan ~1.5 s
+  // para asentarse antes de congelar el último frame idéntico.
+  const idleSettleRef = useRef(0);
   const lastPeakTimeRef = useRef(0);
   const lastPeakProcessedRef = useRef(0);
   const arrActiveUntilRef = useRef(0);
@@ -308,6 +312,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
       contactState, acquisitionStatus, diagnostics, getPreviewVideo,
     };
+    // Cualquier prop nueva puede cambiar píxeles: despierta el raster dormido.
+    idleSettleRef.current = 0;
 
     if (rrIntervals && rrIntervals.length >= 2) {
       const last = rrIntervals[rrIntervals.length - 1];
@@ -441,6 +447,12 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     return () => media.removeEventListener('change', update);
   }, []);
 
+  // Cambios de vista o de modo de análisis invalidan el frame dormido: el
+  // siguiente RAF vuelve a rasterizar antes de poder volver a dormir.
+  useEffect(() => {
+    idleSettleRef.current = 0;
+  }, [viewport.windowMs, viewport.inspecting, viewport.annotations, viewport.focus, hybrid, analysisMode]);
+
   const recomputeLayout = useCallback(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -467,6 +479,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
     layoutRef.current = computeMonitorLayout(cssW, cssH, getSafeAreaBottom(), viewportRef.current.focus);
     setLayoutUi(layoutRef.current);
+    // Un nuevo layout cambia el encuadre pintado: fuerza un frame de dibujo.
+    idleSettleRef.current = 0;
   }, [viewportRef]);
 
   useLayoutEffect(() => {
@@ -545,6 +559,30 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const now = rafTimestamp + (clockOffsetRef.current ?? initialClockOffset);
 
       const p = propsRef.current;
+
+      // Sueño del raster: sin monitoreo, sin inspección y sin NINGUNA fuente de
+      // datos en pantalla (onda, ECG, tendencia), el frame es pixel-estático.
+      // Antes de congelar se rasterizan ~3 s de asentamiento (EMA visuales);
+      // después el RAF sólo reevalúa este predicado cada frame, así que el
+      // primer dato nuevo despierta el dibujo en un frame. Antes la escena
+      // vacía se rasterizaba a 30 fps de forma permanente: calor, batería y
+      // presión de GC que derivaban en throttling y trabas de gama media.
+      const sceneIdle =
+        !p.isMonitoring &&
+        !viewportRef.current.inspection &&
+        !hasSamplesRef.current &&
+        bpmTrendRef.current.length < 2 &&
+        (ecgBufferRef.current?.getPointsCount() ?? 0) < 2;
+      if (sceneIdle) {
+        idleSettleRef.current += 1;
+        if (idleSettleRef.current > 90) {
+          animationRef.current = requestAnimationFrame(render);
+          return;
+        }
+      } else {
+        idleSettleRef.current = 0;
+      }
+
       const fingerOn = p.isFingerDetected;
       const preserve = p.preserveResults;
       const targetBpm = !fingerOn && !preserve ? 0 : Math.max(0, p.bpm ?? 0);

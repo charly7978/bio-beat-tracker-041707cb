@@ -7,6 +7,14 @@ import { cachedGradient } from './gradientCache';
 
 export const FONT_MONO = '"SF Mono", Consolas, "Roboto Mono", monospace';
 
+/**
+ * Pool de coordenadas de onda reutilizadas entre frames. `drawSignal` consume
+ * el array de forma síncrona (trazado 2D/3D y fiduciales) y nunca retiene
+ * referencias, así que los objetos pueden reciclarse: antes se allocaban
+ * cientos por frame (~30 fps) presionando al GC de gama media.
+ */
+const WAVE_COORDS_POOL: { x: number; y: number; isArr: boolean; val: number; breakBefore?: boolean }[] = [];
+
 export const COLORS = {
   // Paleta de MONITOR CLÍNICO: negro azulado profundo + fósforo verde para la
   // señal (HR), cian para SpO₂, ámbar para PA y rojo reservado a alarma.
@@ -917,7 +925,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ? (observedStrength < 0 ? 0 : observedStrength > 1 ? 1 : observedStrength)
     : 0.5; // Default amplitude during warmup so we can see finger contact immediately
   const midValue = (stats.max + stats.min) / 2;
-  const coords: { x: number; y: number; isArr: boolean; val: number; breakBefore?: boolean }[] = [];
+  const coords = WAVE_COORDS_POOL;
+  let coordCount = 0;
   for (let i = 0; i < points.length; i++) {
     const pt = points[i];
     const age = endMs - pt.time - VISUAL_DELAY_MS;
@@ -925,14 +934,25 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     const x = plot.x + plot.w - (age * plot.w / windowMs);
     if (x < plot.x || x > plot.x + plot.w) continue;
     const honestValue = midValue + (pt.value - midValue) * strength;
-    
+
     // Mapeo normalizado [0..1] para aplicar la transformación de subida/bajada no lineal
     const pct = Math.max(0, Math.min(1, (honestValue - stats.min) / safeRange));
     const transformedPct = Math.pow(pct, CARDIAC_WAVE_CONFIG.WAVE_SHARPNESS_EXPONENT);
     const y = plot.y + wavePadTop + (1 - transformedPct) * waveH;
-    
-    coords.push({ x, y, isArr: pt.isArrhythmia, val: pt.value, breakBefore: pt.breakBefore });
+
+    let c = coords[coordCount];
+    if (!c) {
+      c = { x: 0, y: 0, isArr: false, val: 0 };
+      coords[coordCount] = c;
+    }
+    c.x = x;
+    c.y = y;
+    c.isArr = pt.isArrhythmia;
+    c.val = pt.value;
+    c.breakBefore = pt.breakBefore;
+    coordCount++;
   }
+  coords.length = coordCount;
 
   if (coords.length < 2) return;
 

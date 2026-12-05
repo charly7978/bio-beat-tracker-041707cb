@@ -81,7 +81,16 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
     ? [ancestor]
     : (dev ? ['https://lovable.dev', 'http://localhost:3000'] : ['https://lovable.dev']);
   const TIMEOUT = 2000;
-  const newId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+  let requestSeq = 0;
+  const newId = () => {
+    // ID único por página para correlacionar petición/respuesta del broker:
+    // basta unicidad local, pero se prefiere el PRNG del sistema cuando existe.
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    requestSeq += 1;
+    return `${Date.now().toString(36)}-${requestSeq.toString(36)}-${Math.floor(performance.now() * 1000).toString(36)}`;
+  };
 
   const request = (type: BrokerRequestType, key: string, value?: string): Promise<BrokerReply | null> =>
     new Promise((resolve) => {
