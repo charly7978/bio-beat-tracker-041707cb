@@ -865,6 +865,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       opticalSignalVerified,
       emittedPeak,
       nowT,
+      heartBeatResult.rrData?.lastPeakTime,
     );
 
     if (emittedPeak) {

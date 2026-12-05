@@ -675,6 +675,9 @@ const PREVIEW_D_NEAR_OPEN = 0.14;    // borde cercano con colocación óptima (a
 const PREVIEW_D_NEAR_CLOSED = 0.60;  // borde cercano sin contacto (plegada, más al fondo)
 const PREVIEW_HALF_W_OPEN = 0.68;    // semiancho vs plot.w con colocación óptima
 const PREVIEW_HALF_W_CLOSED = 0.12;  // semiancho vs plot.w sin contacto
+// Ventana ampliada mientras se coloca el dedo: llega casi al borde del observador.
+const PREVIEW_D_NEAR_STAGE = 0.012;
+const PREVIEW_STAGE_NEAR_FILL = 0.485; // semiancho en pantalla del borde cercano vs plot.w
 /** Cuatro esquinas de la ventana proyectadas sobre el piso en perspectiva. */
 export interface FloorPreviewQuad {
   nearLeft: ProjPoint;
@@ -712,15 +715,21 @@ export interface FloorPreviewGeometry {
 export function computeFloorPreviewGeometry(
   state: PpgRenderState,
   size: number,
+  stage = 0,
 ): FloorPreviewGeometry {
   const proj = makeProjector(state);
   const { plot } = state.layout;
   const open = clamp(size, 0, 1);
-  const dNear = PREVIEW_D_NEAR_CLOSED + (PREVIEW_D_NEAR_OPEN - PREVIEW_D_NEAR_CLOSED) * open;
+  const staged = clamp(stage, 0, 1);
+  const dOpen = PREVIEW_D_NEAR_CLOSED + (PREVIEW_D_NEAR_OPEN - PREVIEW_D_NEAR_CLOSED) * open;
+  const dNear = dOpen + (PREVIEW_D_NEAR_STAGE - dOpen) * staged;
   const zRange = proj.zFar - proj.zNear;
   const zn = proj.zNear + dNear * zRange;
   const zf = proj.zNear + PREVIEW_D_FAR * zRange;
-  const halfFrac = PREVIEW_HALF_W_CLOSED + (PREVIEW_HALF_W_OPEN - PREVIEW_HALF_W_CLOSED) * open;
+  const halfOpen = PREVIEW_HALF_W_CLOSED + (PREVIEW_HALF_W_OPEN - PREVIEW_HALF_W_CLOSED) * open;
+  // Ampliada, el borde cercano ocupa casi todo el ancho sin salir del monitor.
+  const halfStage = PREVIEW_STAGE_NEAR_FILL / proj.scaleAt(PREVIEW_D_NEAR_STAGE);
+  const halfFrac = halfOpen + (halfStage - halfOpen) * staged;
   const halfW = plot.w * halfFrac;
   const quad: FloorPreviewQuad = {
     nearLeft: proj.floorPoint(-halfW, zn),
@@ -838,6 +847,11 @@ export interface PreviewWellAnim {
   silhouette?: FingerSilhouette | null;
   /** Envolvente del mismo pico real para la escala y el brillo [0..1]. */
   beatPulse?: number;
+  /** Ampliación de colocación [0..1]: la ventana ocupa el monitor mientras se apoya el dedo. */
+  stage?: number;
+  /** Onda de seguimiento del ritmo medido: avance y opacidad [0..1]. */
+  ripple?: number;
+  rippleAlpha?: number;
 }
 
 /**
@@ -953,10 +967,10 @@ export function blendFingerProfiles(
 // contractilidad del corazón.
 
 /** Envolvente temporal sin oscilador: existe únicamente tras un pico recibido. */
-export function previewBeatEnvelope(frameMs: number, detectedAtMs: number): number {
+export function previewBeatEnvelope(frameMs: number, detectedAtMs: number, durationMs = 230): number {
   const elapsed = frameMs - detectedAtMs;
-  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 230) return 0;
-  const remaining = 1 - elapsed / 230;
+  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed >= durationMs) return 0;
+  const remaining = 1 - elapsed / durationMs;
   return remaining * remaining;
 }
 
@@ -1429,7 +1443,8 @@ export function buildPreviewWellScene(
     silhouette && morph > 0.001
       ? blendFingerProfiles(ANATOMICAL_PROFILE, silhouetteFingerProfile(silhouette), morph)
       : ANATOMICAL_PROFILE;
-  const geo = computeFloorPreviewGeometry(state, expansion);
+  const stage = clamp(anim?.stage ?? 0, 0, 1);
+  const geo = computeFloorPreviewGeometry(state, expansion, stage);
   const isOptimal = view.phase === 'LOCKED';
   const palette = {
     tint: isOptimal ? C.signal : evidence ? '125, 215, 240' : '150, 175, 188',
@@ -1442,10 +1457,16 @@ export function buildPreviewWellScene(
     rawBeat, strength, p.quality ?? 0, ready, state.reducedMotion === true,
   );
   const beatProgress = rawBeat > 0 && ready ? 1 - Math.sqrt(rawBeat) : 0;
+  // La onda de seguimiento comparte las compuertas del destello: señal
+  // verificada, fuerza óptica real y sin movimiento reducido.
+  const rippleAlpha = ready && state.reducedMotion !== true
+    ? clamp(anim?.rippleAlpha ?? 0, 0, 1) * strength * (0.45 + 0.55 * clamp((p.quality ?? 0) / 100, 0, 1))
+    : 0;
+  const ripple = clamp(anim?.ripple ?? 0, 0, 1);
   return {
     hasVideo, evidence, alpha, view, expansion, morph, silhouette, profile,
     geo, palette, isOptimal, plot: state.layout.plot, hasFeedback: !!state.layout.feedback,
-    beatPulse, beatProgress,
+    beatPulse, beatProgress, stage, ripple, rippleAlpha,
   };
 }
 
@@ -1749,6 +1770,31 @@ export function drawPreviewWell3D(
     strokeFinger();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
+    ctx.restore();
+  }
+
+  // 5c) Onda de seguimiento: nace en la yema en el instante real del pico y
+  // llega al borde cuando el ritmo medido espera el próximo latido. Si ese
+  // latido se demora, se apaga: nunca anuncia un latido que no se midió.
+  if (resolved.rippleAlpha > 0.003) {
+    const vPulp = profile.vTop + 0.42 * (profile.vBottom - profile.vTop);
+    const zPulp = quad.zn + (1 - vPulp) * (quad.zf - quad.zn);
+    const center = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, zPulp);
+    const rx = quad.halfW * center.scale * (0.12 + 0.88 * resolved.ripple);
+    const foreshorten = clamp(
+      (nearY - farY) / Math.max(1, quad.nearRight.x - quad.nearLeft.x), 0.2, 1,
+    );
+    ctx.save();
+    traceFinger();
+    clipFinger();
+    ctx.beginPath();
+    ctx.ellipse(center.x, center.y, rx, rx * foreshorten, 0, 0, Math.PI * 2);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = `rgba(146, 204, 225, ${(0.10 * resolved.rippleAlpha).toFixed(3)})`;
+    ctx.stroke();
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = `rgba(214, 242, 248, ${(0.5 * resolved.rippleAlpha).toFixed(3)})`;
+    ctx.stroke();
     ctx.restore();
   }
 
