@@ -17,6 +17,40 @@ import { AIAnalysisModal } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a93
 | `analysis` | string | `—` |
 | `onClose` | function | `—` |
 
+### AcquisitionBroker
+
+```ts
+import { AcquisitionBroker } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
+### AcquisitionLabPanel
+
+```ts
+import { AcquisitionLabPanel } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
+**Props:**
+
+| Prop | Type | Default |
+|---|---|---|
+| `isMonitoring` | boolean | `—` |
+| `isRecording` | boolean | `—` |
+| `completed` | any | `—` |
+| `onStart` | function | `—` |
+| `onStop` | function | `—` |
+
+### AcquisitionReasoner
+
+```ts
+import { AcquisitionReasoner } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
+### AcquisitionTraceRecorder
+
+```ts
+import { AcquisitionTraceRecorder } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
 ### ActionButtons
 
 ```ts
@@ -28,6 +62,7 @@ import { ActionButtons } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-
 | Prop | Type | Default |
 |---|---|---|
 | `isMonitoring` | boolean | `—` |
+| `isLabCapture` | boolean | `—` |
 | `onStartMeasurement` | function | `—` |
 | `onOpenStabilization` | function | `—` |
 | `onReset` | function | `—` |
@@ -61,6 +96,18 @@ import { BandpassFilter } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933
 ```ts
 import { BesselFilter } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
 ```
+
+### BioMindAssistant
+
+```ts
+import { BioMindAssistant } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
+**Props:**
+
+| Prop | Type | Default |
+|---|---|---|
+| `signal` | any | `—` |
 
 ### BloodPressureProcessor
 
@@ -169,6 +216,18 @@ import { ElgendiPeakDetector } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85
 import { EmailAuthForm } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
 ```
 
+### FacePulseChannel
+
+```ts
+import { FacePulseChannel } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
+### FacePulseSettings
+
+```ts
+import { FacePulseSettings } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
 ### FingerExposureRecovery
 
 ```ts
@@ -205,6 +264,12 @@ import { HealthRiskAnalyzer } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-
 import { HeartBeatProcessor } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
 ```
 
+### IntegritySentinel
+
+```ts
+import { IntegritySentinel } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
 ### MeasurementWindowValidator
 
 ```ts
@@ -224,6 +289,7 @@ import { MonitorControls } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a93
 | `viewport` | any | `—` |
 | `layout` | any | `—` |
 | `quality` | number | `—` |
+| `signalVerified` | boolean | `—` |
 | `isMonitoring` | boolean | `—` |
 | `hasSamples` | boolean | `—` |
 | `hybrid` | boolean | `—` |
@@ -324,9 +390,20 @@ import { PressureCoach } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-
 
 | Prop | Type | Default |
 |---|---|---|
-| `evidence` | any | `—` |
-| `isMonitoring` | boolean | `—` |
-| `srOnly` | boolean | `false` |
+| `instruction` | string | `—` |
+| `detail` | string | `—` |
+
+### PreviewStage
+
+```ts
+import { PreviewStage } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
+### PulseFeedbackTracker
+
+```ts
+import { PulseFeedbackTracker } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
 
 ### PulseIndicator
 
@@ -363,6 +440,7 @@ import { ResultsModal } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-f
 | `isAnalyzing` | boolean | `—` |
 | `onClose` | function | `—` |
 | `onAnalyzeAI` | function | `—` |
+| `integritySnapshot` | any | `—` |
 
 ### RingF32
 
@@ -432,7 +510,7 @@ import { SignalStabilizationScreen } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d86
 |---|---|---|
 | `subscribe` | function | `—` |
 | `isMonitoring` | boolean | `—` |
-| `onStart` | function | `—` |
+| `laboratory` | any | `—` |
 | `onClose` | function | `—` |
 
 ### SpO2Calculator

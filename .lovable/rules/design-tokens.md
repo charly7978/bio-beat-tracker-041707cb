@@ -40,7 +40,8 @@ Apply with any color utility: `bg-<name>`, `text-<name>`, `border-<name>`, `ring
 | `instrument-ink` | `--instrument-ink` |
 | `instrument-muted` | `--instrument-muted` |
 | `instrument-accent` | `--instrument-accent` |
-| `feedback-accent` | `--feedback-accent` |
+| `feedback-icon` | `--feedback-icon` |
+| `feedback-surface` | `--feedback-surface` |
 | `glass-edge` | `--glass-edge` |
 
 ## Typography
