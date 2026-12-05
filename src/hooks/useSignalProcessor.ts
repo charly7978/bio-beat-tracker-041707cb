@@ -66,6 +66,16 @@ export const useSignalProcessor = () => {
 
   // Single-instance lifecycle guard.
   const initializationState = useRef<'IDLE' | 'INITIALIZING' | 'READY' | 'ERROR'>('IDLE');
+  // Un fallo del Worker no puede dejar la sesión en un estado "activa pero
+  // muda". La recuperación conserva la sesión y solo reinicia el consumidor
+  // DSP; el frame más reciente vuelve a entrar por la cola acotada.
+  const workerRecoveryTimerRef = useRef<number | null>(null);
+  const workerRecoveryAttemptsRef = useRef(0);
+  const recoverWorkerRef = useRef<(reason: string) => void>(() => undefined);
+  const workerInitTimerRef = useRef<number | null>(null);
+  const processingGapCallbackRef = useRef<(() => void) | null>(null);
+  const lastFrameSentAtRef = useRef(0);
+  const lastFrameAckAtRef = useRef(0);
 
   // El Worker DSP (~253 kB de bundle) se crea bajo demanda en el primer
   // startProcessing: antes se instanciaba en el mount aunque la cámara
@@ -76,13 +86,41 @@ export const useSignalProcessor = () => {
     }
 
     initializationState.current = 'INITIALIZING';
-
     try {
       // Instanciar el Web Worker compatible con Vite y TypeScript
-      workerRef.current = new Worker(
+      const worker = new Worker(
         new URL('../workers/ppgSignal.worker.ts', import.meta.url),
         { type: 'module' }
       );
+      workerRef.current = worker;
+
+      const scheduleWorkerRecovery = (reason: string) => {
+        if (!isProcessingRef.current || workerRecoveryTimerRef.current !== null) return;
+
+        try { processingGapCallbackRef.current?.(); } catch { /* la recuperación no puede quedar bloqueada por la UI */ }
+
+        if (workerInitTimerRef.current !== null) {
+          clearTimeout(workerInitTimerRef.current);
+          workerInitTimerRef.current = null;
+        }
+
+        // Invalidar primero la instancia fallida para que cualquier mensaje
+        // tardío no pueda contaminar la nueva sesión del DSP.
+        if (workerRef.current === worker) workerRef.current = null;
+        pendingFrameRef.current = null;
+        frameInFlightRef.current = false;
+        initializationState.current = 'IDLE';
+        worker.terminate();
+
+        const attempt = workerRecoveryAttemptsRef.current++;
+        const delayMs = Math.min(2000, 100 * (2 ** Math.min(attempt, 4)));
+        log.warn(`PPG Worker recovery scheduled (${reason}) in ${delayMs}ms`);
+        workerRecoveryTimerRef.current = window.setTimeout(() => {
+          workerRecoveryTimerRef.current = null;
+          if (isProcessingRef.current) ensureWorker();
+        }, delayMs);
+      };
+      recoverWorkerRef.current = scheduleWorkerRecovery;
 
       const postFrame = (frame: PendingPpgFrame) => {
         const worker = workerRef.current;
@@ -93,6 +131,7 @@ export const useSignalProcessor = () => {
         ) return;
 
         frameInFlightRef.current = true;
+        lastFrameSentAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
         try {
           const buffer = frame.imageData.data.buffer;
           worker.postMessage({
@@ -118,16 +157,22 @@ export const useSignalProcessor = () => {
         }
       };
 
-      workerRef.current.onmessage = (event: MessageEvent) => {
+      worker.onmessage = (event: MessageEvent) => {
+        if (workerRef.current !== worker) return;
         const { type, data } = event.data;
 
         if (type === 'initialized') {
           initializationState.current = 'READY';
+          if (workerInitTimerRef.current !== null) {
+            clearTimeout(workerInitTimerRef.current);
+            workerInitTimerRef.current = null;
+          }
           if (isProcessingRef.current) {
             workerRef.current?.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
           }
         } else if (type === 'signalReady') {
           if (initializationState.current !== 'READY') return;
+          workerRecoveryAttemptsRef.current = 0;
           const { signal, rgbStats, backpressureState } = data;
 
           // Actualizar las caches de telemetría.
@@ -167,6 +212,7 @@ export const useSignalProcessor = () => {
           }
         } else if (type === 'frameProcessed') {
           // ACK separado del payload: libera exactamente una imagen por captura.
+          lastFrameAckAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
           releaseFrameAndFlushLatest();
           if (data) acquisitionLabListener.current?.(data as AcquisitionLabMessage);
         } else if (type === 'acquisitionLabEvent') {
@@ -187,15 +233,30 @@ export const useSignalProcessor = () => {
         }
       };
 
-      workerRef.current.onerror = (event) => {
-        pendingFrameRef.current = null;
-        frameInFlightRef.current = false;
-        initializationState.current = 'ERROR';
+      worker.onerror = (event) => {
+        if (workerRef.current !== worker) return;
         log.error('PPG Web Worker crashed:', event.message);
+        scheduleWorkerRecovery(event.message || 'error');
+      };
+      worker.onmessageerror = () => {
+        if (workerRef.current !== worker) return;
+        log.error('PPG Web Worker message deserialization failed');
+        scheduleWorkerRecovery('messageerror');
       };
 
+      workerInitTimerRef.current = window.setTimeout(() => {
+        workerInitTimerRef.current = null;
+        if (
+          isProcessingRef.current &&
+          workerRef.current === worker &&
+          initializationState.current === 'INITIALIZING'
+        ) {
+          scheduleWorkerRecovery('initialization-timeout');
+        }
+      }, 5000);
+
       // Inicializar el procesador dentro del worker
-      workerRef.current.postMessage({
+      worker.postMessage({
         type: 'init',
         data: {
           backpressureConfig: loadBackpressureConfig()
@@ -203,12 +264,30 @@ export const useSignalProcessor = () => {
       });
     } catch (e) {
       log.error('Failed to initialize PPG Web Worker:', e);
-      initializationState.current = 'ERROR';
+      if (workerInitTimerRef.current !== null) {
+        clearTimeout(workerInitTimerRef.current);
+        workerInitTimerRef.current = null;
+      }
+      initializationState.current = 'IDLE';
+      if (isProcessingRef.current && workerRecoveryTimerRef.current === null) {
+        workerRecoveryTimerRef.current = window.setTimeout(() => {
+          workerRecoveryTimerRef.current = null;
+          if (isProcessingRef.current) ensureWorker();
+        }, 250);
+      }
     }
   }, []);
 
   // Al desmontar el hook, liberar el Worker si existe.
   useEffect(() => () => {
+    if (workerRecoveryTimerRef.current !== null) {
+      clearTimeout(workerRecoveryTimerRef.current);
+      workerRecoveryTimerRef.current = null;
+    }
+    if (workerInitTimerRef.current !== null) {
+      clearTimeout(workerInitTimerRef.current);
+      workerInitTimerRef.current = null;
+    }
     pendingFrameRef.current = null;
     frameInFlightRef.current = false;
     if (workerRef.current) {
@@ -217,6 +296,23 @@ export const useSignalProcessor = () => {
     }
     initializationState.current = 'IDLE';
   }, []);
+
+  // Detecta un Worker que no lanza error pero deja una imagen sin ACK. Sin
+  // este guard, la cola queda bloqueada en `frameInFlight` y la sesión sigue
+  // abierta sin medir.
+  useEffect(() => {
+    if (!isProcessing) return;
+    const watchdog = window.setInterval(() => {
+      if (!isProcessingRef.current || !workerRef.current) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (!frameInFlightRef.current) return;
+      const lastProgress = Math.max(lastFrameAckAtRef.current, lastFrameSentAtRef.current);
+      if (lastProgress > 0 && now - lastProgress > 5000) {
+        recoverWorkerRef.current('watchdog-timeout');
+      }
+    }, 1000);
+    return () => clearInterval(watchdog);
+  }, [isProcessing]);
 
   // Listener de movimiento en el hilo principal
   useEffect(() => {
@@ -271,13 +367,17 @@ export const useSignalProcessor = () => {
   }, [isProcessing]);
 
   const startProcessing = useCallback(() => {
-    ensureWorker();
-    if (!workerRef.current || initializationState.current === 'ERROR' || isProcessingRef.current) return;
+    if (isProcessingRef.current) return;
     pendingFrameRef.current = null;
     isProcessingRef.current = true;
+    workerRecoveryAttemptsRef.current = 0;
+    lastFrameSentAtRef.current = 0;
+    lastFrameAckAtRef.current = 0;
     setIsProcessing(true);
-    if (initializationState.current === 'READY') {
-      workerRef.current.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
+    ensureWorker();
+    const worker = workerRef.current;
+    if (worker && initializationState.current === 'READY') {
+      worker.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
     }
   }, [ensureWorker]);
 
@@ -298,12 +398,18 @@ export const useSignalProcessor = () => {
   }, []);
 
   const stopProcessing = useCallback(() => {
-    if (!workerRef.current) {
-      return;
-    }
     isProcessingRef.current = false;
     pendingFrameRef.current = null;
-    workerRef.current.postMessage({ type: 'stop' });
+    if (workerRecoveryTimerRef.current !== null) {
+      clearTimeout(workerRecoveryTimerRef.current);
+      workerRecoveryTimerRef.current = null;
+    }
+    if (workerInitTimerRef.current !== null) {
+      clearTimeout(workerInitTimerRef.current);
+      workerInitTimerRef.current = null;
+    }
+    workerRecoveryAttemptsRef.current = 0;
+    if (workerRef.current) workerRef.current.postMessage({ type: 'stop' });
     setIsProcessing(false);
     setLastSignal(null);
     lastUiPushRef.current = 0;
@@ -327,6 +433,7 @@ export const useSignalProcessor = () => {
     }
 
     frameInFlightRef.current = true;
+    lastFrameSentAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
       // Transferir el ArrayBuffer de píxeles sin copiar.
       const buffer = imageData.data.buffer;
@@ -380,6 +487,10 @@ export const useSignalProcessor = () => {
     realtimeCbRef.current = cb;
   }, []);
 
+  const setProcessingGapCallback = useCallback((cb: (() => void) | null) => {
+    processingGapCallbackRef.current = cb;
+  }, []);
+
   return {
     isProcessing,
     lastSignal,
@@ -395,6 +506,7 @@ export const useSignalProcessor = () => {
     setBackpressureConfig,
     setCameraRuntimeHints,
     setSignalCallback,
+    setProcessingGapCallback,
   };
 };
 

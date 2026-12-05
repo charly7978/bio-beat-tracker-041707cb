@@ -1,4 +1,4 @@
-import { useRef, useEffect, forwardRef, useImperativeHandle } from "react";
+import { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
 import { createLogger } from "@/utils/logger";
 import { clamp } from "@/utils/math";
 import { Camera } from '@capacitor/camera';
@@ -222,6 +222,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   ref
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [cameraRestartToken, setCameraRestartToken] = useState(0);
 
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -307,6 +308,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     const generation = ++cameraGenerationRef.current;
     const abort = new AbortController();
     const ownsCamera = () => cameraGenerationRef.current === generation && !abort.signal.aborted;
+    let detachTrackEnded: () => void = () => undefined;
 
     const stopCamera = () => {
       const recovery = exposureRecoveryRef.current;
@@ -463,6 +465,19 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
         const track = stream.getVideoTracks()[0];
         if (track) {
+          const trackWithEvents = track as MediaStreamTrack & {
+            addEventListener?: (type: string, listener: EventListener) => void;
+            removeEventListener?: (type: string, listener: EventListener) => void;
+          };
+          const onTrackEnded: EventListener = () => {
+            if (!ownsCamera()) return;
+            log.warn('La pista de cámara terminó durante la medición; reintentando adquisición');
+            setCameraRestartToken(value => value + 1);
+          };
+          if (typeof trackWithEvents.addEventListener === 'function') {
+            trackWithEvents.addEventListener('ended', onTrackEnded);
+            detachTrackEnded = () => trackWithEvents.removeEventListener?.('ended', onTrackEnded);
+          }
           let torch = { active: false, verified: false };
           await exposureRecoveryRef.current.resumeAcquisition(track, async (isCurrent, markChange) => {
             await stabilizeTrack(track, isCurrent, markChange, { ledger, phase: 'stabilize' });
@@ -516,6 +531,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     if (isMonitoring) void startCamera();
     else void stopCamera();
     const releaseCamera = () => {
+      detachTrackEnded();
       if (cameraGenerationRef.current === generation) {
         cameraGenerationRef.current++;
         void stopCamera();
@@ -525,7 +541,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       abort.abort();
       releaseCamera();
     };
-  }, [isMonitoring, onStreamReady]);
+  }, [isMonitoring, onStreamReady, cameraRestartToken]);
 
   return (
     <>

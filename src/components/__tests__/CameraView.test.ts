@@ -19,6 +19,7 @@ function camera(options: { ignore?: (entry: Controls) => boolean; reject?: (entr
     iso: 120, exposureTime: 15, colorTemperature: 5100, focusDistance: 5, frameRate: 30,
   };
   const calls: Controls[] = [];
+  const trackListeners = new Map<string, Set<EventListener>>();
   const track = {
     readyState: 'live',
     getSettings: () => ({ ...settings }),
@@ -45,12 +46,26 @@ function camera(options: { ignore?: (entry: Controls) => boolean; reject?: (entr
       if (entry.whiteBalanceMode === 'manual') settings.colorTemperature = 2000;
       Object.assign(settings, entry);
     }),
+    addEventListener: (type: string, listener: EventListener) => {
+      const listeners = trackListeners.get(type) ?? new Set<EventListener>();
+      listeners.add(listener);
+      trackListeners.set(type, listeners);
+    },
+    removeEventListener: (type: string, listener: EventListener) => {
+      trackListeners.get(type)?.delete(listener);
+    },
     stop: vi.fn(() => { track.readyState = 'ended'; }),
   };
   const stream = {
     getVideoTracks: () => [track], getTracks: () => [track],
   } as unknown as MediaStream;
-  return { track, stream, calls, settings };
+  return {
+    track,
+    stream,
+    calls,
+    settings,
+    emitTrackEvent: (type: string) => trackListeners.get(type)?.forEach(listener => listener(new Event(type))),
+  };
 }
 
 const roots = new Set<Root>();
@@ -256,5 +271,22 @@ describe('CameraView: controles y ciclo de adquisición', () => {
     expect(current.track.stop).not.toHaveBeenCalled();
     expect(h.ref.current?.getVideoElement()?.srcObject).toBe(current.stream);
     expect(h.ready).toHaveBeenCalledOnce();
+  });
+
+  it('reabre la cámara si Android termina la pista durante una sesión activa', async () => {
+    const first = camera();
+    const second = camera();
+    const getUserMedia = vi.fn()
+      .mockResolvedValueOnce(first.stream)
+      .mockResolvedValueOnce(second.stream);
+    const h = await renderCamera(getUserMedia);
+
+    act(() => { first.emitTrackEvent('ended'); });
+    await act(flush);
+
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(h.ready).toHaveBeenCalledTimes(2);
+    expect(h.ref.current?.getVideoElement()?.srcObject).toBe(second.stream);
+    expect(second.track.stop).not.toHaveBeenCalled();
   });
 });

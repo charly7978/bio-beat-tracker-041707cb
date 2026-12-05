@@ -32,10 +32,10 @@ export const PREVIEW_FEEDBACK = {
   maxPeakAgeMs: 1500,
   stage: {
     /** Tiempo sostenido de captura antes de replegar la ventana. */
-    retractAfterMs: 500,
+    retractAfterMs: 220,
     /** Tiempo sostenido de colocación antes de volver a ampliarla. */
-    expandAfterMs: 700,
-    tauMs: 260,
+    expandAfterMs: 260,
+    tauMs: 150,
   },
 } as const;
 

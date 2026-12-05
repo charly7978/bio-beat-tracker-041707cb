@@ -30,7 +30,7 @@ import {
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
-import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
+import { deriveWellPlacementStatus, type WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
 import { PreviewStage, PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
@@ -92,6 +92,8 @@ export interface LivePreviewPlacement {
   previewOptics?: NonNullable<PpgRenderProps['diagnostics']>['previewOptics'];
   contactState?: string;
   isFingerDetected?: boolean;
+  /** Reloj monotónico de la evidencia que alimenta la guía. */
+  updatedAtMs?: number;
 }
 
 export interface PPGSignalMeterHandle {
@@ -271,7 +273,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
     },
     updatePreviewPlacement: (placement) => {
-      previewPlacementRef.current = placement;
+      const suppliedAtMs = placement.updatedAtMs;
+      const updatedAtMs = typeof suppliedAtMs === 'number' && Number.isFinite(suppliedAtMs)
+        ? suppliedAtMs
+        : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      const previous = previewPlacementRef.current;
+      // Una recuperación de Worker/cámara puede dejar mensajes viejos en
+      // tránsito. La guía nunca debe retroceder a una posición anterior.
+      if (previous && Number.isFinite(previous.updatedAtMs)
+        && updatedAtMs < (previous.updatedAtMs as number)) return;
+      previewPlacementRef.current = { ...placement, updatedAtMs };
     },
     clearBuffer: () => {
       dataBufferRef.current?.clear();
@@ -614,7 +625,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       waveVisibilityRef.current = { strength: signalStrengthNow, traceRevealed: traceRevealedRef.current };
       const threeDState = usePpg3dSettings.getState();
 
-      const livePlacement = p.isMonitoring ? previewPlacementRef.current : null;
+      const previewPlacement = previewPlacementRef.current;
+      const previewPlacementAge = previewPlacement && Number.isFinite(previewPlacement.updatedAtMs)
+        // `updatedAtMs` y `rafTimestamp` viven en performance.now(); `now`
+        // abajo está convertido a reloj de pared para las marcas del canvas.
+        ? Math.max(0, rafTimestamp - (previewPlacement.updatedAtMs as number))
+        : Number.POSITIVE_INFINITY;
+      // Se tolera un microcorte, pero no se conserva evidencia vieja durante
+      // una caída real del pipeline. Al vencer el TTL la guía vuelve a buscar
+      // señal hasta recibir una observación nueva del mismo stream.
+      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 450
+        ? previewPlacement
+        : null;
       const liveDiagnostics: PpgRenderProps['diagnostics'] = livePlacement
         ? {
             ...p.diagnostics,
@@ -625,7 +647,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
             previewOptics: livePlacement.previewOptics ?? p.diagnostics?.previewOptics,
           }
-        : p.diagnostics;
+        : previewPlacement && p.isMonitoring && previewPlacementAge > 450
+          ? {
+              ...p.diagnostics,
+              placementEvidence: undefined,
+              placementCorrection: undefined,
+              opticalSignalVerified: false,
+              acquisitionStage: 'SEARCHING',
+              acquisitionProgress: 0,
+            }
+          : p.diagnostics;
       const liveContactState = livePlacement?.contactState ?? p.contactState;
       const liveFingerOn = livePlacement?.isFingerDetected ?? fingerOn;
 
@@ -768,18 +799,34 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           anim.morph = targetMorph;
           anim.init = true;
         }
-        anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 200));
-        anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 150));
-        anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 220));
+        // La guía debe seguir al dedo en el mismo gesto que actualiza la
+        // evidencia. Estas constantes sólo afectan presentación; la señal y
+        // sus gates continúan gobernados por el pipeline de medición.
+        anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 160));
+        anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 100));
+        anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 120));
       }
 
-      // Escena ÚNICA: la misma evidencia → vista → geometría alimentan el pozo y
-      // su texto. Se construye ANTES de la onda para que `sweepPulse` no cambie
-      // a mitad del frame (antes el zócalo recalculaba la escena ya decayído).
-      // Ampliada mientras se apoya o corrige el dedo (fase del cuadro anterior);
-      // se repliega cuando la señal ya se está capturando.
-      const placingPhase = previewStatusRef.current?.phase;
-      const placing = p.isMonitoring && hasVideo && (placingPhase === 'SEARCH' || placingPhase === 'ALIGN');
+      // La fase se deriva de la evidencia VIGENTE, no del estado React del
+      // cuadro anterior. React queda para el texto accesible; la coordinación
+      // visual de la guía no puede esperar a un render asíncrono.
+      const liveStatus = deriveWellPlacementStatus({
+        evidence: renderState.props.diagnostics?.placementEvidence,
+        opticalSignalVerified: renderState.props.diagnostics?.opticalSignalVerified,
+        placementCorrection: renderState.props.diagnostics?.placementCorrection
+          ?? (renderState.props.diagnostics?.placementEvidence?.offset
+            ? {
+                u: renderState.props.diagnostics.placementEvidence.offset.x,
+                v: renderState.props.diagnostics.placementEvidence.offset.y,
+              }
+            : undefined),
+        isMonitoring: p.isMonitoring,
+        hasVideo,
+      });
+      // Ampliada mientras se apoya o corrige el dedo; se repliega cuando la
+      // señal ya se está capturando. La histéresis sigue perteneciendo a
+      // PreviewStage, pero su entrada ya no tiene un frame de retraso.
+      const placing = p.isMonitoring && hasVideo && (liveStatus.phase === 'SEARCH' || liveStatus.phase === 'ALIGN');
       const stage = (previewStageRef.current ??= new PreviewStage())
         .update(placing, dt, reducedMotionRef.current);
       const wellAnim = {

@@ -943,7 +943,7 @@ export interface FingerProfile {
   readonly vBottom: number;
   readonly leftAt: (v: number) => number;
   readonly rightAt: (v: number) => number;
-  /** Clave estable para la caché Path2D; sólo el perfil anatómico la tiene. */
+  /** Clave estable para la caché Path2D cuando el perfil ya está estabilizado. */
   readonly cacheKey?: string;
 }
 
@@ -978,6 +978,7 @@ export function silhouetteFingerProfile(sil: FingerSilhouette): FingerProfile {
     vBottom,
     leftAt: (v) => sample(sil.left, v),
     rightAt: (v) => sample(sil.right, v),
+    cacheKey: `measured:${sil.revision}`,
   };
 }
 
@@ -1155,6 +1156,8 @@ function traceFingerOutline(
  */
 const FINGER_PATH_CACHE = new Map<string, Path2D>();
 const FINGER_PATH_CACHE_LIMIT = 4;
+const MEASURED_FINGER_PATH_CACHE = new Map<string, Path2D>();
+const MEASURED_FINGER_PATH_CACHE_LIMIT = 4;
 
 function fingerPathKey(proj: Projector, halfW: number, zn: number, zf: number, samples: number): string {
   const q = (n: number) => Math.round(n * 100);
@@ -1206,8 +1209,9 @@ export function traceAnatomicalFingerPath(
 
 /**
  * Path2D del perfil indicado. El perfil anatómico reutiliza la caché LRU; el
- * perfil medido se construye una vez por frame (cambia con la cámara) y se
- * reutiliza para fill/clip/stroke dentro del mismo frame.
+ * perfil medido se construye una vez cuando cambia la revisión de la cámara y
+ * luego se reutiliza para fill/clip/stroke y para todos los repintados que usan
+ * ese mismo contorno.
  */
 function buildProfilePath(
   proj: Projector,
@@ -1221,6 +1225,23 @@ function buildProfilePath(
     return anatomicalFingerPath(proj, halfW, zn, zf, samples);
   }
   if (typeof Path2D === 'undefined') return null;
+  if (profile.cacheKey) {
+    const key = `${profile.cacheKey}|${fingerPathKey(proj, halfW, zn, zf, samples)}`;
+    const hit = MEASURED_FINGER_PATH_CACHE.get(key);
+    if (hit) {
+      MEASURED_FINGER_PATH_CACHE.delete(key);
+      MEASURED_FINGER_PATH_CACHE.set(key, hit);
+      return hit;
+    }
+    const path = new Path2D();
+    traceFingerOutline(path, proj, halfW, zn, zf, profile, samples);
+    MEASURED_FINGER_PATH_CACHE.set(key, path);
+    const oldest = MEASURED_FINGER_PATH_CACHE.keys().next().value;
+    if (MEASURED_FINGER_PATH_CACHE.size > MEASURED_FINGER_PATH_CACHE_LIMIT && oldest !== undefined) {
+      MEASURED_FINGER_PATH_CACHE.delete(oldest);
+    }
+    return path;
+  }
   const path = new Path2D();
   traceFingerOutline(path, proj, halfW, zn, zf, profile, samples);
   return path;
@@ -1241,26 +1262,77 @@ function profileCenterU(profile: FingerProfile): number {
  */
 let videoFrameCanvas: HTMLCanvasElement | null = null;
 let videoFrameCtx: CanvasRenderingContext2D | null = null;
+let videoFrameSource: HTMLVideoElement | null = null;
+let videoFrameKey: string | null = null;
 
 /**
- * Copia el cuadro de vídeo UNA vez a resolución nativa. Cada `drawImage(video)`
- * obliga al navegador a convertir el cuadro completo; las franjas en perspectiva
- * lo hacían una docena de veces por repintado y era el mayor costo del monitor.
- * Sin canvas 2D disponible se dibuja directamente desde el vídeo.
+ * Identidad del cuadro que el navegador ya presentó. `totalVideoFrames` es la
+ * señal más precisa; `currentTime` es el respaldo para navegadores que no
+ * exponen `getVideoPlaybackQuality`. `null` significa que no podemos probar
+ * que el cuadro siga siendo el mismo y, por seguridad, se vuelve a copiar.
  */
-function snapshotVideoFrame(source: HTMLVideoElement): CanvasImageSource {
-  if (typeof document === 'undefined') return source;
+export function previewVideoFrameKey(source: Pick<HTMLVideoElement, 'currentTime'> & {
+  getVideoPlaybackQuality?: () => { totalVideoFrames?: number };
+}): string | null {
+  const quality = source.getVideoPlaybackQuality?.();
+  const totalVideoFrames = quality?.totalVideoFrames;
+  if (typeof totalVideoFrames === 'number' && Number.isFinite(totalVideoFrames) && totalVideoFrames > 0) {
+    return `frames:${Math.floor(totalVideoFrames)}`;
+  }
+  if (typeof source.currentTime === 'number' && Number.isFinite(source.currentTime) && source.currentTime > 0) {
+    return `time:${Math.round(source.currentTime * 1000)}`;
+  }
+  return null;
+}
+
+export interface PreviewVideoFrame {
+  image: CanvasImageSource;
+  width: number;
+  height: number;
+}
+
+const PREVIEW_VIDEO_MAX_SIDE = 480;
+
+function previewVideoSize(width: number, height: number): { width: number; height: number } {
+  const scale = Math.min(1, PREVIEW_VIDEO_MAX_SIDE / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+/**
+ * Copia el cuadro de vídeo una sola vez a una resolución visual acotada. Cada
+ * `drawImage(video)` obliga al navegador a convertir el cuadro completo; hacerlo
+ * una docena de veces por repintado era el mayor costo del monitor. Si el cuadro
+ * no cambió, la copia se reutiliza. Sin canvas 2D se dibuja desde el vídeo.
+ */
+function snapshotVideoFrame(source: HTMLVideoElement): PreviewVideoFrame {
+  if (typeof document === 'undefined') {
+    return { image: source, width: source.videoWidth, height: source.videoHeight };
+  }
+  const frameKey = previewVideoFrameKey(source);
+  if (source !== videoFrameSource) {
+    videoFrameSource = source;
+    videoFrameKey = null;
+  }
   if (!videoFrameCanvas) {
     videoFrameCanvas = document.createElement('canvas');
     try { videoFrameCtx = videoFrameCanvas.getContext('2d', { alpha: false }); } catch { videoFrameCtx = null; }
   }
-  if (!videoFrameCtx) return source;
-  if (videoFrameCanvas.width !== source.videoWidth || videoFrameCanvas.height !== source.videoHeight) {
-    videoFrameCanvas.width = source.videoWidth;
-    videoFrameCanvas.height = source.videoHeight;
+  if (!videoFrameCtx) return { image: source, width: source.videoWidth, height: source.videoHeight };
+  const size = previewVideoSize(source.videoWidth, source.videoHeight);
+  if (videoFrameCanvas.width !== size.width || videoFrameCanvas.height !== size.height) {
+    videoFrameCanvas.width = size.width;
+    videoFrameCanvas.height = size.height;
+    videoFrameKey = null;
   }
-  videoFrameCtx.drawImage(source, 0, 0);
-  return videoFrameCanvas;
+  if (frameKey !== null && frameKey === videoFrameKey) {
+    return { image: videoFrameCanvas, width: size.width, height: size.height };
+  }
+  videoFrameCtx.drawImage(source, 0, 0, size.width, size.height);
+  videoFrameKey = frameKey;
+  return { image: videoFrameCanvas, width: size.width, height: size.height };
 }
 
 function drawFloorWarpedVideoToFinger(
@@ -1274,7 +1346,7 @@ function drawFloorWarpedVideoToFinger(
   if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
   const screenH = Math.max(1, nearY - farY);
   const step = Math.max(2, screenH / 12);
-  const image = snapshotVideoFrame(source);
+  const frame = snapshotVideoFrame(source);
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
@@ -1296,11 +1368,11 @@ function drawFloorWarpedVideoToFinger(
     const dw = Math.max(1, Math.round(left + width) - dx);
     const dh = Math.max(1, Math.round(y1) - dy + 1);
     ctx.drawImage(
-      image,
+      frame.image,
       0,
-      v0 * source.videoHeight,
-      source.videoWidth,
-      Math.max(0.01, (v1 - v0) * source.videoHeight),
+      v0 * frame.height,
+      frame.width,
+      Math.max(0.01, (v1 - v0) * frame.height),
       dx,
       dy,
       dw,
