@@ -19,7 +19,10 @@ import {
  */
 
 export const BIOMIND_DIRECTOR_INTERVAL_MS = 12_000;
+export const BIOMIND_DIRECTOR_MIN_INTERVAL_MS = 5_000;
 export const BIOMIND_DIRECTOR_MAX_INTERVAL_MS = 60_000;
+/** Margen sobre la duración real de la última inferencia antes de re-evaluar. */
+const BIOMIND_DIRECTOR_INTERVAL_MARGIN_MS = 2_500;
 export const BIOMIND_DIRECTIVE_TTL_MS = 15_000;
 const MIN_DIRECTIVE_CONFIDENCE = 0.35;
 
@@ -48,6 +51,7 @@ export class BioMindDirector {
   private directive: BioMindDirective | null = null;
   private failures = 0;
   private lastEvalAt = Number.NEGATIVE_INFINITY;
+  private lastDurationMs = 0;
   private evaluating = false;
   private disposed = false;
 
@@ -79,8 +83,17 @@ export class BioMindDirector {
 
     if (this.evaluating) return;
 
+    // Intervalo adaptativo: tan rápido como el hardware real lo permite.
+    // Sin historial usa el intervalo inicial; con historial, la última
+    // inferencia + margen (mínimo 5 s). Los fallos consecutivos duplican.
+    const adaptive = this.lastDurationMs > 0
+      ? Math.min(
+          BIOMIND_DIRECTOR_MAX_INTERVAL_MS,
+          Math.max(BIOMIND_DIRECTOR_MIN_INTERVAL_MS, this.lastDurationMs + BIOMIND_DIRECTOR_INTERVAL_MARGIN_MS),
+        )
+      : BIOMIND_DIRECTOR_INTERVAL_MS;
     const interval = Math.min(
-      BIOMIND_DIRECTOR_INTERVAL_MS * 2 ** Math.min(this.failures, 3),
+      adaptive * 2 ** Math.min(this.failures, 3),
       BIOMIND_DIRECTOR_MAX_INTERVAL_MS,
     );
     if (now - this.lastEvalAt < interval) return;
@@ -96,6 +109,7 @@ export class BioMindDirector {
     this.emit();
 
     const base64 = image.includes(',') ? image.slice(image.indexOf(',') + 1) : image;
+    const evalStartedAt = now;
     this.deps.analyzeFrame(base64, evidence)
       .then((text) => {
         if (this.disposed) return;
@@ -120,6 +134,9 @@ export class BioMindDirector {
       })
       .finally(() => {
         this.evaluating = false;
+        const finishedAt = this.deps.now?.() ?? performance.now();
+        const duration = finishedAt - evalStartedAt;
+        if (Number.isFinite(duration) && duration > 0) this.lastDurationMs = duration;
       });
   }
 

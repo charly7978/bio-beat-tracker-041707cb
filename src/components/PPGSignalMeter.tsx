@@ -295,7 +295,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
         return null;
       }
-      const maxSide = 768;
+      const maxSide = 640;
       const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
       const w = Math.max(1, Math.round(video.videoWidth * scale));
       const h = Math.max(1, Math.round(video.videoHeight * scale));

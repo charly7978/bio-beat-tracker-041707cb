@@ -137,6 +137,33 @@ describe('BioMindDirector', () => {
     expect(calls).toBe(2);
   });
 
+  it('el intervalo se adapta a la duración real de la inferencia', async () => {
+    let now = 0;
+    let calls = 0;
+    const director = new BioMindDirector(makeDeps({
+      now: () => now,
+      // La inferencia tarda 4 s: la siguiente evaluación debe esperar
+      // ~6.5 s desde el inicio (4 s + 2.5 s de margen), no el intervalo fijo.
+      analyzeFrame: async () => {
+        calls++;
+        now += 4000;
+        return VALID;
+      },
+    }));
+    director.tick(true);
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    await Promise.resolve(); await Promise.resolve();
+    expect(calls).toBe(1);
+
+    now += 2000; // ahora = 6000 desde el inicio de la primera eval
+    director.tick(true);
+    expect(calls).toBe(1); // aún dentro del intervalo adaptativo (~6.5 s)
+
+    now += 1000; // ahora = 7000
+    director.tick(true);
+    expect(calls).toBe(2);
+  });
+
   it('sin frame no evalúa', () => {
     let calls = 0;
     const director = new BioMindDirector(makeDeps({
