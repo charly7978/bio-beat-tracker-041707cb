@@ -77,6 +77,33 @@ export class CircularBuffer {
   }
 
   /**
+   * Igual que `getRecentPointsSince` + filtro `time <= endTime`, pero escribe
+   * en un array del caller (sin asignar): el canvas lo llama por frame y el
+   * array scratch conserva su capacidad entre llamadas. Devuelve el count.
+   */
+  getRecentPointsSinceInto(cutoffTime: number, endTime: number, out: PPGDataPoint[]): number {
+    let n = 0;
+    if (this.size === 0 || !Number.isFinite(cutoffTime)) {
+      out.length = 0;
+      return 0;
+    }
+    for (let i = this.size - 1; i >= 0; i--) {
+      const point = this.buffer[(this.head + i) % this.capacity];
+      if (!point) continue;
+      if (point.time > endTime) continue;
+      if (point.time < cutoffTime) break;
+      out[n++] = point;
+    }
+    for (let i = 0; i < (n >> 1); i++) {
+      const t = out[i];
+      out[i] = out[n - 1 - i];
+      out[n - 1 - i] = t;
+    }
+    out.length = n;
+    return n;
+  }
+
+  /**
    * Marca retroactivamente como arritmia todos los puntos
    * desde hace `durationMs` milisegundos hasta el presente.
    * Itera al revés desde la cola sin crear copia.

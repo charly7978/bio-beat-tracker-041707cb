@@ -1,5 +1,6 @@
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import { isPhysiologicalRR } from '@/utils/physio';
+import type { PPGDataPoint } from '@/utils/CircularBuffer';
 import { traceMeasuredPath } from './measuredTrace';
 import type { PpgRenderState } from './ppgCanvasRenderer';
 
@@ -126,15 +127,20 @@ export function collectBeatEnsemble(
 /** Ventana de historia que alimenta la superposición. */
 const ENSEMBLE_HISTORY_MS = 15_000;
 
+/** Scratch por frame: `collectBeatEnsemble` lo consume de forma síncrona. */
+const ENSEMBLE_POINTS_SCRATCH: PPGDataPoint[] = [];
+
 export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRenderState, showEmpty = true): void {
   const { plot } = state.layout;
   if (plot.w <= 0 || plot.h < 40) return;
   const endMs = state.inspection?.endMs ?? state.now;
   const buffer = state.inspection?.buffer ?? state.buffer;
   const live = state.props.isMonitoring && state.props.isFingerDetected && state.props.contactState !== 'NO_CONTACT';
-  const points = (state.inspection || live)
-    ? buffer?.getRecentPointsSince(endMs - ENSEMBLE_HISTORY_MS).filter(p => p.time <= endMs) ?? []
-    : [];
+  let points: readonly EnsemblePoint[] = [];
+  if ((state.inspection || live) && buffer) {
+    buffer.getRecentPointsSinceInto(endMs - ENSEMBLE_HISTORY_MS, endMs, ENSEMBLE_POINTS_SCRATCH);
+    points = ENSEMBLE_POINTS_SCRATCH;
+  }
   const ensemble = collectBeatEnsemble(points, state.props.rrIntervals ?? []);
   if (!showEmpty && !ensemble.beats.length) return;
 

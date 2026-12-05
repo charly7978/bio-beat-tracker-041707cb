@@ -14,6 +14,13 @@ export const FONT_MONO = '"SF Mono", Consolas, "Roboto Mono", monospace';
  */
 const WAVE_COORDS_POOL: { x: number; y: number; isArr: boolean; val: number; breakBefore?: boolean }[] = [];
 
+/**
+ * Scratch de puntos de onda: `drawSignal` lo consume de forma síncrona por
+ * frame. `getRecentPointsSinceInto` escribe aquí sin asignar, eliminando los
+ * dos arrays intermedios (cientos de referencias según cadencia) por frame.
+ */
+const WAVE_POINTS_SCRATCH: import('../../utils/CircularBuffer').PPGDataPoint[] = [];
+
 export const COLORS = {
   // Paleta de MONITOR CLÍNICO: negro azulado profundo + fósforo verde para la
   // señal (HR), cian para SpO₂, ámbar para PA y rojo reservado a alarma.
@@ -785,7 +792,10 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
 
   const windowMs = state.windowMs ?? WINDOW_MS;
   const endMs = state.inspection?.endMs ?? state.now;
-  const points = (state.inspection?.buffer ?? buffer).getRecentPointsSince(endMs - windowMs - VISUAL_DELAY_MS).filter(p => p.time <= endMs);
+  const points = WAVE_POINTS_SCRATCH;
+  (state.inspection?.buffer ?? buffer).getRecentPointsSinceInto(
+    endMs - windowMs - VISUAL_DELAY_MS, endMs, points,
+  );
 
   if (points.length > 30 && !state.inspection) {
     const recentStart = Math.max(0, points.length - 150);
@@ -863,8 +873,8 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   for (let end = 1; end <= coords.length; end++) {
     if (end < coords.length && !coords[end].breakBefore) continue;
     if (end - runStart >= 2) {
-      drawWaveRibbon3D(ctx, state, coords.slice(runStart, end),
-        { waveBaseY, waveH, midValue }, end === coords.length);
+      drawWaveRibbon3D(ctx, state, coords,
+        { waveBaseY, waveH, midValue }, end === coords.length, runStart, end);
     }
     runStart = end;
   }

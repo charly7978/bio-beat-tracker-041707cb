@@ -1,8 +1,12 @@
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
+import type { PPGDataPoint } from '@/utils/CircularBuffer';
 import type { PpgRenderState } from './ppgCanvasRenderer';
 import { MONITOR_VIEW } from './monitorViewport';
 import { derivePulseMorphology } from './pulseMorphology';
 import type { PulseMorphologySegment } from './pulseMorphology';
+
+/** Scratch por frame: `derivePulseMorphology` lo consume de forma síncrona. */
+const MORPHOLOGY_POINTS_SCRATCH: PPGDataPoint[] = [];
 
 function formatExtent(value: number): string {
   if (value === 0) return '0';
@@ -21,9 +25,13 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
   const buffer = state.inspection?.buffer ?? state.buffer;
   const hasLiveContact = state.props.isMonitoring && state.props.isFingerDetected && state.props.contactState !== 'NO_CONTACT';
   const canShowData = !!state.inspection || hasLiveContact;
-  const observations = canShowData
-    ? buffer?.getRecentPointsSince(startMs - CAPTURE_TIMING_DEFAULTS.maxFrameGapMs * 2).filter(point => point.time <= endMs) ?? []
-    : [];
+  let observations: readonly PPGDataPoint[] = [];
+  if (canShowData && buffer) {
+    buffer.getRecentPointsSinceInto(
+      startMs - CAPTURE_TIMING_DEFAULTS.maxFrameGapMs * 2, endMs, MORPHOLOGY_POINTS_SCRATCH,
+    );
+    observations = MORPHOLOGY_POINTS_SCRATCH;
+  }
   const segments = derivePulseMorphology(observations)
     .map(segment => segment.filter(point => point.time >= startMs && point.time <= endMs))
     .filter(segment => segment.length > 0);

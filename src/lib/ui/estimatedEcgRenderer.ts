@@ -5,6 +5,13 @@ import type { PpgRenderState } from './ppgCanvasRenderer';
 import { MONITOR_VIEW } from './monitorViewport';
 
 const TRACE_COLOR = '#8fd3e8';
+
+/**
+ * Scratch por frame. `endTime` es +Infinity a propósito: `observedSegments`
+ * necesita ver los puntos posteriores a `endMs` para romper el segmento ahí;
+ * filtrarlos antes fusionaría tramos que el renderer debe separar.
+ */
+const ECG_POINTS_SCRATCH: PPGDataPoint[] = [];
 const REASONS: Record<string, string> = {
   QUALITY: 'Mejora la señal para estimar el ECG',
   CAPTURE_GAP: 'Recuperando continuidad de captura',
@@ -64,9 +71,12 @@ export function drawEstimatedEcg(
   const startMs = endMs - windowMs;
   const liveContact = state.props.isMonitoring && state.props.isFingerDetected && state.props.contactState !== 'NO_CONTACT';
   const canShowData = !!state.inspection || (liveContact && estimate?.status === 'AVAILABLE');
-  const segments = canShowData && buffer
-    ? observedSegments(buffer.getRecentPointsSince(startMs), startMs, endMs)
-    : [];
+  let ecgPoints: readonly PPGDataPoint[] = [];
+  if (canShowData && buffer) {
+    buffer.getRecentPointsSinceInto(startMs, Number.POSITIVE_INFINITY, ECG_POINTS_SCRATCH);
+    ecgPoints = ECG_POINTS_SCRATCH;
+  }
+  const segments = observedSegments(ecgPoints, startMs, endMs);
   let extent = 0;
   for (const segment of segments) {
     for (const point of segment) extent = Math.max(extent, Math.abs(point.value));

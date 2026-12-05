@@ -569,7 +569,7 @@ describe('visor de captura frontal', () => {
           },
           set(t, p, v) { t[p as string] = v; return true; },
         }) as unknown as CanvasRenderingContext2D;
-        drawWaveRibbon3D(ctx, { ...state, wellPresence: presence }, coords, geom);
+        drawWaveRibbon3D(ctx, { ...state, wellPresence: presence }, coords, geom, true, 0, coords.length);
         return { strokes, path };
       };
 

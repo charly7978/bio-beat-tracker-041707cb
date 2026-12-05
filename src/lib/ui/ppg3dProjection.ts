@@ -382,17 +382,20 @@ export function drawWaveRibbon3D(
   coords: WaveCoord[],
   geom: WaveGeom,
   drawHead = true,
+  from = 0,
+  to = coords.length,
 ): void {
-  if (coords.length < 2 || geom.waveH <= 0) return;
+  const n = to - from;
+  if (n < 2 || geom.waveH <= 0) return;
   const proj = makeProjector(state);
   const { plot } = state.layout;
   const revealed = state.traceRevealed;
+  const at = (i: number): WaveCoord => coords[from + i];
 
   // Amplitud normalizada honesta [0..1] desde la coord 2D (idéntica a la del 2D).
   const hOf = (c: WaveCoord) => clamp((geom.waveBaseY - c.y) / geom.waveH, 0, 1);
   const uOf = (c: WaveCoord) => clamp((c.x - plot.x) / plot.w, 0, 1);
 
-  const n = coords.length;
   ensureProjPool(RIBBON_POOL_PF, n);
   ensureProjPool(RIBBON_POOL_PB, n);
   ensureProjPool(RIBBON_POOL_PFLOOR, n);
@@ -400,7 +403,7 @@ export function drawWaveRibbon3D(
   const Pb = RIBBON_POOL_PB; // cresta trasera (grosor de la cinta)
   const Pfloor = RIBBON_POOL_PFLOOR; // huella en el piso (sombra)
   for (let i = 0; i < n; i++) {
-    const c = coords[i];
+    const c = at(i);
     const u = uOf(c);
     const h = hOf(c);
     proj.project(u, WAVE_D_FRONT, h, Pf[i]);
@@ -421,7 +424,7 @@ export function drawWaveRibbon3D(
     ensureProjPool(RIBBON_POOL_MIRROR, n);
     const mirror = RIBBON_POOL_MIRROR;
     for (let i = 0; i < n; i++) {
-      const c = coords[i];
+      const c = at(i);
       proj.project(uOf(c), WAVE_D_FRONT, -hOf(c) * 0.24, mirror[i]);
     }
     ctx.save();
@@ -452,9 +455,9 @@ export function drawWaveRibbon3D(
     // Línea de apoyo de la cinta sobre el piso (rojo en tramos de arritmia).
     let s = 0;
     while (s < n - 1) {
-      const isArr = coords[s].isArr;
+      const isArr = at(s).isArr;
       let e = s;
-      while (e < n - 1 && coords[e].isArr === isArr) e++;
+      while (e < n - 1 && at(e).isArr === isArr) e++;
       ctx.beginPath();
       ctx.moveTo(Pfloor[s].x, Pfloor[s].y);
       ctx.lineTo(Pfloor[e].x, Pfloor[e].y);
@@ -468,7 +471,7 @@ export function drawWaveRibbon3D(
   // 1b) Rayos rojos de arritmia desde el piso hacia la fuga (punto de fuga vpX, horizonY).
   if (revealed) {
     for (let i = 0; i < n; i++) {
-      if (!coords[i].isArr) continue;
+      if (!at(i).isArr) continue;
       const p = Pfloor[i];
       const dx = proj.vpX - p.x;
       const dy = proj.horizonY - p.y;
@@ -518,9 +521,9 @@ export function drawWaveRibbon3D(
   // 3b) Sobre-pintado rojo translúcido en segmentos de arritmia.
   let s = 0;
   while (s < n) {
-    if (!coords[s].isArr) { s++; continue; }
+    if (!at(s).isArr) { s++; continue; }
     let e = s;
-    while (e < n && coords[e].isArr) e++;
+    while (e < n && at(e).isArr) e++;
     ctx.beginPath();
     ctx.moveTo(Pfloor[s].x, Pfloor[s].y);
     ctx.lineTo(Pf[s].x, Pf[s].y);
@@ -581,9 +584,9 @@ export function drawWaveRibbon3D(
   };
   s = 0;
   while (s < n - 1) {
-    const arr = coords[s].isArr;
+    const arr = at(s).isArr;
     let e = s;
-    while (e < n - 1 && coords[e].isArr === arr) e++;
+    while (e < n - 1 && at(e).isArr === arr) e++;
     drawCrestSeg(s, e, arr);
     s = e;
   }
@@ -598,12 +601,12 @@ export function drawWaveRibbon3D(
     let lastSysX = -Infinity, lastDiaX = -Infinity;
     let notchOpen = false;
     for (let i = 2; i < n - 2; i++) {
-      const v = coords[i].val;
-      const isArr = coords[i].isArr;
-      const prev = coords[i - 1].val;
-      const next = coords[i + 1].val;
-      const prev2 = coords[i - 2].val;
-      const next2 = coords[i + 2].val;
+      const v = at(i).val;
+      const isArr = at(i).isArr;
+      const prev = at(i - 1).val;
+      const next = at(i + 1).val;
+      const prev2 = at(i - 2).val;
+      const next2 = at(i + 2).val;
       const p = Pf[i];
 
       // Pico sistólico (máximo local) → punto + valor + etiqueta SYS/ARR.
@@ -676,7 +679,7 @@ export function drawWaveRibbon3D(
   // 7) Halo pulsátil en la punta conductora (cresta más reciente).
   if (drawHead) {
     const head = Pf[n - 1];
-    const headArr = coords[n - 1].isArr;
+    const headArr = at(n - 1).isArr;
     const pulse = state.reducedMotion ? 0.04 : Math.max(state.sweepPulse, 0.04);
     ctx.beginPath();
     ctx.arc(head.x, head.y, (6 + pulse * 8) * (0.7 + 0.3 * head.scale), 0, Math.PI * 2);
