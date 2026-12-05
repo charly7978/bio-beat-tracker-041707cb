@@ -9,6 +9,7 @@ Este documento muestra el trabajo real: qué páginas/papers se estudiaron, qué
 **Fuente**: Nature Scientific Reports 2018 (s41598-018-26068-2) + Biomedical Optics Express 2016 (boe.7.004718) + Nature Biomedical Engineering 2023 (s41551-023-01098-y).
 
 **Conclusión de la literatura**:
+
 - Verde (~525 nm): penetración **0.3–0.9 mm** → solo llega al plexo vascular subepidérmico y arteriolas dérmicas.
 - Rojo (~660–700 nm): penetración ~1–2.3 mm → alcanza dermis profunda y hipodermis.
 - IR/NIR (~800–840 nm): penetración ~1.5–2.5 mm → llega a grandes vasos.
@@ -75,6 +76,7 @@ El **posterior** no es un número — es el estado del paciente. El signo vital 
 
 **Derivación propia — la "consulta completa" del teléfono**:
 El teléfono puede hacer lo que un médico hace en una consulta de 5 minutos:
+
 1. **Mira** (cámara): color de piel, lengua, ojos, expresión
 2. **Palpa** (dedo en cámara): pulso, relleno capilar, temperatura estimada
 3. **Escucha** (micrófono): corazón, pulmones, voz
@@ -85,7 +87,7 @@ La diferencia: el médico usa experiencia; el sistema usa **el grafo de evidenci
 
 ## 5. El plan integral — cómo se aplica TODO junto
 
-```
+```text
 ENTRADA (todo lo que el teléfono puede capturar):
   ├── Cámara trasera + flash: PPG multicanal (3 pisos vasculares)
   ├── Cámara frontal + display: rostro, lengua, pupila, colorimetría
