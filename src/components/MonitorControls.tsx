@@ -2,7 +2,6 @@ import { Focus, Minus, Plus, ScanLine, ArrowLeft, ArrowRight, Radio, Minimize2, 
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { useMonitorViewport } from '@/hooks/useMonitorViewport';
 import type { PpgLayout } from '@/lib/ui/ppgCanvasRenderer';
-import { Ppg3DToggle } from './Ppg3DToggle';
 import type { AnalysisMode } from '@/lib/ui/monitorViewport';
 import { computeMonitorViewControls, hasInlineMonitorControls, splitMorphologyPlot } from '@/lib/ui/monitorLayout';
 
@@ -43,7 +42,6 @@ export function MonitorControls({ viewport: v, layout, quality, signalVerified, 
         <button type="button" className="monitor-hybrid-toggle" disabled={!hybridAvailable} aria-pressed={showHybrid} onClick={onToggleHybrid} title={hybridAvailable ? 'Combinar PPG con el modelo entrenado o las derivadas ópticas' : 'La vista híbrida necesita más altura; gira el dispositivo'}>
           <span className={!showHybrid ? 'active' : ''}>PPG</span><span className={showHybrid ? 'active' : ''}>HÍBRIDO</span>
         </button>
-        <Ppg3DToggle disabled={v.inspecting} />
       </div>
     </div>
     <div className="monitor-view-controls" style={{ top: viewTop, left: viewLeft, right: 'auto', width: viewWidth }}>
@@ -60,7 +58,7 @@ export function MonitorControls({ viewport: v, layout, quality, signalVerified, 
     </div>
     {v.inspecting && <div className="monitor-inspection-nav" style={{ top: layout.plot.y + 8 }}>
       <button className="monitor-icon-button" aria-label="Ver señal anterior" onClick={() => v.pan(-v.windowMs / 4)}><ArrowLeft size={16}/></button>
-      <span>INSPECCIÓN 2D<small>{isMonitoring ? 'La captura continúa' : 'Registro de la sesión'}</small></span>
+      <span>INSPECCIÓN<small>{isMonitoring ? 'La captura continúa' : 'Registro de la sesión'}</small></span>
       <button className="monitor-icon-button" aria-label="Ver señal posterior" onClick={() => v.pan(v.windowMs / 4)}><ArrowRight size={16}/></button>
     </div>}
     <p id="monitor-gestures" className="sr-only">Pellizca para cambiar el tiempo visible. Toca para inspeccionar. En inspección, arrastra o usa flechas para explorar; pulsa Escape para volver en vivo. También puedes usar los botones de zoom.</p>

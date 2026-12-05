@@ -13,12 +13,10 @@ import {
   drawBackground,
   drawHeader,
   drawMetricsBar,
-  drawECGGrid,
   drawPulseZoneGauge,
   drawPressureGauge,
   drawSignal,
   drawAcquisitionOverlay,
-  drawAmplitudeScale,
   drawTrendStrip,
   drawFooter,
 } from '@/lib/ui/ppgCanvasRenderer';
@@ -150,8 +148,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const containerRef = useRef<HTMLDivElement>(null);
   const backgroundCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const backgroundSizeRef = useRef({ width: 0, height: 0, cssWidth: 0, cssHeight: 0 });
-  const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const gridCacheKeyRef = useRef('');
+
   const animationRef = useRef<number | null>(null);
   const isRunningRef = useRef(false);
   const dataBufferRef = useRef<CircularBuffer | null>(null);
@@ -668,7 +665,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         arrActiveUntil: arrActiveUntilRef.current,
         traceRevealed: traceRevealedRef.current,
         signalStrength: signalStrengthNow,
-        threeD: { enabled: threeDState.enabled && !viewportRef.current.inspection, intensity: threeDState.intensity },
+        threeD: { intensity: threeDState.intensity },
         gradientCache: gradientCacheRef.current,
       };
 
@@ -707,9 +704,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // 1) Sólo el fondo opaco del escenario 3D. La GRILLA se pinta DESPUÉS del
       //    pozo: la imagen del dedo llega desde el dorso del teléfono y queda
       //    detrás del papel milimetrado del monitor (ilusión de transmitancia).
-      if (renderState.threeD?.enabled) {
-        drawGrid3DBackdrop(ctx, renderState);
-      }
+      drawGrid3DBackdrop(ctx, renderState);
 
       // La ventana usa exclusivamente el vídeo de la cámara de medición.
       const cameraVideo = p.getPreviewVideo?.() ?? null;
@@ -813,36 +808,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
       // 3) La GRILLA se pinta ENCIMA del pozo: el dedo queda detrás del papel
       //    milimetrado, como una imagen que atraviesa el dorso del teléfono.
-      if (renderState.threeD?.enabled) {
-        drawGrid3DLines(ctx, renderState);
-      } else {
-        // En 2D la retícula y sus escalas sólo cambian con el layout, el zoom o
-        // la escala de amplitud. Se rasterizan fuera de pantalla y se reutilizan
-        // durante el barrido, dejando el presupuesto por frame a la señal viva.
-        const plot = renderState.layout.plot;
-        const gridKey = [canvas.width, canvas.height, plot.x, plot.y, plot.w, plot.h,
-          renderState.windowMs].join(':');
-        let grid = gridCanvasRef.current;
-        if (!grid) {
-          grid = document.createElement('canvas');
-          gridCanvasRef.current = grid;
-        }
-        if (gridCacheKeyRef.current !== gridKey || grid.width !== cacheWidth || grid.height !== cacheHeight) {
-          grid.width = cacheWidth;
-          grid.height = cacheHeight;
-          const gridCtx = grid.getContext('2d');
-          if (gridCtx) {
-            gridCtx.setTransform(cacheWidth / layoutRef.current.width, 0, 0,
-              cacheHeight / layoutRef.current.height, 0, 0);
-            drawECGGrid(gridCtx, renderState, false);
-            gridCacheKeyRef.current = gridKey;
-          }
-        }
-        ctx.drawImage(grid, 0, 0, layoutRef.current.width, layoutRef.current.height);
-        // Las etiquetas de amplitud siguen la escala observada y permanecen
-        // vectoriales/nítidas; sólo la retícula geométrica se reutiliza.
-        drawAmplitudeScale(ctx, renderState);
-      }
+      drawGrid3DLines(ctx, renderState);
 
       // 4) HUD absorbido por el monitor: se pinta DESPUÉS de la grilla (el papel
       //    no atraviesa las tarjetas) pero ANTES de la onda, para que la cresta

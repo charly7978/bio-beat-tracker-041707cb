@@ -1,4 +1,3 @@
-import { traceMeasuredPath } from './measuredTrace';
 import { CircularBuffer } from '../../utils/CircularBuffer';
 import { isPhysiologicalRR } from '../../utils/physio';
 import { buildRhythmPanel } from './ppgMonitorClinical';
@@ -430,7 +429,7 @@ export interface PpgRenderState {
    * se dibuja como piso en perspectiva y la onda como cinta extruida. La onda reusa
    * las MISMAS coords honestas → misma forma/amplitud/tiempo que el modo 2D.
    */
-  threeD?: { enabled: boolean; intensity?: number };
+  threeD?: { intensity?: number };
   /**
    * Cache de CanvasGradient por geometría, compartido entre frames del mismo
    * meter. Los gradientes son objetos costosos de crear y la mayoría dependen
@@ -697,98 +696,6 @@ export function drawPulseZoneGauge(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.restore();
 }
 
-export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState, drawAmplitudeLabels = true): void {
-  const { plot } = state.layout;
-  // SIN relleno opaco: `drawBackground` ya aporta la superficie. El pozo se
-  // pinta ANTES de esta grilla, así que cualquier relleno aquí lo borraría y
-  // rompería la ilusión de que la imagen viene desde el dorso del teléfono.
-  ctx.strokeStyle = '#33454f';
-  ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
-
-  const pxPerMm = Math.max(5, Math.min(10, plot.h / 25));
-  const minor = pxPerMm;
-  const major = pxPerMm * 5;
-
-  // Líneas alineadas al medio píxel: quedan nítidas en cualquier densidad.
-  const crisp = (v: number) => Math.round(v) + 0.5;
-  ctx.strokeStyle = COLORS.GRID_MINOR;
-  ctx.lineWidth = 0.5;
-  ctx.beginPath();
-  for (let x = plot.x; x <= plot.x + plot.w; x += minor) {
-    ctx.moveTo(crisp(x), plot.y);
-    ctx.lineTo(crisp(x), plot.y + plot.h);
-  }
-  for (let y = plot.y; y <= plot.y + plot.h; y += minor) {
-    ctx.moveTo(plot.x, crisp(y));
-    ctx.lineTo(plot.x + plot.w, crisp(y));
-  }
-  ctx.stroke();
-
-  ctx.strokeStyle = COLORS.GRID_MAJOR;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = plot.x; x <= plot.x + plot.w; x += major) {
-    ctx.moveTo(crisp(x), plot.y);
-    ctx.lineTo(crisp(x), plot.y + plot.h);
-  }
-  for (let y = plot.y; y <= plot.y + plot.h; y += major) {
-    ctx.moveTo(plot.x, crisp(y));
-    ctx.lineTo(plot.x + plot.w, crisp(y));
-  }
-  ctx.stroke();
-
-  const windowMs = state.windowMs ?? WINDOW_MS;
-  const oneSec = plot.w * 1000 / windowMs;
-  ctx.strokeStyle = COLORS.GRID_SEC;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = plot.x + plot.w; x >= plot.x; x -= oneSec) {
-    ctx.moveTo(crisp(x) - 1, plot.y);
-    ctx.lineTo(crisp(x) - 1, plot.y + plot.h);
-  }
-  ctx.stroke();
-
-  ctx.strokeStyle = COLORS.BASELINE;
-  ctx.lineWidth = 1;
-  ctx.setLineDash([8, 6]);
-  ctx.beginPath();
-  ctx.moveTo(plot.x, crisp(plot.centerY));
-  ctx.lineTo(plot.x + plot.w, crisp(plot.centerY));
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  ctx.strokeStyle = COLORS.PANEL_BORDER;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
-
-  // Etiquetas con margen interior: nunca tocan el marco ni se pisan entre sí.
-  const seconds = Math.floor(windowMs / 1000);
-  const timeStep = oneSec < 46 ? 2 : 1;
-  ctx.font = `600 10px ${FONT_MONO}`;
-  ctx.fillStyle = 'rgba(220, 242, 234, 0.86)';
-  for (let s = 0; s <= seconds; s += timeStep) {
-    const x = plot.x + plot.w - (s * 1000 / windowMs) * plot.w;
-    const last = s + timeStep > seconds;
-    ctx.textAlign = s === 0 ? 'right' : last && x - plot.x < 22 ? 'left' : 'center';
-    const lx = s === 0 ? x - 6 : ctx.textAlign === 'left' ? x + 6 : x;
-    ctx.fillText(s === 0 ? '0 s' : `−${s} s`, lx, plot.y + plot.h - 7);
-  }
-
-  if (drawAmplitudeLabels) drawAmplitudeScale(ctx, state);
-
-  // Calibración permanente del canal (convención de monitor clínico): velocidad
-  // de barrido y ganancia. La amplitud es en unidades arbitrarias (u.a.) — la
-  // cámara no mide magnitud absoluta, así que nunca se muestra una escala en
-  // mmHg/mV inventada.
-  if (plot.h >= 120) {
-    const windowS = (state.windowMs ?? WINDOW_MS) / 1000;
-    ctx.textAlign = 'right';
-    ctx.fillStyle = COLORS.TEXT_DIM;
-    ctx.font = `9px ${FONT_MONO}`;
-    ctx.fillText(`PPG · ${windowS.toFixed(1)} s · GAN AUTO · u.a.`, plot.x + plot.w - 8, plot.y + 13);
-  }
-}
-
 /**
  * GAUGE DE PRESIÓN TRANSMURAL.
  *
@@ -800,20 +707,6 @@ export function drawECGGrid(ctx: CanvasRenderingContext2D, state: PpgRenderState
  * físicas que el modelo mide — sellado de lente y blanqueo capilar — para que
  * el usuario entienda por qué se le pide ajustar.
  */
-export function drawAmplitudeScale(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
-  const { plot } = state.layout;
-  const stats = state.amplitudeStats;
-  ctx.save();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `bold 10px ${FONT_MONO}`;
-  ctx.textAlign = 'left';
-  for (let i = 0; i <= 4; i++) {
-    const y = plot.y + (i / 4) * plot.h;
-    const value = stats.max - (i / 4) * stats.range;
-    ctx.fillText(value.toFixed(0), plot.x + 8, Math.max(plot.y + 12, Math.min(y + 4, plot.y + plot.h - 19)));
-  }
-  ctx.restore();
-}
 
 export function drawPressureGauge(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
   // El indicador de presión acompaña una captura verificada.
@@ -964,159 +857,17 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   // El halo de la punta se amortigua una vez por frame; ambos modos (2D/3D) lo leen.
   state.sweepPulse *= CARDIAC_WAVE_CONFIG.SWEEP_PULSE_DECAY;
 
-  if (state.threeD?.enabled) {
-    // ── MODO 3D: onda como cinta extruida sobre el piso en perspectiva. ──
-    // Reusa las MISMAS coords honestas → forma, amplitud y tiempo idénticos al 2D.
-    let runStart = 0;
-    for (let end = 1; end <= coords.length; end++) {
-      if (end < coords.length && !coords[end].breakBefore) continue;
-      if (end - runStart >= 2) {
-        drawWaveRibbon3D(ctx, state, coords.slice(runStart, end),
-          { waveBaseY, waveH, midValue }, end === coords.length);
-      }
-      runStart = end;
+  // ── ONDA 3D: cinta extruida sobre el piso en perspectiva. ──
+  // Reusa las MISMAS coords honestas → forma, amplitud y tiempo idénticos.
+  let runStart = 0;
+  for (let end = 1; end <= coords.length; end++) {
+    if (end < coords.length && !coords[end].breakBefore) continue;
+    if (end - runStart >= 2) {
+      drawWaveRibbon3D(ctx, state, coords.slice(runStart, end),
+        { waveBaseY, waveH, midValue }, end === coords.length);
     }
-  } else {
-  const segmentEnd = (start: number): { end: number; next: number } => {
-    let boundary = start + 1;
-    while (boundary < coords.length && !coords[boundary].breakBefore &&
-      coords[boundary].isArr === coords[start].isArr) boundary++;
-    // Al cambiar el color, compartir el punto de frontera conserva el enlace
-    // medido. Un breakBefore sí corta ambos trazos.
-    return boundary < coords.length && !coords[boundary].breakBefore
-      ? { end: boundary + 1, next: boundary }
-      : { end: boundary, next: boundary };
-  };
-  // Background areas for arrhythmia
-  let seg = 0;
-  while (seg < coords.length) {
-    if (!coords[seg].isArr) { seg++; continue; }
-    let end = seg + 1;
-    while (end < coords.length && coords[end].isArr && !coords[end].breakBefore) end++;
-    const x0 = coords[seg].x;
-    const x1 = coords[end - 1].x;
-    ctx.fillStyle = 'rgba(127, 29, 29, 0.26)';
-    ctx.fillRect(x0, plot.y + wavePadTop, Math.max(3, x1 - x0 + 1), waveH);
-    seg = end;
+    runStart = end;
   }
-
-  // Waveform Fill — gradientes de área creados UNA vez por frame (antes uno por
-  // segmento por frame: asignaciones de CanvasGradient innecesarias, MDN:
-  // cachear objetos costosos del contexto).
-  const waveGeoKey = `${Math.round(plot.y)}|${Math.round(wavePadTop)}|${Math.round(waveBaseY)}`;
-  const fillGradNormal = cachedGradient(ctx, state, `wn|${waveGeoKey}`, () => {
-    const g = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
-    g.addColorStop(0, 'rgba(126, 224, 180, 0.20)');
-    g.addColorStop(0.55, 'rgba(126, 224, 180, 0.06)');
-    g.addColorStop(1, 'rgba(126, 224, 180, 0)');
-    return g;
-  });
-  const fillGradArr = cachedGradient(ctx, state, `wa|${waveGeoKey}`, () => {
-    const g = ctx.createLinearGradient(0, plot.y + wavePadTop, 0, waveBaseY);
-    g.addColorStop(0, 'rgba(248, 113, 113, 0.20)');
-    g.addColorStop(1, 'rgba(127, 29, 29, 0.02)');
-    return g;
-  });
-  const fillSegment = (startIdx: number, endIdx: number, arrhythmia: boolean) => {
-    if (!revealed) return; // Do not draw background fills when stabilizing
-    if (endIdx <= startIdx) return;
-    ctx.beginPath();
-    ctx.moveTo(coords[startIdx].x, waveBaseY);
-    ctx.lineTo(coords[startIdx].x, coords[startIdx].y);
-    traceMeasuredPath(ctx, coords, startIdx, endIdx - 1);
-    ctx.lineTo(coords[endIdx - 1].x, waveBaseY);
-    ctx.closePath();
-    ctx.fillStyle = arrhythmia ? fillGradArr : fillGradNormal;
-    ctx.fill();
-  };
-
-  for (let fi = 0; fi < coords.length;) {
-    const { end, next } = segmentEnd(fi);
-    fillSegment(fi, end, coords[fi].isArr);
-    fi = next;
-  }
-
-  // ── Trazo 2D: persistencia de fósforo graduada por antigüedad ───────────
-  // Un solo recorrido de la trayectoria MEDIDA por capa. El brillo decae con
-  // la edad de la muestra (degradado horizontal), como en un osciloscopio de
-  // fósforo digital: lo reciente es nítido y luminoso, lo antiguo se atenúa
-  // sin desaparecer. Sin `shadowBlur`: el halo son trazos anchos aditivos.
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  const drawDirectSegment = (startIdx: number, endIdx: number) => {
-    ctx.beginPath();
-    ctx.moveTo(coords[startIdx].x, coords[startIdx].y);
-    traceMeasuredPath(ctx, coords, startIdx, endIdx - 1);
-  };
-  const totalLen = coords.length;
-  // Los degradados de persistencia dependen sólo del ancho del plot: se crean
-  // una vez por frame y se reutilizan en las tres capas de trazo (antes cada
-  // `strokeRuns` allocaba dos gradientes nuevos → ~10 CanvasGradient/frame).
-  const plotWKey = `${Math.round(plot.x)}|${Math.round(plot.w)}`;
-  const aged = (rgb: string, oldAlpha: number, newAlpha: number): CanvasGradient => {
-    const midAlpha = (oldAlpha + (newAlpha - oldAlpha) * 0.55).toFixed(3);
-    return cachedGradient(ctx, state, `ag|${plotWKey}|${rgb}|${oldAlpha}|${newAlpha}`, () => {
-      const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
-      g.addColorStop(0, `rgba(${rgb}, ${oldAlpha})`);
-      g.addColorStop(0.7, `rgba(${rgb}, ${midAlpha})`);
-      g.addColorStop(1, `rgba(${rgb}, ${newAlpha})`);
-      return g;
-    });
-  };
-  const haloFar = aged('126, 224, 180', 0.02, 0.09);
-  const haloFarArr = aged('239, 68, 68', 0.03, 0.12);
-  const haloMid = aged('126, 224, 180', 0.07, 0.26);
-  const haloMidArr = aged('239, 68, 68', 0.09, 0.30);
-  const coreGrad = aged('150, 234, 194', 0.62, 1);
-  const coreArrGrad = aged('244, 92, 82', 0.66, 1);
-  const strokeRuns = (
-    normal: string | CanvasGradient, arrhythmia: string | CanvasGradient, width: number,
-  ) => {
-    let i = 0;
-    while (i < totalLen) {
-      const { end, next } = segmentEnd(i);
-      if (end - i >= 2) {
-        drawDirectSegment(i, end);
-        ctx.strokeStyle = coords[i].isArr ? arrhythmia : normal;
-        ctx.lineWidth = width;
-        ctx.stroke();
-      }
-      i = next;
-    }
-  };
-
-  const wellOcclusion = Math.max(0, Math.min(1, state.wellPresence ?? 0));
-  const core = CARDIAC_WAVE_CONFIG.BASE_STROKE_WIDTH;
-  if (revealed) {
-    // 1) Sombra proyectada: separa la onda del papel y le da relieve.
-    ctx.save();
-    ctx.translate(0, 2.5);
-    strokeRuns('rgba(0, 0, 0, 0.30)', 'rgba(0, 0, 0, 0.30)', core + 1.6);
-    ctx.restore();
-    // 2) Subtrazo de contraste consciente del pozo (misma trayectoria).
-    const under = `rgba(3, 5, 4, ${(0.22 + 0.30 * wellOcclusion).toFixed(3)})`;
-    strokeRuns(under, under, core + 1.4 + 1.4 * wellOcclusion);
-    // 3) Halo aditivo en dos anchuras (gradientes ya resueltos arriba).
-    ctx.globalCompositeOperation = 'lighter';
-    strokeRuns(haloFar, haloFarArr, 10);
-    strokeRuns(haloMid, haloMidArr, 4.6);
-    ctx.globalCompositeOperation = 'source-over';
-    // 4) Núcleo nítido.
-    strokeRuns(coreGrad, coreArrGrad, core);
-    // 5) Filamento caliente sólo en el tramo más reciente.
-    const hot = cachedGradient(ctx, state, `hot|${plotWKey}`, () => {
-      const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
-      g.addColorStop(0, 'rgba(240, 255, 247, 0)');
-      g.addColorStop(0.78, 'rgba(240, 255, 247, 0)');
-      g.addColorStop(1, 'rgba(240, 255, 247, 0.92)');
-      return g;
-    });
-    strokeRuns(hot, hot, Math.max(0.8, core * 0.45));
-  } else {
-    // Estabilizando: trazo neutro, sin halo ni relleno.
-    strokeRuns(aged('140, 178, 190', 0.22, 0.6), aged('140, 178, 190', 0.22, 0.6), core);
-  }
-
   // La punta puede asomar al margen: se dibuja fuera del recorte del plot para
   // que el borde derecho no la corte por la mitad.
   ctx.restore();
@@ -1256,7 +1007,6 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       }
     }
 
-  }
   }
 
   ctx.restore();

@@ -99,7 +99,7 @@ function makeState(width = 390): PpgRenderState {
       trend: { x: 12, y: 677, w: width - 24, h: 80 },
       footer: { x: 0, y: 754, w: width, h: 42 },
     },
-    threeD: { enabled: true, intensity: 1 },
+    threeD: { intensity: 1 },
   } as unknown as PpgRenderState;
 }
 
