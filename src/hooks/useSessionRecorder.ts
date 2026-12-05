@@ -3,23 +3,15 @@ import type { ProcessedSignal } from '@/types/signal';
 import { SessionRecorder } from '@/lib/recording/sessionRecording';
 import { flushRecordings, isSessionRecordingEnabled, queueRecording } from '@/lib/recording/recordingUpload';
 import { createLogger } from '@/utils/logger';
+import { deviceInfo } from '@/lib/device/deviceInfo';
+import { APP_VERSION } from '@/config/app';
 
 const log = createLogger('SessionRecorder');
-const APP_VERSION = '1.0.0';
 /** Cuadro en el que se toma la foto de la configuración real de cámara. */
 const CAMERA_SNAPSHOT_ROW = 90;
 
 function plain(value: unknown): Record<string, unknown> {
   try { return JSON.parse(JSON.stringify(value ?? {})) as Record<string, unknown>; } catch { return {}; }
-}
-
-function deviceInfo(): Record<string, unknown> {
-  return {
-    userAgent: navigator.userAgent,
-    hardwareConcurrency: navigator.hardwareConcurrency ?? 0,
-    dpr: window.devicePixelRatio,
-    screen: { w: screen.width, h: screen.height },
-  };
 }
 
 /**

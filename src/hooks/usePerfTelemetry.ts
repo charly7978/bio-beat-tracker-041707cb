@@ -3,11 +3,12 @@ import { ppgPerf } from '@/utils/logger';
 import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
 import { bufferSnapshot, drainBuffer, deleteIds } from '@/lib/perf/indexedDbBuffer';
+import { deviceInfo } from '@/lib/device/deviceInfo';
+import { APP_VERSION } from '@/config/app';
 
 type PerfSnapshotInsert = Database['public']['Tables']['perf_snapshots']['Insert'];
 
 const CONSENT_KEY = 'perf_telemetry_consent';
-const APP_VERSION = '1.0.0';
 
 export function getPerfConsent(): boolean {
   try { return localStorage.getItem(CONSENT_KEY) === '1'; } catch { return false; }
@@ -17,18 +18,6 @@ export function setPerfConsent(value: boolean): void {
   try { localStorage.setItem(CONSENT_KEY, value ? '1' : '0'); } catch {
     // Ignore error if localStorage is disabled
   }
-}
-
-function deviceInfo() {
-  const nav = typeof navigator !== 'undefined' ? navigator : null;
-  const scr = typeof screen !== 'undefined' ? screen : null;
-  return {
-    userAgent: nav?.userAgent ?? 'unknown',
-    hardwareConcurrency: nav?.hardwareConcurrency ?? 0,
-    deviceMemory: (nav as Navigator | null)?.deviceMemory ?? 0,
-    screen: scr ? { w: scr.width, h: scr.height } : null,
-    dpr: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
-  };
 }
 
 export interface PerfContextProvider {
