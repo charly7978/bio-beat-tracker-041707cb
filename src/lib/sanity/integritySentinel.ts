@@ -111,7 +111,7 @@ function vitalHasValue(value: unknown): boolean {
   return false;
 }
 
-function valueKey(name: string, value: unknown): string | null {
+function valueKey(value: unknown): string | null {
   if (!vitalHasValue(value)) return null;
   if (typeof value === 'number') return String(value);
   if (typeof value === 'object') {
@@ -227,7 +227,7 @@ export class IntegritySentinel {
   ): void {
     for (const [name, m] of Object.entries(measurements)) {
       const t = this.track(name);
-      const key = valueKey(name, m.value);
+      const key = valueKey(m.value);
       if (key !== null) {
         t.lastEngineAtMs = nowMs;
         if (FROZEN_CHECK_VITALS.has(name)) {

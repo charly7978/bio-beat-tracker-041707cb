@@ -10,7 +10,6 @@ const GRADIENT_CACHE_LIMIT = 256;
  * continuos. Un solo ctx por meter: las entradas son válidas para él.
  */
 export function cachedGradient(
-  ctx: CanvasRenderingContext2D,
   state: PpgRenderState,
   key: string,
   build: () => CanvasGradient,

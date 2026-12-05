@@ -60,7 +60,7 @@ export function computeHistogramStats(grayPixels: Uint8ClampedArray): HistogramS
 export function computeFingerEnsemble(
   snapshot: FingerRgbSnapshot,
   grayPixels: Uint8ClampedArray | null,
-  temporalVariance: number,
+  temporalVariance: number | null,
 ): FingerEnsembleMetrics {
   const total = snapshot.red + snapshot.green + snapshot.blue;
 
@@ -79,7 +79,9 @@ export function computeFingerEnsemble(
     }
   }
 
-  const tempScore = temporalVariance < 0.015 ? 1.0 : temporalVariance < 0.03 ? 0.6 : temporalVariance < 0.05 ? 0.3 : 0.1;
+  const tempScore = temporalVariance === null
+    ? 0.1
+    : temporalVariance < 0.015 ? 1.0 : temporalVariance < 0.03 ? 0.6 : temporalVariance < 0.05 ? 0.3 : 0.1;
 
   const wBright = 0.30;
   const wCover = 0.30;
@@ -95,10 +97,6 @@ export function computeFingerEnsemble(
     temporalScore: tempScore,
     ensembleScore: ensemble,
   };
-}
-
-export function isFingerPresentByEnsemble(metrics: FingerEnsembleMetrics): boolean {
-  return metrics.ensembleScore > VITAL_THRESHOLDS.FINGER.ENSEMBLE_FINGER_THRESHOLD;
 }
 
 export function hasFingerHemoglobinSignature(s: FingerRgbSnapshot): boolean {

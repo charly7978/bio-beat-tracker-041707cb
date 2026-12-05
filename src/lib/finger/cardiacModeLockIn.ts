@@ -209,7 +209,6 @@ export class CardiacModeLockIn {
   private readonly carrierHz = new Float64Array(MAX_CARRIERS);
   private readonly carrierPower = new Float64Array(MAX_CARRIERS);
   private carrierCount = 0;
-  private bestCarrierIdx = 0;
 
   // ── Tablas de trabajo ─────────────────────────────────────────────────────
   private readonly cosTable = new Float64Array(WINDOW);
@@ -261,8 +260,6 @@ export class CardiacModeLockIn {
   private primary = 1;
   private gx = 0;
   private gy = 0;
-  private lastPulse = 0;
-  private hasPulse = false;
   private recon = 0;
 
   private lastTs = 0;
@@ -275,7 +272,6 @@ export class CardiacModeLockIn {
   private lastAnchorX = 0.5;
   private lastAnchorY = 0.5;
   private hasAnchor = false;
-  private lastSeal = 0;
 
   // ── HMM ───────────────────────────────────────────────────────────────────
   private readonly hmmPosterior = new Float64Array(HMM_STATES.length);
@@ -319,7 +315,7 @@ export class CardiacModeLockIn {
     this.histHead = 0; this.histLen = 0;
     this.lastTs = 0; this.dtEma = 1 / 30; this.evalCounter = 0; this.hasEvaluated = false;
     this.blankUntil = 0; this.lastFreq = 0; this.lastFreqTs = 0;
-    this.lastAnchorX = 0.5; this.lastAnchorY = 0.5; this.hasAnchor = false; this.lastSeal = 1;
+    this.lastAnchorX = 0.5; this.lastAnchorY = 0.5; this.hasAnchor = false;
     this.weightsOut.fill(0); this.tileAmp.fill(0); this.tilePhaseRes.fill(0);
     this.state = 'SEEKING'; this.evidence = 0;
     this.phaseCoherence = 0; this.amplitudeCoherence = 0; this.chromaCoherence = 0;
@@ -327,7 +323,7 @@ export class CardiacModeLockIn {
     this.motionCoherence = 0; this.pressureCoherence = 0; this.flickerRatio = 0;
     this.rateHz = 0; this.amplitude = 0; this.snr = 0; this.activeTiles = 0;
     this.tissueFraction = 0; this.registrationQuality = 1; this.reason = 'NO_TISSUE';
-    this.primary = 1; this.gx = 0; this.gy = 0; this.lastPulse = 0; this.hasPulse = false; this.recon = 0;
+    this.primary = 1; this.gx = 0; this.gy = 0; this.recon = 0;
     this.stateSinceMs = 0; this.trackingSinceMs = 0; this.degradedSinceMs = 0;
     this.releasedSinceMs = 0; this.stateDwellMs = 0;
     this.weightsOut.fill(0);
@@ -342,8 +338,8 @@ export class CardiacModeLockIn {
     this.histAc.fill(0); this.histDc.fill(0); this.histValid.fill(0); this.histTs.fill(0);
     this.histDx.fill(0); this.histDy.fill(0);
     this.histHead = 0; this.histLen = 0;
-    this.evalCounter = 0; this.hasEvaluated = false; this.hasPulse = false;
-    this.lastPulse = 0; this.recon = 0; this.evidence = 0; this.state = 'SEEKING';
+    this.evalCounter = 0; this.hasEvaluated = false;
+    this.recon = 0; this.evidence = 0; this.state = 'SEEKING';
     this.trackingSinceMs = 0; this.degradedSinceMs = 0; this.releasedSinceMs = 0; this.stateDwellMs = 0;
     this.hmmPosterior.fill(0); this.hmmPosterior[HMM_STATES.indexOf('SEEKING')] = 1;
   }
@@ -376,7 +372,6 @@ export class CardiacModeLockIn {
     const dxAnchor = this.hasAnchor ? ax - this.lastAnchorX : 0;
     const dyAnchor = this.hasAnchor ? ay - this.lastAnchorY : 0;
     this.lastAnchorX = ax; this.lastAnchorY = ay; this.hasAnchor = true;
-    this.lastSeal = seal;
     this.registrationQuality = clamp01(quality * (1 - 0.5 * motion));
 
     this.sampleTiles(data, width, height, stride, ax, ay);
@@ -408,8 +403,6 @@ export class CardiacModeLockIn {
     }
 
     this.recon = this.reconstruct();
-    this.lastPulse = this.recon;
-    this.hasPulse = true;
     return this.snapshot(tsMs, tsMs < this.blankUntil);
   }
 
@@ -638,11 +631,6 @@ export class CardiacModeLockIn {
     this.computeFactors(bestHz, n, externalMotion, seal);
     if (bestFactors) Object.assign(this.factors, bestFactors);
 
-    // Encuentra el índice del portador ganador para refinar la frecuencia.
-    this.bestCarrierIdx = 0; let _bestDiff = Infinity;
-    for (let i = 0; i < this.carrierCount; i++) {
-      if (Math.abs(this.carrierHz[i] - bestHz) < _bestDiff) { _bestDiff = Math.abs(this.carrierHz[i] - bestHz); this.bestCarrierIdx = i; }
-    }
     this.updateFrequency(bestHz, bestScore, tsMs);
 
     this.phaseCoherence = this.factors.phaseCoherence;
@@ -871,7 +859,7 @@ export class CardiacModeLockIn {
     this.factors.chromaCoherence = this.computeChroma(primary, z, n);
 
     // Avance de fase.
-    this.factors.timeCoherence = this.computeTimeCoherence(primary, z, z1, z2, hz, n);
+    this.factors.timeCoherence = this.computeTimeCoherence(primary, z1, z2, n);
 
     // Pureza.
     this.factors.purity = this.computePurity(hz, n);
@@ -1050,7 +1038,7 @@ export class CardiacModeLockIn {
     return n > 0 ? valid / n : 0;
   }
 
-  private computeTimeCoherence(primary: number, z: Float64Array, z1: Float64Array, z2: Float64Array, hz: number, n: number): number {
+  private computeTimeCoherence(primary: number, z1: Float64Array, z2: Float64Array, n: number): number {
     const half = Math.floor(n / 2);
     if (half < 8 || n - half < 8) return 0.5;
     // Las dos mitades se demodulan contra la MISMA portadora (fase referida a
@@ -1058,7 +1046,6 @@ export class CardiacModeLockIn {
     // esperado es 0. Restar además 2π·hz·Δt contaba dos veces la portadora y
     // dejaba este factor al azar según hz·Δt, anulando la evidencia con el
     // pulso presente.
-    void hz;
     let sumW = 0, sumCos = 0;
     for (let k = 0; k < N_TILES; k++) {
       const s = k * N_CH + primary;

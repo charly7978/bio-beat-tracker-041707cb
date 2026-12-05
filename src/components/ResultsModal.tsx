@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { Heart, AlertTriangle, Activity, X, Shield, Clock, CheckCircle2, XCircle, Brain, Loader2, Siren } from 'lucide-react';
 import { PoincarePlot } from './PoincarePlot';
 import { healthRiskAnalyzer } from '@/lib/ml/riskAnalyzer';

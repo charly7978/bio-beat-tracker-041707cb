@@ -13,7 +13,7 @@ describe('VitalSignsProcessor', () => {
 
     processor.processSignal(1, 80, 72, undefined, 0.005, { sqi: 80 }, 1, {
       spo2Channels: { acRed: 0.5, dcRed: 95, acGreen: 0.4, dcGreen: 75 },
-    }, undefined, undefined, undefined, undefined, [], 12_345);
+    }, undefined, [], 12_345);
 
     expect(calculate).toHaveBeenCalledWith(
       { redAC: 0.5, redDC: 95, greenAC: 0.4, greenDC: 75, blueAC: undefined, blueDC: undefined },
@@ -40,7 +40,7 @@ describe('VitalSignsProcessor', () => {
     const proc = new VitalSignsProcessor();
     proc.setRGBData({ redAC: 1, redDC: 100, greenAC: 1, greenDC: 80 });
     proc.processSignal(1, 80, 72, undefined, 0.005, { sqi: 80 }, 1,
-      undefined, undefined, undefined, undefined, undefined, [], 12_345);
+      undefined, undefined, [], 12_345);
     expect(calculate).toHaveBeenCalledWith(
       expect.any(Object),
       expect.any(Number),
@@ -103,7 +103,7 @@ describe('VitalSignsProcessor', () => {
 
     proc.processSignal(
       1, 80, 72, rr, 0.005, { sqi: 80 }, 1,
-      undefined, undefined, undefined, undefined, undefined, morphology30Hz,
+      undefined, undefined, morphology30Hz,
     );
     expect(bp).toHaveBeenCalled();
     expect(bp.mock.calls[0][2]).toBeCloseTo(30, 0);
@@ -116,7 +116,7 @@ describe('VitalSignsProcessor', () => {
     }));
     proc.processSignal(
       1, 80, 72, rr, 0.005, { sqi: 80 }, 1,
-      undefined, undefined, undefined, undefined, undefined, morphology24Hz,
+      undefined, undefined, morphology24Hz,
     );
     expect(bp).toHaveBeenCalled();
     expect(bp.mock.calls[0][2]).toBeCloseTo(24, 0);
@@ -127,6 +127,20 @@ describe('VitalSignsProcessor', () => {
     const below = new VitalSignsProcessor().processSignal(1, 9.999, 72.375);
     expect(at.heartRate.value).toBe(72.375);
     expect(below.heartRate.value).toBeNull();
+  });
+
+  it('does not carry a previous SQI bundle into later frames or sessions', () => {
+    const proc = new VitalSignsProcessor();
+    expect(proc.processSignal(1, 10, 72, undefined, undefined, { sqi: 80 }).signalQuality).toBe(80);
+    expect(proc.processSignal(1, 10, 72).signalQuality).toBe(10);
+
+    proc.processSignal(1, 10, 72, undefined, undefined, { sqi: 80 });
+    proc.reset();
+    expect(proc.processSignal(1, 7, 72).signalQuality).toBe(7);
+
+    proc.processSignal(1, 10, 72, undefined, undefined, { sqi: 80 });
+    proc.startCalibration();
+    expect(proc.processSignal(1, 5, 72).signalQuality).toBe(5);
   });
 
   it('SpO2Calculator rechaza DC insuficiente', () => {

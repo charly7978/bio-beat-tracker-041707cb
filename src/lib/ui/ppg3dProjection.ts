@@ -158,7 +158,7 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  const floor = cachedGradient(ctx, state, `f3|${Math.round(plot.y)}|${Math.round(plot.h)}`, () => {
+  const floor = cachedGradient(state, `f3|${Math.round(plot.y)}|${Math.round(plot.h)}`, () => {
     const g = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
     g.addColorStop(0, '#0a1216');
     g.addColorStop(.46, '#0f1a20');
@@ -172,7 +172,7 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   // piso se oscurece hacia el observador (viñeta), como en una escena real.
   const proj = makeProjector(state);
   const hazeKey = `${Math.round(proj.horizonY)}|${Math.round(proj.floorSpanY)}`;
-  const haze = cachedGradient(ctx, state, `hz|${hazeKey}`, () => {
+  const haze = cachedGradient(state, `hz|${hazeKey}`, () => {
     const g = ctx.createLinearGradient(0, plot.y, 0, proj.horizonY + proj.floorSpanY * 0.42);
     g.addColorStop(0, 'rgba(110, 200, 220, 0.05)');
     g.addColorStop(0.2, 'rgba(110, 200, 220, 0.10)');
@@ -181,7 +181,7 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   });
   ctx.fillStyle = haze;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-  const side = cachedGradient(ctx, state, `sd|${Math.round(plot.x)}|${Math.round(plot.w)}`, () => {
+  const side = cachedGradient(state, `sd|${Math.round(plot.x)}|${Math.round(plot.w)}`, () => {
     const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
     g.addColorStop(0, 'rgba(0, 0, 0, 0.34)');
     g.addColorStop(0.22, 'rgba(0, 0, 0, 0)');
@@ -257,7 +257,7 @@ export function drawGrid3DLines(ctx: CanvasRenderingContext2D, state: PpgRenderS
     const far = proj.floorPoint(xw, proj.zFar);
     const isMajor = k % 5 === 0;
     const colKey = `${isMajor ? 1 : 0}|${near.x.toFixed(1)}|${near.y.toFixed(1)}|${far.x.toFixed(1)}|${far.y.toFixed(1)}`;
-    const g = cachedGradient(ctx, state, `gc|${colKey}`, () => {
+    const g = cachedGradient(state, `gc|${colKey}`, () => {
       const grad = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
       grad.addColorStop(0, `rgba(${C.gridMinor}, ${isMajor ? 0.48 : 0.25})`);
       grad.addColorStop(1, `rgba(${C.gridMinor}, 0.05)`);
@@ -334,7 +334,7 @@ function drawGridReferences3D(
     const base = proj.project(u, WAVE_D_FRONT, 0);
     const far = proj.project(u, 1, 0);
     const guideKey = `${near.x.toFixed(1)}|${near.y.toFixed(1)}|${far.x.toFixed(1)}|${far.y.toFixed(1)}`;
-    const guide = cachedGradient(ctx, state, `gg|${guideKey}`, () => {
+    const guide = cachedGradient(state, `gg|${guideKey}`, () => {
       const g = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
       g.addColorStop(0, 'rgba(140, 220, 240, 0.62)');
       g.addColorStop(Math.min(0.5, WAVE_D_FRONT * 2.4), 'rgba(140, 220, 240, 0.30)');
@@ -431,7 +431,7 @@ export function drawWaveRibbon3D(
     ctx.beginPath();
     ctx.rect(plot.x, plot.y, plot.w, Math.max(0, proj.nearY - plot.y));
     ctx.clip();
-    const sheen = cachedGradient(ctx, state, `sn|${Math.round(Pfloor[0].y)}|${Math.round(proj.nearY)}`, () => {
+    const sheen = cachedGradient(state, `sn|${Math.round(Pfloor[0].y)}|${Math.round(proj.nearY)}`, () => {
       const g = ctx.createLinearGradient(0, Pfloor[0].y, 0, proj.nearY);
       g.addColorStop(0, `rgba(${C.signal}, 0.16)`);
       g.addColorStop(1, `rgba(${C.signal}, 0)`);
@@ -502,7 +502,7 @@ export function drawWaveRibbon3D(
 
   // 3) Cara frontal (pared vertical de la cresta al piso) con degradado.
   const wallKey = `${revealed ? 1 : 0}|${Math.round(proj.horizonY)}|${Math.round(proj.nearY)}`;
-  const wallGrad = cachedGradient(ctx, state, `wg|${wallKey}`, () => {
+  const wallGrad = cachedGradient(state, `wg|${wallKey}`, () => {
     const g = ctx.createLinearGradient(0, proj.horizonY, 0, proj.nearY);
     g.addColorStop(0, `rgba(${C.signal}, ${revealed ? 0.26 : 0.08})`);
     g.addColorStop(0.6, `rgba(${C.signal}, ${revealed ? 0.09 : 0.04})`);
@@ -1647,7 +1647,7 @@ export function drawPreviewWell3D(
     const core = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, centerZ);
     const glowR = Math.max(1, quad.halfW * (1.55 + 0.45 * expansion) * core.scale);
     const glowA = WELL_VEIL.BACKLIGHT_MAX * alpha * lead;
-    const glow = cachedGradient(ctx, state, `gl|${Math.round(core.x)}|${Math.round(core.y)}|${Math.round(glowR)}|${Math.round(glowA * 200)}`, () => {
+    const glow = cachedGradient(state, `gl|${Math.round(core.x)}|${Math.round(core.y)}|${Math.round(glowR)}|${Math.round(glowA * 200)}`, () => {
       const g = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, glowR);
       g.addColorStop(0, `rgba(255, 104, 66, ${glowA.toFixed(3)})`);
       g.addColorStop(0.45, `rgba(186, 44, 62, ${(glowA * 0.5).toFixed(3)})`);
@@ -1683,7 +1683,7 @@ export function drawPreviewWell3D(
   //    pulpejo ancho y fuste hacia la falange.
   ctx.save();
   traceFinger();
-  const glassGrad = cachedGradient(ctx, state, `wv|${Math.round(farY)}|${Math.round(nearY)}`, () => {
+  const glassGrad = cachedGradient(state, `wv|${Math.round(farY)}|${Math.round(nearY)}`, () => {
     const g = ctx.createLinearGradient(0, farY, 0, nearY);
     g.addColorStop(0, `rgba(10, 20, 27, ${(WELL_VEIL.BODY_MAX * 0.75).toFixed(3)})`);
     g.addColorStop(0.45, `rgba(6, 13, 18, ${WELL_VEIL.BODY_MAX.toFixed(3)})`);
@@ -1726,7 +1726,7 @@ export function drawPreviewWell3D(
       const rCore = 8 * pulpCenter.scale;
       const rScattered = quad.halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
       const sssA = WELL_VEIL.SSS_MAX + 0.03 * pulseMod;
-      const sssGrad = cachedGradient(ctx, state, `ss|${Math.round(pulpCenter.x)}|${Math.round(pulpCenter.y)}|${Math.round(rScattered)}|${Math.round(pulseMod * 50)}`, () => {
+      const sssGrad = cachedGradient(state, `ss|${Math.round(pulpCenter.x)}|${Math.round(pulpCenter.y)}|${Math.round(rScattered)}|${Math.round(pulseMod * 50)}`, () => {
         const g = ctx.createRadialGradient(
           pulpCenter.x, pulpCenter.y, rCore,
           pulpCenter.x, pulpCenter.y, Math.max(rCore + 15, rScattered),
@@ -1746,7 +1746,7 @@ export function drawPreviewWell3D(
     // Viñeta volumétrica muy suave: la yema se curva sin volverse opaca.
     const radInner = quad.halfW * 0.28 * pulpCenter.scale;
     const radOuter = quad.halfW * 1.12 * pulpCenter.scale;
-    const vignette = cachedGradient(ctx, state, `vg|${Math.round(pulpCenter.x)}|${Math.round(pulpCenter.y)}|${Math.round(radOuter)}`, () => {
+    const vignette = cachedGradient(state, `vg|${Math.round(pulpCenter.x)}|${Math.round(pulpCenter.y)}|${Math.round(radOuter)}`, () => {
       const g = ctx.createRadialGradient(
         pulpCenter.x, pulpCenter.y, radInner,
         pulpCenter.x, pulpCenter.y, Math.max(radInner + 10, radOuter),
@@ -1782,7 +1782,7 @@ export function drawPreviewWell3D(
   ctx.save();
   traceFinger();
   const rimMidAlpha = (isOptimal ? 0.55 : 0.35) * frameAlpha * (0.88 + 0.12 * pulseMod);
-  const rimGrad = cachedGradient(ctx, state, `rb|${Math.round(farY)}|${Math.round(nearY)}|${tint}|${accent}|${Math.round(frameAlpha * 100)}|${Math.round(pulseMod * 50)}`, () => {
+  const rimGrad = cachedGradient(state, `rb|${Math.round(farY)}|${Math.round(nearY)}|${tint}|${accent}|${Math.round(frameAlpha * 100)}|${Math.round(pulseMod * 50)}`, () => {
     const g = ctx.createLinearGradient(0, farY, 0, nearY);
     g.addColorStop(0, `rgba(${tint}, ${(0.30 * frameAlpha).toFixed(3)})`);
     g.addColorStop(0.5, `rgba(${accent}, ${rimMidAlpha.toFixed(3)})`);

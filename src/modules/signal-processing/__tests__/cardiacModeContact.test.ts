@@ -52,6 +52,7 @@ function drive(
   amp: number,
   gain: (i: number) => number,
   seconds = 14,
+  channelPulse?: [number, number, number],
 ): ProcessedSignal[] {
   const out: ProcessedSignal[] = [];
   const proc = new PPGSignalProcessor((s) => out.push(s));
@@ -60,7 +61,7 @@ function drive(
   const n = seconds * FS;
   for (let i = 0; i < n; i++) {
     const pulse = amp * Math.sin((2 * Math.PI * 1.25 * i) / FS);
-    proc.processFrame(frame(rand, rgb, pulse, gain(i)), 1000 + (i * 1000) / FS);
+    proc.processFrame(frame(rand, rgb, pulse, gain(i), channelPulse), 1000 + (i * 1000) / FS);
   }
   return out;
 }
@@ -113,6 +114,18 @@ describe('Campo de coherencia de pulso en el procesador', () => {
 
   it('escena sin pulso con saltos de AE nunca se prueba ni llega a STABLE', () => {
     const out = drive([200, 80, 60], 0, (i) => (Math.floor(i / 45) % 2 === 0 ? 1 : 0.9));
+    expect(out.map((s) => s.diagnostics?.cardiacMode?.state)).not.toContain('TRACKING');
+    expect(out.map((s) => s.contactState)).not.toContain('STABLE_CONTACT');
+  });
+
+  it('flash abierto estático sin pulso no se acepta por el lock-in', () => {
+    const out = drive([200, 185, 175], 0, () => 1);
+    expect(out.map((s) => s.diagnostics?.cardiacMode?.state)).not.toContain('TRACKING');
+    expect(out.map((s) => s.contactState)).not.toContain('STABLE_CONTACT');
+  });
+
+  it('parpadeo blanco periódico no se acepta como pulso por el lock-in', () => {
+    const out = drive([200, 185, 175], 0.12, () => 1, 14, [1, 1, 1]);
     expect(out.map((s) => s.diagnostics?.cardiacMode?.state)).not.toContain('TRACKING');
     expect(out.map((s) => s.contactState)).not.toContain('STABLE_CONTACT');
   });

@@ -93,7 +93,6 @@ export class VitalSignsProcessor {
   /** Frecuencia de la ventana morfológica uniforme; 0 significa que no hay ventana utilizable. */
   private morphologySampleRateHz = 0;
   private readonly MORPHOLOGY_TIMED_MAX_SAMPLES = VITAL_THRESHOLDS.BP.MIN_BUFFER_SAMPLES * 2;
-  private placementMode: FingerPlacementMode = 'hybrid';
   /** Buffer más largo para modulación respiratoria (~10 Hz efectivos desde Index). */
   private readonly RESPIRATION_BUFFER = 320;
   private respirationHistory: RingF32 = new RingF32(this.RESPIRATION_BUFFER);
@@ -115,15 +114,12 @@ export class VitalSignsProcessor {
 
   // Gating de estabilidad (Consistencia)
   private stableFramesCount: number = 0;
-  private readonly STABILITY_SPO2_FRAMES = 45;  // ~1.5s para SpO2 (actualización rápida)
-  private readonly STABILITY_BP_FRAMES = VITAL_THRESHOLDS.BP.STABILITY_FRAMES_HIGH;
   private lastCoherentSpO2: number = 0;
   /** Frames seguidos con SpO2 fuera de banda de coherencia → adapta cambios reales sostenidos. */
   private spo2IncoherentStreak = 0;
 
   // Contador de pulsos válidos
   private validPulseCount: number = 0;
-  private readonly MIN_PULSES_REQUIRED = 2;
   private lastBPM: number = 0;
   /** Últimos intervalos RR (ms) recibidos — alimentan la modalidad RIFV de respiración. */
   private lastRrIntervals: number[] = [];
@@ -166,6 +162,7 @@ export class VitalSignsProcessor {
     this.isCalibrating = true;
     this.calibrationSamples = 0;
     this.validPulseCount = 0;
+    this.lastSqmBundle = null;
     this.measurements = {
       spo2: 0,
       systolicPressure: 0,
@@ -210,7 +207,6 @@ export class VitalSignsProcessor {
   }
 
   setPlacementMode(mode: FingerPlacementMode): void {
-    this.placementMode = mode;
     this.bloodPressureProcessor.setPlacementMode(mode);
   }
 
@@ -236,9 +232,6 @@ export class VitalSignsProcessor {
         dcBlue?: number;
       };
     },
-    faceBvp?: number,
-    faceBpm?: number,
-    faceQuality?: number,
     /** Respiración pre-estimada del acelerómetro (IMU) — 4ª modalidad de la Smart Fusion. */
     accelRespiration?: { rpm: number; quality: number },
     /** Muestras morfológicas tomadas en cada frame, con timestamp de captura en ms. */
@@ -318,31 +311,19 @@ export class VitalSignsProcessor {
       }
     }
 
-    const effectiveSqi = Math.max(
-      signalQuality,
-      sqmBundle?.sqi ?? 0,
-      this.lastSqmBundle?.sqi ?? 0,
-    );
+    const effectiveSqi = Math.max(signalQuality, sqmBundle?.sqi ?? 0);
     this.measurements.signalQuality = effectiveSqi;
-    if (sqmBundle) {
-      this.lastSqmBundle = SignalQualityIndex.enrichMetrics(
+    this.lastSqmBundle = sqmBundle
+      ? SignalQualityIndex.enrichMetrics(
         { ...sqmBundle, sqi: effectiveSqi },
         undefined,
-      );
-    }
+      )
+      : null;
 
     // Validar pulso real (BP y arritmias; SpO2 usa ratio RGB y no depende de RR)
     this.validateRealPulse(rrData);
 
-    // Fusionar BPM de dedo y rostro usando pesos de calidad
-    let fusedBpm = currentBPM;
-    if (typeof faceBpm === 'number' && faceBpm > 45 && faceBpm < 200 && typeof faceQuality === 'number' && faceQuality > 15) {
-      const fingerWeight = Math.max(5, signalQuality);
-      const faceWeight = Math.max(5, faceQuality);
-      fusedBpm = (currentBPM * fingerWeight + faceBpm * faceWeight) / (fingerWeight + faceWeight);
-    }
-
-    this.calculateVitalSigns(signalValue, effectiveSqi, fusedBpm, rrData, sampleTimestampMs);
+    this.calculateVitalSigns(effectiveSqi, currentBPM, rrData, sampleTimestampMs);
 
     return this.getFormattedResult();
   }
@@ -499,6 +480,7 @@ export class VitalSignsProcessor {
     this.respirationSampleRateHz = 0;
     this.lastRrIntervals = [];
     this.lastAccelRespiration = null;
+    this.lastSqmBundle = null;
   }
 
   private validateRealPulse(rrData?: RRData): boolean {
@@ -839,7 +821,6 @@ export class VitalSignsProcessor {
    * para glucosa, hemoglobina y lípidos con modelos basados en literatura
    */
   private calculateVitalSigns(
-    signalValue: number,
     signalQuality: number,
     currentBPM: number,
     rrData?: RRData,
@@ -1010,6 +991,7 @@ export class VitalSignsProcessor {
     this.resetMorphologyWindow();
     this.lastRrIntervals = [];
     this.lastAccelRespiration = null;
+    this.lastSqmBundle = null;
     this.validPulseCount = 0;
     this.arrhythmiaProcessor.reset();
     this.measurements.arrhythmiaCount = 0;

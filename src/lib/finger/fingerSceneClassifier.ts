@@ -1,10 +1,7 @@
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import {
-  computeFingerEnsemble,
-  isFingerPresentByEnsemble,
   hasFingerHemoglobinSignature,
   type FingerRgbSnapshot,
-  type FingerEnsembleMetrics,
 } from './fingerContactSignature';
 import { passesUnifiedFingerAcquire } from './fingerPlacementProfile';
 
@@ -31,20 +28,12 @@ export function passesLiveFingerContact(
   raw: FingerRgbSnapshot,
   smoothed: FingerRgbSnapshot,
   spatial: FingerRoiSpatial,
-  ensembleScore?: number,
 ): boolean {
   const F = VITAL_THRESHOLDS.FINGER;
   if (isOpenFlashWithoutContact(raw) || isOpenFlashWithoutContact(smoothed)) return false;
   if (spatial.coverageRatio < F.MIN_COVERAGE * 0.88) return false;
   if (spatial.fingerTileCount < F.MIN_FINGER_TILES_FOR_WEIGHTING) return false;
 
-  // ANTI FALSO-POSITIVO: el ensamble ya NO autoriza contacto por sí solo. Un
-  // score alto de brillo+cobertura+histograma se cumple con flash sobre palma
-  // abierta o superficie roja. Ahora REQUIERE firma de hemoglobina además:
-  // sin la fisiología óptica del tejido NO hay contacto usable.
-  if (ensembleScore !== undefined && ensembleScore > F.ENSEMBLE_FINGER_THRESHOLD * 0.85) {
-    return hasFingerHemoglobinSignature(raw) || hasFingerHemoglobinSignature(smoothed);
-  }
   if (hasFingerHemoglobinSignature(raw) || hasFingerHemoglobinSignature(smoothed)) {
     return true;
   }
@@ -81,18 +70,12 @@ export function passesFingerAcquire(
   raw: FingerRgbSnapshot,
   smoothed: FingerRgbSnapshot,
   spatial: FingerRoiSpatial,
-  opts?: { roiRedCv?: number; perfusionIndex?: number; ensembleScore?: number },
+  opts?: { roiRedCv?: number; perfusionIndex?: number },
 ): boolean {
   const F = VITAL_THRESHOLDS.FINGER;
   const rb = raw.red / Math.max(1, raw.blue);
 
-  if (opts?.ensembleScore !== undefined && opts.ensembleScore > F.ENSEMBLE_FINGER_THRESHOLD) {
-    if (spatial.coverageRatio >= F.MIN_COVERAGE * 0.88 && spatial.fingerTileCount >= F.MIN_FINGER_TILES_FOR_WEIGHTING) {
-      return true;
-    }
-  }
-
-  if (!passesLiveFingerContact(raw, smoothed, spatial, opts?.ensembleScore)) return false;
+  if (!passesLiveFingerContact(raw, smoothed, spatial)) return false;
   if (rb < F.ACQUIRE_RB_STRICT) return false;
 
   if (
@@ -181,16 +164,4 @@ export function isFingerOnLensScene(
     fingerScore >= 0.14 &&
     snap.coverage >= 0.1
   );
-}
-
-export function updateFingerDetection(
-  raw: FingerRgbSnapshot,
-  smoothed: FingerRgbSnapshot,
-  spatial: FingerRoiSpatial,
-  grayPixels: Uint8ClampedArray | null,
-  temporalVariance: number,
-): { fingerDetected: boolean; ensemble: FingerEnsembleMetrics } {
-  const ensemble = computeFingerEnsemble(raw, grayPixels, temporalVariance);
-  const fingerDetected = isFingerPresentByEnsemble(ensemble);
-  return { fingerDetected, ensemble };
 }

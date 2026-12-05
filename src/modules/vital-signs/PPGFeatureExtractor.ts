@@ -116,9 +116,7 @@ export class PPGFeatureExtractor {
       if (systolicPeak <= onset) continue;
 
       // 3. Find dicrotic notch and diastolic peak
-      const { notch, diastolicPeak } = this.findDicroticFeatures(
-        buffer, vpg, systolicPeak, nextOnset
-      );
+      const { notch, diastolicPeak } = this.findDicroticFeatures(buffer, systolicPeak, nextOnset);
 
       cycles.push({
         onset,
@@ -322,7 +320,7 @@ export class PPGFeatureExtractor {
   }
 
   private static findDicroticFeatures(
-    buffer: number[], vpg: number[], systolicPeak: number, nextOnset: number
+    buffer: number[], systolicPeak: number, nextOnset: number
   ): { notch: number; diastolicPeak: number } {
     // Search for dicrotic notch: local minimum after systolic peak
     const searchStart = systolicPeak + 2;

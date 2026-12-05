@@ -246,7 +246,7 @@ export function estimatePhysiologicalBp(
   const pw50Ratio = f.pw50Ms / cycleMs;
   const stiffnessIndex = f.stiffnessIndex * heightFactor;
 
-  // 1. DATA-DRIVEN: Estimación MLP Regressor (ONNX alternativo en JS sincrónico)
+  // 1. DATA-DRIVEN: estimación con el regresor MLP
   const N = VITAL_THRESHOLDS.BP.FEATURE_NORM;
   const normInputs = [
     clamp(sutRatio, N.SUT_CYCLE_RATIO[0], N.SUT_CYCLE_RATIO[1]),

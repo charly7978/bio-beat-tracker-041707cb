@@ -574,7 +574,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const pad = stacked ? 14 : 5;
     const live = !r.value.startsWith('—');
     const geoKey = `${Math.round(x)}|${Math.round(y)}|${Math.round(cardW)}|${Math.round(cardH)}`;
-    const glass = cachedGradient(ctx, state, `mg|${i}|${i === 0 ? 'a' : 'b'}|${geoKey}`, () => {
+    const glass = cachedGradient(state, `mg|${i}|${i === 0 ? 'a' : 'b'}|${geoKey}`, () => {
       const g = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
       g.addColorStop(0, live && i === 0 ? 'rgba(17, 39, 33, 0.82)' : i === 0 ? 'rgba(28, 58, 70, 0.72)' : 'rgba(22, 38, 46, 0.66)');
       g.addColorStop(1, 'rgba(6, 12, 15, 0.7)');
@@ -586,7 +586,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.fill();
     ctx.save();
     ctx.clip();
-    const sheen = cachedGradient(ctx, state, `ms|${geoKey}`, () => {
+    const sheen = cachedGradient(state, `ms|${geoKey}`, () => {
       const g = ctx.createLinearGradient(0, y, 0, y + cardH * .5);
       g.addColorStop(0, 'rgba(200, 240, 255, 0.11)');
       g.addColorStop(1, 'rgba(200, 240, 255, 0)');
@@ -595,7 +595,7 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.fillStyle = sheen;
     ctx.fillRect(x, y, cardW, cardH * .5);
     if (live) {
-      const glow = cachedGradient(ctx, state, `mglow|${i}|${geoKey}`, () => {
+      const glow = cachedGradient(state, `mglow|${i}|${geoKey}`, () => {
         const g = ctx.createRadialGradient(x + cardW / 2, y + cardH, 0, x + cardW / 2, y + cardH, cardW * .75);
         g.addColorStop(0, r.chip);
         g.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -929,7 +929,7 @@ export function drawAcquisitionOverlay(ctx: CanvasRenderingContext2D, state: Ppg
   ctx.save();
   ctx.fillStyle = 'rgba(140, 178, 190, 0.16)';
   ctx.fillRect(barX, barY, barW, barH);
-  const grad = cachedGradient(ctx, state, `pb|${Math.round(barX)}|${Math.round(barW)}`, () => {
+  const grad = cachedGradient(state, `pb|${Math.round(barX)}|${Math.round(barW)}`, () => {
     const g = ctx.createLinearGradient(barX, 0, barX + barW, 0);
     g.addColorStop(0, 'rgba(125, 215, 240, 0.9)');
     g.addColorStop(1, 'rgba(143, 211, 232, 0.95)');
@@ -1092,7 +1092,7 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   for (const c of coords) ctx.lineTo(c.x, c.y);
   ctx.lineTo(coords[coords.length - 1].x, innerY + innerH);
   ctx.closePath();
-  const areaGrad = cachedGradient(ctx, state, `ta|${Math.round(innerY)}|${Math.round(innerH)}`, () => {
+  const areaGrad = cachedGradient(state, `ta|${Math.round(innerY)}|${Math.round(innerH)}`, () => {
     const g = ctx.createLinearGradient(0, innerY, 0, innerY + innerH);
     g.addColorStop(0, 'rgba(126, 224, 180, 0.22)');
     g.addColorStop(1, 'rgba(126, 224, 180, 0.02)');

@@ -71,6 +71,15 @@ describe('fingerSceneClassifier', () => {
     expect(passesFingerAcquire(weakRb, fingerSmooth, spatialFinger)).toBe(false);
   });
 
+  it('no permite que la evidencia de adquisición autorice un flash abierto', () => {
+    expect(
+      passesFingerAcquire(flashOpen, flashOpen, spatialFinger, {
+        roiRedCv: 1,
+        perfusionIndex: 1,
+      }),
+    ).toBe(false);
+  });
+
   describe('passesPulsatileAcquire (adquisición universal por pulso)', () => {
     // Dedo de COLOR DÉBIL (rb≈1.11 < estricto 1.15/1.2) en otra cámara: la firma
     // de color lo RECHAZA, pero pulsa → la vía pulsátil lo ACEPTA (universalidad).

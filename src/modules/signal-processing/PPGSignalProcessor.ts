@@ -40,6 +40,7 @@ import { CardiacModeLockIn, type CardiacModeReading } from '../../lib/finger/car
 import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '../../lib/finger/fingerMotionContinuity';
 import {
   hasFingerHemoglobinSignature,
+  computeFingerEnsemble,
   calibrateZlo,
   getZlo,
   resetZlo,
@@ -57,7 +58,6 @@ import {
   passesFingerMaintain,
   passesLiveFingerContact,
   passesPulsatileAcquire,
-  updateFingerDetection,
 } from '../../lib/finger/fingerSceneClassifier';
 import {
   classifyFingerPlacement,
@@ -217,9 +217,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private blueAC = 0;
 
   // Baselines dinÃ¡micas
-  private redBaseline = 0;
-  private greenBaseline = 0;
-  private blueBaseline = 0;
   private estimatedSampleRate: number = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE;
   private lastAcquisitionTimestampMs = 0;
   private acquisitionAssistEnabled = false;
@@ -269,7 +266,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private lastInstantFinger = false;
   /** Última detección instantánea: reloj real de captura, no frames de la UI. */
   private lastOpticalContactMs = 0;
-  private readonly FINGER_CONFIRM_FRAMES = VITAL_THRESHOLDS.FINGER.FINGER_CONFIRM_FRAMES;
 
   // Ensemble de detecciÃ³n universal: gray buffer + temporal variance + ZLO
   private grayBuffer: Uint8ClampedArray | null = null;
@@ -292,7 +288,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   /** Skewness y relative power cacheados para SQI (recalculados periÃ³dicamente) */
   private cachedSkewness = 0;
-  private cachedKurtosis = 0;
   private cachedRelativePower = 0;
   private sqiMetricsCounter = 0;
 
@@ -653,15 +648,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         this.acquisitionSnapshot = this.lastSampledAcquisition = null;
       }
     }
-    const fingerEnsemble = updateFingerDetection(
+    const fingerEnsemble = computeFingerEnsemble(
       { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue, coverage: roi.coverageRatio, fingerScore: roi.fingerScore },
-      { red: this.smoothedRed, green: this.smoothedGreen, blue: this.smoothedBlue, coverage: this.smoothedCoverage, fingerScore: this.smoothedFingerScore },
-      { coverageRatio: roi.coverageRatio, fingerScore: roi.fingerScore, fingerTileCount: roi.fingerTileCount },
       this.grayBuffer,
-      this.lastEnsembleScore,
+      nPulse >= Fpulse.ROI_PULSE_MIN_SAMPLES
+        ? this.lastRoiRedCv * this.lastRoiRedCv
+        : null,
     );
-    this.lastEnsembleScore = fingerEnsemble.ensemble.ensembleScore;
-    const liveFinger = this.isLiveFingerFrame(roi, this.lastEnsembleScore);
+    this.lastEnsembleScore = fingerEnsemble.ensembleScore;
+    const liveFinger = this.isLiveFingerFrame(roi);
 
     if (this.contactState !== 'NO_CONTACT' && !liveFinger) {
       if (this.shouldHoldFingerContinuity(roi, timestamp)) {
@@ -712,7 +707,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         rawRed: roi.rawRed,
         rawGreen: roi.rawGreen,
         rawBlue: roi.rawBlue,
-        diagnostics: this.buildFingerDiagnostics(roi, motionArtifact, "NO_FINGER"),
+        diagnostics: this.buildFingerDiagnostics(roi, "NO_FINGER"),
       });
       return;
     }
@@ -721,7 +716,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     let rejectionStatus: MeasurementStatus | null = null;
     const r = this.smoothedRed;
     const g = this.smoothedGreen;
-    const _b = this.smoothedBlue;
 
     if (r > 253 && g > 252) rejectionStatus = "SATURATED";
     else if (
@@ -748,7 +742,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         rawRed: roi.rawRed,
         rawGreen: roi.rawGreen,
         rawBlue: roi.rawBlue,
-        diagnostics: this.buildFingerDiagnostics(roi, motionArtifact, rejectionStatus, {
+        diagnostics: this.buildFingerDiagnostics(roi, rejectionStatus, {
           message: `RECHAZADO: ${rejectionStatus}`,
         }),
       });
@@ -767,7 +761,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         fingerDetected: opticallyRecoverable, contactState: opticallyRecoverable ? 'UNSTABLE_CONTACT' : this.contactState, motionArtifact,
         roi: this.signalRoiFromMetrics(roi), perfusionIndex: 0,
         rawRed: roi.rawRed, rawGreen: roi.rawGreen, rawBlue: roi.rawBlue,
-        diagnostics: this.buildFingerDiagnostics(roi, motionArtifact, 'NO_VALID_SIGNAL') });
+        diagnostics: this.buildFingerDiagnostics(roi, 'NO_VALID_SIGNAL') });
       return;
     }
 
@@ -945,20 +939,18 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       const fTail = this.filteredBuffer.tail(fLen);
       if (fTail.length >= 30) {
         const n = fTail.length;
-        let s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+        let s1 = 0, s2 = 0, s3 = 0;
         for (let i = 0; i < n; i++) {
           const v = fTail[i];
           s1 += v;
           s2 += v * v;
           s3 += v * v * v;
-          s4 += v * v * v * v;
         }
         const mean = s1 / n;
         const var_ = s2 / n - mean * mean;
         const std = Math.sqrt(var_);
         if (std > 1e-8) {
           this.cachedSkewness = (s3 / n - 3 * mean * (s2 / n) + 2 * mean * mean * mean) / (std * std * std);
-          this.cachedKurtosis = (s4 / n - 4 * mean * (s3 / n) + 6 * mean * mean * (s2 / n) - 3 * mean * mean * mean * mean) / (var_ * var_);
           this.cachedRelativePower = this.cachedPeriodicity;
         }
       }
@@ -1065,7 +1057,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // Refresca (throttled) la estimaciÃ³n respiratoria del acelerÃ³metro antes de emitir.
     const accelRespiration = this.getAccelRespirationEstimate(timestamp);
 
-    const diagnostics = this.buildFingerDiagnostics(roi, motionArtifact, displayStatus, {
+    const diagnostics = this.buildFingerDiagnostics(roi, displayStatus, {
       message: `${pulseSource.label}:${pulseSource.strength.toFixed(1)} PI:${perfusionIndex.toFixed(4)} SQI:${Math.round(this.diagStatusState.smoothedSqi)} C:${(roi.coverageRatio * 100).toFixed(0)}% ${this.placementMode} ${this.contactState}${motionArtifact ? ' MOV' : ''}`,
       placementMode: this.placementMode, placementHint: placementHintText(this.placementMode),
       hasPulsatility: fingerUi && (SignalQualityIndex.isClinicallyValid(rawSqiOut, perfusionIndex) ||
@@ -1332,7 +1324,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       // dedo se pierde 1-2 frames y se recoloca), los filtros llevan estado
       // sucio que produce ringing al heartbeat processor.
       this.resetSignalTrackingBuffers();
-      this.resetBaselines();
       this.consecutiveNoContactFrames = 0;
       this.noContactHardStreak = 0;
     } else if (this.contactState !== 'NO_CONTACT') {
@@ -1412,6 +1403,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   /** PÃ©rdida de contacto; en modo tolerante evita reset de buffers hasta racha larga. */
   private setNoContact(hardReset: boolean): void {
+    const hadConfirmedFinger = this.fingerDetected;
     if (this.fingerDetected) {
       this.contactLosses++;
       log.warn(
@@ -1432,11 +1424,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     resetPlacementEvidence();
 
     if (hardReset) {
-      this.cardiacMode.reset();
-      this.cardiacModeReading = null;
+      // El lock-in debe acumular evidencia durante la búsqueda inicial de contacto.
+      if (hadConfirmedFinger) {
+        this.cardiacMode.reset();
+        this.cardiacModeReading = null;
+      }
       this.decaySmoothedRgbFast();
       this.resetSignalTrackingBuffers();
-      this.resetBaselines();
       this.roiRedPulseRing.reset();
       this.lastRoiRedCv = 0;
     }
@@ -1473,17 +1467,16 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     };
   }
 
-  private isLiveFingerFrame(roi: ROIMetrics, ensembleScore = 0): boolean {
+  private isLiveFingerFrame(roi: ROIMetrics): boolean {
     const raw = this.rawRgbSnapshotFromRoi(roi);
     const smoothed = this.rgbSnapshotFromSmoothed();
     const spatial = this.fingerSpatial(roi);
     const F = VITAL_THRESHOLDS.FINGER;
 
-    if (this.cardiacModeReading?.proven === true && !isOpenFlashWithoutContact(smoothed)) return true;
+    if (this.cardiacModeReading?.proven === true) return true;
 
     if (this.fingerDetected) {
-      if (ensembleScore > F.ENSEMBLE_FINGER_THRESHOLD * 0.8) return true;
-      if (passesFingerMaintain(raw, smoothed, spatial, ensembleScore)) return true;
+      if (passesFingerMaintain(raw, smoothed, spatial, this.lastEnsembleScore)) return true;
       if (
         this.cachedPI >= F.PULSE_HOLD_MIN_PI &&
         raw.red >= F.PULSE_HOLD_MIN_RED &&
@@ -1496,7 +1489,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       }
     }
 
-    return passesLiveFingerContact(raw, smoothed, spatial, ensembleScore);
+    return passesLiveFingerContact(raw, smoothed, spatial);
   }
 
   private rgbSnapshotFromSmoothed() {
@@ -1563,21 +1556,17 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // Contacto: vÃ­a COLOR (hemoglobina) o vÃ­a PULSATILIDAD (universal).
     // La vÃ­a pulsÃ¡til es prioritaria: un pulso claro + brillo mÃ­nimo = dedo, incluso
     // si la firma de color falla por balance de blancos/presiÃ³n/colocaciÃ³n.
-    const fingerByField =
-      this.cardiacModeReading?.proven === true && !isOpenFlashWithoutContact(raw);
+    const fingerByField = this.cardiacModeReading?.proven === true;
     const fingerByPulse =
       fingerByField ||
-      ((pulsatileContact || this.lastEnsembleScore > F.ENSEMBLE_FINGER_THRESHOLD * 0.7) &&
-        spatial.coverageRatio >= F.MIN_COVERAGE * 0.5);
-    if (!passesLiveFingerContact(raw, smoothed, spatial, this.lastEnsembleScore)) {
-      return fingerByPulse;
+      (pulsatileContact && spatial.coverageRatio >= F.MIN_COVERAGE * 0.5);
+    if (this.fingerDetected) {
+      return passesLiveFingerContact(raw, smoothed, spatial) || fingerByPulse;
     }
-    if (this.fingerDetected) return true;
     return (
       passesFingerAcquire(raw, smoothed, spatial, {
         roiRedCv: this.lastRoiRedCv,
         perfusionIndex: this.cachedPI,
-        ensembleScore: this.lastEnsembleScore,
       }) || fingerByPulse
     );
   }
@@ -1603,7 +1592,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
   private buildFingerDiagnostics(
     roi: ROIMetrics,
-    motionArtifact: boolean,
     status: MeasurementStatus,
     extras?: {
       message?: string;
@@ -1895,12 +1883,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // Small-signal log absorption ≈ AC/DC. This is an optical amplitude
     // proxy on camera bytes, not an absolute or clinically calibrated PI.
     return Math.sqrt(2 * variance) / OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain;
-  }
-
-  private resetBaselines(): void {
-    this.redBaseline = 0;
-    this.greenBaseline = 0;
-    this.blueBaseline = 0;
   }
 
   private resetSignalTrackingBuffers(): void {

@@ -29,6 +29,8 @@ ProcessedSignal
 Index.tsx → PPGSignalMeter + DebugTelemetryPanel + Supabase
 ```
 
+El canal facial opt-in se muestra como lectura separada; no se fusiona con el BPM de dedo ni alimenta los signos vitales del procesador.
+
 ## Fuentes de verdad (anti-duplicación)
 
 | Dominio | Módulo canónico |
@@ -78,6 +80,7 @@ La medición **no asume** torch ni FPS solicitados: baja `confidence` o bloquea 
 - Los cuadros se deduplican por identidad de vídeo, nunca por brillo: dos cuadros nuevos pueden contener píxeles iguales. Los timestamps repetidos o invertidos no entran al DSP; pausas mayores de 250 ms abren una ventana nueva en PPG y latidos.
 - La onda usa una mezcla fija de absorbancia R/G sobre soporte común. `filteredValue` conserva el filtro lineal para estimación; `displayValue` contiene el AGC de presentación. Los cambios de soporte, cámara y pausas abren una época nueva, sin RR entre segmentos.
 - **No se acepta dedo solo por color**: hace falta evidencia pulsátil (perfusión, estabilidad temporal).
+- El score de ensemble es apoyo de calidad, nunca evidencia suficiente por sí sola para adquirir contacto.
 - Estados: `NO_CONTACT`, `UNSTABLE_CONTACT`, `VALID_CONTACT`, saturación, movimiento, etc.
 
 ### Cardiac Mode Lock-In (`src/lib/finger/cardiacModeLockIn.ts`)
@@ -88,7 +91,7 @@ Prueba fisiológica de contacto, independiente del color. Corre en TODO frame (t
 - Dominio `-ln(G)` (densidad óptica): ganancia/AE/flash son aditivos y el pulso queda en unidades independientes del sensor.
 - Paso alto por integración de Δ recortados (`STEP_CLIP`); un salto en ≥40% de teselas es un EVENTO y su Δ se descarta (el escalón no entra, sin reiniciar filtros).
 - Covarianza espacial online → vector propio dominante. `κ` (coherencia), número efectivo de teselas (extensión), consistencia de signo (el pulso oscurece todo a la vez; el temblor desplaza bordes con signos opuestos) y periodicidad 40–200 lpm por autocorrelación. Prueba = media geométrica; estados `ABSENT → PROBING → PROVEN` con histéresis.
-- Integración: (1) `PROVEN` acepta contacto aunque la firma RGB falle (otra cámara/balance de blancos); (2) la evidencia de PI/CV/periodicidad del escalar solo vale si el campo ve al menos `PROBING` (veto anti saltos de AE para `STABLE_CONTACT`); (3) el pulso proyectado (filtro espacial adaptado v/σ, `pulseScaled`) queda disponible en la lectura del campo, pero hoy NO alimenta la cadena de señal: solo decide contacto.
+- Integración: (1) `PROVEN` acepta contacto aunque fallen la firma RGB o heurísticas cromáticas de escena; ese estado es la única prueba independiente que puede superar esos gates; (2) el lock-in conserva su ventana durante la búsqueda inicial y se reinicia al perder contacto ya confirmado; (3) la evidencia de PI/CV/periodicidad del escalar solo vale si el campo ve al menos `PROBING` (veto anti saltos de AE para `STABLE_CONTACT`); (4) el pulso proyectado (filtro espacial adaptado v/σ, `pulseScaled`) queda disponible en la lectura del campo, pero hoy NO alimenta la cadena de señal: solo decide contacto.
 - Sin evidencia: `pulse = 0`. No estima ningún vital ni presión.
 
 ## Detección de picos
@@ -110,6 +113,7 @@ Basado en medias móviles de evento (MApeak / MAbeat), offset adaptativo, un pic
 `SignalQualityIndex` calcula SQI a partir de perfusión, SNR, periodicidad, clipping, saturación, movimiento, FPS y jitter.
 
 `enrichMetrics()` combina el SQI de frame con el acuerdo Elgendi para que SpO2, PA y respiración no traten como “buena” una señal con picos incoherentes.
+El bundle de calidad pertenece al frame actual: si una llamada no trae métricas SQI, no hereda las del frame anterior ni de otra sesión.
 
 Reglas típicas:
 

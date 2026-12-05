@@ -101,7 +101,7 @@ export class HealthRiskAnalyzer {
     return {
       overall: overall === null ? null : Math.round(overall * 100) / 100,
       categories, flags, timeline, evidence,
-      recommendations: this.generateRecommendations(categories, flags, evidence),
+      recommendations: this.generateRecommendations(flags, evidence),
     };
   }
 
@@ -140,7 +140,6 @@ export class HealthRiskAnalyzer {
   }
 
   private generateRecommendations(
-    categories: RiskCategories,
     flags: string[],
     evidence: PhysiologicalEvidence,
   ): string[] {

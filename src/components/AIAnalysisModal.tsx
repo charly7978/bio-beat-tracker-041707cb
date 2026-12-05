@@ -1,4 +1,3 @@
-import React from 'react';
 import { Brain, X, Loader2 } from 'lucide-react';
 
 interface AIAnalysisModalProps {

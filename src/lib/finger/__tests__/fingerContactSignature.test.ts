@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hasFingerHemoglobinSignature } from '../fingerContactSignature';
+import { computeFingerEnsemble, hasFingerHemoglobinSignature } from '../fingerContactSignature';
 
 describe('hasFingerHemoglobinSignature', () => {
   it('rechaza flash sin dedo (RGB altos equilibrados)', () => {
@@ -12,6 +12,18 @@ describe('hasFingerHemoglobinSignature', () => {
         fingerScore: 0.3,
       }),
     ).toBe(false);
+  });
+
+  describe('computeFingerEnsemble', () => {
+    it('does not reward temporal stability when there are not enough samples', () => {
+      const result = computeFingerEnsemble(
+        { red: 120, green: 70, blue: 50, coverage: 0.2, fingerScore: 0.3 },
+        null,
+        null,
+      );
+
+      expect(result.temporalScore).toBe(0.1);
+    });
   });
 
   it('acepta firma hemoglobina con cobertura', () => {
