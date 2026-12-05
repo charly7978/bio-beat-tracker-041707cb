@@ -872,23 +872,6 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   // que el borde derecho no la corte por la mitad.
   ctx.restore();
   ctx.save();
-  const head = coords[coords.length - 1];
-  if (head) {
-    const pulse = state.reducedMotion || state.inspection ? 0.04 : Math.max(state.sweepPulse, 0.04);
-    const haloR = CARDIAC_WAVE_CONFIG.HEAD_PULSE_BASE_RADIUS + pulse * 7;
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, haloR, 0, Math.PI * 2);
-    ctx.fillStyle = revealed
-      ? (head.isArr ? `rgba(248, 113, 113, ${(0.16 + 0.2 * pulse).toFixed(3)})` : `rgba(126, 224, 180, ${(0.14 + 0.2 * pulse).toFixed(3)})`)
-      : 'rgba(140, 178, 190, 0.18)';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, CARDIAC_WAVE_CONFIG.HEAD_PULSE_INNER_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-  }
-  ctx.restore();
-  ctx.save();
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
@@ -906,108 +889,9 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
     ctx.fillText(`${nearest.val.toFixed(1)} u.a.`, Math.min(nearest.x + 10, plot.x + plot.w - 90), plot.y + 28);
   }
 
-  // ─── FIDUCIAL MARKERS: INSTRUMENTATION GRADE (Annotated) ───────────
-  if (revealed && state.showAnnotations !== false) {
-    ctx.font = `bold 9px ${FONT_MONO}`;
-    // Las etiquetas no se pisan: una por latido y con separación mínima.
-    // En un canal bajo sólo quedan los puntos: el texto taparía la propia onda.
-    const LABEL_GAP = 30;
-    const showLabels = plot.h >= 170;
-    let lastSysX = -Infinity, lastDiaX = -Infinity;
-    let notchOpen = false;
-    for (let i = 2; i < coords.length - 2; i++) {
-      // El primer punto del intervalo puede iniciar un tramo. Sus cuatro uniones deben ser continuas.
-      if (coords[i - 1].breakBefore || coords[i].breakBefore ||
-          coords[i + 1].breakBefore || coords[i + 2].breakBefore) continue;
-      const v = coords[i].val;
-      const isArr = coords[i].isArr;
-      const prev2 = coords[i - 2].val;
-      const prev = coords[i - 1].val;
-      const next = coords[i + 1].val;
-      const next2 = coords[i + 2].val;
-
-      // Systolic Peak (Max Local)
-      if (v > prev && v > next && v > prev2 && v > next2 && v > midValue) {
-        ctx.beginPath();
-        ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.SYS_PEAK_RADIUS, 0, Math.PI * 2);
-        ctx.fillStyle = isArr ? COLORS.PEAK_ARR : '#ffffff';
-        ctx.shadowBlur = 10;
-        ctx.shadowColor = isArr ? COLORS.PEAK_ARR : COLORS.PEAK_NORMAL;
-        ctx.fill();
-        ctx.shadowBlur = 0;
-
-        notchOpen = true;
-        if (showLabels && coords[i].x - lastSysX >= LABEL_GAP) {
-          lastSysX = coords[i].x;
-          const lx = Math.max(plot.x + 16, Math.min(plot.x + plot.w - 16, coords[i].x));
-          const above = coords[i].y - plot.y > 34;
-          // Numerical Annotation (Magnitude)
-          ctx.fillStyle = isArr ? COLORS.PEAK_ARR : COLORS.PEAK_NORMAL;
-          ctx.textAlign = 'center';
-          ctx.fillText(v.toFixed(1), lx, above ? coords[i].y - 11 : coords[i].y + 18);
-
-          // Marker label (SYS or ARR)
-          ctx.font = `8px ${FONT_MONO}`;
-          ctx.fillStyle = isArr ? '#fecaca' : 'rgba(220, 245, 235, 0.7)';
-          ctx.fillText(isArr ? 'ARR' : 'SYS', lx, above ? coords[i].y - 22 : coords[i].y + 28);
-          ctx.font = `bold 9px ${FONT_MONO}`;
-        }
-
-        // Red Warning Ring for Arrhythmia
-        if (isArr) {
-          ctx.beginPath();
-          ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.ARR_WARNING_RADIUS, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(239, 68, 68, 0.65)';
-          ctx.lineWidth = CARDIAC_WAVE_CONFIG.ARR_WARNING_WIDTH;
-          ctx.stroke();
-        }
-      }
-
-      // Diastolic Valley (Min Local)
-      if (v < prev && v < next && v < prev2 && v < next2 && v < midValue) {
-        ctx.beginPath();
-        ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.DIA_VALLEY_RADIUS, 0, Math.PI * 2);
-        ctx.strokeStyle = '#7e97a0';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
-        notchOpen = false;
-        if (showLabels && coords[i].x - lastDiaX >= LABEL_GAP) {
-          lastDiaX = coords[i].x;
-          const lx = Math.max(plot.x + 16, Math.min(plot.x + plot.w - 16, coords[i].x));
-          // Numerical Annotation
-          ctx.fillStyle = '#8fa8b0';
-          ctx.textAlign = 'center';
-          ctx.fillText(v.toFixed(1), lx, coords[i].y + 16);
-          ctx.font = `8px ${FONT_MONO}`;
-          ctx.fillText('DIA', lx, coords[i].y + 26);
-          ctx.font = `bold 9px ${FONT_MONO}`;
-        }
-      }
-
-      // Dicrotic Notch Detection
-      const d1_curr = v - prev;
-      const d1_next = next - v;
-      // Sólo la primera inflexión descendente tras cada pico: una muesca por latido.
-      if (notchOpen && d1_curr < 0 && d1_next > d1_curr && d1_next < 0 && v > midValue) {
-         notchOpen = false;
-         ctx.beginPath();
-         ctx.arc(coords[i].x, coords[i].y, CARDIAC_WAVE_CONFIG.DIC_NOTCH_RADIUS, 0, Math.PI * 2);
-         ctx.fillStyle = 'rgba(240, 201, 135, 0.6)';
-         ctx.fill();
-
-         if (state.props.quality > 70 && showLabels) {
-           ctx.font = `8px ${FONT_MONO}`;
-           ctx.fillStyle = 'rgba(240, 201, 135, 0.8)';
-           ctx.textAlign = 'left';
-           ctx.fillText('DIC', coords[i].x + 6, coords[i].y + 3);
-           ctx.textAlign = 'center';
-           ctx.font = `bold 9px ${FONT_MONO}`;
-         }
-      }
-    }
-
-  }
+  // Los marcadores fiduciales (SYS/DIA/DIC/ARR con valores) y el halo de la
+  // punta los pinta `drawWaveRibbon3D` sobre la cresta proyectada: dibujarlos
+  // también aquí, en coordenadas planas, duplicaba cada pico en pantalla.
 
   ctx.restore();
 }
