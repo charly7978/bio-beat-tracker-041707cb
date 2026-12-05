@@ -264,7 +264,7 @@ export class VitalSignsProcessor {
     // Canal 3 (Bessel): si disponible, usa morfología con fase lineal; si no, fallback al valor clásico
     const morphSample = (() => {
       const fromSplitter = splitterChannels?.morphologyFiltered;
-      if (typeof fromSplitter === 'number' && Number.isFinite(fromSplitter) && fromSplitter !== 0) {
+      if (typeof fromSplitter === 'number' && Number.isFinite(fromSplitter)) {
         return fromSplitter;
       }
       return typeof morphologyValue === 'number' && Number.isFinite(morphologyValue)
@@ -305,8 +305,8 @@ export class VitalSignsProcessor {
           redDC: dcRed,
           greenAC: acGreen,
           greenDC: dcGreen,
-          blueAC: hasBlue ? acBlue : this.rgbData.blueAC,
-          blueDC: hasBlue ? dcBlue : this.rgbData.blueDC,
+          blueAC: hasBlue ? acBlue : undefined,
+          blueDC: hasBlue ? dcBlue : undefined,
         };
       }
     }

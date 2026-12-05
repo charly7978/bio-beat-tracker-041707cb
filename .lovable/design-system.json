@@ -2,7 +2,7 @@
   "meta": {
     "name": "RespuestaMedica",
     "package": "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "framework": "react",
     "css_framework": "tailwind",
     "starter_template": "custom_design_system_tailwind",
@@ -11,18 +11,19 @@
     ],
     "source_type": "local",
     "source_manifest": {
-      "#enrichment": "83a4cfaa4f61358313e55cf6c98659cb17b5df30d41f99b9c2e17fb62b830876",
+      "#enrichment": "c31299a0193cd8ec23922a6aadcd1a02c2ab8b8b4b37280684f5ee8bc1b05f08",
       ".Codex/skills/bio-beat-vanguard-code/SKILL.md": "769d3c2231ef58554a43de183d35ca77",
       ".andromity/.gitignore": "3673b7b85e251f53990e0b5bed7885a0",
       ".claude/launch.json": "33abb36d2812fdcc092036a09a18860d",
       ".cursor/environment.json": "6f9a4ef6fe59ed11b571655adc080de5",
-      ".github/workflows/apk.yml": "5170aabadbe8e63be6d1a232232ee413",
+      ".github/workflows/apk.yml": "fdd3d3ca3e7838d4661cc07cbd4ed044",
       ".github/workflows/ci.yml": "2ea4d4fd316ec6ded6e5ea0fb7a6769c",
-      ".github/workflows/main.yml": "68b329da9893e34099c7d8ad5cb9c940",
       ".gitignore": "d02cb4ba63f80104c2ec178e8b64a36e",
       ".kilo/kilo.jsonc": "545ca425d30b9ff86459b1c065240b59",
       ".kilo/run-script.ps1": "bb8544d4f7b061720685201b079aa011",
+      ".lovable/meta.yaml": "954a981e8847ec1692669dbb04ae9ae9",
       ".lovable/plan.md": "9daf578ec02cd56d11e43946eedb9ae6",
+      ".lovable/sources.yaml": "85650baf848ef209adbcf704cd10bef1",
       ".refact/buddy/briefings/2026-11-12.json": "4cb2c63546d516b53a9209616011065a",
       ".refact/buddy/briefings/2026-11-13.json": "e5f8415ca810e50b47c520134f1fe8c1",
       ".refact/buddy/chats/workflows/buddy_docs_gardener.json": "698a35384c48d11f9fc7fd18b3cee32a",
@@ -95,7 +96,7 @@
       "analysis_report.md": "d41d8cd98f00b204e9800998ecf8427e",
       "android/.gitignore": "3b32d4444aec69367c207fac5a7a7c21",
       "android/app/.gitignore": "9b42dc175edf959773d592d02297bf8d",
-      "android/app/build.gradle": "c297ec102e216c4923b503f3eb76fb5b",
+      "android/app/build.gradle": "6ebd15046b4a537e03f27cc19df6c98f",
       "android/app/capacitor.build.gradle": "42a0721faa38cb3de952e9b414a5dc89",
       "android/app/proguard-rules.pro": "adf6f233b18261975991f1825834afc7",
       "android/app/src/androidTest/java/com/getcapacitor/myapp/ExampleInstrumentedTest.java": "fbaf7cc870c663eb52dcf218531c439d",
@@ -103,10 +104,11 @@
       "android/app/src/main/assets/capacitor.config.json": "0bed20137563e27cf681ccc60a1afe1a",
       "android/app/src/main/assets/capacitor.plugins.json": "70d9483c85b5ea0057e6488967291dba",
       "android/app/src/main/assets/public/favicon.ico": "735d756488807aaef08e33b17012b47d",
-      "android/app/src/main/assets/public/index.html": "cfff16b63d5edf034dae8806ba7c933f",
+      "android/app/src/main/assets/public/index.html": "74a720a0a050228064791cde03078633",
       "android/app/src/main/assets/public/og-image.png": "f50f8fd0e6fa213ce66dc51b680e2de4",
       "android/app/src/main/assets/public/placeholder.svg": "35707bd9960ba5281c72af927b79291f",
-      "android/app/src/main/java/com/biobeat/tracker/MainActivity.java": "cdf3a91e10e51ba7e0bfd5aec22a6511",
+      "android/app/src/main/java/com/biobeat/tracker/BioMindPlugin.kt": "8a5ffbf6e68295623bda15b62c77c2e9",
+      "android/app/src/main/java/com/biobeat/tracker/MainActivity.java": "693f191d3d09abd053aca0363582dea8",
       "android/app/src/main/res/drawable-land-hdpi/splash.png": "f7a80786dd355bd39014e58027aa6e19",
       "android/app/src/main/res/drawable-land-mdpi/splash.png": "acc976d4a36479233371a53021525c0c",
       "android/app/src/main/res/drawable-land-xhdpi/splash.png": "b8c72969bc1f78aab71a76035360d4af",
@@ -144,7 +146,7 @@
       "android/app/src/main/res/xml/config.xml": "ec72d9bfef4584efc28998a0075e6799",
       "android/app/src/main/res/xml/file_paths.xml": "7d26940811a3a4901e3ae59629b36242",
       "android/app/src/test/java/com/getcapacitor/myapp/ExampleUnitTest.java": "e91b4501c14da821682fa5c26a16d616",
-      "android/build.gradle": "682315a426653617c6a74fc12bef55b6",
+      "android/build.gradle": "afc501936740fa21ae94cdad62a83bda",
       "android/capacitor-cordova-android-plugins/build.gradle": "2af61653d70c95d20802c8b5c433ba90",
       "android/capacitor-cordova-android-plugins/src/main/AndroidManifest.xml": "2b19f034114933f743294245f3ef79b6",
       "android/capacitor-cordova-android-plugins/src/main/java/.gitkeep": "d41d8cd98f00b204e9800998ecf8427e",
@@ -167,6 +169,7 @@
       "docs/acquisition-robustness-verification.md": "d6aef2d08d4d62dd2c171ba733124888",
       "docs/advanced-preview-well-plan.md": "6447e9fc03258032ce67ddd09cbef8e4",
       "docs/bio-fusion-blueprint.md": "d580aedbe9f20475e2f735f65ce068e7",
+      "docs/biomind-lab.md": "5875b6ef3aa8822073bdbaffd75c39f4",
       "docs/cardiac-mode-lock-in.md": "ab53e2b50b363b7afd2a806f57b3b2c7",
       "docs/complementary-physiology-research.md": "9ac2ac3b08d697f5d3c922e515a87594",
       "docs/dependency-audit.md": "c8a9ca88ffa1807a42f9cdff5498fd30",
@@ -196,6 +199,8 @@
       "public/sitemap.xml": "5a49e5dc71a6c43366d1b05f0b4ce759",
       "roadmap.md": "e42ca4ff5512f1ada66337eaadc2a06a",
       "scripts/anti-sim-allowlist.json": "340707d077fa34d00145749c42df0c10",
+      "scripts/biomind-lab.mjs": "8e5de22c663fa4ead066ead2bf9f451d",
+      "scripts/biomind-lab.test.mjs": "a27d7bea5890914a545ed444a39e0682",
       "scripts/check-architecture.mjs": "9414556fa22f242fef15cc477e620942",
       "scripts/check-no-simulation-dist.mjs": "35185e43a50985564f8583b59949350f",
       "scripts/check-no-simulation.mjs": "d0e16deecc2e349ae2dfa7e302ba598a",
@@ -204,28 +209,32 @@
       "src/App.tsx": "0ba918bf5a2e62f23b48bf3dd3b8cd55",
       "src/__tests__/bp-validation.test.ts": "6866d178480a89df86e7a67894da38d5",
       "src/components/AIAnalysisModal.tsx": "a8bd3fc94c44c2c258aaf6d0fccd87ef",
-      "src/components/ActionButtons.tsx": "65cab42e3a3e382d15a8778af16e86c7",
+      "src/components/AcquisitionLabPanel.css": "44b6d07240c52c7f25089d8e7c8aaedb",
+      "src/components/AcquisitionLabPanel.tsx": "2ce3640ceeb604904810a17b5fdd2e9d",
+      "src/components/ActionButtons.tsx": "c118f3a5a5120a64f46b98d705250abf",
       "src/components/AuthEmailReturn.tsx": "6015fea3485708b4e82b2a42249539b1",
-      "src/components/CameraView.tsx": "a98a7069f7b45dd110676edea826dea2",
+      "src/components/BioMindAssistant.tsx": "b9631651751f7a613804d0f7efe4ea18",
+      "src/components/CameraView.tsx": "8fdcdbe2ea7795cb433c2043949e0c93",
       "src/components/DisclaimerModal.tsx": "a6ee1a3f41e6877f7df20b1e055fb4e2",
       "src/components/EcgModelInfo.tsx": "55b4e53353549d1bd6c3553ece0b4148",
       "src/components/EmailAuthForm.tsx": "68752615d6d073ca8a6dbe81053d0bc5",
-      "src/components/MonitorControls.tsx": "e267983ad534f2cd01d0d71015cdff20",
-      "src/components/PPGSignalMeter.tsx": "cfbd16ca1c2d1c4d85c803307c2322e4",
+      "src/components/FacePulseSettings.tsx": "07693e1909571a7e648dc57dc7fb7337",
+      "src/components/MonitorControls.tsx": "ac2bd652f17afcd5c707c2378d0da490",
+      "src/components/PPGSignalMeter.tsx": "4d98a1368fc7f39e0e07aa7449fdd93b",
       "src/components/PoincarePlot.tsx": "5848ecab8d6f5e7c7c1ef20eb46e38f6",
       "src/components/Ppg3DToggle.tsx": "256638ff8010dec19238591f6ac1703f",
-      "src/components/PressureCoach.tsx": "5727772c0467ae46021013b777a3a376",
+      "src/components/PressureCoach.tsx": "fc49211a40143eac5471784964dcd81c",
       "src/components/PulseIndicator.tsx": "ff1e1b9d01a0222f0042a6fd8e8341dc",
-      "src/components/ResultsModal.tsx": "08f217d7e94e73123d9d727291fe9220",
+      "src/components/ResultsModal.tsx": "a2371f4f1886eaa96f20acdadebee157",
       "src/components/SessionRecordingSettings.tsx": "9103e5c9cb184f16fd5f8b4e3a568ce2",
-      "src/components/SettingsModal.tsx": "9e03e15758b81a82d2a3ae02fd3761d9",
+      "src/components/SettingsModal.tsx": "c9aab8df750b0fcefdc3e8a17d23cb13",
       "src/components/SignalStabilizationScreen.css": "690935483621c0407793e86df981101c",
-      "src/components/SignalStabilizationScreen.tsx": "351ac4411b7b3d1d72bfd3b943647f20",
+      "src/components/SignalStabilizationScreen.tsx": "bd8c0f2637b33eaba594515f8fa7fee2",
       "src/components/TelemedicineModal.tsx": "b09cdac0f53c3732079471a84185d431",
       "src/components/WebrtcCallWidget.tsx": "d567c482c593d6d129cce7486c04fad3",
       "src/components/__tests__/AuthEmailReturn.test.tsx": "cf4f4724d53eb39cb92e83608a9df1b0",
       "src/components/__tests__/CameraView.test.ts": "6df1d04f0eaf7e5e8b8714fca88ae771",
-      "src/components/__tests__/PressureCoach.test.tsx": "50650af99bcd98b39f5d0199fd035121",
+      "src/components/__tests__/PressureCoach.test.tsx": "bff7bf2e670225b4315d9eacffc75377",
       "src/components/__tests__/SettingsModal.auth.test.tsx": "15107650e9f26046c11e5e0ccead1396",
       "src/components/error-boundaries/CameraErrorBoundary.tsx": "408661e5b849353f8f82b0cde18056ba",
       "src/components/error-boundaries/NetworkErrorBoundary.tsx": "4b82e6e7d03ce20b4c7a5059facfe4b5",
@@ -235,23 +244,26 @@
       "src/components/ui/button.tsx": "d9661fbfcd75113805bb1fb629b21652",
       "src/components/ui/toast.tsx": "6b9ed7f669208f6631d1c44bbd556877",
       "src/config/signalProcessing.ts": "3f877d2af7efbadc69c85dbfd9940d03",
-      "src/config/vitalThresholds.ts": "c1c9d156bea1584ecc2b5a49febbcb53",
+      "src/config/vitalThresholds.ts": "94c5815d64fcee40743158198b8e1150",
       "src/hooks/__tests__/useFrameLoop.test.ts": "28d94d9a0f0c058368ee7951cea74c5e",
       "src/hooks/__tests__/useMonitorViewport.test.ts": "65a74bbfb3f3f0c79920560e38b02a47",
       "src/hooks/__tests__/useSaveMeasurement.test.ts": "eabd9c74ab893f0d5756709ad6991a27",
       "src/hooks/use-toast.ts": "0e28dc1c249cd98c0425e02eece36cc9",
+      "src/hooks/useAcquisitionLab.ts": "4414b962bc7ad4372fc2eddd2a9a3ac0",
+      "src/hooks/useFacePulseChannel.ts": "30bd1f2817e009b310ce4ff52e4137c4",
+      "src/hooks/useFacePulseEnabled.ts": "b2e7cf454d963a0cd2120d93f82cd870",
       "src/hooks/useFrameLoop.ts": "2558bcd056f706dace403e43539c28fa",
       "src/hooks/useHealthAnalysis.ts": "157a6235b78c25365e719e8722ae7a4f",
       "src/hooks/useHeartBeatProcessor.ts": "c97214fe85dd69d50fef69739d254959",
-      "src/hooks/useMeasurementSession.ts": "2e54035af6db8271ef90c2e32b0fbe81",
+      "src/hooks/useMeasurementSession.ts": "8e121b4290e0ba7ece224af203af7eca",
       "src/hooks/useMonitorViewport.ts": "7f63e2a693bd0503bfa3ff6c0313f376",
       "src/hooks/usePerfTelemetry.ts": "dee59a656c45a8d31b40c73cee0ded0c",
-      "src/hooks/useSaveMeasurement.ts": "9e72b3064715a6898362cf85db97924e",
+      "src/hooks/useSaveMeasurement.ts": "7482add499cf762b879d5d39949e1652",
       "src/hooks/useSessionRecorder.ts": "2046058e07177fb7c4d732b9578b358f",
-      "src/hooks/useSignalProcessor.ts": "46fc3d2fc2470718992e35fa9ca3c4e1",
-      "src/hooks/useSignalRouter.ts": "23398c87eae770867d73231b0341c91c",
+      "src/hooks/useSignalProcessor.ts": "17bcb94b5c35124e152aaf1aaa1e37b7",
+      "src/hooks/useSignalRouter.ts": "b68e5184520c023b79e28cf9f72fc292",
       "src/hooks/useVitalSignsProcessor.ts": "34b6bde713bd7618b26b171b5168034f",
-      "src/index.css": "99d8989503e8623c230b8e88c7111554",
+      "src/index.css": "50a1a973876fdf568e49f644afd92ed8",
       "src/integrations/supabase/client.ts": "ea731aa7f857b1b89542717c662d05c0",
       "src/integrations/supabase/previewAuthStorage.ts": "7fa87af409c117727cb07bb38bd773e8",
       "src/integrations/supabase/types.ts": "282b7eb3f091d52aa503ba88ebc8ef5f",
@@ -265,6 +277,8 @@
       "src/lib/auth/__tests__/emailLinkReturn.test.ts": "4386e881b509a7e83c823cb852ad9dea",
       "src/lib/auth/emailAuth.ts": "dc5451a6371109ae7c5650307fc56927",
       "src/lib/auth/emailLinkReturn.ts": "4419820076ca58940a621e5a9bfdc740",
+      "src/lib/biomind/__tests__/nativeBioMind.test.ts": "01e5afd4dfc691b165d26637d58be964",
+      "src/lib/biomind/nativeBioMind.ts": "6043f863aaea53eee2d0ae5dd9dc8c1d",
       "src/lib/capacitor/healthBridge.ts": "1a92b97875a2ea278d5e571cc792278d",
       "src/lib/device/__tests__/cameraDeviceProfile.test.ts": "4ed5c4b673e1213836ebc3548f31a6e1",
       "src/lib/device/__tests__/constraintLedger.test.ts": "1c33a44d6b6c26e2f2459e09d8f3d909",
@@ -280,18 +294,28 @@
       "src/lib/device/frameClock.ts": "e3b64ee97a303625c859fd802fa015fa",
       "src/lib/device/lensCoLocation.ts": "bb495d050a80e0f5b36a1a7d309da333",
       "src/lib/device/platform.ts": "56ee27628a594c7eafc7c16cf7e461b6",
-      "src/lib/device/torchLensSelection.ts": "8b2af9d8c5411d68f4ed6b68afaf1b29",
+      "src/lib/device/torchLensSelection.ts": "fff981cb2b6c866c1e7ccfe4dcb56323",
+      "src/lib/face/__tests__/facePulsePreference.test.ts": "c4415dd383ba0607796bfad4eb2c07bf",
+      "src/lib/face/facePulseChannel.ts": "c4bd6f980b7c1c3b61c84e1b67da76a5",
+      "src/lib/face/facePulsePreference.ts": "d3b652ca751eb864bff1df7c1d3ea5aa",
+      "src/lib/finger/__tests__/acquisitionReasoner.test.ts": "07f2d84ef2244c9bbb154a53de1833ef",
+      "src/lib/finger/__tests__/acquisitionTrace.test.ts": "c7d20532616c0a9c340eb0ba6b62c4cf",
       "src/lib/finger/__tests__/fingerContactSignature.test.ts": "cc7e10b261cfd107a5936580c7745d4a",
       "src/lib/finger/__tests__/fingerMotionContinuity.test.ts": "036631c26c1128f0c1a7121ba2556bc2",
-      "src/lib/finger/__tests__/fingerPlacementEvidence.test.ts": "78967d9a7d321a5de1db3f2f10d1570f",
+      "src/lib/finger/__tests__/fingerPlacementEvidence.test.ts": "1dced89c66b0e93c7b681684bb414d0f",
       "src/lib/finger/__tests__/fingerPlacementProfile.test.ts": "ce02a6e4011ca1c98eaf24fc90180dca",
       "src/lib/finger/__tests__/fingerSceneClassifier.test.ts": "ad8f0b78a7e6c8ae6c0a5492b446d423",
+      "src/lib/finger/acquisitionBroker.ts": "b597d2f52eadc90022781b336edaaf06",
+      "src/lib/finger/acquisitionLabEvents.ts": "24750f23b7acd91ceaf893624a9328f5",
+      "src/lib/finger/acquisitionOptics.ts": "3198fb30ddee1f9913863838182c5ea2",
+      "src/lib/finger/acquisitionReasoner.ts": "a15dbd836b8c8a96060da07de523cd7e",
+      "src/lib/finger/acquisitionTrace.ts": "cb20ee90dc4f42e737177da57081205b",
       "src/lib/finger/cardiacModeLockIn.ts": "3647a08325b1d88f77846fe973a35b4f",
-      "src/lib/finger/fingerContactSignature.ts": "48ce05fc873605e2e6528b456f01a25f",
+      "src/lib/finger/fingerContactSignature.ts": "38fad67150f9faf07b30023a8075b7a9",
       "src/lib/finger/fingerMotionContinuity.ts": "69b643fd96d9e3b7af9537b2e2abcbd0",
-      "src/lib/finger/fingerPlacementEvidence.ts": "04d9d3117ff55e1f9a810737117dbd9a",
+      "src/lib/finger/fingerPlacementEvidence.ts": "3ca0fb88e8c881fac1d65de06ec84b7b",
       "src/lib/finger/fingerPlacementProfile.ts": "c959db85bd2180a7fd009524b34a61e6",
-      "src/lib/finger/fingerSceneClassifier.ts": "27457b1a865e07a2e233d0cf403be3be",
+      "src/lib/finger/fingerSceneClassifier.ts": "7b56d6e865f4109b66ec925d5c98b481",
       "src/lib/measurement/__tests__/calibrationUpdates.test.ts": "6f6a3290504c354ad7cef531997dc3bc",
       "src/lib/measurement/__tests__/contactSessionPolicy.test.ts": "912197b02bac29bc930f976750ac2ab9",
       "src/lib/measurement/__tests__/detectorCalibration.test.ts": "952697afef2fdf6527677c6558e57506",
@@ -314,7 +338,7 @@
       "src/lib/measurement/peakScoring.ts": "684f5d59083e03197d0a0d99e2ee4407",
       "src/lib/measurement/signalStabilization.ts": "4ab783c02b66abed729091bbdb73f8fc",
       "src/lib/measurements/__tests__/savePolicy.test.ts": "2b1dba85fe5a8f46b8825a811ae128e8",
-      "src/lib/measurements/savePolicy.ts": "cc9937b539cf44f8337017a94fc69232",
+      "src/lib/measurements/savePolicy.ts": "a35c197ef9d56486331be9956537557d",
       "src/lib/ml/__tests__/physiologicalEvidence.test.ts": "3ab651b703a248a0fd717a8dcaa15f77",
       "src/lib/ml/physiologicalEvidence.ts": "c69d531720631d2c9f1c13ba81aed566",
       "src/lib/ml/riskAnalyzer.ts": "f209bbd0b9c2c3bf976660e4ab852952",
@@ -332,39 +356,50 @@
       "src/lib/recording/__tests__/sessionRecording.test.ts": "d25b12a9c1a899c6aaaa2e30606abe01",
       "src/lib/recording/recordingUpload.ts": "6d7d834c9ae5019dee764f01f850190d",
       "src/lib/recording/sessionRecording.ts": "f981298202d7bc2ed77194d10eefa617",
+      "src/lib/sanity/__tests__/escalationPolicy.test.ts": "dcfe2651726cb4e66146cbb522f3dada",
+      "src/lib/sanity/__tests__/integrityPolicy.test.ts": "f38896ea3ecf7ec4d22c805a8dbdbf1d",
+      "src/lib/sanity/__tests__/integritySentinel.test.ts": "e40add2b6758aab6c4b1b07e7b82f653",
+      "src/lib/sanity/__tests__/measurementInterpreter.test.ts": "67dfe93638a08842eacdd142c20d3e10",
+      "src/lib/sanity/__tests__/measurementWorld.test.ts": "464fea86f010ff8681bfa97254f4bcbf",
+      "src/lib/sanity/escalationPolicy.ts": "0a9e66d0b054658803521c2abf060e29",
+      "src/lib/sanity/integrityPolicy.ts": "69c687e06a0d99de72f286ad8b63210a",
+      "src/lib/sanity/integritySentinel.ts": "db9759a062c2e5dd572e24d10ee8ecf2",
+      "src/lib/sanity/measurementInterpreter.ts": "5abe4a1e75e324a093ad43146700d407",
+      "src/lib/sanity/measurementWorld.ts": "fdc6e75775fef3237bb801747c585b6f",
       "src/lib/sanity/sanityAuditLog.ts": "7ba073874cd8561a448a546d2868cc03",
       "src/lib/sanity/sanityProfiles.ts": "8be691acc902719fd14301bcad603124",
       "src/lib/sanity/vitalsSanity.ts": "2ec66d644e079b575ba2975cf7d26447",
-      "src/lib/signal/__tests__/adaptivePixelRoi.test.ts": "054203ccfdd17b6e65236f505a3789b2",
+      "src/lib/signal/__tests__/adaptivePixelRoi.test.ts": "59420d1fdf5fc36e641724ef64d50c10",
       "src/lib/signal/__tests__/timedSamples.test.ts": "a3f40add7c9a0a053287a4211974cd5f",
-      "src/lib/signal/adaptivePixelRoi.ts": "3e7087f2fedc05f4a05e4cdbf00c2824",
+      "src/lib/signal/adaptivePixelRoi.ts": "54086da2cd1abe894e40d0380b536e7b",
       "src/lib/signal/timedSamples.ts": "5558a220866bb4860c46cff1dfd7e907",
       "src/lib/ui/AGENTS.md": "0b9b66aa1c9a7b73ce5b71351a25709b",
       "src/lib/ui/__tests__/beatEnsemble.test.ts": "5145f6ab5e018eeb9b91296e5f830507",
       "src/lib/ui/__tests__/estimatedEcgRenderer.test.ts": "f7bbecc5b9e03c8b5c25c7efcc58ba18",
-      "src/lib/ui/__tests__/fingerPlacementGuide.render.test.ts": "2710c43c63575696d402603a2e541c0b",
-      "src/lib/ui/__tests__/fingerPlacementOverlay.test.ts": "928dc461fb34dbd57b5e6feae434ca09",
+      "src/lib/ui/__tests__/fingerPlacementGuide.render.test.ts": "86ee99c0773808d36aea0f0dd3c12a7f",
+      "src/lib/ui/__tests__/fingerPlacementOverlay.test.ts": "00f5b05608941b6809b5fcf470e49f22",
       "src/lib/ui/__tests__/fingerSilhouetteTracker.test.ts": "1798b0be2d12751cf55ca110cc1b525b",
       "src/lib/ui/__tests__/measuredTrace.test.ts": "85318945aa7a3cf52f8514f245cae506",
-      "src/lib/ui/__tests__/monitorLayout.test.ts": "a98fe108d5e4aacb20e6d8534ccfd28f",
-      "src/lib/ui/__tests__/ppg3dProjection.test.ts": "cb1fc4f1ac9a11455249fbeaf6f86426",
+      "src/lib/ui/__tests__/monitorLayout.test.ts": "b50b7dae993a91bf0efe6068144fd44e",
+      "src/lib/ui/__tests__/ppg3dProjection.test.ts": "38178495ff9b18917a160d147f86f675",
       "src/lib/ui/__tests__/ppgMonitorClinical.test.ts": "0cfe476435db4bb3bd8a2e880aaaa5f0",
-      "src/lib/ui/__tests__/ppgReadoutLayout.test.ts": "810f0f1ef74bb3f366c55255bc55e320",
+      "src/lib/ui/__tests__/ppgReadoutLayout.test.ts": "5840cae21fea9c472d7a2cb51a650076",
       "src/lib/ui/__tests__/ppgWaveformGap.test.ts": "021921567975757490bee404f52d8f06",
       "src/lib/ui/__tests__/pulseMorphology.test.ts": "45ac0ba070aa13666954767af75ccbe6",
       "src/lib/ui/__tests__/pulseMorphologyRenderer.test.ts": "c4b78487ba3a9f5d6b9f4e98ddcbae52",
       "src/lib/ui/__tests__/pulseZoneGauge.test.ts": "7e1f92d419f002bfa57a57ddc4d13db0",
       "src/lib/ui/__tests__/waveHonesty.test.ts": "9b9707026342f7b184fbb698f443327b",
-      "src/lib/ui/beatEnsemble.ts": "c931a2de032048a26062a1f27a52d51e",
+      "src/lib/ui/beatEnsemble.ts": "21c47478b971709ec0a150ad50b5840b",
       "src/lib/ui/estimatedEcgRenderer.ts": "c1871ab914fb57c3fd0f7ade824447a4",
-      "src/lib/ui/fingerPlacementOverlay.ts": "8aae8d2781f5b4a774c3076aa7e9d933",
+      "src/lib/ui/fingerPlacementOverlay.ts": "7df9b045bade6b13c7f87c8d4e438f2e",
       "src/lib/ui/fingerSilhouetteTracker.ts": "3ee3349dc5bd4a813ca39125941c66c5",
       "src/lib/ui/measuredTrace.ts": "5f63623b78005e9477846f01706a139a",
-      "src/lib/ui/monitorLayout.ts": "089ef74bc25d00bc10da71eba3c9f128",
+      "src/lib/ui/monitorLayout.ts": "eb20e9144b5f76f034474d7292666620",
       "src/lib/ui/monitorViewport.ts": "744866f45f9cf61e5f4cb6da5de5f557",
-      "src/lib/ui/ppg3dProjection.ts": "a62cfded45c5175e252ee906957b531b",
-      "src/lib/ui/ppgCanvasRenderer.ts": "2650ea51ac78b3f1f0e6e723036c181a",
+      "src/lib/ui/ppg3dProjection.ts": "291fd7da10a5f71fa3806fed60ce89a5",
+      "src/lib/ui/ppgCanvasRenderer.ts": "91765cd38da697e41bb8a8a195602870",
       "src/lib/ui/ppgMonitorClinical.ts": "a1deae525b020d1a6d0f57cb0992f0bd",
+      "src/lib/ui/previewFeedback.ts": "d2e96c56c11b3eb229e5c190256ec12b",
       "src/lib/ui/pulseMorphology.ts": "eb6d55685aa41a26a8cfddc367a027de",
       "src/lib/ui/pulseMorphologyRenderer.ts": "94d1e2ebee4d14327f4b3ad2725fb678",
       "src/lib/ui/waveHonesty.ts": "f8491ea934e0283f2e24597b360df1de",
@@ -385,7 +420,7 @@
       "src/modules/signal-processing/AGENTS.md": "76f4778bdd2284104214258d937b26f9",
       "src/modules/signal-processing/BandpassFilter.ts": "5835e2ea8756ab17494a765192b73cd8",
       "src/modules/signal-processing/MotionArtifactCanceller.ts": "50c6d875f097e2dfd237a95793e74c0f",
-      "src/modules/signal-processing/PPGSignalProcessor.ts": "55c2e5c40821d7831dbd05aa968112ac",
+      "src/modules/signal-processing/PPGSignalProcessor.ts": "53338a817eb718d83ded59f6fc85e506",
       "src/modules/signal-processing/PPGSignalSplitter.ts": "f5546818eb2786c2e13c2d5ba35df49b",
       "src/modules/signal-processing/PulseSourceRanker.ts": "9f507b59639ff5f1d598252b7c598e8a",
       "src/modules/signal-processing/__tests__/Backpressure.test.ts": "470fbdf5076e79b2543fbabbf44b437d",
@@ -398,7 +433,7 @@
       "src/modules/signal-processing/__tests__/PPGSignalSplitter.test.ts": "33862a3ea4f5045c3e093dfc20c5a65f",
       "src/modules/signal-processing/__tests__/PulseSourceRanker.test.ts": "0525f19a62cb1792622e20dc3e554f3f",
       "src/modules/signal-processing/__tests__/acquisitionEnvelope.test.ts": "acbe1c5a3c05fc26d54309cb938155f9",
-      "src/modules/signal-processing/__tests__/acquisitionRobustness.test.ts": "7b26cd083c0f63c41bc44f4aab67fe33",
+      "src/modules/signal-processing/__tests__/acquisitionRobustness.test.ts": "91a6518e9ea5ad21b6ceccc4bed60d35",
       "src/modules/signal-processing/__tests__/cardiacModeContact.test.ts": "f5526849aa7790f191de971471d92fca",
       "src/modules/signal-processing/__tests__/deviceSessionContact.test.ts": "ea85626ed7b8bee6890e890cca7c62ad",
       "src/modules/signal-processing/__tests__/deviceSessionMotion.test.ts": "98354f61c08b0e39bf6446b426818460",
@@ -426,24 +461,24 @@
       "src/modules/vital-signs/CalibrationManager.ts": "e5dae8cd140c2b77f2d64f698291793c",
       "src/modules/vital-signs/DisplaySmoothing.ts": "e0f3ec82aad7a1ae387386b55b196f8f",
       "src/modules/vital-signs/PPGFeatureExtractor.ts": "85aa5db227fdb79ddb50d9828b981a9a",
-      "src/modules/vital-signs/SpO2Calculator.ts": "201f49abb203249df3a51969f147683e",
+      "src/modules/vital-signs/SpO2Calculator.ts": "c6278bb03e667412c908a6531c646fd6",
       "src/modules/vital-signs/ValidationDataset.ts": "28617b82f2f517189fdbbf4a482482ff",
-      "src/modules/vital-signs/VitalSignsProcessor.ts": "11f56b3111f59d2883cdab04d46a4aae",
+      "src/modules/vital-signs/VitalSignsProcessor.ts": "2e24ff035157bd9a04e5633ccead48f7",
       "src/modules/vital-signs/__tests__/BloodPressureProcessor.test.ts": "36a572d60b3de452f21ec399e2320cd9",
-      "src/modules/vital-signs/__tests__/SpO2Calculator.test.ts": "34a47a6a856eed2384f1473d0de01be8",
-      "src/modules/vital-signs/__tests__/VitalSignsProcessor.test.ts": "afe34be77f269ca68d8af449516c04b1",
+      "src/modules/vital-signs/__tests__/SpO2Calculator.test.ts": "e95d9a566ec14cb43446362a36f27561",
+      "src/modules/vital-signs/__tests__/VitalSignsProcessor.test.ts": "30f8f797455cf8c3d837dc4d21f71b9e",
       "src/modules/vital-signs/__tests__/arrhythmia-processor.test.ts": "bee5f00c88ac974a5c57c5a88557c00a",
       "src/modules/vital-signs/arrhythmia-processor.ts": "6e9c3c4b58dc6dff526d518927242c19",
       "src/pages/ConfirmEmail.tsx": "9831fb5945d7e9516468281f9550bf85",
-      "src/pages/Index.tsx": "5bbcdaa8c0ec1f5d0dd47b924166c72a",
+      "src/pages/Index.tsx": "d844ebe59f6d295aab17eb1cdced1bad",
       "src/pages/NotFound.tsx": "98f15fb32b4433495d9ccf9a1c39f35c",
       "src/pages/ResetPassword.tsx": "6813802f02bb7e1ce24dc9b6d19d5d79",
       "src/pages/__tests__/ResetPassword.test.tsx": "8609f54fcdc37af7d4324fc10b219951",
       "src/store/ppg3dSettings.ts": "24992a85f73cb04cc91dec1c4056d760",
-      "src/types/measurements.ts": "b76600836fb38384d1574d0084fee384",
+      "src/types/measurements.ts": "9977fcd139546859ffade555a57ebb38",
       "src/types/media-stream.d.ts": "17933617aac00eb14030d6bca191d8d5",
       "src/types/screen-orientation.d.ts": "8ef38a1a4902e96b5666f304f3abfa4a",
-      "src/types/signal.d.ts": "4a5425e378cbaf08d978339675f98cf0",
+      "src/types/signal.d.ts": "d95e0687b742773045433f416bdef805",
       "src/utils/CircularBuffer.ts": "9247ee739896f6f66871397794816291",
       "src/utils/RingBuffer.ts": "1e2ffcbb6fba4bcdc9a7040ed4d5a7b9",
       "src/utils/__tests__/CircularBuffer.test.ts": "1dda727a775bc8d88df547366c6ba66e",
@@ -459,7 +494,8 @@
       "src/utils/soundUtils.ts": "ce795c853dbe1836975df0e01c81b1b8",
       "src/utils/stats.ts": "2c4eb8d7fece2632a2a2df2f8617869a",
       "src/vite-env.d.ts": "0352474ba2918efe13895edbc3780d94",
-      "src/workers/ppgSignal.worker.ts": "bab2a400307e40eb426994dec94478ee",
+      "src/workers/acquisitionReasoner.worker.ts": "eee108d1ce033cf3bdbaa58a2bfb5521",
+      "src/workers/ppgSignal.worker.ts": "2c5bdba0e572a445bfe50489dbcb59db",
       "supabase/config.toml": "1ddfda9052130b983d562d62a2d3554f",
       "supabase/functions/analyze-vitals/index.ts": "d6bc366618201c802e9afc71cb062ac4",
       "supabase/functions/analyze-vitals/validation.ts": "aa833f658455067cc305282cbe914c9c",
@@ -476,6 +512,9 @@
       "training/generate_synthetic_ppg.py": "64e2e99beab159441406a75b359b0960",
       "training/load_recording.py": "8840b8381448ef21117e8f7cd43e5856",
       "training/requirements.txt": "d16b65a5d0deda3432f755f80578ef64",
+      "training/saf/README.md": "7c283bf635f81bfc560b145f754e4d6e",
+      "training/saf/spectral.py": "de3007ddec0ae0f6236cdbc6d821e19b",
+      "training/saf/tests/test_spectral.py": "30743492b6098b93353b0992dafec810",
       "training/train_bp_mlp.py": "a73d9e8c60ea8c690331b4d88c5a53a5",
       "training/train_denoiser.py": "fc28c43bca08411cb3724f481a41fb44",
       "training/train_peak_scorer.py": "1448520c6e53592a3a147666d8e3d8d4",
@@ -653,8 +692,13 @@
         "source": "src/index.css"
       },
       {
-        "name": "--feedback-accent",
-        "raw": "#e8c080",
+        "name": "--feedback-icon",
+        "raw": "#b3cacd",
+        "source": "src/index.css"
+      },
+      {
+        "name": "--feedback-surface",
+        "raw": "#1c3138",
         "source": "src/index.css"
       },
       {
@@ -751,6 +795,38 @@
       ]
     },
     {
+      "name": "AcquisitionLabPanel",
+      "file": "src/components/AcquisitionLabPanel",
+      "import_path": "",
+      "props": [
+        {
+          "name": "isMonitoring",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "isRecording",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "completed",
+          "type": "any",
+          "required": true
+        },
+        {
+          "name": "onStart",
+          "type": "function",
+          "required": true
+        },
+        {
+          "name": "onStop",
+          "type": "function",
+          "required": true
+        }
+      ]
+    },
+    {
       "name": "ActionButtons",
       "file": "src/components/ActionButtons",
       "import_path": "",
@@ -759,6 +835,10 @@
           "name": "isMonitoring",
           "type": "boolean",
           "required": true
+        },
+        {
+          "name": "isLabCapture",
+          "type": "boolean"
         },
         {
           "name": "onStartMeasurement",
@@ -781,6 +861,18 @@
       "name": "AuthEmailReturn",
       "file": "src/components/AuthEmailReturn",
       "import_path": ""
+    },
+    {
+      "name": "BioMindAssistant",
+      "file": "src/components/BioMindAssistant",
+      "import_path": "",
+      "props": [
+        {
+          "name": "signal",
+          "type": "any",
+          "required": true
+        }
+      ]
     },
     {
       "name": "DisclaimerModal",
@@ -810,6 +902,11 @@
       "import_path": ""
     },
     {
+      "name": "FacePulseSettings",
+      "file": "src/components/FacePulseSettings",
+      "import_path": ""
+    },
+    {
       "name": "MonitorControls",
       "file": "src/components/MonitorControls",
       "import_path": "",
@@ -827,6 +924,11 @@
         {
           "name": "quality",
           "type": "number",
+          "required": true
+        },
+        {
+          "name": "signalVerified",
+          "type": "boolean",
           "required": true
         },
         {
@@ -894,18 +996,14 @@
       "import_path": "",
       "props": [
         {
-          "name": "evidence",
-          "type": "any"
-        },
-        {
-          "name": "isMonitoring",
-          "type": "boolean",
+          "name": "instruction",
+          "type": "string",
           "required": true
         },
         {
-          "name": "srOnly",
-          "type": "boolean",
-          "default": "false"
+          "name": "detail",
+          "type": "string",
+          "required": true
         }
       ]
     },
@@ -960,6 +1058,10 @@
           "name": "onAnalyzeAI",
           "type": "function",
           "required": true
+        },
+        {
+          "name": "integritySnapshot",
+          "type": "any"
         }
       ]
     },
@@ -1011,9 +1113,8 @@
           "required": true
         },
         {
-          "name": "onStart",
-          "type": "function",
-          "required": true
+          "name": "laboratory",
+          "type": "any"
         },
         {
           "name": "onClose",
@@ -1242,6 +1343,26 @@
       "import_path": ""
     },
     {
+      "name": "FacePulseChannel",
+      "file": "src/lib/face/facePulseChannel",
+      "import_path": ""
+    },
+    {
+      "name": "AcquisitionBroker",
+      "file": "src/lib/finger/acquisitionBroker",
+      "import_path": ""
+    },
+    {
+      "name": "AcquisitionReasoner",
+      "file": "src/lib/finger/acquisitionReasoner",
+      "import_path": ""
+    },
+    {
+      "name": "AcquisitionTraceRecorder",
+      "file": "src/lib/finger/acquisitionTrace",
+      "import_path": ""
+    },
+    {
       "name": "CardiacModeLockIn",
       "file": "src/lib/finger/cardiacModeLockIn",
       "import_path": ""
@@ -1272,6 +1393,11 @@
       "import_path": ""
     },
     {
+      "name": "IntegritySentinel",
+      "file": "src/lib/sanity/integritySentinel",
+      "import_path": ""
+    },
+    {
       "name": "VitalsSanityChecker",
       "file": "src/lib/sanity/vitalsSanity",
       "import_path": ""
@@ -1289,6 +1415,16 @@
     {
       "name": "FingerSilhouetteTracker",
       "file": "src/lib/ui/fingerSilhouetteTracker",
+      "import_path": ""
+    },
+    {
+      "name": "PreviewStage",
+      "file": "src/lib/ui/previewFeedback",
+      "import_path": ""
+    },
+    {
+      "name": "PulseFeedbackTracker",
+      "file": "src/lib/ui/previewFeedback",
       "import_path": ""
     },
     {

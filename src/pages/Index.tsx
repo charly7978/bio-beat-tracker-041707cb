@@ -13,6 +13,7 @@ import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
 import { SignalStabilizationScreen } from "@/components/SignalStabilizationScreen";
 import { AcquisitionLabPanel } from "@/components/AcquisitionLabPanel";
+import { BioMindAssistant } from "@/components/BioMindAssistant";
 import { useAcquisitionLab } from "@/hooks/useAcquisitionLab";
 import type { AcquisitionVariant } from "@/lib/finger/acquisitionLabEvents";
 import { SettingsModal } from "@/components/SettingsModal";
@@ -615,13 +616,16 @@ const Index = () => {
               subscribe={subscribeToStabilization}
               isMonitoring={session.isMonitoring}
               laboratory={
-                <AcquisitionLabPanel
-                  isMonitoring={session.isMonitoring}
-                  isRecording={lab.isRecording}
-                  completed={lab.completed}
-                  onStart={startLabCapture}
-                  onStop={stopCapture}
-                />
+                <>
+                  <BioMindAssistant signal={lastSignal} />
+                  <AcquisitionLabPanel
+                    isMonitoring={session.isMonitoring}
+                    isRecording={lab.isRecording}
+                    completed={lab.completed}
+                    onStart={startLabCapture}
+                    onStop={stopCapture}
+                  />
+                </>
               }
               onClose={closeStabilization}
             />

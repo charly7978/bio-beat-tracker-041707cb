@@ -18,6 +18,23 @@ function feed(calc: SpO2Calculator, hz: number, count = 64, startMs = 10_000) {
 describe('SpO2 optical observation clock', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('waits for a fully observed blue window before using three-channel ICA again', () => {
+    const split = vi.spyOn(ica, 'fastICA').mockReturnValue(null);
+    const calc = new SpO2Calculator();
+    const missingBlue = observation(0);
+    delete missingBlue.blueAC;
+    delete missingBlue.blueDC;
+    calc.calculate(missingBlue, 1, 10_000);
+
+    for (let i = 1; i < 64; i++) {
+      calc.calculate(observation(i / 10), i + 1, 10_000 + i * 100);
+    }
+    expect(split).not.toHaveBeenCalled();
+
+    calc.calculate(observation(6.4), 65, 16_400);
+    expect(split).toHaveBeenCalledOnce();
+  });
+
   it.each([8, 10, 20, 30])('derives ICA lags from %i Hz RGB observations', hz => {
     const split = vi.spyOn(ica, 'fastICA').mockReturnValue(null);
     const calc = new SpO2Calculator();

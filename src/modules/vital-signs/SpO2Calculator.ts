@@ -78,6 +78,7 @@ export class SpO2Calculator {
   private redAcHistory: number[] = [];
   private greenAcHistory: number[] = [];
   private blueAcHistory: number[] = [];
+  private blueObservedHistory: boolean[] = [];
   private sampleTimesMs: number[] = [];
   private usingTimestamps: boolean | null = null;
   private timing = {
@@ -136,12 +137,14 @@ export class SpO2Calculator {
     this.redAcHistory.push(redAC);
     this.greenAcHistory.push(greenAC);
     this.blueAcHistory.push(blueAC ?? 0);
+    this.blueObservedHistory.push(blueAC !== undefined);
 
     if (this.redAcHistory.length > this.windowSampleLimit) {
       const excess = this.redAcHistory.length - this.windowSampleLimit;
       this.redAcHistory.splice(0, excess);
       this.greenAcHistory.splice(0, excess);
       this.blueAcHistory.splice(0, excess);
+      this.blueObservedHistory.splice(0, excess);
     }
 
     // Requerimos al menos 10 muestras para estimar amplitudes AC estables por RMS
@@ -163,7 +166,8 @@ export class SpO2Calculator {
 
     const piRed = (rmsRed / redDC) * 100;
     const piGreen = (rmsGreen / greenDC) * 100;
-    const piBlue = typeof blueDC === 'number' && blueDC > 0 ? (rmsBlue / blueDC) * 100 : 0;
+    const blueWindowObserved = this.blueObservedHistory.every(Boolean);
+    const piBlue = blueWindowObserved && typeof blueDC === 'number' && blueDC > 0 ? (rmsBlue / blueDC) * 100 : 0;
 
     if (frameCount % 10 === 0) {
       log.info(`[SpO2 Debug] ACr_rms:${rmsRed.toFixed(3)} DCr:${redDC.toFixed(0)} PIr:${piRed.toFixed(3)}% | ACg_rms:${rmsGreen.toFixed(3)} DCg:${greenDC.toFixed(0)} PIg:${piGreen.toFixed(3)}% | ACb_rms:${rmsBlue.toFixed(3)} DCb:${typeof blueDC === 'number' ? blueDC.toFixed(0) : 'N/A'} PIb:${piBlue.toFixed(3)}%`);
@@ -174,7 +178,7 @@ export class SpO2Calculator {
     // Valores R-value base usando las amplitudes RMS de cada canal
     const ratioRed = rmsRed / redDC;
     const ratioGreen = rmsGreen / greenDC;
-    const ratioBlue = typeof blueDC === 'number' && blueDC > 0 ? rmsBlue / blueDC : 0;
+    const ratioBlue = blueWindowObserved && typeof blueDC === 'number' && blueDC > 0 ? rmsBlue / blueDC : 0;
 
     if (!isFinite(ratioRed) || !isFinite(ratioGreen) || ratioRed <= 0 || ratioGreen <= 0) return 0;
 
@@ -414,7 +418,8 @@ export class SpO2Calculator {
   }
 
   private getUniformWindow(): { channels: number[][]; sampleRateHz: number } | null {
-    if (this.usingTimestamps !== true || this.sampleTimesMs.length < this.ICA_WINDOW_SIZE) return null;
+    if (this.usingTimestamps !== true || this.sampleTimesMs.length < this.ICA_WINDOW_SIZE ||
+        !this.blueObservedHistory.every(Boolean)) return null;
     const options = {
       targetRateHz: SPO2_TIMING_DEFAULTS.maxSampleRateHz,
       minRateHz: SPO2_TIMING_DEFAULTS.minSampleRateHz,
@@ -434,6 +439,7 @@ export class SpO2Calculator {
     this.redAcHistory = [];
     this.greenAcHistory = [];
     this.blueAcHistory = [];
+    this.blueObservedHistory = [];
     this.sampleTimesMs = [];
     this.usingTimestamps = null;
     this.windowSampleLimit = this.ICA_WINDOW_SIZE;

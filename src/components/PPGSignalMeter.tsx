@@ -28,12 +28,12 @@ import {
   drawGrid3DLines,
   drawPreviewWell3D,
   drawPreviewWellText,
-  previewBeatEnvelope,
   previewAdaptiveExpansion,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
 import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
+import { PreviewStage, PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
 import { ActionButtons } from './ActionButtons';
@@ -101,7 +101,8 @@ export interface PPGSignalMeterHandle {
   markSignalGap: () => void;
   pushEcgEstimate: (estimate: EcgEstimate) => void;
   clearBuffer: () => void;
-  updatePreviewSignal: (ready: boolean, isBeat: boolean, nowMs: number) => void;
+  /** `peakMs`: instante de muestra del pico, en el mismo reloj que `nowMs`. */
+  updatePreviewSignal: (ready: boolean, isBeat: boolean, nowMs: number, peakMs?: number | null) => void;
   updatePreviewPlacement: (placement: LivePreviewPlacement) => void;
 }
 
@@ -163,6 +164,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const previewAnimRef = useRef({ alpha: 0, expansion: 0.14, morph: 0, init: false });
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({ readyAt: -Infinity, beatAt: -Infinity });
+  const previewStageRef = useRef<PreviewStage | null>(null);
+  const pulseFeedbackRef = useRef<PulseFeedbackTracker | null>(null);
+  const pulseFrameRef = useRef(createPulseFeedbackFrame());
   const previewPlacementRef = useRef<LivePreviewPlacement | null>(null);
   const previewStatusRef = useRef<WellPlacementStatus>();
   const [previewStatus, setPreviewStatus] = useState<WellPlacementStatus>();
@@ -251,14 +255,19 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         });
       }
     },
-    updatePreviewSignal: (ready, isBeat, nowMs) => {
+    updatePreviewSignal: (ready, isBeat, nowMs, peakMs) => {
       const preview = previewSignalRef.current;
+      const feedback = (pulseFeedbackRef.current ??= new PulseFeedbackTracker());
       if (!ready) {
         preview.readyAt = preview.beatAt = -Infinity;
+        feedback.blank();
         return;
       }
       preview.readyAt = nowMs;
-      if (isBeat) preview.beatAt = nowMs;
+      if (isBeat) {
+        preview.beatAt = nowMs;
+        feedback.onBeat(peakMs ?? nowMs, nowMs);
+      }
     },
     updatePreviewPlacement: (placement) => {
       previewPlacementRef.current = placement;
@@ -274,6 +283,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       previewAnimRef.current.expansion = 0.14;
       previewAnimRef.current.morph = 0;
       previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
+      pulseFeedbackRef.current?.reset();
+      previewStageRef.current?.reset();
       previewPlacementRef.current = null;
       previewStatusRef.current = undefined;
       setPreviewStatus(undefined);
@@ -435,8 +446,14 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     const container = containerRef.current;
     if (!canvas || !container) return;
     const rect = container.getBoundingClientRect();
-    // Mantener nitidez en pantallas densas, con un presupuesto total de píxeles.
-    const maxDpr = Math.max(1, Math.min(3, Math.sqrt(8_000_000 / Math.max(1, rect.width * rect.height))));
+    // El monitor dibuja vídeo, gradientes y la onda en el mismo canvas. En
+    // Android la densidad física de la pantalla no justifica rasterizar ocho
+    // millones de píxeles por frame: ese presupuesto competía directamente con
+    // la cámara y el Worker PPG. La captura sigue en su canvas 320×240; aquí
+    // sólo reducimos resolución de presentación para recuperar fluidez.
+    const pixelBudget = isNative() ? 2_500_000 : 8_000_000;
+    const maxDpr = Math.max(1, Math.min(isNative() ? 1.5 : 3,
+      Math.sqrt(pixelBudget / Math.max(1, rect.width * rect.height))));
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     const cssW = Math.max(320, Math.floor(rect.width));
     const cssH = Math.max(320, Math.floor(rect.height));
@@ -673,6 +690,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         previewSourceRef.current = source;
         previewSignalRef.current.readyAt = -Infinity;
         previewSignalRef.current.beatAt = -Infinity;
+        pulseFeedbackRef.current?.reset();
+        previewStageRef.current?.reset();
       }
       // Recoge el borde durante la aproximación. Al sellarse la lente, el borde
       // puede desaparecer del encuadre y el tracker conserva el último perfil
@@ -685,7 +704,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (!ready && renderState.props.diagnostics?.opticalSignalVerified) {
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
       }
-      const beatPulse = ready ? previewBeatEnvelope(rafTimestamp, preview.beatAt) : 0;
+      // Destello y onda salen del mismo seguidor de ritmo; sin señal verificada no hay ninguno.
+      const pulse = (pulseFeedbackRef.current ??= new PulseFeedbackTracker())
+        .sample(rafTimestamp, pulseFrameRef.current);
+      const beatPulse = ready ? pulse.envelope : 0;
       // La ventana abierta al iniciar cámara (GUIDE_FLOOR) permite ver el encuadre
       // completo y la diana desde el primer instante; luego crece con cobertura/calidad.
       const baseExpansion = previewAdaptiveExpansion(
@@ -721,12 +743,21 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // Escena ÚNICA: la misma evidencia → vista → geometría alimentan el pozo y
       // su texto. Se construye ANTES de la onda para que `sweepPulse` no cambie
       // a mitad del frame (antes el zócalo recalculaba la escena ya decayído).
+      // Ampliada mientras se apoya o corrige el dedo (fase del cuadro anterior);
+      // se repliega cuando la señal ya se está capturando.
+      const placingPhase = previewStatusRef.current?.phase;
+      const placing = p.isMonitoring && hasVideo && (placingPhase === 'SEARCH' || placingPhase === 'ALIGN');
+      const stage = (previewStageRef.current ??= new PreviewStage())
+        .update(placing, dt, reducedMotionRef.current);
       const wellAnim = {
         alpha: anim.alpha,
         expansion: anim.expansion,
         morph: anim.morph,
         silhouette,
         beatPulse,
+        stage,
+        ripple: ready ? pulse.ripple : 0,
+        rippleAlpha: ready ? pulse.rippleAlpha : 0,
       };
       const wellScene = buildPreviewWellScene(renderState, video, wellAnim);
       const { phase, instruction, detail } = wellScene.view;
@@ -868,6 +899,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     previewAnimRef.current.expansion = 0.14;
     previewAnimRef.current.morph = 0;
     previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
+    pulseFeedbackRef.current?.reset();
+    previewStageRef.current?.reset();
     previewPlacementRef.current = null;
     previewStatusRef.current = undefined;
     setPreviewStatus(undefined);
