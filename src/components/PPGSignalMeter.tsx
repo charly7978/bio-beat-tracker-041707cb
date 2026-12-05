@@ -105,6 +105,10 @@ export interface PPGSignalMeterHandle {
   /** `peakMs`: instante de muestra del pico, en el mismo reloj que `nowMs`. */
   updatePreviewSignal: (ready: boolean, isBeat: boolean, nowMs: number, peakMs?: number | null) => void;
   updatePreviewPlacement: (placement: LivePreviewPlacement) => void;
+  /** Frame PNG del preview (dataURL) para el BioMind Director; null sin cámara. */
+  capturePreviewFrame: () => string | null;
+  /** Estado de la guía de colocación vigente (para evidencia del director). */
+  getPreviewStatus: () => WellPlacementStatus | undefined;
 }
 
 function getSafeAreaBottom(): number {
@@ -170,6 +174,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const previewPlacementRef = useRef<LivePreviewPlacement | null>(null);
   const previewStatusRef = useRef<WellPlacementStatus>();
   const [previewStatus, setPreviewStatus] = useState<WellPlacementStatus>();
+  const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const propsRef = useRef({
     value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
@@ -285,6 +290,35 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         && updatedAtMs < (previous.updatedAtMs as number)) return;
       previewPlacementRef.current = { ...placement, updatedAtMs };
     },
+    capturePreviewFrame: () => {
+      const video = propsRef.current.getPreviewVideo?.() ?? null;
+      if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+        return null;
+      }
+      const maxSide = 768;
+      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+      const w = Math.max(1, Math.round(video.videoWidth * scale));
+      const h = Math.max(1, Math.round(video.videoHeight * scale));
+      let canvas = captureCanvasRef.current;
+      if (!canvas) {
+        canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        captureCanvasRef.current = canvas;
+      } else if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0, w, h);
+      try {
+        return canvas.toDataURL('image/png');
+      } catch {
+        return null;
+      }
+    },
+    getPreviewStatus: () => previewStatusRef.current,
     clearBuffer: () => {
       dataBufferRef.current?.clear();
       waveGapPendingRef.current = false;

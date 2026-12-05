@@ -53,6 +53,8 @@ const Index = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const ppgMeterRef = useRef<import('@/components/PPGSignalMeter').PPGSignalMeterHandle>(null);
+  const capturePreviewFrame = useCallback(() => ppgMeterRef.current?.capturePreviewFrame() ?? null, []);
+  const getGuideStatus = useCallback(() => ppgMeterRef.current?.getPreviewStatus(), []);
 
   if (!canvasRef.current && typeof document !== 'undefined') {
     const c = document.createElement('canvas');
@@ -646,7 +648,12 @@ const Index = () => {
               isMonitoring={session.isMonitoring}
               laboratory={
                 <>
-                  <BioMindAssistant signal={lastSignal} />
+                  <BioMindAssistant
+                    signal={lastSignal}
+                    active={session.isMonitoring}
+                    captureFrame={capturePreviewFrame}
+                    getGuideStatus={getGuideStatus}
+                  />
                   <AcquisitionLabPanel
                     isMonitoring={session.isMonitoring}
                     isRecording={lab.isRecording}

@@ -1,12 +1,14 @@
 package com.biobeat.tracker
 
 import android.os.Process
+import android.util.Base64
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
@@ -17,6 +19,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlin.io.encoding.ExperimentalEncodingApi
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -26,17 +29,25 @@ class BioMindPlugin : Plugin() {
     private val executor = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
     @Volatile private var engine: Engine? = null
+    /** `true` cuando el engine se inicializó con el ejecutor de visión (GPU). */
+    @Volatile private var visionCapable = false
 
-    private val modelName = "qwen3-0.6b-int4.litertlm"
-    private val expectedSize = 343490560L
-    private val expectedHash = "bf1aba9ce8d963124407353c6aa4cbf72eba78db21ae133de983eac672ce83e0"
-    private val modelUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/8d42ab5f1db14cad987fac57aeb17d070f9e180d/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
+    private val modelName = "gemma-4-E2B-it-gpu.litertlm"
+    private val expectedSize = 2340870772L
+    private val expectedHash = "d3cfec6ae2e027a994e51366d44dbf522ec7531a4a35fbbfcd3e9cc9b927afc1"
+    private val modelUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm"
 
     @PluginMethod
     fun status(call: PluginCall) {
         val model = File(context.filesDir, modelName)
-        call.resolve(JSObject().put("downloaded", model.isFile && model.length() == expectedSize)
-            .put("ready", engine != null).put("busy", busy.get()))
+        val partial = File(context.filesDir, "$modelName.download")
+        call.resolve(JSObject()
+            .put("downloaded", model.isFile && model.length() == expectedSize)
+            .put("ready", engine != null)
+            .put("busy", busy.get())
+            .put("vision", visionCapable)
+            .put("downloadBytes", if (partial.isFile) partial.length() else 0L)
+            .put("downloadTotal", expectedSize))
     }
 
     /** Se invoca únicamente mediante la acción explícita de activar el modelo. */
@@ -45,19 +56,52 @@ class BioMindPlugin : Plugin() {
         runExclusive(call) {
             val model = File(context.filesDir, modelName)
             if (!validModel(model)) downloadModel(model)
+            // El modelo anterior (Qwen3-0.6B, ~343 MB) queda inservible: libera el espacio.
+            File(context.filesDir, "qwen3-0.6b-int4.litertlm").delete()
+            File(context.filesDir, "qwen3-0.6b-int4.litertlm.download").delete()
             if (engine == null) {
-                val created = Engine(EngineConfig(modelPath = model.absolutePath,
-                    backend = Backend.CPU(threadCount = 1), maxNumTokens = 1024,
-                    cacheDir = context.cacheDir.absolutePath))
-                try {
-                    created.initialize()
-                    engine = created
-                } catch (failure: Exception) {
-                    created.close()
-                    throw failure
-                }
+                engine = createEngine(model)
             }
-            JSObject().put("ready", true)
+            JSObject().put("ready", true).put("vision", visionCapable)
+        }
+    }
+
+    /**
+     * Arranca con GPU + visión (requerido por el encoder visual del modelo);
+     * si el dispositivo no expone GPU utilizable, cae a CPU sin visión para
+     * que el asistente de texto siga funcionando.
+     */
+    private fun createEngine(model: File): Engine {
+        return try {
+            val gpu = Engine(EngineConfig(
+                modelPath = model.absolutePath,
+                backend = Backend.GPU(),
+                visionBackend = Backend.GPU(),
+                maxNumImages = 2,
+                maxNumTokens = 2048,
+                cacheDir = context.cacheDir.absolutePath))
+            try {
+                gpu.initialize()
+                visionCapable = true
+                gpu
+            } catch (failure: Exception) {
+                gpu.close()
+                throw failure
+            }
+        } catch (gpuFailure: Exception) {
+            visionCapable = false
+            val cpu = Engine(EngineConfig(
+                modelPath = model.absolutePath,
+                backend = Backend.CPU(threadCount = 2),
+                maxNumTokens = 2048,
+                cacheDir = context.cacheDir.absolutePath))
+            try {
+                cpu.initialize()
+                cpu
+            } catch (cpuFailure: Exception) {
+                cpu.close()
+                throw gpuFailure
+            }
         }
     }
 
@@ -81,6 +125,66 @@ class BioMindPlugin : Plugin() {
                 maxOutputToken = 160, thinkingConfig = ThinkingConfig(enableThinking = false))
             val answer = activeEngine.createConversation(config).use { conversation ->
                 conversation.sendMessage(evidence, maxOutputToken = 160,
+                    thinkingConfig = ThinkingConfig(enableThinking = false)).toString().trim()
+            }
+            if (answer.isBlank()) throw IllegalStateException("El modelo no devolvió una respuesta.")
+            JSObject().put("text", answer)
+        }
+    }
+
+    /**
+     * Director de adquisición con visión: recibe un frame PNG (base64) del
+     * preview y el estado óptico estructurado, y devuelve una directiva JSON
+     * que la app valida antes de aplicarla. Nunca toca los gates de medición.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    @PluginMethod
+    fun analyzeFrame(call: PluginCall) {
+        val imageBase64 = call.getString("image")
+        val evidence = call.getString("evidence")
+        if (imageBase64.isNullOrBlank() || evidence.isNullOrBlank() || evidence.length > 5000) {
+            call.reject("La captura o el estado óptico no están disponibles.")
+            return
+        }
+        if (!visionCapable) {
+            call.reject("Este teléfono ejecuta BioMind sin visión; usá el análisis de estado.")
+            return
+        }
+        runExclusive(call) {
+            val activeEngine = engine ?: throw IllegalStateException("Primero activá BioMind en este teléfono.")
+            val png = try {
+                Base64.decode(imageBase64, Base64.DEFAULT)
+            } catch (failure: IllegalArgumentException) {
+                throw IllegalArgumentException("La imagen no es un PNG válido.")
+            }
+            if (png.size > 4 * 1024 * 1024) {
+                throw IllegalArgumentException("La imagen supera el límite de tamaño.")
+            }
+            val instruction = """
+                Sos BioMind, director de adquisición de Bio Beat: asistís a apoyar la yema del dedo
+                sobre la cámara trasera con flash para medir pulso por fotopletismografía (PPG).
+                Recibís UNA imagen del preview (dedo sobre el lente, fundido rojo) y un JSON con el
+                estado óptico medido (contacto, sellado por cuadrante, centroide, etapa de guía,
+                calidad de señal y resultados recientes de sondas).
+                Evaluá la escena completa y devolvé SOLO un objeto JSON, sin texto extra, con esta forma:
+                {"action":"guidance|pressure|wait","instruction":"<qué decirle al usuario, español, máx 140 caracteres>","region":<0-3 o null>,"rationale":"<causa breve>","confidence":<0.0-1.0>}
+                Reglas: action=guidance si hay que mover/corregir el dedo; pressure si el problema es
+                fuerza de apoyo; wait si conviene esperar. region solo si sugerís mover el dedo hacia
+                ese cuadrante (0=arriba-izquierda,1=arriba-derecha,2=abajo-izquierda,3=abajo-derecha).
+                Si la señal ya es buena, action=wait con instruction de confirmación. No inventes
+                mediciones: razoná solo con la imagen y los datos recibidos.
+            """.trimIndent()
+            val prompt = "ESTADO ÓPTICO: $evidence"
+            val contents = Contents.of(listOf(
+                Content.ImageBytes(png),
+                Content.Text("$instruction\n\n$prompt"),
+            ))
+            val config = ConversationConfig(systemInstruction = Contents.of(
+                "Respondés únicamente con el JSON pedido, sin markdown ni explicaciones."),
+                samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
+                maxOutputToken = 220, thinkingConfig = ThinkingConfig(enableThinking = false))
+            val answer = activeEngine.createConversation(config).use { conversation ->
+                conversation.sendMessage(contents, maxOutputToken = 220,
                     thinkingConfig = ThinkingConfig(enableThinking = false)).toString().trim()
             }
             if (answer.isBlank()) throw IllegalStateException("El modelo no devolvió una respuesta.")

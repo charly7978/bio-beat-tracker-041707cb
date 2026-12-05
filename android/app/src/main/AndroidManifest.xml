@@ -33,6 +33,12 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+
+        <!-- LiteRT-LM GPU backend (BioMind con visión): el delegate GPU necesita
+             estas librerías del sistema cuando existen; `required=false` evita
+             bloquear la instalación en dispositivos sin OpenCL. -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
     </application>
 
     <!-- Permissions -->

@@ -1,36 +1,108 @@
-import { useEffect, useState } from 'react';
-import { analyzeBioMind, getBioMindStatus, hasNativeBioMind, prepareBioMind } from '@/lib/biomind/nativeBioMind';
+import { useEffect, useRef, useState } from 'react';
+import {
+  analyzeBioMind,
+  analyzeBioMindFrame,
+  describeOpticalState,
+  getBioMindStatus,
+  hasNativeBioMind,
+  prepareBioMind,
+  type BioMindStatus,
+} from '@/lib/biomind/nativeBioMind';
+import { BioMindDirector, type BioMindDirectorState } from '@/lib/biomind/bioMindDirector';
+import type { BioMindDirective } from '@/lib/biomind/bioMindDirective';
 import type { ProcessedSignal } from '@/types/signal';
+import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
 import './AcquisitionLabPanel.css';
 
 interface BioMindAssistantProps {
   signal: ProcessedSignal | null;
+  /** Monitoreo en curso: el director evalúa la escena mientras sea true. */
+  active?: boolean;
+  /** Frame PNG del preview (dataURL) para la evaluación con visión. */
+  captureFrame?: () => string | null;
+  /** Estado vigente de la guía de colocación (fase + instrucción). */
+  getGuideStatus?: () => WellPlacementStatus | undefined;
 }
 
 type Phase = 'checking' | 'download' | 'ready' | 'working' | 'error';
 
+const DIRECTOR_TICK_MS = 1000;
+const SIGNAL_FRESH_MS = 2000;
+
+const ACTION_LABEL: Record<BioMindDirective['action'], string> = {
+  guidance: 'Guía',
+  pressure: 'Presión',
+  wait: 'En espera',
+};
+
 /** El modelo recibe el último estado real y trabaja fuera del hilo de captura. */
-export function BioMindAssistant({ signal }: BioMindAssistantProps) {
+export function BioMindAssistant({ signal, active = false, captureFrame, getGuideStatus }: BioMindAssistantProps) {
   const [phase, setPhase] = useState<Phase>('checking');
   const [message, setMessage] = useState('');
   const [answer, setAnswer] = useState('');
-  const [downloaded, setDownloaded] = useState(false);
   const [observedAt, setObservedAt] = useState<number | null>(null);
+  const [status, setStatus] = useState<BioMindStatus | null>(null);
+  const [director, setDirector] = useState<BioMindDirectorState>({ phase: 'idle', directive: null, failures: 0 });
   const supported = hasNativeBioMind();
 
+  const signalRef = useRef(signal);
+  signalRef.current = signal;
+  const captureRef = useRef(captureFrame);
+  captureRef.current = captureFrame;
+  const guideRef = useRef(getGuideStatus);
+  guideRef.current = getGuideStatus;
+
+  // Estado del modelo nativo + progreso de descarga (el plugin reporta bytes).
   useEffect(() => {
     if (!supported) return;
-    let active = true;
-    void getBioMindStatus().then(status => {
-      if (active) {
-        setDownloaded(status.downloaded);
-        setPhase(status.ready ? 'ready' : 'download');
-      }
-    }).catch(() => {
-      if (active) setPhase('error');
-    });
-    return () => { active = false; };
+    let activeFlag = true;
+    const poll = () => {
+      void getBioMindStatus().then(next => {
+        if (!activeFlag) return;
+        setStatus(next);
+        setPhase(current => {
+          if (current === 'working' || current === 'error') return current;
+          return next.ready ? 'ready' : 'download';
+        });
+      }).catch(() => {
+        if (activeFlag) setPhase('error');
+      });
+    };
+    poll();
+    const timer = window.setInterval(poll, 1500);
+    return () => { activeFlag = false; window.clearInterval(timer); };
   }, [supported]);
+
+  // Director: evalúa la escena con visión cada ~12 s mientras la colocación
+  // está activa y la señal aún no está verificada. Las directivas las valida
+  // `bioMindDirective` y caducan solas; el sistema determinista siempre manda.
+  useEffect(() => {
+    if (!supported || !status?.ready || status.vision !== true) return;
+    const engine = new BioMindDirector({
+      captureFrame: () => captureRef.current?.() ?? null,
+      buildEvidence: () => {
+        const current = signalRef.current;
+        if (!current) return '';
+        try {
+          const base = JSON.parse(describeOpticalState(current)) as Record<string, unknown>;
+          const guide = guideRef.current?.();
+          if (guide) base.guide = { phase: guide.phase, instruction: guide.instruction, detail: guide.detail };
+          return JSON.stringify(base);
+        } catch {
+          return '';
+        }
+      },
+      analyzeFrame: async (imageBase64, evidence) => (await analyzeBioMindFrame({ imageBase64, evidence })).text,
+      onChange: setDirector,
+    });
+    const timer = window.setInterval(() => {
+      const current = signalRef.current;
+      const fresh = !!current && Number.isFinite(current.timestamp) &&
+        Math.abs(performance.now() - current.timestamp) < SIGNAL_FRESH_MS;
+      engine.tick(active && fresh);
+    }, DIRECTOR_TICK_MS);
+    return () => { window.clearInterval(timer); engine.dispose(); };
+  }, [supported, status?.ready, status?.vision, active]);
 
   if (!supported) return null;
 
@@ -39,7 +111,7 @@ export function BioMindAssistant({ signal }: BioMindAssistantProps) {
     setMessage('Preparando BioMind en el teléfono…');
     try {
       await prepareBioMind();
-      setDownloaded(true);
+      setStatus(await getBioMindStatus());
       setMessage('BioMind está listo para analizar la captura.');
       setPhase('ready');
     } catch (error) {
@@ -68,13 +140,18 @@ export function BioMindAssistant({ signal }: BioMindAssistantProps) {
     }
   };
 
+  const downloadTotal = status?.downloadTotal ?? 0;
+  const downloadBytes = status?.downloadBytes ?? 0;
+  const downloadPct = downloadTotal > 0 ? Math.min(100, Math.round((downloadBytes / downloadTotal) * 100)) : 0;
+  const directive = director.directive;
+
   return (
     <section className="acquisition-lab" aria-labelledby="biomind-assistant-heading">
       <div className="acquisition-lab-header">
         <div aria-hidden="true">✦</div>
         <div>
           <h2 id="biomind-assistant-heading">BioMind</h2>
-          <p>Analiza en el teléfono las observaciones actuales de la cámara y propone qué comprobar.</p>
+          <p>Director local con visión: evalúa la escena y guía la colocación del dedo.</p>
         </div>
       </div>
       <div className="acquisition-lab-actions">
@@ -88,9 +165,27 @@ export function BioMindAssistant({ signal }: BioMindAssistantProps) {
             Analizar captura
           </button>
         )}
-        {phase === 'download' && !downloaded && <p className="acquisition-lab-help">La primera activación descarga 343 MB.</p>}
+        {(phase === 'download' || phase === 'working') && !status?.downloaded && downloadBytes > 0 && (
+          <p className="acquisition-lab-help">Descargando modelo: {downloadPct}% ({(downloadBytes / 1e9).toFixed(2)} / {(downloadTotal / 1e9).toFixed(2)} GB)</p>
+        )}
+        {phase === 'download' && !status?.downloaded && downloadBytes === 0 && (
+          <p className="acquisition-lab-help">La primera activación descarga ~2.3 GB.</p>
+        )}
+        {phase === 'ready' && status?.vision === false && (
+          <p className="acquisition-lab-help">Este teléfono ejecuta BioMind sin visión: el director automático no está disponible.</p>
+        )}
         {phase === 'ready' && !signal && <p className="acquisition-lab-help">Iniciá la cámara para analizar su estado.</p>}
       </div>
+      {director.phase === 'evaluating' && (
+        <p className="acquisition-lab-help" role="status">BioMind está evaluando la escena…</p>
+      )}
+      {directive && (
+        <div className="acquisition-lab-result" role="status">
+          <p><strong>BioMind · {ACTION_LABEL[directive.action]}</strong></p>
+          <p>{directive.instruction}</p>
+          {directive.rationale && <p><em>{directive.rationale}</em></p>}
+        </div>
+      )}
       {(message || answer) && <div className="acquisition-lab-result" role="status">
         {message && <p>{message}</p>}
         {answer && <><p><strong>Propuesta de BioMind</strong></p><p>{answer}</p>{observedAt !== null && signal?.timestamp !== observedAt && <p>Corresponde a un cuadro anterior de la cámara.</p>}</>}

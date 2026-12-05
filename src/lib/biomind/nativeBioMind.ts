@@ -5,12 +5,18 @@ export interface BioMindStatus {
   downloaded: boolean;
   ready: boolean;
   busy: boolean;
+  /** El engine se inicializó con el ejecutor de visión (GPU). */
+  vision?: boolean;
+  /** Bytes descargados del modelo hasta el momento (0 si no hay parcial). */
+  downloadBytes?: number;
+  downloadTotal?: number;
 }
 
 interface BioMindNativePlugin {
   status(): Promise<BioMindStatus>;
-  prepare(): Promise<{ ready: boolean }>;
+  prepare(): Promise<{ ready: boolean; vision?: boolean }>;
   analyze(options: { evidence: string }): Promise<{ text: string }>;
+  analyzeFrame(options: { image: string; evidence: string }): Promise<{ text: string }>;
 }
 
 const plugin = registerPlugin<BioMindNativePlugin>('BioMind');
@@ -23,7 +29,7 @@ export function getBioMindStatus(): Promise<BioMindStatus> {
   return plugin.status();
 }
 
-export function prepareBioMind(): Promise<{ ready: boolean }> {
+export function prepareBioMind(): Promise<{ ready: boolean; vision?: boolean }> {
   return plugin.prepare();
 }
 
@@ -54,4 +60,16 @@ export function describeOpticalState(signal: ProcessedSignal): string {
 
 export function analyzeBioMind(signal: ProcessedSignal): Promise<{ text: string }> {
   return plugin.analyze({ evidence: describeOpticalState(signal) });
+}
+
+/**
+ * Evaluación con visión: un frame PNG del preview (base64, sin prefijo data:)
+ * más el estado óptico estructurado. El modelo responde una directiva JSON
+ * que `parseBioMindDirective` valida antes de usar.
+ */
+export function analyzeBioMindFrame(options: {
+  imageBase64: string;
+  evidence: string;
+}): Promise<{ text: string }> {
+  return plugin.analyzeFrame({ image: options.imageBase64, evidence: options.evidence });
 }
