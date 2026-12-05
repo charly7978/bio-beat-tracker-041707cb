@@ -79,7 +79,7 @@ Todo lo que el dispositivo puede sentir, mapeado a lo que un clínico evalúa:
 
 Ningún signo se publica como número solo. Se publica como **veredicto con cadena de evidencia**:
 
-```
+```text
 PRESIÓN ARTERIAL — estimación de tendencia
   valor: ~128/84 mmHg (rango 120-136 / 78-90)
   confianza: media-alta (0.72)
@@ -150,12 +150,14 @@ Esto es exactamente "la parte fuerte que la ciencia ortodoxa no hace": **el núm
 ## 7. Plan por fases (compendio-first)
 
 **Fase 1 — La espina dorsal del grafo** (sin hardware nuevo):
+
 - Multi-ROI por tarea + 240fps PRV + BCG-IMU cross-check (HR con triple evidencia).
 - Esquema de "veredicto con cadena de evidencia" en el modelo de datos (cada vital ya nace con argumentos, no con un número).
 - Primer grafo de consistencia: HR↔RR↔HRV (RSA) + SpO₂↔perfusión.
 - BioMind lee el grafo y produce el primer compendio.
 
 **Fase 2 — Los canales nuevos**:
+
 - CRT (relleno capilar) — maniobra guiada, ~10 s.
 - Colorimetría cutánea con display calibrado (palidez/ictericia).
 - PLR pupilar (reflejo fotomotor).
@@ -163,6 +165,7 @@ Esto es exactamente "la parte fuerte que la ciencia ortodoxa no hace": **el núm
 - Voz (biomarcadores de estrés).
 
 **Fase 3 — La convergencia profunda**:
+
 - PTT/PWV digital + sonoelastografía → PA como tesis completa.
 - Sonar torácico + GCG → respiración de precisión.
 - UWB/ultrasonic fingerprint donde el hardware exista.
