@@ -4,12 +4,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useFrameLoop } from '../useFrameLoop';
 import type { CameraViewHandle } from '@/components/CameraView';
 
-function setup(captureState?: { revision: number; settling: boolean }) {
+function setup(
+  captureState?: { revision: number; settling: boolean },
+  onFrameStall = vi.fn(),
+) {
   let handle = 0;
   let presentedFrames = 0;
   const callbacks = new Map<number, VideoFrameRequestCallback>();
+  let source: MediaStream | null = {} as MediaStream;
   const video = {
     readyState: 2, videoWidth: 48, currentTime: 0,
+    get srcObject() { return source; },
     getVideoPlaybackQuality: () => ({ totalVideoFrames: presentedFrames }),
     requestVideoFrameCallback: (cb: VideoFrameRequestCallback) => { callbacks.set(++handle, cb); return handle; },
     cancelVideoFrameCallback: vi.fn(),
@@ -21,7 +26,7 @@ function setup(captureState?: { revision: number; settling: boolean }) {
   const canvasRef = { current: { width: 48, height: 48 } as HTMLCanvasElement };
   const ctxRef = { current: ctx as unknown as CanvasRenderingContext2D };
   let loop!: ReturnType<typeof useFrameLoop>;
-  function Harness() { loop = useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }); return null; }
+  function Harness() { loop = useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFrameStall }); return null; }
   const root = createRoot(document.createElement('div'));
   act(() => root.render(createElement(Harness)));
   const fire = (id: number, frame: number, time: number) => callbacks.get(id)!(time, {
@@ -30,6 +35,7 @@ function setup(captureState?: { revision: number; settling: boolean }) {
   return {
     loop,
     processFrame,
+    onFrameStall,
     ctx,
     callbacks,
     fire,
@@ -38,6 +44,7 @@ function setup(captureState?: { revision: number; settling: boolean }) {
       presentedFrames = frame;
       video.currentTime = frame / 30;
     },
+    replaceSource: (next: MediaStream | null) => { source = next; },
   };
 }
 
@@ -102,10 +109,43 @@ describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
       h.advanceVideo(1);
       act(() => { vi.advanceTimersByTime(1500); });
       expect(h.processFrame).toHaveBeenCalledTimes(1);
+      expect(h.onFrameStall).not.toHaveBeenCalled();
 
       // Un frame idéntico no se vuelve a publicar como una segunda muestra.
       act(() => { vi.advanceTimersByTime(1500); });
       expect(h.processFrame).toHaveBeenCalledTimes(1);
+      expect(h.onFrameStall).toHaveBeenCalledTimes(1);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
+  it('descarta el frame viejo al cambiar de stream y retoma con identidad nueva', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const h = setup();
+    try {
+      h.loop.startFrameLoop();
+      h.processFrame.mockClear();
+      h.fire(1, 1, 10_000);
+      expect(h.processFrame).toHaveBeenCalledTimes(1);
+
+      h.replaceSource({} as MediaStream);
+      h.fire(2, 1, 10_033);
+      expect(h.processFrame).toHaveBeenCalledTimes(1);
+      expect(h.onFrameStall).toHaveBeenCalledTimes(1);
+
+      h.fire(3, 2, 10_066);
+      expect(h.processFrame).toHaveBeenCalledTimes(2);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
+  it('no procesa el último píxel cuando el stream queda desconectado', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const h = setup();
+    try {
+      h.loop.startFrameLoop();
+      h.processFrame.mockClear();
+      h.replaceSource(null);
+      h.fire(1, 1, 10_000);
+      expect(h.processFrame).not.toHaveBeenCalled();
     } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
   });
 });

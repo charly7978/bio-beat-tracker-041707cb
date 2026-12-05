@@ -9,9 +9,11 @@ interface UseFrameLoopInput {
   canvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
   ctxRef: React.MutableRefObject<CanvasRenderingContext2D | null>;
   processFrame: (imageData: ImageData, timestamp?: number, captureState?: CameraCaptureState) => void;
+  /** Informa al router que no llegó un cuadro nuevo; nunca entrega una muestra inventada. */
+  onFrameStall?: () => void;
 }
 
-export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: UseFrameLoopInput) {
+export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFrameStall }: UseFrameLoopInput) {
   const FRAME_STALL_TIMEOUT_MS = 1500;
   const frameLoopRef = useRef<number | null>(null);
   const videoFrameLoopRef = useRef<number | null>(null);
@@ -30,7 +32,13 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
     const generation = ++generationRef.current;
     frameIdentityRef.current = createVideoFrameIdentityState();
     lastRafTsRef.current = 0;
+    let lastAcceptedFrameAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let lastStallNotifiedAt = Number.NEGATIVE_INFINITY;
     let videoCallbackToken = 0;
+    // Un callback rVFC pertenece al elemento <video>, pero el elemento puede
+    // cambiar de srcObject cuando Android reinicia la cámara. La identidad del
+    // frame debe reiniciarse antes de aceptar cualquier cuadro del nuevo stream.
+    let observedSource: MediaProvider | null | undefined;
 
     const clearStallWatchdog = () => {
       if (frameStallTimerRef.current !== null) {
@@ -45,12 +53,38 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
         (Number.isFinite(video.currentTime) && video.currentTime > 0);
     };
 
-    const captureOneFrame = (frameTimestampMs?: number, metadata?: { presentedFrames?: number; mediaTime?: number }) => {
-      if (!isProcessingRef.current || generation !== generationRef.current) return;
+    const syncVideoSource = (video: HTMLVideoElement): boolean => {
+      const source = video.srcObject;
+      if (source === observedSource) return false;
+      const hadActiveSource = observedSource !== undefined && observedSource !== null;
+      observedSource = source;
+      frameIdentityRef.current = createVideoFrameIdentityState();
+      ++videoCallbackToken;
+      clearStallWatchdog();
+      if (hadActiveSource && source !== null) {
+        try { onFrameStall?.(); } catch { /* el cambio de stream no debe detener la captura */ }
+      }
+      return true;
+    };
+
+    const captureOneFrame = (frameTimestampMs?: number, metadata?: { presentedFrames?: number; mediaTime?: number }): boolean => {
+      if (!isProcessingRef.current || generation !== generationRef.current) return false;
       const video = cameraRef.current?.getVideoElement();
-      if (!video || video.readyState < 2 || video.videoWidth === 0) {
+      if (!video) {
         frameLoopRef.current = requestAnimationFrame(captureOneFrame);
-        return;
+        return false;
+      }
+      const sourceChanged = syncVideoSource(video);
+      // Quitar srcObject no obliga al elemento a perder inmediatamente
+      // readyState/videoWidth. Esos píxeles son el frame viejo, nunca una nueva
+      // muestra fisiológica.
+      if (!video.srcObject || video.readyState < 2 || video.videoWidth === 0) {
+        frameLoopRef.current = requestAnimationFrame(captureOneFrame);
+        return false;
+      }
+      if (sourceChanged) {
+        scheduleNext(video);
+        return false;
       }
       try {
         const quality = video.getVideoPlaybackQuality?.();
@@ -60,7 +94,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
         };
         if (!acceptVideoFrame(frameIdentityRef.current, identity)) {
           scheduleNext(video);
-          return;
+          return false;
         }
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -69,8 +103,11 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
         else processFrame(imageData, frameTimestampMs);
       } catch {
         logWarn('useFrameLoop', 'drawImage/getImageData failed (video teardown)');
+        scheduleNext(video);
+        return false;
       }
       scheduleNext(video);
+      return true;
     };
 
     const scheduleNext = (video: HTMLVideoElement) => {
@@ -111,7 +148,8 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
           // Do not turn a frozen video frame into a repeated physiological
           // sample. The fallback is allowed only when the browser exposes a
           // new video identity that rVFC failed to deliver.
-          if (!hasReliableVideoIdentity(video)) {
+          if (video.readyState < 2 || video.videoWidth <= 0 || !hasReliableVideoIdentity(video)) {
+            try { onFrameStall?.(); } catch { /* el watchdog no debe detener el bucle */ }
             scheduleNext(video);
             return;
           }
@@ -123,7 +161,10 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
             presentedFrames: quality?.totalVideoFrames,
             mediaTime: video.currentTime,
           };
-          captureOneFrame(fallbackNow, fallbackIdentity);
+          const captured = captureOneFrame(fallbackNow, fallbackIdentity);
+          if (!captured) {
+            try { onFrameStall?.(); } catch { /* el watchdog no debe detener el bucle */ }
+          }
         }, FRAME_STALL_TIMEOUT_MS);
       } else {
         const tick = (ts: number) => {
@@ -134,14 +175,25 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame }: Use
           }
           lastRafTsRef.current = ts;
           ppgPerf.markFrame(undefined, ts);
-          captureOneFrame(ts);
+          const captured = captureOneFrame(ts);
+          if (captured) {
+            lastAcceptedFrameAt = ts;
+            lastStallNotifiedAt = Number.NEGATIVE_INFINITY;
+          } else if (
+            ts - lastAcceptedFrameAt >= FRAME_STALL_TIMEOUT_MS &&
+            ts - lastStallNotifiedAt >= FRAME_STALL_TIMEOUT_MS
+          ) {
+            lastStallNotifiedAt = ts;
+            try { onFrameStall?.(); } catch { /* el watchdog no debe detener el bucle */ }
+          }
         };
         frameLoopRef.current = requestAnimationFrame(tick);
       }
     };
 
-    captureOneFrame(performance.now());
-  }, [cameraRef, canvasRef, ctxRef, processFrame]);
+    const initialTimestamp = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (captureOneFrame(initialTimestamp)) lastAcceptedFrameAt = initialTimestamp;
+  }, [cameraRef, canvasRef, ctxRef, processFrame, onFrameStall]);
 
   const stopFrameLoop = useCallback(() => {
     isProcessingRef.current = false;

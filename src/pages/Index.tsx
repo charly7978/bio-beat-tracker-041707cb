@@ -76,6 +76,7 @@ const Index = () => {
     getBackpressureConfig,
     currentStride,
     setSignalCallback,
+    setProcessingGapCallback,
     setCameraRuntimeHints,
   } = useSignalProcessor();
 
@@ -149,12 +150,15 @@ const Index = () => {
     isLocalLabCapture: isLocalCapture,
   });
 
+  useEffect(() => setProcessingGapCallback(router.markFrameGap), [setProcessingGapCallback, router.markFrameGap]);
+
   // Frame loop
   const { startFrameLoop, stopFrameLoop } = useFrameLoop({
     cameraRef,
     canvasRef,
     ctxRef,
     processFrame,
+    onFrameStall: router.markFrameGap,
   });
 
   // Session management

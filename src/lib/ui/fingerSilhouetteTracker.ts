@@ -26,12 +26,12 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 
 const P = VITAL_THRESHOLDS.PIXEL_ROI;
 
-/** Lado mayor del búfer de trabajo (px). 128×96 ≈ 12 k píxeles en 16:9. */
-export const SILHOUETTE_MAX_SIDE = 128;
+/** Lado mayor del búfer de trabajo (px). 96×72 ≈ 7 k píxeles en 16:9. */
+export const SILHOUETTE_MAX_SIDE = 96;
 /** Intervalo mínimo entre lecturas del cuadro (ms). */
-export const SILHOUETTE_MIN_INTERVAL_MS = 90;
+export const SILHOUETTE_MIN_INTERVAL_MS = 55;
 /** Constante de tiempo del suavizado temporal (ms). */
-export const SILHOUETTE_SMOOTH_TAU_MS = 170;
+export const SILHOUETTE_SMOOTH_TAU_MS = 95;
 /** Si no hay silueta válida durante este tiempo, el siguiente frame válido arranca de cero. */
 const SILHOUETTE_HOLD_MS = 520;
 
@@ -392,6 +392,8 @@ export class FingerSilhouetteTracker {
   private smoothRight = new Float32Array(0);
   private initialized = false;
   private lastUpdate = Number.NEGATIVE_INFINITY;
+  private lastFrameKey: string | null = null;
+  private lastSource: MediaProvider | null = null;
   private lastExactAt = Number.NEGATIVE_INFINITY;
   private lastVTop = 0;
   private lastVBottom = 1;
@@ -427,6 +429,8 @@ export class FingerSilhouetteTracker {
   reset(): void {
     this.initialized = false;
     this.lastUpdate = Number.NEGATIVE_INFINITY;
+    this.lastFrameKey = null;
+    this.lastSource = null;
     this.lastExactAt = Number.NEGATIVE_INFINITY;
     this.silhouette.size = 0;
     // Evita que una nueva cámara pueda reutilizar por accidente una Path2D de
@@ -477,8 +481,29 @@ export class FingerSilhouetteTracker {
     ) {
       return null;
     }
+    const sourceObject = source.srcObject ?? null;
+    if (sourceObject !== this.lastSource) {
+      this.lastSource = sourceObject;
+      this.lastFrameKey = null;
+      this.initialized = false;
+      this.lastExactAt = Number.NEGATIVE_INFINITY;
+      this.silhouette.size = 0;
+    }
     const elapsed = nowMs - this.lastUpdate;
     if (elapsed < this.minIntervalMs) {
+      return this.silhouette.size > 0 ? this.silhouette : null;
+    }
+    const quality = source.getVideoPlaybackQuality?.();
+    const presentedFrames = quality?.totalVideoFrames;
+    const frameKey = typeof presentedFrames === 'number' && Number.isFinite(presentedFrames) && presentedFrames > 0
+      ? `frames:${Math.floor(presentedFrames)}`
+      : typeof source.currentTime === 'number' && Number.isFinite(source.currentTime) && source.currentTime > 0
+        ? `time:${Math.round(source.currentTime * 1000)}`
+        : null;
+    // El monitor puede repintar a 60 Hz con una cámara de 30/15 Hz. No vuelvas
+    // a leer y segmentar los mismos píxeles: conservar la silueta no agrega
+    // latencia y evita que el propio visor compita con el Worker de medición.
+    if (frameKey !== null && frameKey === this.lastFrameKey) {
       return this.silhouette.size > 0 ? this.silhouette : null;
     }
     this.lastUpdate = nowMs;
@@ -495,6 +520,7 @@ export class FingerSilhouetteTracker {
 
     ctx.drawImage(source, 0, 0, width, height);
     const frame = ctx.getImageData(0, 0, width, height);
+    this.lastFrameKey = frameKey;
     const pixels = width * height;
 
     tissueMaskFromFrame(frame.data, this.mask, pixels);

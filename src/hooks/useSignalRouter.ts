@@ -171,6 +171,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const lastRrSnapshotRef = useRef<{ intervals: number[]; lastPeakTime: number | null } | null>(null);
   const lastGoodBpmRef = useRef(0);
   const lastBpmSeenAtRef = useRef(0);
+  const signalGapSinceRef = useRef(-1);
+  const signalGapClearedRef = useRef(false);
   const prevHasUsableContactRef = useRef(false);
   const contactStartedAtRef = useRef(0);
   // Bucle cerrado de presión: veredicto canónico + anti-rebote del háptico.
@@ -281,6 +283,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     sanityErrorRef.current = null;
     displayFilterRef.current.reset();
     lastHrFilterInputRef.current = '';
+    signalGapSinceRef.current = -1;
+    signalGapClearedRef.current = false;
     integrityRef.current.reset();
     integrityNotifiedRef.current.clear();
     vitalSignsRef.current = createDefaultVitalSignsResult();
@@ -310,6 +314,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     measurementLatchRef.current = createMeasurementSessionLatch();
     lastGoodBpmRef.current = 0;
     lastBpmSeenAtRef.current = 0;
+    signalGapSinceRef.current = -1;
+    signalGapClearedRef.current = false;
     prevHasUsableContactRef.current = false;
     noContactSessionFramesRef.current = 0;
     lastRrSnapshotRef.current = null;
@@ -348,11 +354,54 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     ppgMeterRef?.current?.markSignalGap();
   }, [processHeartBeat, processVitalSigns, ppgMeterRef]);
 
+  /**
+   * Hueco observado por la captura, no una muestra sintética. El primer hueco
+   * abre un segmento nuevo; si la cámara no vuelve dentro del plazo de retención
+   * se quitan las lecturas visibles para no presentar datos congelados como si
+   * fueran actuales. Al regresar un cuadro real, `handleSignalRealtime` cierra
+   * el episodio y la adquisición continúa normalmente.
+   */
+  const markFrameGap = useCallback(() => {
+    if (!isMonitoringRef.current) return;
+    const now = performance.now();
+    if (signalGapSinceRef.current < 0) {
+      signalGapSinceRef.current = now;
+      signalGapClearedRef.current = false;
+      breakSignalSegment();
+      return;
+    }
+    if (signalGapClearedRef.current || now - signalGapSinceRef.current < VITAL_THRESHOLDS.CONTACT.HR_DISPLAY_HOLD_MS) return;
+
+    signalGapClearedRef.current = true;
+    lastGoodBpmRef.current = 0;
+    lastBpmSeenAtRef.current = 0;
+    lastRrSnapshotRef.current = null;
+    displayFilterRef.current.reset(['heartRate', 'spo2', 'bloodPressure']);
+    lastHrFilterInputRef.current = '';
+    setRRIntervals([]);
+    setBeatMarker(0);
+    const cleared: VitalSignsResult = {
+      ...vitalSignsRef.current,
+      heartRate: { ...vitalSignsRef.current.heartRate, value: 0, status: 'NO_VALID_SIGNAL' },
+      spo2: { ...vitalSignsRef.current.spo2, value: 0, status: 'NO_VALID_SIGNAL' },
+      bloodPressure: {
+        ...vitalSignsRef.current.bloodPressure,
+        value: { systolic: 0, diastolic: 0 },
+        status: 'NO_VALID_SIGNAL',
+      },
+    };
+    vitalSignsRef.current = cleared;
+    displaySnapshotRef.current = cleared;
+    setVitalSigns(cleared);
+  }, [breakSignalSegment]);
+
   const acquisitionEpochRef = useRef<number | null>(null);
   /** Hay una sesión de contacto abierta que todavía no se dio por terminada. */
   const contactSessionOpenRef = useRef(false);
   const handleSignalRealtime = useCallback((lastSignal: ProcessedSignal) => {
     if (!isMonitoringRef.current) return;
+    signalGapSinceRef.current = -1;
+    signalGapClearedRef.current = false;
     const epoch = lastSignal.diagnostics?.continuity?.epoch;
     if (epoch !== undefined) {
       if (acquisitionEpochRef.current !== null && acquisitionEpochRef.current !== epoch) breakSignalSegment();
@@ -860,6 +909,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       previewOptics: diag?.previewOptics,
       contactState,
       isFingerDetected: fingerConfirmed,
+      updatedAtMs: nowT,
     });
     ppgMeterRef?.current?.updatePreviewSignal(
       opticalSignalVerified,
@@ -1132,6 +1182,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
     resetFingerContactSession,
     resetSessionRefs,
+    markFrameGap,
     setIsMonitoringRef,
     bpmSanityRef,
     applyLiveDisplaySmooth,

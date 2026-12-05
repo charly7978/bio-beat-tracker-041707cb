@@ -92,6 +92,8 @@ export interface LivePreviewPlacement {
   previewOptics?: NonNullable<PpgRenderProps['diagnostics']>['previewOptics'];
   contactState?: string;
   isFingerDetected?: boolean;
+  /** Reloj monotónico de la evidencia que alimenta la guía. */
+  updatedAtMs?: number;
 }
 
 export interface PPGSignalMeterHandle {
@@ -271,7 +273,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
     },
     updatePreviewPlacement: (placement) => {
-      previewPlacementRef.current = placement;
+      const suppliedAtMs = placement.updatedAtMs;
+      const updatedAtMs = typeof suppliedAtMs === 'number' && Number.isFinite(suppliedAtMs)
+        ? suppliedAtMs
+        : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      const previous = previewPlacementRef.current;
+      // Una recuperación de Worker/cámara puede dejar mensajes viejos en
+      // tránsito. La guía nunca debe retroceder a una posición anterior.
+      if (previous && Number.isFinite(previous.updatedAtMs)
+        && updatedAtMs < (previous.updatedAtMs as number)) return;
+      previewPlacementRef.current = { ...placement, updatedAtMs };
     },
     clearBuffer: () => {
       dataBufferRef.current?.clear();
@@ -614,7 +625,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       waveVisibilityRef.current = { strength: signalStrengthNow, traceRevealed: traceRevealedRef.current };
       const threeDState = usePpg3dSettings.getState();
 
-      const livePlacement = p.isMonitoring ? previewPlacementRef.current : null;
+      const previewPlacement = previewPlacementRef.current;
+      const previewPlacementAge = previewPlacement && Number.isFinite(previewPlacement.updatedAtMs)
+        // `updatedAtMs` y `rafTimestamp` viven en performance.now(); `now`
+        // abajo está convertido a reloj de pared para las marcas del canvas.
+        ? Math.max(0, rafTimestamp - (previewPlacement.updatedAtMs as number))
+        : Number.POSITIVE_INFINITY;
+      // Se tolera un microcorte, pero no se conserva evidencia vieja durante
+      // una caída real del pipeline. Al vencer el TTL la guía vuelve a buscar
+      // señal hasta recibir una observación nueva del mismo stream.
+      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 450
+        ? previewPlacement
+        : null;
       const liveDiagnostics: PpgRenderProps['diagnostics'] = livePlacement
         ? {
             ...p.diagnostics,
@@ -625,7 +647,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
             previewOptics: livePlacement.previewOptics ?? p.diagnostics?.previewOptics,
           }
-        : p.diagnostics;
+        : previewPlacement && p.isMonitoring && previewPlacementAge > 450
+          ? {
+              ...p.diagnostics,
+              placementEvidence: undefined,
+              placementCorrection: undefined,
+              opticalSignalVerified: false,
+              acquisitionStage: 'SEARCHING',
+              acquisitionProgress: 0,
+            }
+          : p.diagnostics;
       const liveContactState = livePlacement?.contactState ?? p.contactState;
       const liveFingerOn = livePlacement?.isFingerDetected ?? fingerOn;
 
@@ -768,9 +799,12 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           anim.morph = targetMorph;
           anim.init = true;
         }
-        anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 200));
-        anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 150));
-        anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 220));
+        // La guía debe seguir al dedo en el mismo gesto que actualiza la
+        // evidencia. Estas constantes sólo afectan presentación; la señal y
+        // sus gates continúan gobernados por el pipeline de medición.
+        anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 160));
+        anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 100));
+        anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 120));
       }
 
       // La fase se deriva de la evidencia VIGENTE, no del estado React del

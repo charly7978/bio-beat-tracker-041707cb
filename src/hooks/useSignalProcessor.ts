@@ -72,6 +72,8 @@ export const useSignalProcessor = () => {
   const workerRecoveryTimerRef = useRef<number | null>(null);
   const workerRecoveryAttemptsRef = useRef(0);
   const recoverWorkerRef = useRef<(reason: string) => void>(() => undefined);
+  const workerInitTimerRef = useRef<number | null>(null);
+  const processingGapCallbackRef = useRef<(() => void) | null>(null);
   const lastFrameSentAtRef = useRef(0);
   const lastFrameAckAtRef = useRef(0);
 
@@ -84,7 +86,6 @@ export const useSignalProcessor = () => {
     }
 
     initializationState.current = 'INITIALIZING';
-
     try {
       // Instanciar el Web Worker compatible con Vite y TypeScript
       const worker = new Worker(
@@ -95,6 +96,13 @@ export const useSignalProcessor = () => {
 
       const scheduleWorkerRecovery = (reason: string) => {
         if (!isProcessingRef.current || workerRecoveryTimerRef.current !== null) return;
+
+        try { processingGapCallbackRef.current?.(); } catch { /* la recuperación no puede quedar bloqueada por la UI */ }
+
+        if (workerInitTimerRef.current !== null) {
+          clearTimeout(workerInitTimerRef.current);
+          workerInitTimerRef.current = null;
+        }
 
         // Invalidar primero la instancia fallida para que cualquier mensaje
         // tardío no pueda contaminar la nueva sesión del DSP.
@@ -155,6 +163,10 @@ export const useSignalProcessor = () => {
 
         if (type === 'initialized') {
           initializationState.current = 'READY';
+          if (workerInitTimerRef.current !== null) {
+            clearTimeout(workerInitTimerRef.current);
+            workerInitTimerRef.current = null;
+          }
           if (isProcessingRef.current) {
             workerRef.current?.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
           }
@@ -232,6 +244,17 @@ export const useSignalProcessor = () => {
         scheduleWorkerRecovery('messageerror');
       };
 
+      workerInitTimerRef.current = window.setTimeout(() => {
+        workerInitTimerRef.current = null;
+        if (
+          isProcessingRef.current &&
+          workerRef.current === worker &&
+          initializationState.current === 'INITIALIZING'
+        ) {
+          scheduleWorkerRecovery('initialization-timeout');
+        }
+      }, 5000);
+
       // Inicializar el procesador dentro del worker
       worker.postMessage({
         type: 'init',
@@ -241,6 +264,10 @@ export const useSignalProcessor = () => {
       });
     } catch (e) {
       log.error('Failed to initialize PPG Web Worker:', e);
+      if (workerInitTimerRef.current !== null) {
+        clearTimeout(workerInitTimerRef.current);
+        workerInitTimerRef.current = null;
+      }
       initializationState.current = 'IDLE';
       if (isProcessingRef.current && workerRecoveryTimerRef.current === null) {
         workerRecoveryTimerRef.current = window.setTimeout(() => {
@@ -257,6 +284,10 @@ export const useSignalProcessor = () => {
       clearTimeout(workerRecoveryTimerRef.current);
       workerRecoveryTimerRef.current = null;
     }
+    if (workerInitTimerRef.current !== null) {
+      clearTimeout(workerInitTimerRef.current);
+      workerInitTimerRef.current = null;
+    }
     pendingFrameRef.current = null;
     frameInFlightRef.current = false;
     if (workerRef.current) {
@@ -272,8 +303,9 @@ export const useSignalProcessor = () => {
   useEffect(() => {
     if (!isProcessing) return;
     const watchdog = window.setInterval(() => {
-      if (!isProcessingRef.current || !workerRef.current || !frameInFlightRef.current) return;
+      if (!isProcessingRef.current || !workerRef.current) return;
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (!frameInFlightRef.current) return;
       const lastProgress = Math.max(lastFrameAckAtRef.current, lastFrameSentAtRef.current);
       if (lastProgress > 0 && now - lastProgress > 5000) {
         recoverWorkerRef.current('watchdog-timeout');
@@ -372,6 +404,10 @@ export const useSignalProcessor = () => {
       clearTimeout(workerRecoveryTimerRef.current);
       workerRecoveryTimerRef.current = null;
     }
+    if (workerInitTimerRef.current !== null) {
+      clearTimeout(workerInitTimerRef.current);
+      workerInitTimerRef.current = null;
+    }
     workerRecoveryAttemptsRef.current = 0;
     if (workerRef.current) workerRef.current.postMessage({ type: 'stop' });
     setIsProcessing(false);
@@ -451,6 +487,10 @@ export const useSignalProcessor = () => {
     realtimeCbRef.current = cb;
   }, []);
 
+  const setProcessingGapCallback = useCallback((cb: (() => void) | null) => {
+    processingGapCallbackRef.current = cb;
+  }, []);
+
   return {
     isProcessing,
     lastSignal,
@@ -466,6 +506,7 @@ export const useSignalProcessor = () => {
     setBackpressureConfig,
     setCameraRuntimeHints,
     setSignalCallback,
+    setProcessingGapCallback,
   };
 };
 
