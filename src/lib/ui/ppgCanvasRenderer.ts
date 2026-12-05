@@ -21,6 +21,13 @@ const WAVE_COORDS_POOL: { x: number; y: number; isArr: boolean; val: number; bre
  */
 const WAVE_POINTS_SCRATCH: import('../../utils/CircularBuffer').PPGDataPoint[] = [];
 
+/**
+ * Pool de coordenadas de la tira de tendencia: `drawTrendStrip` lo consume de
+ * forma síncrona por frame. Antes `data.map` asignaba un objeto por lectura
+ * (hasta `TREND_MAX_POINTS`) en cada repintado.
+ */
+const TREND_COORDS_POOL: { x: number; y: number; isArr: boolean }[] = [];
+
 export const COLORS = {
   // Paleta de MONITOR CLÍNICO: negro azulado profundo + fósforo verde para la
   // señal (HR), cian para SpO₂, ámbar para PA y rojo reservado a alarma.
@@ -1069,11 +1076,16 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     ctx.fillText(s === 0 ? 'ahora' : `−${s}s`, x, innerY + innerH + (compact ? 9 : 12));
   }
 
-  const coords: { x: number; y: number; isArr: boolean }[] = data.map((point) => ({
-    x: xToPx(point.t),
-    y: yToPx(point.bpm),
-    isArr: point.isArr,
-  }));
+  const coords = TREND_COORDS_POOL;
+  const dataLen = data.length;
+  for (let i = 0; i < dataLen; i++) {
+    let c = coords[i];
+    if (c === undefined) { c = { x: 0, y: 0, isArr: false }; coords[i] = c; }
+    c.x = xToPx(data[i].t);
+    c.y = yToPx(data[i].bpm);
+    c.isArr = data[i].isArr;
+  }
+  coords.length = dataLen;
 
   ctx.beginPath();
   ctx.moveTo(coords[0].x, innerY + innerH);
@@ -1165,7 +1177,9 @@ export function drawFooter(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   ctx.strokeStyle = 'rgba(140, 175, 185, 0.18)';
   ctx.beginPath(); ctx.moveTo(footer.x + 12, footer.y); ctx.lineTo(footer.x + footer.w - 12, footer.y); ctx.stroke();
   const hrv = state.hrv;
-  const enough = state.props.rrIntervals.filter(isPhysiologicalRR).length >= 3;
+  let rrCount = 0;
+  for (const rr of state.props.rrIntervals) if (isPhysiologicalRR(rr)) rrCount++;
+  const enough = rrCount >= 3;
   const cells = [
     { label: 'IBI', value: state.ibiDisplay > 0 ? `${state.ibiDisplay} ms` : '—', color: COLORS.PEAK_NORMAL },
     { label: 'SDNN', value: enough ? `${hrv.sdnn} ms` : '—', color: '#a8bfb4' },

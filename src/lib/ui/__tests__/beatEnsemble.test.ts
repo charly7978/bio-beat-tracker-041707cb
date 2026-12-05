@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BEAT_ENSEMBLE, collectBeatEnsemble, type EnsemblePoint } from '../beatEnsemble';
+import { BEAT_ENSEMBLE, collectBeatEnsemble, createEnsembleScratch, type EnsemblePoint } from '../beatEnsemble';
 
 /** Pulso de 800 ms muestreado a 25 Hz: pie en 0, cresta al 25 % del ciclo. */
 function pulseTrain(beats: number, periodMs = 800, stepMs = 40): EnsemblePoint[] {
@@ -57,5 +57,26 @@ describe('latidos superpuestos', () => {
     const points = pulseTrain(6).map(p => ({ ...p, sourceValue: p.value * 0.01, value: 999 }));
     const { max } = collectBeatEnsemble(points, RR);
     expect(max).toBeCloseTo(0.01, 6);
+  });
+
+  it('el scratch reutilizado por frame da el mismo resultado y no se degrada al repetir', () => {
+    const points = pulseTrain(10);
+    const reference = collectBeatEnsemble(points, RR);
+    const expectSame = (result: ReturnType<typeof collectBeatEnsemble>) => {
+      expect(result.beats).toHaveLength(reference.beats.length);
+      expect(result.meanMs).toBeCloseTo(reference.meanMs, 6);
+      expect(result.spreadMs).toBeCloseTo(reference.spreadMs, 6);
+      expect(result.min).toBeCloseTo(reference.min, 6);
+      expect(result.max).toBeCloseTo(reference.max, 6);
+      result.beats.forEach((beat, i) => {
+        expect(beat.durationMs).toBe(reference.beats[i].durationMs);
+        expect(Array.from(beat.t)).toEqual(Array.from(reference.beats[i].t));
+        expect(Array.from(beat.v)).toEqual(Array.from(reference.beats[i].v));
+      });
+    };
+    const scratch = createEnsembleScratch();
+    // Validar ANTES del siguiente uso: los arrays del scratch se reutilizan.
+    expectSame(collectBeatEnsemble(points, RR, scratch));
+    expectSame(collectBeatEnsemble(points, RR, scratch));
   });
 });

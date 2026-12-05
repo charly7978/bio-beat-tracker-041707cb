@@ -59,9 +59,33 @@ function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/**
+ * Búferes reutilizables de `collectBeatEnsemble`. El render lo llama por frame
+ * (30–60 fps) sobre una ventana de 15 s: sin scratch se asignaban un
+ * `Int32Array` y dos arrays por latido (cientos de referencias por frame),
+ * presión de GC que se traducía en tirones en gama media. El consumo es
+ * síncrono dentro del mismo frame, así que reciclar es seguro.
+ */
+export interface EnsembleScratch {
+  runStart: Int32Array;
+  feet: number[];
+  tPool: number[][];
+  vPool: number[][];
+}
+
+export function createEnsembleScratch(capacity = 2048): EnsembleScratch {
+  return {
+    runStart: new Int32Array(Math.max(1, capacity)),
+    feet: [],
+    tPool: [],
+    vPool: [],
+  };
+}
+
 export function collectBeatEnsemble(
   points: readonly EnsemblePoint[],
   rrIntervals: readonly number[],
+  scratch?: EnsembleScratch,
 ): BeatEnsemble {
   const empty: BeatEnsemble = { beats: [], meanMs: 0, spreadMs: 0, min: 0, max: 0 };
   const rr = rrIntervals.filter(isPhysiologicalRR);
@@ -72,7 +96,13 @@ export function collectBeatEnsemble(
   const val = (i: number) => points[i].sourceValue ?? points[i].value;
 
   // Tramos continuos: ni cortes de captura ni saltos de cadencia ni NaN.
-  const runStart = new Int32Array(n);
+  let runStart: Int32Array;
+  if (scratch) {
+    if (scratch.runStart.length < n) scratch.runStart = new Int32Array(n);
+    runStart = scratch.runStart;
+  } else {
+    runStart = new Int32Array(n);
+  }
   for (let i = 0, start = 0; i < n; i++) {
     const broken = i > 0 && (points[i].breakBefore === true
       || points[i].time - points[i - 1].time > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs
@@ -81,7 +111,8 @@ export function collectBeatEnsemble(
     runStart[i] = start;
   }
 
-  const feet: number[] = [];
+  const feet: number[] = scratch ? scratch.feet : [];
+  if (scratch) scratch.feet.length = 0;
   for (let i = 0; i < n; i++) {
     const v = val(i);
     if (!Number.isFinite(v)) continue;
@@ -106,7 +137,17 @@ export function collectBeatEnsemble(
     const durationMs = points[b].time - points[a].time;
     if (durationMs < expected * BEAT_ENSEMBLE.MIN_CYCLE || durationMs > expected * BEAT_ENSEMBLE.MAX_CYCLE) continue;
     const base = val(a);
-    const t: number[] = [], v: number[] = [];
+    let t: number[], v: number[];
+    if (scratch) {
+      const idx = beats.length;
+      t = scratch.tPool[idx] ?? (scratch.tPool[idx] = []);
+      v = scratch.vPool[idx] ?? (scratch.vPool[idx] = []);
+      t.length = 0;
+      v.length = 0;
+    } else {
+      t = [];
+      v = [];
+    }
     for (let i = a; i <= b; i++) { t.push(points[i].time - points[a].time); v.push(val(i) - base); }
     beats.push({ t, v, durationMs });
   }
@@ -129,6 +170,9 @@ const ENSEMBLE_HISTORY_MS = 15_000;
 
 /** Scratch por frame: `collectBeatEnsemble` lo consume de forma síncrona. */
 const ENSEMBLE_POINTS_SCRATCH: PPGDataPoint[] = [];
+const ENSEMBLE_SCRATCH: EnsembleScratch = createEnsembleScratch();
+/** Pool de coordenadas de trazo: `traceMeasuredPath` lo consume en el frame. */
+const ENSEMBLE_PATH_POOL: { x: number; y: number }[] = [];
 
 export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRenderState, showEmpty = true): void {
   const { plot } = state.layout;
@@ -141,7 +185,7 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
     buffer.getRecentPointsSinceInto(endMs - ENSEMBLE_HISTORY_MS, endMs, ENSEMBLE_POINTS_SCRATCH);
     points = ENSEMBLE_POINTS_SCRATCH;
   }
-  const ensemble = collectBeatEnsemble(points, state.props.rrIntervals ?? []);
+  const ensemble = collectBeatEnsemble(points, state.props.rrIntervals ?? [], ENSEMBLE_SCRATCH);
   if (!showEmpty && !ensemble.beats.length) return;
 
   ctx.save();
@@ -212,7 +256,15 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
   ensemble.beats.forEach((beat, index) => {
     const newest = index === count - 1;
     const age = count > 1 ? index / (count - 1) : 1;
-    const path = beat.t.map((t, i) => ({ x: xOf(t), y: yOf(beat.v[i]) }));
+    const path = ENSEMBLE_PATH_POOL;
+    const len = beat.t.length;
+    for (let i = 0; i < len; i++) {
+      let p = path[i];
+      if (p === undefined) { p = { x: 0, y: 0 }; path[i] = p; }
+      p.x = xOf(beat.t[i]);
+      p.y = yOf(beat.v[i]);
+    }
+    path.length = len;
     ctx.beginPath();
     ctx.moveTo(path[0].x, path[0].y);
     traceMeasuredPath(ctx, path);
