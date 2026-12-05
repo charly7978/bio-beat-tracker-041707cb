@@ -56,13 +56,6 @@ export interface ChannelWavelengths {
   greenNm: number;
 }
 
-export interface OpticalRatioState {
-  saturation: number;
-  ratio: number;
-  pathRatio: number;
-  wavelengths: ChannelWavelengths;
-}
-
 /**
  * Tabla Prahl 520–700 nm en pasos de 2 nm: [λ, ε_HbO2, ε_Hb].
  * Sólo se incluye la región visible usada por los canales rojo y verde.
@@ -316,27 +309,3 @@ export function saturationSensitivityToLogPathRatio(
   return (high - low) / (2 * h);
 }
 
-/**
- * Densidad óptica de Beer–Lambert para una intensidad de cámara 0–255.
- * Se usa +1 para evitar log(0) en el píxel negro.
- */
-export function opticalDensity(intensity: number): number {
-  if (!Number.isFinite(intensity)) return 0;
-  const clamped = clamp(intensity, 0, 255);
-  return -Math.log((clamped + 1) / 256);
-}
-
-/** Estado óptico completo (R, k, longitudes de onda y saturación) en un punto. */
-export function opticalStateFromRatio(
-  ratio: number,
-  pathRatio: number,
-  wavelengths: ChannelWavelengths,
-): OpticalRatioState {
-  const k = Number.isFinite(pathRatio) && pathRatio > 0 ? pathRatio : O.NOMINAL_PATH_RATIO;
-  return {
-    saturation: saturationFromRatio(ratio, k, wavelengths),
-    ratio,
-    pathRatio: k,
-    wavelengths,
-  };
-}
