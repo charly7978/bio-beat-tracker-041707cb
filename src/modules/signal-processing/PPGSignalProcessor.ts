@@ -423,6 +423,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     if (!point || !hasAcquisitionSupport(region) ||
         !Number.isFinite(probe.centroid?.x) || !Number.isFinite(probe.centroid?.y) ||
         Math.hypot(probe.centroid.x - point.x, probe.centroid.y - point.y) > 0.08) return false;
+    if (this.acquisitionAnchorHasProvenPulse()) return false;
     if (!this.pixelRoi.seedAcquisitionRegion(point.x, point.y)) return false;
     this.acquisitionTrial = { probe, previousAnchor: snapshot.anchor };
     return true;
@@ -442,7 +443,21 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
     const previous = trial.previousAnchor;
     const region = current.optics.quadrants[acquisitionQuadrant(previous)];
+    if (this.acquisitionAnchorHasProvenPulse()) return false;
     return hasAcquisitionSupport(region) && this.pixelRoi.seedAcquisitionRegion(previous.x, previous.y);
+  }
+
+  /**
+   * El ancla actual ya evidencia pulso cardiaco. Desde ahí, resembrar el ROI
+   * solo puede DESTRUIR señal medida: cada seed abre un epoch nuevo que borra
+   * todos los filtros y el reasoner podía realimentar el ciclo durante la
+   * estabilización (salto de ROI → reset DSP → señal perdida → nueva prueba).
+   * El asistente existe para buscar cuando todavía NO hay pulso que perder.
+   */
+  private acquisitionAnchorHasProvenPulse(): boolean {
+    return this.cardiacModeReading?.proven === true ||
+      (this.contactState !== 'NO_CONTACT' &&
+        this.cachedPI >= VITAL_THRESHOLDS.QUALITY.STABLE_MIN_PI);
   }
 
   private resetAcquisitionAssist(): void {
