@@ -11,16 +11,9 @@ import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
-import { SignalStabilizationScreen } from "@/components/SignalStabilizationScreen";
-import { AcquisitionLabPanel } from "@/components/AcquisitionLabPanel";
-import { BioMindAssistant } from "@/components/BioMindAssistant";
 import { useAcquisitionLab } from "@/hooks/useAcquisitionLab";
 import type { AcquisitionVariant } from "@/lib/finger/acquisitionLabEvents";
-import { SettingsModal } from "@/components/SettingsModal";
-import { ResultsModal } from "@/components/ResultsModal";
-import { AIAnalysisModal } from "@/components/AIAnalysisModal";
 import { DisclaimerModal } from "@/components/DisclaimerModal";
-import { TelemedicineModal } from "@/components/TelemedicineModal";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
 import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
 import type { ContactState, ProcessedSignal } from "@/types/signal";
@@ -31,6 +24,25 @@ import { useFacePulseEnabled } from '@/hooks/useFacePulseEnabled';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
+
+// Code-splitting: modales y paneles pesados se cargan bajo demanda para
+// reducir el parse/execución del chunk inicial en dispositivos gama media.
+// Los que se montan siempre usan un latch "montar una vez" para conservar su
+// estado interno entre aperturas, igual que cuando estaban en el árbol.
+const SignalStabilizationScreen = React.lazy(() =>
+  import("@/components/SignalStabilizationScreen").then(m => ({ default: m.SignalStabilizationScreen })));
+const AcquisitionLabPanel = React.lazy(() =>
+  import("@/components/AcquisitionLabPanel").then(m => ({ default: m.AcquisitionLabPanel })));
+const BioMindAssistant = React.lazy(() =>
+  import("@/components/BioMindAssistant").then(m => ({ default: m.BioMindAssistant })));
+const SettingsModal = React.lazy(() =>
+  import("@/components/SettingsModal").then(m => ({ default: m.SettingsModal })));
+const ResultsModal = React.lazy(() =>
+  import("@/components/ResultsModal").then(m => ({ default: m.ResultsModal })));
+const AIAnalysisModal = React.lazy(() =>
+  import("@/components/AIAnalysisModal").then(m => ({ default: m.AIAnalysisModal })));
+const TelemedicineModal = React.lazy(() =>
+  import("@/components/TelemedicineModal").then(m => ({ default: m.TelemedicineModal })));
 
 const log = createLogger('Index');
 
@@ -293,8 +305,11 @@ const Index = () => {
 
   // UI Modal states
   const [showAIAnalysis, setShowAIAnalysis] = useState(false);
+  const [aiAnalysisMounted, setAiAnalysisMounted] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsMounted, setSettingsMounted] = useState(false);
   const [showTelemedicine, setShowTelemedicine] = useState(false);
+  const [telemedicineMounted, setTelemedicineMounted] = useState(false);
   const [showStabilization, setShowStabilization] = useState(false);
   const closeStabilization = useCallback(() => setShowStabilization(false), []);
 
@@ -521,7 +536,7 @@ const Index = () => {
         {/* BOTÓN AJUSTES */}
         <button
           type="button"
-          onClick={() => setShowSettings(true)}
+          onClick={() => { setSettingsMounted(true); setShowSettings(true); }}
           aria-label="Ajustes y Calibración"
           className="app-top-action absolute top-1 right-3 z-30"
         >
@@ -531,7 +546,7 @@ const Index = () => {
         {/* BOTÓN TELEMEDICINA */}
         <button
           type="button"
-          onClick={() => setShowTelemedicine(true)}
+          onClick={() => { setTelemedicineMounted(true); setShowTelemedicine(true); }}
           aria-label="Telemedicina WebRTC"
           className="app-top-action absolute top-1 right-[64px] z-30"
         >
@@ -611,6 +626,7 @@ const Index = () => {
           </div>
 
           {showStabilization && (
+            <React.Suspense fallback={null}>
             <SignalStabilizationScreen
               subscribe={subscribeToStabilization}
               isMonitoring={session.isMonitoring}
@@ -628,10 +644,12 @@ const Index = () => {
               }
               onClose={closeStabilization}
             />
+            </React.Suspense>
           )}
 
           {/* MODAL: RESUMEN DE MEDICIÓN */}
           {session.showResults && session.measurementSummary && (
+            <React.Suspense fallback={null}>
             <ResultsModal
               summary={session.measurementSummary}
               vitalSigns={router.vitalSigns}
@@ -644,36 +662,50 @@ const Index = () => {
               }}
               onAnalyzeAI={() => {
                 analyzeVitals({ vitalSigns: router.vitalSigns, quality: lastSignal?.quality || 0 });
+                setAiAnalysisMounted(true);
                 setShowAIAnalysis(true);
               }}
               integritySnapshot={router.getIntegritySnapshot()}
             />
+            </React.Suspense>
           )}
 
           {/* MODAL: ANÁLISIS AI */}
-          <AIAnalysisModal
-            isOpen={showAIAnalysis}
-            isAnalyzing={isAnalyzing}
-            analysis={analysis}
-            onClose={() => {
-              setShowAIAnalysis(false);
-              clearAnalysis();
-            }}
-          />
+          {aiAnalysisMounted && (
+            <React.Suspense fallback={null}>
+              <AIAnalysisModal
+                isOpen={showAIAnalysis}
+                isAnalyzing={isAnalyzing}
+                analysis={analysis}
+                onClose={() => {
+                  setShowAIAnalysis(false);
+                  clearAnalysis();
+                }}
+              />
+            </React.Suspense>
+          )}
 
           {/* MODAL: AJUSTES Y CALIBRACIÓN */}
-          <SettingsModal
-            isOpen={showSettings}
-            onClose={() => setShowSettings(false)}
-            lastValidResults={lastValidResults}
-            onCalibrationUpdated={handleCalibrationUpdated}
-          />
+          {settingsMounted && (
+            <React.Suspense fallback={null}>
+              <SettingsModal
+                isOpen={showSettings}
+                onClose={() => setShowSettings(false)}
+                lastValidResults={lastValidResults}
+                onCalibrationUpdated={handleCalibrationUpdated}
+              />
+            </React.Suspense>
+          )}
 
           {/* MODAL: TELEMEDICINA */}
-          <TelemedicineModal
-            isOpen={showTelemedicine}
-            onClose={() => setShowTelemedicine(false)}
-          />
+          {telemedicineMounted && (
+            <React.Suspense fallback={null}>
+              <TelemedicineModal
+                isOpen={showTelemedicine}
+                onClose={() => setShowTelemedicine(false)}
+              />
+            </React.Suspense>
+          )}
 
           {/* MODAL: DESCARGO DE RESPONSABILIDAD MÉDICA */}
           <DisclaimerModal

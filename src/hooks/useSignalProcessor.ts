@@ -67,7 +67,10 @@ export const useSignalProcessor = () => {
   // Single-instance lifecycle guard.
   const initializationState = useRef<'IDLE' | 'INITIALIZING' | 'READY' | 'ERROR'>('IDLE');
 
-  useEffect(() => {
+  // El Worker DSP (~253 kB de bundle) se crea bajo demanda en el primer
+  // startProcessing: antes se instanciaba en el mount aunque la cámara
+  // estuviera apagada, robando CPU/memoria durante todo el arranque de la app.
+  const ensureWorker = useCallback(() => {
     if (initializationState.current !== 'IDLE') {
       return;
     }
@@ -202,16 +205,17 @@ export const useSignalProcessor = () => {
       log.error('Failed to initialize PPG Web Worker:', e);
       initializationState.current = 'ERROR';
     }
+  }, []);
 
-    return () => {
-      pendingFrameRef.current = null;
-      frameInFlightRef.current = false;
-      if (workerRef.current) {
-        workerRef.current.terminate();
-        workerRef.current = null;
-      }
-      initializationState.current = 'IDLE';
-    };
+  // Al desmontar el hook, liberar el Worker si existe.
+  useEffect(() => () => {
+    pendingFrameRef.current = null;
+    frameInFlightRef.current = false;
+    if (workerRef.current) {
+      workerRef.current.terminate();
+      workerRef.current = null;
+    }
+    initializationState.current = 'IDLE';
   }, []);
 
   // Listener de movimiento en el hilo principal
@@ -267,6 +271,7 @@ export const useSignalProcessor = () => {
   }, [isProcessing]);
 
   const startProcessing = useCallback(() => {
+    ensureWorker();
     if (!workerRef.current || initializationState.current === 'ERROR' || isProcessingRef.current) return;
     pendingFrameRef.current = null;
     isProcessingRef.current = true;
@@ -274,7 +279,7 @@ export const useSignalProcessor = () => {
     if (initializationState.current === 'READY') {
       workerRef.current.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
     }
-  }, []);
+  }, [ensureWorker]);
 
   const configureAcquisitionLab = useCallback((options: AcquisitionLabOptions | null) => {
     acquisitionLabOptions.current = options;

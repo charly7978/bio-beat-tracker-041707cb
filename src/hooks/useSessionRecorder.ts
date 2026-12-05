@@ -32,7 +32,12 @@ export function useSessionRecorder(getCamera: () => unknown) {
   const getCameraRef = useRef(getCamera);
   getCameraRef.current = getCamera;
 
-  useEffect(() => { void flushRecordings(); }, []);
+  // La subida de grabaciones pendientes espera a que la app termine de arrancar:
+  // IndexedDB + red en el mount competían con el primer render en gama media.
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void flushRecordings(); }, 2000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const start = useCallback(() => {
     if (!isSessionRecordingEnabled()) return;
