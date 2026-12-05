@@ -1158,7 +1158,7 @@ const FINGER_PATH_CACHE_LIMIT = 4;
 
 function fingerPathKey(proj: Projector, halfW: number, zn: number, zf: number, samples: number): string {
   const q = (n: number) => Math.round(n * 100);
-  return [proj.vpX, proj.horizonY, proj.floorSpanY, halfW, zn, zf, samples].map(q).join('|');
+  return `${q(proj.vpX)}|${q(proj.horizonY)}|${q(proj.floorSpanY)}|${q(halfW)}|${q(zn)}|${q(zf)}|${samples}`;
 }
 
 /** Devuelve la silueta cacheada, o `null` si Path2D no existe (jsdom / Safari antiguo). */

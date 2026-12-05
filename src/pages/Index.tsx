@@ -116,6 +116,10 @@ const Index = () => {
 
   // Camera hints (shared)
   const cameraHintsRef = useRef(inferCameraRuntimeHints());
+  // `getDiagnostics()` sondea settings/capabilities y construye el ledger: hacerlo
+  // en cada snapshot de UI (~10 Hz) competía con la cámara y el Worker. Se cachea
+  // ~0,5 s; el estado de adquisición sigue refrescándose con cada señal.
+  const cameraDiagCacheRef = useRef<{ at: number; value: Record<string, unknown> | undefined }>({ at: 0, value: undefined });
   const syncCameraHints = useCallback(() => {
     const d = cameraRef.current?.getDiagnostics?.() as Record<string, unknown> | undefined;
     if (!d?.active) return;
@@ -377,10 +381,16 @@ const Index = () => {
     if (!lastSignal) return "WARMUP";
     const d = lastSignal.diagnostics as Record<string, unknown> | undefined;
     const sqm = d?.sqm as Record<string, number> | undefined;
-    const cam = cameraRef.current?.getDiagnostics?.() as Record<string, unknown> | undefined;
     const cs: ContactState =
       lastSignal.contactState ??
       (lastSignal.fingerDetected ? "UNSTABLE_CONTACT" : "NO_CONTACT");
+    const diagNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const diagCache = cameraDiagCacheRef.current;
+    let cam = diagCache.value;
+    if (!diagCache.value || diagNow - diagCache.at >= 500) {
+      cam = cameraRef.current?.getDiagnostics?.() as Record<string, unknown> | undefined;
+      cameraDiagCacheRef.current = { at: diagNow, value: cam };
+    }
     return resolveAcquisitionStatus({
       contactState: cs,
       fingerDetected: !!lastSignal.fingerDetected,
