@@ -2,7 +2,7 @@
 
 ## Conclusión ejecutiva
 
-**Sí: Bio Beat Tracker incluye IA/ML y Gemma 4 E2B está integrado en Android.** No obstante, la app no delega la medición fisiológica al modelo generativo. Gemma funciona como supervisor visual opcional de adquisición: observa una captura del preview y evidencia óptica reciente, puede sugerir guía/corrección de región y el DSP vuelve a validar esa sugerencia antes de mover el ROI. No calibra por sí mismo la cámara, no ajusta filtros, no decide que hay contacto estable y no publica BPM, SpO₂ o presión.
+**Sí: Bio Beat Tracker incluye IA/ML y Gemma 4 E2B está integrado en Android.** No obstante, la app no delega la medición fisiológica al modelo generativo. Gemma funciona como supervisor visual opcional de adquisición: observa una captura del preview y evidencia óptica reciente, puede sugerir guía/corrección de región y el DSP vuelve a validar esa sugerencia antes de mover el ROI. No calibra por sí mismo la cámara, no ajusta filtros, no decide que hay contacto estable y no publica BPM, SpO₂ o presión. La adquisición tampoco usa un modelo de razonamiento probabilístico propio: la búsqueda, la reubicación autorizada y la confirmación siguen en el pipeline determinista.
 
 La extracción PPG en tiempo real es principalmente un pipeline determinista y especializado: cámara, marcas temporales, ROI, fotometría, procesamiento en Worker, filtros, control de movimiento/calidad y gates de aceptación. También hay modelos aprendidos no generativos para tareas concretas, algunos experimentales. Complejidad algorítmica no equivale por sí sola a IA.
 
@@ -13,7 +13,6 @@ En esta iteración se cerró una brecha concreta de integración: el pulso espac
 | Sistema | Dónde participa | Qué puede hacer | Qué no demuestra |
 | --- | --- | --- | --- |
 | **Gemma 4 E2B Instruct, LiteRT-LM** | Android nativo; análisis visual durante la adquisición cuando el modelo está preparado y el backend tiene visión | Analizar preview + estado óptico y devolver `guidance`, `pressure` o `wait`; una guía con cuadrante puede proponer una sonda de ROI | No gobierna el DSP, no cambia parámetros de cámara/filtros ni valida signos vitales o exactitud clínica |
-| **AcquisitionReasoner** | Worker auxiliar de adquisición | Compara soporte óptico y estabilidad por cuadrante; su modelo de utilidad/prior prioriza sondas y registra resultados relativos de la sesión | No es un modelo clínico ni evidencia de pulso por sí solo; la confirmación de pulso sigue siendo del DSP |
 | **TransferQualityModel** | ROI adaptativo | Predictor logístico pequeño, causal, con cinco características y actualización a partir de acuerdo óptico retardado; solo clasifica grupos que ya pasaron gates ópticos | No es deep learning ni identifica tejido por semántica; no reemplaza los gates ni los estimadores |
 | **MLP de presión arterial** | Estimación morfológica de PA | Forward pass de una red neuronal combinada con un modelo Windkessel y calibración | El entrenamiento del repositorio genera etiquetas mediante fórmulas fisiológicas, no referencias clínicas medidas. No acredita exactitud de PA |
 | **PPG→ECG experimental** | Estimación accesoria en el Worker | Red densa entrenada con segmentos pareados PPG/ECG de BIDMC, no con la cámara de esta app | Evaluación pequeña por personas, con baja correlación de prueba reportada; no mide actividad eléctrica y no debe interpretarse como ECG |
@@ -52,23 +51,23 @@ Las metas siguientes son **criterios propuestos para experimentación**, no resu
 
 ### Fase A — Telemetría de adquisición causal y segura
 
-- Añadir un registro estructurado, sin imagen ni identificadores personales por defecto, de cada intento: timestamp monótono de snapshot, región candidata, edad de la directiva, soporte de tejido, movimiento, estado de lock-in, decisión del árbitro, resultado y rollback.
+- Añadir un registro estructurado, sin imagen ni identificadores personales por defecto, de cada intento: timestamp monótono de snapshot, región candidata, edad de la directiva, soporte de tejido, movimiento, estado de lock-in, decisión del árbitro y resultado observado.
 - Identificar por versión de app, modelo, cámara/capacidades e ISP disponible. La telemetría persistente debe ser opt-in, minimizada y con retención definida.
 - Medir p50/p95 de tiempo a contacto verificado, cantidad de sondas, tasa de acciones rechazadas, pérdidas de frames, estabilidad de timestamps y coste de inferencia. Mantener por separado fallos de modelo, falta de hardware y rechazo del DSP.
 - Criterio de aceptación: cada acción reconstruible desde evidencia; ninguna métrica ausente se serializa como cero; los fallos de Gemma dejan funcionando la ruta sin modelo.
 
 ### Fase B — Bucle cerrado de ROI con autoridad determinista
 
-- Mantener una sola autoridad geométrica y fisiológica en los módulos existentes. Gemma produce hipótesis semánticas; `AcquisitionReasoner` y el Broker evalúan soporte actual, continuidad, movimiento, región ancla, cooldown y presupuesto de acciones.
+- Mantener una sola autoridad geométrica y fisiológica en los módulos existentes. Gemma produce hipótesis semánticas; el `AcquisitionBroker` y el DSP evalúan soporte actual, continuidad, movimiento, región ancla, cooldown y presupuesto de acciones.
 - Mejorar la correspondencia temporal imagen↔snapshot. Capturar juntos el frame y la evidencia con su timestamp de presentación/monótono; descartar el par si excede TTL o cruza un cambio de régimen/epoch. En Android nativo, investigar si `CaptureResult` aporta datos útiles; no bloquear AE/AWB antes de contacto y no asumir que la exposición reportada equivale al timestamp del frame web.
-- Explorar selección contextual de cuadrante con prior limitado a resultados ópticos verificados, separando aprendizaje de “esta sonda facilitó adquisición” de “hay pulso”. Reiniciar o aislar el prior ante cambios de cámara/epoch y no guardar rasgos biométricos crudos.
+- Explorar selección contextual de cuadrante limitada a propuestas del modelo y a la evidencia óptica actual; no persistir rasgos biométricos crudos ni aprendizaje automático de preferencias. Reiniciar o aislar el estado ante cambios de cámara/epoch.
 - Criterio de aceptación: en pruebas pareadas frente al modo sin BioMind, menor tiempo mediano a contacto verificado y no peor tasa de falsas adquisiciones/contacto perdido; registrar intervalos de confianza por dispositivo y estratos de condiciones. Si no mejora, no activar automáticamente.
 
 ### Fase C — Integración espacial y estabilidad de onda
 
 - Evaluar la mezcla del `CardiacModeLockIn` con pruebas A/B de segmentos de cámara y una referencia PPG sincronizada. Comparar continuidad, jitter, SNR/PSD, error de tiempo entre latidos aceptados, latencia de transición y recuperación tras cambios de exposición/movimiento.
 - Revisar por separado entrada/salida del blend, reinicio de epoch, pérdida breve de evidencia, saturación, movimiento y canales R/G. Los umbrales fisiológicos deben seguir en `vitalThresholds.ts`; DSP/ventanas en `signalProcessing.ts`.
-- No aumentar el peso espacial solo porque una forma “parece más limpia”: exigir evidencia `PROVEN`, coherencia en fase, robustez a destellos/AE y ausencia de degradación de RR. Mantener gates y rollback.
+- No aumentar el peso espacial solo porque una forma “parece más limpia”: exigir evidencia `PROVEN`, coherencia en fase, robustez a destellos/AE y ausencia de degradación de RR. Mantener gates y la autoridad del DSP.
 - Criterio de aceptación: calidad no inferior en los estratos evaluados y mejora reproducible en un subconjunto predefinido, sin elevar lecturas publicadas cuando la señal es insuficiente.
 
 ### Fase D — Robustez de yema, lente y presión de contacto
@@ -100,7 +99,8 @@ Las metas siguientes son **criterios propuestos para experimentación**, no resu
 ## Verificación de software de esta iteración
 
 - `npm run check:all`: completado en el orden configurado: lint, typecheck, orphan imports, architecture, no-simulation, tests, build y no-simulation de `dist`.
-- Resultado: **111 archivos de test, 1050 pruebas aprobadas**; chequeos de arquitectura/orphans/no-simulation aprobados; build y guard de distribución aprobados.
+- Resultado: **111 archivos de test, 1051 pruebas aprobadas**; chequeos de arquitectura/orphans/no-simulation aprobados; build y guard de distribución aprobados.
+- Se eliminó `AcquisitionReasoner` y su worker; la revalidación de propuestas BioMind quedó en `acquisitionProbe.ts` y el `AcquisitionBroker` solo arbitra sugerencias explícitas del modelo.
 - Lint dejó un warning previo de función vacía en `src/integrations/supabase/previewAuthStorage.ts`; no pertenece a esta tarea. Build mostró warnings de configuración Vite/esbuild y tamaño de chunk ya existente.
 - No se construyó APK ni se validó en un teléfono físico. Esto no acredita una mejora fisiológica o clínica.
 

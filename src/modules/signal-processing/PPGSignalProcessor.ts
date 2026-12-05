@@ -28,13 +28,12 @@ import {
 import { FrameCadence } from '../../lib/device/frameCadence';
 import {
   ACQUISITION_PROBE_TTL_MS,
-  ACQUISITION_PROBE_WINDOW_MS,
   ACQUISITION_SAMPLE_MS,
   acquisitionQuadrant,
   hasAcquisitionSupport,
   type AcquisitionProbe,
   type AcquisitionSnapshot,
-} from '../../lib/finger/acquisitionReasoner';
+} from '../../lib/finger/acquisitionProbe';
 import { PulseSourceRanker, type PulseSourceContext } from './PulseSourceRanker';
 import { CardiacModeLockIn, type CardiacModeReading } from '../../lib/finger/cardiacModeLockIn';
 import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '../../lib/finger/fingerMotionContinuity';
@@ -229,7 +228,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private acquisitionFinished = false;
   private acquisitionSnapshot: AcquisitionSnapshot | null = null;
   private lastSampledAcquisition: AcquisitionSnapshot | null = null;
-  private acquisitionTrial: { probe: AcquisitionProbe; previousAnchor: AcquisitionSnapshot['anchor'] } | null = null;
 
   private analysisAnchor: { red: number; green: number; blue: number } | null = null;
   private analysisEpoch = 0;
@@ -419,33 +417,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         !Number.isFinite(probe.centroid?.x) || !Number.isFinite(probe.centroid?.y) ||
         Math.hypot(probe.centroid.x - point.x, probe.centroid.y - point.y) > 0.08) return false;
     if (this.acquisitionAnchorHasProvenPulse()) return false;
-    if (!this.pixelRoi.seedAcquisitionRegion(point.x, point.y)) return false;
-    this.acquisitionTrial = { probe, previousAnchor: snapshot.anchor };
-    return true;
-  }
-
-  restoreAcquisitionProbe(probe: AcquisitionProbe): boolean {
-    const trial = this.acquisitionTrial;
-    if (!trial || trial.probe.timestamp !== probe.timestamp || trial.probe.regime !== probe.regime ||
-        this.acquisitionFrameAt - trial.probe.timestamp < ACQUISITION_PROBE_WINDOW_MS) return false;
-    this.acquisitionTrial = null;
-    const current = this.lastSampledAcquisition;
-    if (!this.isProcessing || !this.acquisitionAssistEnabled || this.acquisitionBlocked ||
-        this.acquisitionFinished || this.contactState === 'STABLE_CONTACT' || !current ||
-        this.acquisitionRegime !== probe.regime || this.acquisitionInterruptedAt >= probe.timestamp ||
-        this.acquisitionFrameAt - current.timestamp > ACQUISITION_PROBE_TTL_MS ||
-        acquisitionQuadrant(current.anchor) !== probe.region) return false;
-
-    const previous = trial.previousAnchor;
-    const region = current.optics.quadrants[acquisitionQuadrant(previous)];
-    if (this.acquisitionAnchorHasProvenPulse()) return false;
-    return hasAcquisitionSupport(region) && this.pixelRoi.seedAcquisitionRegion(previous.x, previous.y);
+    return this.pixelRoi.seedAcquisitionRegion(point.x, point.y);
   }
 
   /**
    * El ancla actual ya evidencia pulso cardiaco. Desde ahí, resembrar el ROI
    * solo puede DESTRUIR señal medida: cada seed abre un epoch nuevo que borra
-   * todos los filtros y el reasoner podía realimentar el ciclo durante la
+   * todos los filtros y la reubicación podía realimentar el ciclo durante la
    * estabilización (salto de ROI → reset DSP → señal perdida → nueva prueba).
    * El asistente existe para buscar cuando todavía NO hay pulso que perder.
    */
@@ -462,7 +440,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.acquisitionInterruptedAt = 0;
     this.acquisitionBlocked = true;
     this.acquisitionFinished = false;
-    this.acquisitionTrial = null;
     this.acquisitionSnapshot = this.lastSampledAcquisition = null;
   }
 
@@ -1582,7 +1559,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         last.timestamp <= this.acquisitionInterruptedAt) return;
 
     this.acquisitionFinished = true;
-    this.acquisitionTrial = null;
     this.acquisitionSnapshot = {
       ...last, timestamp, verified: true,
       anchor: { x: roi.trackedX, y: roi.trackedY },

@@ -1,12 +1,11 @@
 import type { AcquisitionQuadrantOptics } from './acquisitionOptics';
-import type { AcquisitionProbe, AcquisitionSnapshot } from './acquisitionReasoner';
+import type { AcquisitionProbe, AcquisitionSnapshot } from './acquisitionProbe';
 
 export const ACQUISITION_TRACE_FORMAT = 'bio-beat-acquisition@1' as const;
 export const ACQUISITION_TRACE_MAX_EVENTS = 2048;
 
 export type AcquisitionTraceVariant = 'baseline' | 'biomind';
 export type AcquisitionTraceEnd = 'completed' | 'stopped' | 'camera_error' | 'timeout' | 'interrupted';
-export type AcquisitionTraceOutcome = 'verified' | 'not_recovered' | 'inconclusive';
 
 interface EventIdentity {
   readonly atMs: number;
@@ -17,8 +16,6 @@ export type AcquisitionTraceEvent = EventIdentity & (
   | { readonly type: 'observation'; readonly snapshot: AcquisitionSnapshot }
   | { readonly type: 'proposal'; readonly probe: AcquisitionProbe }
   | { readonly type: 'application'; readonly probe: AcquisitionProbe; readonly applied: boolean }
-  | { readonly type: 'outcome'; readonly probe: AcquisitionProbe; readonly outcome: AcquisitionTraceOutcome;
-      readonly rollback?: 'restored' | 'skipped' }
 );
 
 export interface AcquisitionTraceFrames {
@@ -50,7 +47,6 @@ interface RequestLineage {
   snapshot: AcquisitionSnapshot;
   probe?: AcquisitionProbe;
   applied?: boolean;
-  resolved?: boolean;
 }
 
 interface Attempt {
@@ -222,29 +218,6 @@ export class AcquisitionTraceRecorder {
     if (atMs === null) return;
     if (this.append(attempt, { type: 'application', atMs, requestId, probe: request.probe, applied })) {
       request.applied = applied;
-    }
-  }
-
-  recordOutcome(
-    requestId: number,
-    probe: AcquisitionProbe,
-    outcome: AcquisitionTraceOutcome,
-    at = performance.now(),
-    rollback?: 'restored' | 'skipped',
-  ): void {
-    const attempt = this.attempt;
-    const request = attempt?.requests.get(requestId);
-    if (
-      !attempt || !request?.probe || !request.applied || request.resolved ||
-      (outcome !== 'verified' && outcome !== 'not_recovered' && outcome !== 'inconclusive') ||
-      !matchingProbe(request.probe, probe, attempt.startedAt)
-    ) return;
-    const atMs = this.advance(attempt, at);
-    if (atMs === null) return;
-    const restoration = outcome === 'not_recovered' && (rollback === 'restored' || rollback === 'skipped')
-      ? { rollback } : {};
-    if (this.append(attempt, { type: 'outcome', atMs, requestId, probe: request.probe, outcome, ...restoration })) {
-      request.resolved = true;
     }
   }
 

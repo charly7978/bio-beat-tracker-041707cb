@@ -22,7 +22,7 @@ const RESULTS: Record<AcquisitionTrace['endReason'], string> = {
 
 const VARIANTS: ReadonlyArray<{ id: AcquisitionVariant; label: string; detail: string }> = [
   { id: 'baseline', label: 'Captura base', detail: 'Usa la búsqueda habitual de la cámara.' },
-  { id: 'biomind', label: 'Con asistente', detail: 'Compara regiones y puede reubicar la búsqueda.' },
+  { id: 'biomind', label: 'Con asistente', detail: 'BioMind propone regiones y el DSP decide si reubica la búsqueda.' },
 ];
 
 const seconds = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });

@@ -192,7 +192,7 @@ export function BioMindAssistant({
                 : actionResult.reason === 'cooldown'
                   ? 'El DSP limita la frecuencia de cambios; mantiene la zona actual y volverá a evaluar después.'
                   : actionResult.reason === 'limit'
-                    ? 'Se alcanzó el límite de correcciones automáticas de esta sesión; el DSP sigue funcionando.'
+                    ? 'Se alcanzó el límite de propuestas aplicadas en esta sesión; el DSP sigue funcionando.'
             : 'La evidencia actual no autorizó el movimiento; el rastreador continúa sin cambios.');
   }, [actionResult]);
 

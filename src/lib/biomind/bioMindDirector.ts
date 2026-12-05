@@ -9,7 +9,7 @@ export { BIOMIND_DIRECTIVE_TTL_MS } from './bioMindDirective';
 /**
  * BioMind Director — nivel estratégico del loop de adquisición.
  *
- * El sistema determinista (reasoner + gates) conserva la autoridad en tiempo
+ * El sistema determinista (DSP + gates) conserva la autoridad en tiempo
  * real; el LLM evalúa el estado cada INTERVAL_MS mientras la colocación está
  * activa y devuelve una directiva validada. Resolución de conflictos:
  *

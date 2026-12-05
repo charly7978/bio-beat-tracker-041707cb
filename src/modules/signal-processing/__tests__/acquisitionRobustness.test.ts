@@ -101,42 +101,6 @@ describe('RGB → filtros → detector, sin sustituir la señal entre etapas', (
 });
 
 describe('solicitudes de reubicación del asistente óptico', () => {
-  it('restaura la región anterior tras un intento vencido que conserva soporte comparable', () => {
-    const size = 96;
-    const pixels = new Uint8ClampedArray(size * size * 4);
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const offset = 4 * (y * size + x);
-        const tissue = (x < 33 && y < 33) || (x > 62 && y > 62);
-        pixels.set(tissue ? [180, 85, 65, 255] : [99, 95, 95, 255], offset);
-      }
-    }
-    const image = new ImageDataCtor(pixels, size, size);
-    const processor = new PPGSignalProcessor(() => undefined);
-    processor.start();
-    try {
-      processor.setAcquisitionAssistEnabled(true);
-      processor.processFrame(image, 1000, { revision: 1, settling: false });
-      const start = processor.takeAcquisitionSnapshot();
-      if (!start) throw new Error('Expected optical summary');
-      const original = start.anchor.x < 0.5 && start.anchor.y < 0.5 ? 0 : 3;
-      const region = original === 0 ? 3 : 0;
-      const centroid = start.optics.quadrants[region].centroid;
-      if (!centroid) throw new Error('Expected candidate centroid');
-      const probe = { regime: start.regime, timestamp: start.timestamp, region, centroid };
-      expect(processor.tryAcquisitionProbe(probe)).toBe(true);
-      expect(processor.restoreAcquisitionProbe(probe)).toBe(false);
-
-      for (let time = 1034; time <= 4300; time += 34) {
-        processor.processFrame(image, time, { revision: 1, settling: false });
-      }
-      expect(processor.restoreAcquisitionProbe(probe)).toBe(true);
-      expect(processor.restoreAcquisitionProbe(probe)).toBe(false);
-    } finally {
-      processor.stop();
-    }
-  });
-
   it('entrega una única verificación del DSP y libera la búsqueda activa', () => {
     const outputs: ProcessedSignal[] = [];
     const processor = new PPGSignalProcessor(signal => outputs.push(signal));

@@ -21,7 +21,8 @@ Los rótulos opcionales usan ${LABEL_SCHEMA} y contienen labels con
 attemptId, timestamp y acceptableRegions (0–3, o null para esperar).
 Los identificadores locales se asignan en orden, p. ej. export-1-attempt-1.
 La salida es un informe JSON. El endpoint local sólo recibe perfiles ópticos.
-El control sin acción y el modelo en sombra se evalúan sobre evidencia grabada.
+Se evalúan las propuestas registradas, el control sin acción y el modelo en sombra
+sobre la misma evidencia grabada.
 La comparación no estima efectos físicos causales ni exactitud clínica.`;
 
 function requireValue(condition, message) {
@@ -79,14 +80,12 @@ function checkSnapshot(snapshot, path) {
 }
 
 function checkEvent(event, path) {
-  requireValue(isRecord(event) && ['proposal', 'applied', 'verified'].includes(event.type), `${path}.type inválido.`);
+  requireValue(isRecord(event) && (event.type === 'proposal' || event.type === 'applied'), `${path}.type inválido.`);
   requireValue(isBetween(event.timestamp, 0, Number.MAX_SAFE_INTEGER), `${path}.timestamp inválido.`);
-  if (event.type !== 'verified') {
-    const probe = event.probe;
-    requireValue(isRecord(probe) && Number.isSafeInteger(probe.regime) && probe.regime >= 0 &&
-      isBetween(probe.timestamp, 0, event.timestamp) &&
-      isRegion(probe.region) && isPoint(probe.centroid), `${path}.probe inválido.`);
-  }
+  const probe = event.probe;
+  requireValue(isRecord(probe) && Number.isSafeInteger(probe.regime) && probe.regime >= 0 &&
+    isBetween(probe.timestamp, 0, event.timestamp) &&
+    isRegion(probe.region) && isPoint(probe.centroid), `${path}.probe inválido.`);
   if (event.region !== undefined) requireValue(isRegion(event.region), `${path}.region inválido.`);
 }
 
@@ -111,31 +110,24 @@ function fromTrace(trace, id, path) {
   requireValue(Number.isSafeInteger(trace.droppedEvents) && trace.droppedEvents >= 0, `${path}.droppedEvents inválido.`);
   const frames = [];
   const events = [];
-  const outcomes = { verified: 0, not_recovered: 0, inconclusive: 0 };
-  const rollbacks = { restored: 0, skipped: 0 };
   for (const [index, event] of trace.events.entries()) {
     const eventPath = `${path}.events[${index}]`;
     requireValue(isRecord(event) && isBetween(event.atMs, 0, trace.durationMs), `${eventPath}.atMs inválido.`);
     if (event.type === 'observation') {
       requireValue(isRecord(event.snapshot), `${eventPath}.snapshot inválido.`);
       frames.push(event.snapshot);
-    } else if (event.type === 'proposal' || event.type === 'application' || event.type === 'outcome') {
+    } else if (event.type === 'proposal' || event.type === 'application') {
       requireValue(isRecord(event.probe), `${eventPath}.probe inválido.`);
       if (event.type === 'application') {
         requireValue(typeof event.applied === 'boolean', `${eventPath}.applied debe ser booleano.`);
         if (!event.applied) continue;
-      } else if (event.type === 'outcome') {
-        requireValue(Object.hasOwn(outcomes, event.outcome), `${eventPath}.outcome inválido.`);
-        outcomes[event.outcome]++;
-        if (event.rollback !== undefined) {
-          requireValue(event.outcome === 'not_recovered' && Object.hasOwn(rollbacks, event.rollback),
-            `${eventPath}.rollback inválido.`);
-          rollbacks[event.rollback]++;
-        }
-        continue;
       }
       events.push({ type: event.type === 'proposal' ? 'proposal' : 'applied',
         timestamp: event.probe.timestamp, probe: event.probe });
+    } else if (event.type === 'outcome') {
+      // Exportaciones anteriores al retiro del razonador local. El evento ya no
+      // se emite y no participa de ninguna decisión ni métrica.
+      continue;
     } else {
       throw new Error(`${eventPath}.type inválido.`);
     }
@@ -152,8 +144,6 @@ function fromTrace(trace, id, path) {
       firstSignalMs: trace.firstSignal?.atMs ?? null,
       frameCounters: trace.frames,
       droppedEvents: trace.droppedEvents,
-      probeOutcomes: outcomes,
-      probeRollbacks: rollbacks,
     },
   };
 }
@@ -224,7 +214,7 @@ function matchingProbe(probe, observed) {
     Math.hypot(probe.centroid.x - observed.centroid.x, probe.centroid.y - observed.centroid.y) <= 1e-6;
 }
 
-async function loadReasoner() {
+async function loadAcquisitionHelpers() {
   const { createServer } = await import('vite');
   const server = await createServer({
     configFile: false,
@@ -235,56 +225,56 @@ async function loadReasoner() {
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   try {
-    return await server.ssrLoadModule('/src/lib/finger/acquisitionReasoner.ts');
+    return await server.ssrLoadModule('/src/lib/finger/acquisitionProbe.ts');
   } finally {
     await server.close();
   }
 }
 
-function simulateCompact(attempt, reasonerModule) {
-  const reasoner = new reasonerModule.AcquisitionReasoner();
-  const applied = new Map(attempt.events.filter(event => event.type === 'applied')
-    .map(event => [event.probe.timestamp, event.probe]));
-  // The live policy uses zero as a sentinel. Relocate the replay clock to
-  // preserve zero-based recorded times for labels and reporting.
-  const offset = 1;
-  let matchingApplied = 0;
-  let acquisitionClosed = false;
+function replayRecorded(attempt) {
+  const proposals = new Map();
+  for (const event of attempt.events) {
+    if (event.type === 'proposal') proposals.set(event.probe.timestamp, event.probe);
+  }
+  const applied = new Map();
+  for (const event of attempt.events) {
+    if (event.type === 'applied') applied.set(event.probe.timestamp, event.probe);
+  }
+  let recordedApplied = 0;
+  for (const [timestamp, probe] of applied) {
+    const proposal = proposals.get(timestamp);
+    if (proposal && matchingProbe(proposal, probe)) recordedApplied++;
+  }
+
   let recent = [];
+  let acquisitionClosed = false;
   const rows = attempt.frames.map(frame => {
     recent = recent.filter(observation => observation.regime === frame.regime && frame.timestamp - observation.timestamp <= 450);
-    const probe = acquisitionClosed ? undefined : reasoner.observe({ ...frame,
-      timestamp: frame.timestamp + offset,
-      interruptedAt: frame.interruptedAt === undefined ? undefined : frame.interruptedAt + offset,
-    });
-    const confirmed = applied.get(frame.timestamp);
-    if (confirmed && matchingProbe(probe, { ...confirmed, timestamp: confirmed.timestamp + offset })) {
-      reasoner.confirm(probe);
-      matchingApplied++;
-    }
-    acquisitionClosed ||= frame.verified;
+    const proposal = acquisitionClosed ? null : proposals.get(frame.timestamp) ?? null;
     const row = { attemptId: attempt.id, frame: acquisitionClosed ? { ...frame, verified: true } : frame,
-      recent, compact: probe?.region ?? null };
+      recent, proposal: proposal?.region ?? null };
     recent = [...recent.slice(-2), frame];
+    acquisitionClosed ||= frame.verified;
     return row;
   });
-  return { rows, matchingApplied };
+  return { rows, recordedApplied };
 }
 
-function opticalVerdict(frame, region, { acquisitionQuadrant, hasAcquisitionSupport }) {
+function opticalVerdict(
+  frame,
+  region,
+  { acquisitionQuadrant, hasAcquisitionSupport, createBioMindAcquisitionProbe },
+) {
   if (region === null) return 'WAIT';
   if (frame.maskedByCamera || frame.moving || frame.verified) return 'BLOCKED_STATE';
-  if (frame.interruptedAt !== undefined && frame.timestamp - frame.interruptedAt < 180) return 'RECENT_INTERRUPTION';
-  const candidate = frame.optics.quadrants[region];
-  if (!hasAcquisitionSupport(candidate)) return 'INSUFFICIENT_OPTICS';
-  if (acquisitionQuadrant(frame.anchor) === region ||
-    Math.max(Math.abs(candidate.centroid.x - frame.anchor.x), Math.abs(candidate.centroid.y - frame.anchor.y)) < 0.09) {
-    return 'CURRENT_REGION';
-  }
-  return 'SUPPORTED_PROPOSAL';
+  if (!hasAcquisitionSupport(frame.optics.quadrants[region])) return 'INSUFFICIENT_OPTICS';
+  // Same revalidation the live broker applies before reseeding the DSP ROI.
+  if (createBioMindAcquisitionProbe(frame, region, frame.timestamp)) return 'SUPPORTED_PROPOSAL';
+  if (acquisitionQuadrant(frame.anchor) === region) return 'CURRENT_REGION';
+  return 'NOT_AUTHORIZED';
 }
 
-function describeAttempt(attempt, matchingApplied) {
+function describeAttempt(attempt, recordedApplied) {
   const verified = attempt.frames.find(frame => frame.verified);
   const proposed = attempt.events.filter(event => event.type === 'proposal').length;
   const applied = attempt.events.filter(event => event.type === 'applied').length;
@@ -302,12 +292,12 @@ function describeAttempt(attempt, matchingApplied) {
     movingObservations: attempt.frames.filter(frame => frame.moving).length,
     recordedProposals: proposed,
     recordedApplied: applied,
-    replayMatchedApplied: matchingApplied,
+    matchedApplied: recordedApplied,
     capture: attempt.capture ?? null,
   };
 }
 
-function scorePolicy(rows, labels, reasonerModule, pickAction) {
+function scorePolicy(rows, labels, acquisitionHelpers, pickAction) {
   let proposals = 0;
   let supportedProposals = 0;
   let labeledObservations = 0;
@@ -321,7 +311,7 @@ function scorePolicy(rows, labels, reasonerModule, pickAction) {
     if (region === undefined) errors++;
     else if (region !== null) {
       proposals++;
-      const verdict = opticalVerdict(row.frame, region, reasonerModule);
+      const verdict = opticalVerdict(row.frame, region, acquisitionHelpers);
       if (verdict === 'SUPPORTED_PROPOSAL') supportedProposals++;
       else unsupportedReasons[verdict] = (unsupportedReasons[verdict] ?? 0) + 1;
     }
@@ -450,7 +440,7 @@ function percentile(values, fraction) {
   return [...values].sort((a, b) => a - b)[Math.ceil(fraction * values.length) - 1];
 }
 
-async function runShadow(rows, labels, reasonerModule, options) {
+async function runShadow(rows, labels, acquisitionHelpers, options) {
   const labeled = rows.filter(row => labels.has(labelKey(row.attemptId, row.frame.timestamp)));
   const cases = sampleCases(labeled.length ? labeled : rows, options.maxModelDecisions);
   const results = [];
@@ -475,14 +465,14 @@ async function runShadow(rows, labels, reasonerModule, options) {
     inspections: results.reduce((total, row) => total + row.decision.inspections, 0),
     latencyMs: { p50: percentile(latencies, 0.50), p95: percentile(latencies, 0.95) },
     cases: results.map(row => ({ attemptId: row.attemptId, timestamp: row.frame.timestamp,
-      compact: row.compact, localModel: row.decision.region ?? null,
+      recorded: row.proposal, localModel: row.decision.region ?? null,
       evidenceVerdict: row.decision.region === undefined ? 'INVALID_TOOL_CALL'
-        : opticalVerdict(row.frame, row.decision.region, reasonerModule),
+        : opticalVerdict(row.frame, row.decision.region, acquisitionHelpers),
     })),
     sameObservations: {
-      noActionControl: scorePolicy(results, labels, reasonerModule, () => null),
-      compact: scorePolicy(results, labels, reasonerModule, row => row.compact),
-      localModel: scorePolicy(results, labels, reasonerModule, row => row.decision.region),
+      noActionControl: scorePolicy(results, labels, acquisitionHelpers, () => null),
+      recorded: scorePolicy(results, labels, acquisitionHelpers, row => row.proposal),
+      localModel: scorePolicy(results, labels, acquisitionHelpers, row => row.decision.region),
     },
   };
 }
@@ -503,29 +493,30 @@ function summarizeVariants(attempts) {
 
 export async function runLab(attempts, rawLabels, options = {}) {
   const labels = validateLabels(rawLabels, attempts);
-  const reasonerModule = await loadReasoner();
-  const runs = attempts.map(attempt => simulateCompact(attempt, reasonerModule));
+  const acquisitionHelpers = await loadAcquisitionHelpers();
+  const runs = attempts.map(replayRecorded);
   const rows = runs.flatMap(run => run.rows);
-  const attemptsReport = attempts.map((attempt, index) => describeAttempt(attempt, runs[index].matchingApplied));
+  const attemptsReport = attempts.map((attempt, index) => describeAttempt(attempt, runs[index].recordedApplied));
   return {
     format: 'biomind-lab-report@1',
     evidence: 'retrospective_recorded_acquisition',
     referencePpg: 'unavailable_in_acquisition_export',
     outcomeAttribution: 'observational_only',
-    replay: 'real_acquisition_reasoner_on_exported_observations_with_fresh_prior_per_attempt',
+    replay: 'recorded_biomind_proposals_on_exported_observations',
     attempts: attemptsReport,
     recordedVariantSummary: summarizeVariants(attemptsReport),
     policiesOnRecordedObservations: {
-      noActionControl: scorePolicy(rows, labels, reasonerModule, () => null),
-      compact: scorePolicy(rows, labels, reasonerModule, row => row.compact),
+      noActionControl: scorePolicy(rows, labels, acquisitionHelpers, () => null),
+      recorded: scorePolicy(rows, labels, acquisitionHelpers, row => row.proposal),
     },
-    localShadow: options.endpoint ? await runShadow(rows, labels, reasonerModule, options) : null,
+    localShadow: options.endpoint ? await runShadow(rows, labels, acquisitionHelpers, options) : null,
     interpretation: [
       'The no-action control evaluates waiting on the same recorded observations. It does not simulate what the camera would have seen without intervention.',
       'Supported proposals satisfy optical gates on the recorded frame. This does not establish improvement, a valid pulse, or a clinical reading.',
+      'Recorded proposals are the BioMind suggestions present in the export; observations without a recorded proposal count as waiting.',
       'Router-confirmed first signal uses the app evidence gate and has no independent PPG reference in this format.',
       'Missing or dropped events and truncated attempts can limit the comparison. Recorded variant groups are not assigned by this tool.',
-      'The compact replay confirms only exact matches to recorded applied probes. The offline runner receives all exported observations and cannot reproduce worker scheduling or an unexported prior.',
+      'No policy accesses the live session or changes acquisition state; the local model is evaluated in shadow only.',
     ],
   };
 }
