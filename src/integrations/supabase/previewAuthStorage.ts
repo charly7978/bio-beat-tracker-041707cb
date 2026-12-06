@@ -163,7 +163,7 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
     removeItem: (key) => {
       const local = readLocal(key);
       try { localStorage.removeItem(key); } catch { /* blocked storage: the editor still revokes the session */ }
-      return request('lovable-preview-auth:remove', key, local ?? undefined).then(() => {});
+      return request('lovable-preview-auth:remove', key, local ?? undefined).then(() => undefined);
     },
   };
 }

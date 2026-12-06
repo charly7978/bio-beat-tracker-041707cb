@@ -14,12 +14,6 @@ export function getPerfConsent(): boolean {
   try { return localStorage.getItem(CONSENT_KEY) === '1'; } catch { return false; }
 }
 
-export function setPerfConsent(value: boolean): void {
-  try { localStorage.setItem(CONSENT_KEY, value ? '1' : '0'); } catch {
-    // Ignore error if localStorage is disabled
-  }
-}
-
 export interface PerfContextProvider {
   getCamera: () => Record<string, unknown>;
   getPipeline: () => Record<string, unknown>;
