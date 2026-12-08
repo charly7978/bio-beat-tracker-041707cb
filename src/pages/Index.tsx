@@ -508,6 +508,41 @@ const Index = () => {
     if (button && !button.disabled) void triggerTapHaptic();
   }, []);
 
+  // Props del monitor con identidad estable: sin esto cada actualización de
+  // señal (~10 Hz) creaba objetos y funciones nuevas y obligaba a rehacer el
+  // monitor completo aunque nada visible hubiera cambiado.
+  const meterHandlersRef = useRef({ toggle: handleToggleMonitoring, reset: handleReset });
+  meterHandlersRef.current = { toggle: handleToggleMonitoring, reset: handleReset };
+  const onMeterStart = useCallback(() => meterHandlersRef.current.toggle(), []);
+  const onMeterReset = useCallback(() => meterHandlersRef.current.reset(), []);
+  const openStabilization = useCallback(() => setShowStabilization(true), []);
+
+  const bloodPressure = router.vitalSigns.bloodPressure;
+  const meterPressure = React.useMemo(() => ({
+    ...(bloodPressure.value ?? { systolic: 0, diastolic: 0 }),
+    confidence: bloodPressure.status,
+    featureQuality:
+      typeof bloodPressure.diagnostics?.featureQuality === 'number'
+        ? bloodPressure.diagnostics.featureQuality
+        : undefined,
+  }), [bloodPressure]);
+
+  const routerDiagnostics = router.currentDiagnostics;
+  const signalRoi = lastSignal?.roi;
+  const roiX = signalRoi?.x, roiY = signalRoi?.y, roiW = signalRoi?.width, roiH = signalRoi?.height;
+  const frameW = canvasRef.current?.width ?? 320;
+  const frameH = canvasRef.current?.height ?? 240;
+  // El canal facial se lee al ritmo del render; inactivo devuelve una constante.
+  const faceReading = facePulse.getReading();
+  const faceKey = faceActive ? faceReading : faceReading.state;
+  const meterDiagnostics = React.useMemo(() => ({
+    ...(routerDiagnostics as import('@/components/PPGSignalMeter').PPGSignalMeterProps['diagnostics']),
+    roi: signalRoi,
+    frameSize: { width: frameW, height: frameH },
+    facePulse: faceReading,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [routerDiagnostics, roiX, roiY, roiW, roiH, frameW, frameH, faceKey]);
+
   return (
     <div className="fixed inset-0 flex flex-col bg-black" onPointerDownCapture={tapFeedback} style={{ 
       height: '100svh',
@@ -585,9 +620,9 @@ const Index = () => {
                 lastSignal?.contactState !== 'NO_CONTACT'
               }
               isLabCapture={session.isMonitoring && isLocalCapture()}
-              onStartMeasurement={handleToggleMonitoring}
-              onOpenStabilization={() => setShowStabilization(true)}
-              onReset={handleReset}
+              onStartMeasurement={onMeterStart}
+              onOpenStabilization={openStabilization}
+              onReset={onMeterReset}
               isMonitoring={session.isMonitoring}
               arrhythmiaStatus={router.vitalSigns.arrhythmia.value?.status ?? ''}
               rawArrhythmiaData={router.lastArrhythmiaData.current}
@@ -601,29 +636,17 @@ const Index = () => {
               rrIntervals={router.rrIntervals}
               elapsedTime={session.elapsedTime}
               perfusionIndex={lastSignal?.perfusionIndex || 0}
-              pressure={{
-                ...(router.vitalSigns.bloodPressure.value ?? { systolic: 0, diastolic: 0 }),
-                confidence: router.vitalSigns.bloodPressure.status,
-                featureQuality:
-                  typeof router.vitalSigns.bloodPressure.diagnostics?.featureQuality === 'number'
-                    ? router.vitalSigns.bloodPressure.diagnostics.featureQuality
-                    : undefined,
-              }}
+              pressure={meterPressure}
               bpStatus={router.vitalSigns.bloodPressure.status}
               contactState={
                 lastSignal?.contactState ??
                 (lastSignal?.fingerDetected ? 'UNSTABLE_CONTACT' : 'NO_CONTACT')
               }
               acquisitionStatus={acquisitionStatusLabel}
-              diagnostics={{
-                ...(router.currentDiagnostics as import('@/components/PPGSignalMeter').PPGSignalMeterProps['diagnostics']),
-                roi: lastSignal?.roi,
-                frameSize: { width: canvasRef.current?.width ?? 320, height: canvasRef.current?.height ?? 240 },
-                facePulse: facePulse.getReading(),
-              }}
+              diagnostics={meterDiagnostics}
             />
             {faceActive && (() => {
-              const fp = facePulse.getReading();
+              const fp = faceReading;
               const label =
                 fp.state === 'TRACKING' ? `CARA ${Math.round(fp.bpm)} BPM`
                 : fp.state === 'WARMUP' ? 'CARA: CALENTANDO'

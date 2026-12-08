@@ -90,6 +90,10 @@ export function useMeasurementSession({
   setHeartBeatRuntimeHints,
   getIntegritySnapshot,
 }: UseMeasurementSessionInput) {
+  // La señal cambia ~10 veces por segundo; leerla por ref evita recrear el
+  // cierre de la medición (y re-ejecutar sus efectos) en cada actualización.
+  const lastSignalRef = useRef(lastSignal);
+  lastSignalRef.current = lastSignal;
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
@@ -286,7 +290,7 @@ export function useMeasurementSession({
 
       const dataToSave = savedResults ?? vitalSignsRef.current;
       const sqForSave = Math.round(
-        dataToSave.signalQuality ?? lastSignal?.quality ?? 0,
+        dataToSave.signalQuality ?? lastSignalRef.current?.quality ?? 0,
       );
       const hasMeasurable =
         (dataToSave.heartRate.value != null && dataToSave.heartRate.value > 0) ||
@@ -357,7 +361,7 @@ export function useMeasurementSession({
       finalizingRef.current = false;
       throw error;
     }
-  }, [isMonitoring, cameraStream, stopFrameLoop, stopProcessing, isLocalLabCapture, forceCalibrationCompletion, resetVitalSigns, fullResetVitalSigns, saveMeasurement, vitalSignsRef, lastSignal, releaseWakeLock, isMonitoringRef, totalBeatsRef, arrhythmiaBeatsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns, getIntegritySnapshot]);
+  }, [isMonitoring, cameraStream, stopFrameLoop, stopProcessing, isLocalLabCapture, forceCalibrationCompletion, resetVitalSigns, fullResetVitalSigns, saveMeasurement, vitalSignsRef, releaseWakeLock, isMonitoringRef, totalBeatsRef, arrhythmiaBeatsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns, getIntegritySnapshot]);
 
   // === RESET COMPLETO ===
   const handleReset = useCallback(() => {

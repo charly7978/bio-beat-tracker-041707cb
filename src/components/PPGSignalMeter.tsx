@@ -360,20 +360,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     // Cualquier prop nueva puede cambiar píxeles: despierta el raster dormido.
     idleSettleRef.current = 0;
 
-    if (rrIntervals && rrIntervals.length >= 2) {
-      const last = rrIntervals[rrIntervals.length - 1];
-      if (isPhysiologicalRR(last)) {
-        ibiDisplayRef.current = Math.round(last);
-      }
-      const hrv = calculateHRV(rrIntervals);
-      hrvDisplayRef.current = {
-        sdnn: Math.round(hrv.sdnn),
-        rmssd: Math.round(hrv.rmssd),
-        pnn50: Math.round(hrv.pnn50 * 100),
-        cv: Number(hrv.cv.toFixed(3)),
-      };
-    }
-
     const nowMs = Date.now();
 
     if (bpm != null && bpm > 0) {
@@ -431,6 +417,21 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     perfusionIndex, pressure, bpStatus, arrhythmiaCount, isMonitoring,
     contactState, acquisitionStatus, diagnostics, getPreviewVideo,
   ]);
+
+  // IBI/HRV dependen solo de los intervalos RR: se recalculan con cada latido
+  // nuevo, no con cada actualización de pantalla.
+  useEffect(() => {
+    if (!rrIntervals || rrIntervals.length < 2) return;
+    const last = rrIntervals[rrIntervals.length - 1];
+    if (isPhysiologicalRR(last)) ibiDisplayRef.current = Math.round(last);
+    const hrv = calculateHRV(rrIntervals);
+    hrvDisplayRef.current = {
+      sdnn: Math.round(hrv.sdnn),
+      rmssd: Math.round(hrv.rmssd),
+      pnn50: Math.round(hrv.pnn50 * 100),
+      cv: Number(hrv.cv.toFixed(3)),
+    };
+  }, [rrIntervals]);
 
   useEffect(() => {
     if (isPeak && isFingerDetected) {
@@ -1100,4 +1101,4 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   );
 });
 
-export default PPGSignalMeter;
+export default React.memo(PPGSignalMeter);

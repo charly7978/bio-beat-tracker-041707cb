@@ -46,6 +46,9 @@ type AdvancedConstraint = MediaTrackConstraintSet & {
   focusDistance?: number;
   frameRate?: number;
 };
+/** Vigencia de las capacidades cacheadas por pista. */
+const TRACK_STATICS_TTL_MS = 5000;
+
 type ExtendedCapabilities = MediaTrackCapabilities & {
   torch?: boolean;
   exposureMode?: string[];
@@ -242,6 +245,16 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   // Qué aceptó realmente la cámara en cada fase y qué lente quedó elegida.
   const ledgerRef = useRef(new ConstraintLedger());
   const lensSelectionRef = useRef<TorchLensSelection | null>(null);
+  // Capacidades y flags de soporte no cambian mientras dure la pista: releerlos
+  // en cada diagnóstico cruza al proceso de cámara sin aportar nada. Se refrescan
+  // cada pocos segundos porque algunos Android publican `torch` con retraso.
+  const trackStaticsRef = useRef<{
+    track: MediaStreamTrack;
+    at: number;
+    caps: ExtendedCapabilities;
+    supportedConstraints: string[];
+    supportFlags: ReturnType<typeof deriveSupportFlags>;
+  } | null>(null);
 
 
   useImperativeHandle(ref, () => ({
@@ -252,7 +265,20 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       if (!track) return { active: false };
       try {
         const settings = (track.getSettings?.() ?? {}) as ExtendedSettings;
-        const caps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
+        const staticsNow = performance.now();
+        let statics = trackStaticsRef.current;
+        if (!statics || statics.track !== track || staticsNow - statics.at >= TRACK_STATICS_TTL_MS) {
+          const freshCaps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
+          statics = {
+            track,
+            at: staticsNow,
+            caps: freshCaps,
+            supportedConstraints: Object.keys(navigator.mediaDevices.getSupportedConstraints()),
+            supportFlags: deriveSupportFlags(freshCaps as Record<string, unknown>),
+          };
+          trackStaticsRef.current = statics;
+        }
+        const caps = statics.caps;
         let applied: MediaTrackConstraints | undefined;
         const torchVerified = settings.torch === true;
         try {
@@ -267,7 +293,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           readyState: track.readyState,
           browser: navigator.userAgent,
           userAgent: navigator.userAgent,
-          supportedConstraints: Object.keys(navigator.mediaDevices.getSupportedConstraints()),
+          supportedConstraints: statics.supportedConstraints,
           capabilities: caps,
           settings: settings,
           appliedConstraints: applied,
@@ -281,7 +307,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           whiteBalanceMode: settings.whiteBalanceMode,
           focusMode: settings.focusMode,
           lensCoLocation: lastLensScanRef.current,
-          supportFlags: deriveSupportFlags(caps as Record<string, unknown>),
+          supportFlags: statics.supportFlags,
           constraintLedger: ledgerRef.current.snapshot(),
           lensSelection: lensSelectionRef.current,
           exposureRecovery: exposureRecoveryRef.current.getDiagnostics(),
