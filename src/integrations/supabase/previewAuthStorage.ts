@@ -60,7 +60,7 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
   const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
   const projectId = onPreviewZone
     ? (new RegExp('^(?:id-preview(?:-[a-z0-9]+)?|project)--(' + UUID + ')(?:-dev)?(?=\\.|$)', 'i').exec(host)?.[1]
-        ?? new RegExp('^live--(' + UUID + ')(?:-thr_[a-z0-9]+)?(?=\\.|$)', 'i').exec(host)?.[1]
+        ?? new RegExp('^live--(' + UUID + ')(?:-thr[_-][a-z0-9]+)?(?=\\.|$)', 'i').exec(host)?.[1]
         ?? new RegExp('^(' + UUID + ')(?=[.-])', 'i').exec(host)?.[1])
     : undefined;
   // lib.dom types window.parent and location.ancestorOrigins as always set, but a
@@ -81,16 +81,7 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
     ? [ancestor]
     : (dev ? ['https://lovable.dev', 'http://localhost:3000'] : ['https://lovable.dev']);
   const TIMEOUT = 2000;
-  let requestSeq = 0;
-  const newId = () => {
-    // ID único por página para correlacionar petición/respuesta del broker:
-    // basta unicidad local, pero se prefiere el PRNG del sistema cuando existe.
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID();
-    }
-    requestSeq += 1;
-    return `${Date.now().toString(36)}-${requestSeq.toString(36)}-${Math.floor(performance.now() * 1000).toString(36)}`;
-  };
+  const newId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
   const request = (type: BrokerRequestType, key: string, value?: string): Promise<BrokerReply | null> =>
     new Promise((resolve) => {
@@ -163,7 +154,7 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
     removeItem: (key) => {
       const local = readLocal(key);
       try { localStorage.removeItem(key); } catch { /* blocked storage: the editor still revokes the session */ }
-      return request('lovable-preview-auth:remove', key, local ?? undefined).then(() => undefined);
+      return request('lovable-preview-auth:remove', key, local ?? undefined).then(() => {});
     },
   };
 }
