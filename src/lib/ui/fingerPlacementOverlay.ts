@@ -3,6 +3,7 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { clamp, clamp01Finite, smoothstep01 } from '@/utils/math';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import type { FloorPreviewGeometry, ProjPoint } from './ppg3dProjection';
+import { inferOpticalGuide, type OpticalGuideClass } from './opticalGuideModel';
 
 const OV = VITAL_THRESHOLDS.PLACEMENT.OVERLAY;
 const { COVER_MIN, COVER_GOOD } = VITAL_THRESHOLDS.PRESSURE;
@@ -38,6 +39,8 @@ export interface WellPlacementInput {
   opticalSignalVerified?: boolean;
   /** Desplazamiento calibrado en coordenadas normalizadas del cuadro. */
   placementCorrection?: { u: number; v: number };
+  /** Lente cubierta a oscuras con flash activo (probable lente auxiliar). */
+  wrongLensDark?: boolean;
   isMonitoring?: boolean;
   hasVideo: boolean;
 }
@@ -98,6 +101,12 @@ export interface WellGuideView extends WellPlacementStatus {
   quadrantSeal?: readonly [number, number, number, number];
   /** Lente cubierta a oscuras con flash confirmado activo. */
   wrongLensDark?: boolean;
+  /** Índice continuo [0..1] de acoplamiento óptico calculado por el modelo neuronal. */
+  couplingScore: number;
+  /** Clase dominante del modelo neuronal de colocación. */
+  guideClass: OpticalGuideClass;
+  /** Verdadero cuando hay colapso capilar por presión excesiva. */
+  isOverCompressed: boolean;
   /** Fase del barrido de crestas [0..1). */
   scan: number;
   /** Latido [0..1] para el anillo de confirmación. */
@@ -131,20 +140,66 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   if (input.opticalSignalVerified === true) {
     return { phase: 'LOCKED', instruction: 'Capturando', detail: '' };
   }
+  if (input.wrongLensDark === true) {
+    return {
+      phase: 'SEARCH',
+      instruction: 'Lente equivocada',
+      detail: 'Deslizá el dedo hacia el flash.',
+    };
+  }
 
   const { evidence, placementCorrection } = input;
   if (!evidence || (evidence.placement === 'NO_FINGER' && evidence.seal < COVER_MIN)) {
     return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Sentate · Manos limpias' };
   }
 
+  // Prioridad clínica 1: colapso transmural por exceso de presión (aplastar la
+  // arteria borra la onda AC; mover el dedo o esperar solo empeora la lectura).
+  if (evidence.pressure === 'HEAVY') {
+    return {
+      phase: 'SETTLING',
+      instruction: 'Aflojá un poco',
+      detail: 'Estás presionando demasiado la yema.',
+    };
+  }
+
+  // Prioridad clínica 2: movimiento excesivo confirmado por el motor causal.
+  if (evidence.etiology?.cause === 'MOTION') {
+    return {
+      phase: 'SETTLING',
+      instruction: 'Quedate quieto',
+      detail: 'Apoyá la mano para no mover el dedo.',
+    };
+  }
+
   const directionHint = placementCorrection
     && formatDirectionHint(placementCorrection.u, placementCorrection.v);
-  if (directionHint) {
+  const fullSeal = evidence.seal >= COVER_GOOD;
+  const offsetMag = placementCorrection ? Math.hypot(placementCorrection.u, placementCorrection.v) : 0;
+  // Si la lente ya está bien sellada, solo pedimos mover por descentrado severo;
+  // micro-desvíos con cobertura llena inducen movimiento innecesario.
+  if (directionHint && (!fullSeal || offsetMag >= 0.14)) {
     return {
       phase: 'ALIGN',
       instruction: 'Mové apenas el dedo',
       detail: `Hacia ${directionHint}.`,
       directionHint,
+    };
+  }
+
+  // Prioridad clínica 3: dedo frío / vasoconstricción vs presión muy suave.
+  if (evidence.etiology?.cause === 'VASOCONSTRICTION') {
+    return {
+      phase: 'SETTLING',
+      instruction: 'Entibiando el dedo…',
+      detail: 'Mantené suave sin apretar.',
+    };
+  }
+  if (evidence.pressure === 'LIGHT' && fullSeal && evidence.pulsatility < 0.25) {
+    return {
+      phase: 'SETTLING',
+      instruction: 'Apoyá apenas más firme',
+      detail: 'Sin aplastar el pulpejo.',
     };
   }
 
@@ -177,6 +232,13 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
         ? 'NO_CONTACT'
         : evidence?.readiness === 'PRESSURE' ? 'PRESSURE' : 'ALIGNING';
 
+  const neural = inferOpticalGuide({
+    evidence,
+    wrongLensDark: input.wrongLensDark,
+    opticalSignalVerified: input.opticalSignalVerified,
+    offsetMagnitude: Math.hypot(correction.u, correction.v),
+  });
+
   return {
     ...status,
     readiness,
@@ -196,6 +258,9 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     stabilizationProgress: clamp01Finite(input.acquisitionProgress ?? 0),
     quadrantSeal: input.quadrantSeal,
     wrongLensDark: input.wrongLensDark === true,
+    couplingScore: neural.couplingScore,
+    guideClass: neural.dominant,
+    isOverCompressed: evidence?.pressure === 'HEAVY',
     scan: reducedMotion ? 0.5 : (input.nowMs % OV.SCAN_PERIOD_MS) / OV.SCAN_PERIOD_MS,
     lock: status.phase === 'LOCKED' ? clamp01Finite(input.beatPulse) : 0,
     breath: reducedMotion ? 1 : 0.9 + 0.1 * Math.sin(input.nowMs / 620),
@@ -592,10 +657,20 @@ function drawOpticalTargetRing(
     }
   }
 
-  // Arco de estabilización: cuando el dedo está bien apoyado y convergiendo,
-  // muestra en tiempo real el avance hasta el bloqueo de señal.
-  if (view.phase === 'SETTLING' && !view.wrongLensDark && view.stabilizationProgress > 0.02) {
-    const progSweep = Math.PI * 2 * clamp01Finite(view.stabilizationProgress);
+  // Arco de estabilización o acoplamiento neuronal: muestra al instante qué tan
+  // cerca está el apoyo actual de capturar una onda limpia (sin inventar datos).
+  const ringProgress = view.phase === 'SETTLING' && view.stabilizationProgress > 0.02
+    ? view.stabilizationProgress
+    : view.phase !== 'LOCKED' && view.couplingScore > 0.04
+      ? view.couplingScore
+      : 0;
+  if (!view.wrongLensDark && ringProgress > 0.02) {
+    const progSweep = Math.PI * 2 * clamp01Finite(ringProgress);
+    const ringRgb = view.isOverCompressed
+      ? '244, 63, 94'
+      : ringProgress >= 0.72
+        ? '126, 224, 180'
+        : palette.tint;
     ctx.beginPath();
     strokeWellEllipse(
       ctx,
@@ -609,7 +684,17 @@ function drawOpticalTargetRing(
       44,
     );
     ctx.lineWidth = 2.6;
-    ctx.strokeStyle = `rgba(${palette.tint}, 0.88)`;
+    ctx.strokeStyle = `rgba(${ringRgb}, 0.88)`;
+    ctx.stroke();
+  }
+
+  // Pulso de alivio cuando hay colapso capilar por exceso de presión.
+  if (view.isOverCompressed && !view.wrongLensDark) {
+    const squeeze = 1 - 0.10 * (1 - view.breath);
+    ctx.beginPath();
+    strokeWellEllipse(ctx, geo, view.target.u, view.target.v, ru * squeeze, rv * squeeze, 0, Math.PI * 2, 36);
+    ctx.lineWidth = 2.0;
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.72)';
     ctx.stroke();
   }
 
@@ -653,17 +738,23 @@ function drawOpticalMeterBars(
 
   ctx.save();
   // Barra izquierda: cobertura / sellado óptico
+  const cov = clamp01Finite(view.coverage);
   ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
   ctx.fillRect(anchorL.x, anchorL.y, barW, barH);
-  ctx.fillStyle = `rgba(${palette.tint}, 0.85)`;
-  ctx.fillRect(anchorL.x, anchorL.y, barW * clamp01Finite(view.coverage), barH);
+  ctx.fillStyle = cov >= 0.75 ? 'rgba(126, 224, 180, 0.92)' : `rgba(${palette.tint}, 0.88)`;
+  ctx.fillRect(anchorL.x, anchorL.y, barW * cov, barH);
 
-  // Barra derecha: pulsatilidad medida
+  // Barra derecha: pulsatilidad medida (o rojo si hay colapso por presión)
   const pulseX = anchorR.x - barW;
+  const pul = clamp01Finite(view.pulsatility);
   ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
   ctx.fillRect(pulseX, anchorR.y, barW, barH);
-  ctx.fillStyle = `rgba(${palette.tint}, 0.85)`;
-  ctx.fillRect(pulseX, anchorR.y, barW * clamp01Finite(view.pulsatility), barH);
+  ctx.fillStyle = view.isOverCompressed
+    ? 'rgba(244, 63, 94, 0.9)'
+    : pul >= 0.35
+      ? 'rgba(126, 224, 180, 0.92)'
+      : `rgba(${palette.tint}, 0.88)`;
+  ctx.fillRect(pulseX, anchorR.y, barW * pul, barH);
   ctx.restore();
 }
 

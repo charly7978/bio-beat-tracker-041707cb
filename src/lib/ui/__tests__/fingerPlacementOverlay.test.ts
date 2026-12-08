@@ -13,6 +13,7 @@ import { computeFloorPreviewGeometry } from '../ppg3dProjection';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { inferOpticalGuide } from '../opticalGuideModel';
 
 const PLOT = { x: 12, y: 132, w: 366, h: 542, centerY: 403 };
 
@@ -326,5 +327,69 @@ describe('fingerprintRidges — forma determinista y registrable', () => {
     const w = Math.max(...outer.map((p) => p.u)) - Math.min(...outer.map((p) => p.u));
     const h = Math.max(...outer.map((p) => p.v)) - Math.min(...outer.map((p) => p.v));
     expect(h).toBeGreaterThan(w);
+  });
+});
+
+describe('guía clínica unificada y modelo neuronal de acoplamiento', () => {
+  it('detecta lente auxiliar oscura y orienta hacia el flash', () => {
+    const v = view({ wrongLensDark: true, evidence: undefined });
+    expect(v.phase).toBe('SEARCH');
+    expect(v.instruction).toBe('Lente equivocada');
+    expect(v.guideClass).toBe('WRONG_LENS');
+    expect(v.couplingScore).toBe(0);
+  });
+
+  it('prioriza aliviar presión ante colapso transmural (HEAVY)', () => {
+    const v = view({
+      evidence: evidence({
+        pressure: 'HEAVY',
+        blanching: 0.85,
+        pulsatility: 0.1,
+        readiness: 'PRESSURE',
+      }),
+    });
+    expect(v.instruction).toBe('Aflojá un poco');
+    expect(v.isOverCompressed).toBe(true);
+    expect(v.guideClass).toBe('RELEASE_PRESSURE');
+  });
+
+  it('pide quietud ante movimiento confirmado por el motor causal', () => {
+    const v = view({
+      evidence: evidence({
+        motion: 0.1,
+        etiology: {
+          ...evidence().etiology,
+          cause: 'MOTION',
+        },
+      }),
+    });
+    expect(v.instruction).toBe('Quedate quieto');
+    expect(v.guideClass).toBe('HOLD_STILL');
+  });
+
+  it('reconoce vasoconstricción por frío sin pedir apretar más', () => {
+    const v = view({
+      evidence: evidence({
+        pressure: 'LIGHT',
+        pulsatility: 0.12,
+        etiology: {
+          ...evidence().etiology,
+          cause: 'VASOCONSTRICTION',
+        },
+      }),
+    });
+    expect(v.instruction).toBe('Entibiando el dedo…');
+  });
+
+  it('calcula couplingScore continuo y mayor para contacto óptimo que para colapso', () => {
+    const optimal = inferOpticalGuide({
+      evidence: evidence({ seal: 0.85, alignment: 0.95, pulsatility: 0.85, motion: 0.95, blanching: 0 }),
+    });
+    const crushed = inferOpticalGuide({
+      evidence: evidence({ seal: 0.85, alignment: 0.95, pulsatility: 0.08, motion: 0.95, blanching: 0.85, pressure: 'HEAVY' }),
+    });
+    expect(optimal.dominant).toBe('OPTIMAL');
+    expect(crushed.dominant).toBe('RELEASE_PRESSURE');
+    expect(optimal.couplingScore).toBeGreaterThan(crushed.couplingScore + 0.3);
   });
 });

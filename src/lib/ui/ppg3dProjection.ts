@@ -1598,7 +1598,15 @@ export function buildPreviewWellScene(
   const geo = computeFloorPreviewGeometry(state, expansion, stage);
   const isOptimal = view.phase === 'LOCKED';
   const palette = {
-    tint: isOptimal ? C.signal : evidence ? '125, 215, 240' : '150, 175, 188',
+    tint: isOptimal
+      ? C.signal
+      : view.isOverCompressed
+        ? '244, 63, 94'
+        : view.wrongLensDark
+          ? '245, 158, 11'
+          : evidence
+            ? '125, 215, 240'
+            : '150, 175, 188',
     accent: isOptimal ? C.signal : '245, 158, 11',
   };
   const strength = clamp(state.signalStrength ?? 0, 0, 1);
@@ -1757,16 +1765,15 @@ export function drawPreviewWell3D(
     ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
   }
 
-  // 0b) Sombra de contacto: el dedo se APoya en la grilla, no flota. Se pinta
-  //     antes de la cavidad y del cristal; tres pasadas con desplazamiento
-  //     creciente imitan un blur suave sin `shadowBlur` (coste acotado).
+  // 0b) Sombra de contacto: el dedo se apoya en la grilla, no flota (2 pasadas
+  //     limpias reducen costo de relleno en gama media sin perder profundidad).
   if (expansion > 0.02) {
     const nearScale = Math.max(0.35, quad.nearLeft.scale);
     const lift = (3 + 6 * expansion) * nearScale;
-    for (let k = 3; k >= 1; k--) {
+    for (let k = 2; k >= 1; k--) {
       ctx.save();
-      ctx.translate(lift * 0.35 * k, lift * 0.55 * k);
-      ctx.fillStyle = `rgba(0, 0, 0, ${(0.045 + (3 - k) * 0.02).toFixed(3)})`;
+      ctx.translate(lift * 0.40 * k, lift * 0.65 * k);
+      ctx.fillStyle = `rgba(0, 0, 0, ${(0.055 + (2 - k) * 0.03).toFixed(3)})`;
       fillFinger();
       ctx.restore();
     }

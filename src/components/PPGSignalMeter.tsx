@@ -174,6 +174,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const pulseFrameRef = useRef(createPulseFeedbackFrame());
   const previewPlacementRef = useRef<LivePreviewPlacement | null>(null);
   const previewStatusRef = useRef<WellPlacementStatus>();
+  const previewStatusEmitAtRef = useRef(0);
   const [previewStatus, setPreviewStatus] = useState<WellPlacementStatus>();
   const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -667,10 +668,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         // abajo está convertido a reloj de pared para las marcas del canvas.
         ? Math.max(0, rafTimestamp - (previewPlacement.updatedAtMs as number))
         : Number.POSITIVE_INFINITY;
-      // Se tolera un microcorte, pero no se conserva evidencia vieja durante
-      // una caída real del pipeline. Al vencer el TTL la guía vuelve a buscar
-      // señal hasta recibir una observación nueva del mismo stream.
-      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 450
+      // Se tolera un microcorte o bloqueo ISP sin colapsar la ventana; sólo al
+      // vencer 1100 ms sin observaciones la guía vuelve a buscar señal.
+      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 1100
         ? previewPlacement
         : null;
       const liveDiagnostics: PpgRenderProps['diagnostics'] = livePlacement
@@ -683,7 +683,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
             previewOptics: livePlacement.previewOptics ?? p.diagnostics?.previewOptics,
           }
-        : previewPlacement && p.isMonitoring && previewPlacementAge > 450
+        : previewPlacement && p.isMonitoring && previewPlacementAge > 1100
           ? {
               ...p.diagnostics,
               placementEvidence: undefined,
@@ -805,14 +805,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
       }
 
-      // Fantasma anclado al contorno MEDIDO del vídeo: la evidencia del worker
-      // llega con doble suavizado y cola asíncrona, así que el marcador quedaba
-      // desfasado del dedo visible durante el gesto. La corrección direccional,
-      // en cambio, conserva la fuente del procesador (EMA + histéresis de
-      // centrado): la silueta puede quedar retenida con el dedo cubriendo el
-      // cuadro o sesgada respecto al centroide de tejido, y ordenar mover el
-      // dedo con esa referencia hacía perder la señal. Sin corrección del
-      // worker sólo se usa la silueta cuando es `exact` (nunca `retained`).
+      // Fuente geométrica ÚNICA para el fantasma y la flecha de corrección:
+      // si la silueta del vídeo está activa, tanto el centroide como el vector
+      // hacia la diana (0.5, 0.5) se calculan desde ese mismo punto para que el
+      // haz nunca cruce ni dispare fuera del objetivo. Cuando la lente ya está
+      // sellada (silueta retenida), la corrección conserva la fuente del worker.
       const fingerAnchor = silhouetteCentroid(silhouette);
       const workerCorrection = renderState.props.diagnostics?.placementCorrection;
       const silhouetteFresh = silhouette?.exact === true;
@@ -823,10 +820,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
               ...renderState.props.diagnostics.placementEvidence,
               centroid: { x: fingerAnchor.u, y: fingerAnchor.v },
             },
-            placementCorrection: workerCorrection
-              ?? (silhouetteFresh
-                ? { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v }
-                : undefined),
+            placementCorrection: silhouetteFresh
+              ? { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v }
+              : workerCorrection,
           }
         : renderState.props.diagnostics;
       renderState.props.diagnostics = guideDiagnostics;
@@ -883,6 +879,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
                 v: renderState.props.diagnostics.placementEvidence.offset.y,
               }
             : undefined),
+        wrongLensDark: renderState.props.diagnostics?.previewOptics?.wrongLensDark,
         isMonitoring: p.isMonitoring,
         hasVideo,
       });
@@ -904,9 +901,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       };
       const wellScene = buildPreviewWellScene(renderState, video, wellAnim);
       const { phase, instruction, detail } = wellScene.view;
-      if (phase !== previewStatusRef.current?.phase || detail !== previewStatusRef.current?.detail) {
+      const prevStatus = previewStatusRef.current;
+      const phaseOrTitleChanged = phase !== prevStatus?.phase || instruction !== prevStatus?.instruction;
+      const detailChanged = detail !== prevStatus?.detail;
+      if (phaseOrTitleChanged || (detailChanged && rafTimestamp - previewStatusEmitAtRef.current >= 250)) {
         const status = { phase, instruction, detail };
         previewStatusRef.current = status;
+        previewStatusEmitAtRef.current = rafTimestamp;
         setPreviewStatus(status);
       }
       // Presencia real del pozo → contraste adaptativo de la onda. Sin vídeo no
