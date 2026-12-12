@@ -38,3 +38,9 @@
 - [x] Solicitud de recuperación del correo elegido aceptada desde la vista previa (HTTP 200), sin cambiar su contraseña.
 - [ ] Abrir el enlace y completar recuperación: requiere que el usuario abra su correo.
 - [ ] Entrega y confirmación de un registro nuevo: el correo elegido ya existe y está confirmado; requiere otro correo del usuario.
+
+# Copiloto en medición real
+- [ ] Recuperar el observador y conectarlo a cada cuadro real, sin modificar DSP ni cámara.
+- [ ] Mostrar inferencia, evidencia y segundos útiles restantes en la franja del monitor.
+- [ ] Cerrar con 60 segundos útiles; conservar resultados, guardado y cierre de cámara.
+- [ ] Pruebas de conteo, interrupciones, cierre único y revisión en tamaño teléfono.

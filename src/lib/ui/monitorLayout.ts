@@ -22,7 +22,7 @@ export function hasInlineMonitorControls(width: number, height: number): boolean
  * sobra. Antes las lecturas y los controles flotaban sobre la grilla y tapaban la
  * escala, las crestas y el canal de derivadas.
  */
-export function computeMonitorLayout(width: number, height: number, safeBottom = 0, focus = false): PpgLayout {
+export function computeMonitorLayout(width: number, height: number, safeBottom = 0, focus = false, copilot = false): PpgLayout {
   const wide = width >= 1024 && height >= 600;
   const short = height < 650;
   const landscape = hasInlineMonitorControls(width, height);
@@ -39,7 +39,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
     const sideX = width - margin - sidebarWidth;
     const metrics = { x: sideX, y: 80, w: sidebarWidth, h: Math.min(396, Math.max(232, footerY - 260)) };
     const toolbarEnd = 114;
-    const feedbackHeight = !focus ? MONITOR_FEEDBACK_H : 0;
+    const feedbackHeight = !focus || copilot ? MONITOR_FEEDBACK_H : 0;
     const plotY = toolbarEnd + feedbackHeight + 10;
     const plotW = sideX - margin - 18;
     // Fila propia para los controles de vista entre la onda y la tendencia.
@@ -63,7 +63,8 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
     const toolbarEnd = header.h + (width >= 640 ? 0 : 58) + 48;
     const captureW = width >= 640 ? 206 : 0;
     const footerY = height - buttonsH - footerH;
-    const plotY = toolbarEnd + 10;
+    const feedbackHeight = copilot ? MONITOR_FEEDBACK_H : 0;
+    const plotY = toolbarEnd + feedbackHeight + 10;
     const plotW = width - margin * 2 - captureW;
     const plot = { x: margin, y: plotY, w: plotW, h: Math.max(60, footerY - 12 - plotY), centerY: (plotY + footerY - 12) / 2 };
     return {
@@ -73,7 +74,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
       contentBottom: Math.min(plot.y + plot.h, monitorActionsTop(height, safeBottom) - 4),
       capturePreview: captureW ? { x: margin + plotW, y: plotY, w: captureW, h: plot.h } : undefined,
       captureLane: undefined,
-      feedback: undefined,
+      feedback: copilot ? { x: margin, y: toolbarEnd, w: plotW, h: feedbackHeight } : undefined,
       trend: { x: margin, y: footerY, w: plotW, h: 0 },
       footer: { x: 0, y: footerY, w: width, h: footerH },
     };
@@ -89,7 +90,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const footer = { x: 0, y: actionsTop - stripH - (stripH ? 2 : 0), w: width, h: stripH };
   const viewControls = { x: margin, y: footer.y - 4 - MONITOR_CONTROL_ROW_H, w: width - margin * 2, h: MONITOR_CONTROL_ROW_H };
   const feedbackY = toolbar.y + toolbar.h + 6;
-  const feedback = !focus && !short
+  const feedback = copilot || (!focus && !short)
     ? { x: margin, y: feedbackY, w: width - margin * 2, h: MONITOR_FEEDBACK_H }
     : undefined;
   const plotY = feedback ? feedback.y + feedback.h + 8 : toolbar.y + toolbar.h + 4;

@@ -306,3 +306,17 @@ export const RESP_SMART_FUSION = {
   MIN_SERIES_SAMPLES: 24,
 } as const;
 
+
+/** Observador de calidad: no modifica muestras, estimadores ni controles ISP. */
+export const MEASUREMENT_COPILOT = {
+  stickinessMs: 900, frameRefMs: 33, maxStepMs: 250,
+  dwellMs: { NO_FINGER: 450, CLEAN: 700, OTHER: 1_400 },
+  userCueAfterMs: 6_000,
+  usefulPosterior: 0.6, usefulTargetS: 60,
+  minUsefulSqi: VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR / 100,
+  maxUsefulClip: 0.15, minUsefulPeriodicity: 0.35,
+  pulseRefSeed: 0.2, pulseRefFloor: 0.04, pulseRefRiseTauMs: 700, pulseRefFallTauMs: 15_000,
+  motionFloorSeed: 0.08, motionFloorFallTauMs: 700, motionFloorRiseTauMs: 4_000,
+  motionAbs: 0.12, sqiRefSeed: 0.6, sqiRefRiseTauMs: 1_000, sqiRefFallTauMs: 20_000,
+  timelineSeconds: 150, publishEveryMs: 250,
+} as const;

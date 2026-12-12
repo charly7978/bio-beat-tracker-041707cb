@@ -50,6 +50,13 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import { Camera, Info } from 'lucide-react';
 import { EcgModelInfo } from './EcgModelInfo';
+import type { CopilotSnapshot, CopilotCondition } from '@/lib/measurement/measurementCopilot';
+import { MEASUREMENT_COPILOT } from '@/config/signalProcessing';
+
+const COPILOT_LABELS: Record<CopilotCondition, string> = {
+  NO_FINGER: 'Sin contacto', SETTLING: 'Pulso sin confirmar', TOO_LIGHT: 'Contacto parcial',
+  TOO_HEAVY: 'Compresión del pulso', MOVING: 'Movimiento detectado', GLARE: 'Recorte óptico', CLEAN: 'Pulso confirmado',
+};
 
 export interface PPGSignalMeterProps {
   value: number;
@@ -74,6 +81,9 @@ export interface PPGSignalMeterProps {
   respirationStatus?: string;
   rrIntervals?: number[];
   elapsedTime?: number;
+  /** Inferencia observada; nunca interviene en el dibujo o los estimadores. */
+  copilot?: CopilotSnapshot | null;
+  copilotFresh?: boolean;
   perfusionIndex?: number;
   pressure?: { systolic: number; diastolic: number; confidence?: string; featureQuality?: number };
   bpStatus?: string | undefined;
@@ -143,6 +153,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   respirationStatus,
   rrIntervals = [],
   elapsedTime = 0,
+  copilot = null, copilotFresh = false,
   perfusionIndex = 0,
   pressure,
   bpStatus,
@@ -523,11 +534,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     mainCtxRef.current = ctx;
     if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    layoutRef.current = computeMonitorLayout(cssW, cssH, getSafeAreaBottom(), viewportRef.current.focus);
+    layoutRef.current = computeMonitorLayout(cssW, cssH, getSafeAreaBottom(), viewportRef.current.focus, isMonitoring && !!copilot);
     setLayoutUi(layoutRef.current);
     // Un nuevo layout cambia el encuadre pintado: fuerza un frame de dibujo.
     idleSettleRef.current = 0;
-  }, [viewportRef]);
+  }, [viewportRef, isMonitoring, !!copilot]);
 
   useLayoutEffect(() => {
     recomputeLayout();
@@ -1050,6 +1061,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     : !isMonitoring ? (preserveResults ? 'Podés inspeccionar la onda' : '')
     : previewStatus?.detail ?? '';
   const feedback = layoutUi.feedback;
+  const usefulSeconds = Math.min(MEASUREMENT_COPILOT.usefulTargetS, (copilot?.usefulMs ?? 0) / 1000);
+  const remainingSeconds = Math.ceil(MEASUREMENT_COPILOT.usefulTargetS - usefulSeconds);
+  const showCopilot = isMonitoring && !!copilot;
   const { morphology } = splitMorphologyPlot(layoutUi.plot, hybrid && hasSamples, layoutUi.contentBottom);
   const progress = diagnostics?.acquisitionProgress;
   const showProgress = isMonitoring && previewStatus?.phase === 'SETTLING' && stage === 'STABILIZING'
@@ -1081,14 +1095,23 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       >
         <div className="monitor-feedback-main">
           {feedback && <span className="monitor-feedback-icon"><Camera size={17} aria-hidden="true" /></span>}
-          <PressureCoach instruction={sessionLabel} detail={sessionHint} />
+          {showCopilot ? <div className="monitor-feedback-copy monitor-copilot-copy">
+            <strong title={COPILOT_LABELS[copilot.condition]}>Copiloto · {copilotFresh ? COPILOT_LABELS[copilot.condition] : 'Sin cuadros recientes'}</strong>
+            <span>{Math.floor(usefulSeconds)}/60 s útiles · {copilotFresh
+              ? `Limpia ${Math.round(copilot.confidence * 100)}% · SQI ${Math.round(copilot.features.sqi * 100)}`
+              : 'Conteo pausado'}</span>
+          </div> : <PressureCoach instruction={sessionLabel} detail={sessionHint} /> }
         </div>
-        {feedback && showProgress && !viewport.inspecting && <div className="monitor-feedback-progress">
+        {!showCopilot && feedback && showProgress && !viewport.inspecting && <div className="monitor-feedback-progress">
           <progress aria-label="Estabilización de la señal" max={100} value={acquisitionPercent} />
         </div>}
-        {feedback && ready && showPulse && !viewport.inspecting && <span className="monitor-feedback-beat">
+        {!showCopilot && feedback && ready && showPulse && !viewport.inspecting && <span className="monitor-feedback-beat">
           <PulseIndicator showPulse={showPulse} />
         </span>}
+        {showCopilot && <div className="monitor-copilot-time" role="timer" aria-label={`Faltan ${remainingSeconds} segundos de señal buena`}>
+          <strong>Faltan {remainingSeconds} s</strong>
+          <progress aria-label="Segundos de señal buena" max={MEASUREMENT_COPILOT.usefulTargetS} value={usefulSeconds} />
+        </div>}
       </div>
       <ActionButtons
         isMonitoring={isMonitoring}

@@ -240,16 +240,18 @@ const Index = () => {
   const facePulse = useFacePulseChannel(faceActive);
   const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
   const routeSignal = router.handleSignalRealtime;
+  const observeCopilotSignal = session.observeCopilotSignal;
   const recorderVitalsRef = router.vitalSignsRef;
   useEffect(() => {
     setSignalCallback((signal) => {
       // El grabador solo copia el cuadro; la medición sigue su camino intacta.
       recordFrame(signal, recorderVitalsRef.current.heartRate.value);
       routeSignal(signal);
+      observeCopilotSignal(signal);
       stabilizationListenerRef.current?.(signal);
     });
     return () => setSignalCallback(null);
-  }, [setSignalCallback, routeSignal, recordFrame, recorderVitalsRef]);
+  }, [setSignalCallback, routeSignal, observeCopilotSignal, recordFrame, recorderVitalsRef]);
 
   // Una grabación por medición: empieza y termina con ella.
   const wasMonitoringRef = useRef(false);
@@ -635,6 +637,8 @@ const Index = () => {
               arrhythmiaCount={router.vitalSigns.arrhythmia.value?.count ?? 0}
               rrIntervals={router.rrIntervals}
               elapsedTime={session.elapsedTime}
+              copilot={session.isMonitoring && !isLocalCapture() ? session.copilotSnapshot : null}
+              copilotFresh={session.copilotFresh}
               perfusionIndex={lastSignal?.perfusionIndex || 0}
               pressure={meterPressure}
               bpStatus={router.vitalSigns.bloodPressure.status}

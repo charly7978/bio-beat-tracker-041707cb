@@ -160,3 +160,18 @@ describe('monitor layout', () => {
     expect(right.card.x + right.card.w).toBeLessThanOrEqual(lane.x + lane.w);
   });
 });
+
+
+describe('copiloto en su banda reservada', () => {
+  it.each([[320, 568], [390, 844], [844, 390], [1280, 800]])('no pisa controles ni onda en %s×%s', (w, h) => {
+    for (const focus of [false, true]) {
+      const layout = computeMonitorLayout(w, h, 24, focus, true);
+      const feedback = layout.feedback!;
+      expect(feedback).toBeDefined();
+      expect(feedback.y + feedback.h).toBeLessThanOrEqual(layout.plot.y);
+      expect(feedback.x + feedback.w).toBeLessThanOrEqual(w);
+      expect(feedback.y).toBeGreaterThanOrEqual(layout.metrics.y + layout.metrics.h);
+      expect(layout.plot.y + layout.plot.h).toBeLessThanOrEqual(monitorActionsTop(h, 24));
+    }
+  });
+});
