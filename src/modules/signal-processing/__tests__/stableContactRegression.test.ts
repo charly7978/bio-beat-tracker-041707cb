@@ -85,3 +85,21 @@ describe('STABLE_CONTACT no se alcanza sin pulso real (anti falso-positivo)', ()
   });
 });
 
+
+
+describe('histéresis de contacto óptico', () => {
+  it('no degrada un contacto estable por una nueva confirmación óptica', () => {
+    const proc = new PPGSignalProcessor(() => {});
+    const internal = proc as unknown as {
+      contactState: string;
+      fingerConfidenceCount: number;
+      detectFingerInstant: () => boolean;
+      updateContactState: (roi: unknown, timestamp: number) => void;
+    };
+    internal.contactState = 'STABLE_CONTACT';
+    internal.fingerConfidenceCount = 100;
+    internal.detectFingerInstant = () => true;
+    internal.updateContactState({}, 1000);
+    expect(internal.contactState).toBe('STABLE_CONTACT');
+  });
+});

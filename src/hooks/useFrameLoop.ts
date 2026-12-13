@@ -4,6 +4,7 @@ import type { CameraViewHandle } from '@/components/CameraView';
 import { acceptVideoFrame, createVideoFrameIdentityState, resolveFrameClock } from '@/lib/device/frameClock';
 import { ppgPerf, logWarn } from '@/utils/logger';
 import { getMonotonicNow } from '@/utils/time';
+import { publishFingerPreviewFrame, clearFingerPreviewFrame } from '@/lib/ui/fingerSilhouetteTracker';
 
 interface UseFrameLoopInput {
   cameraRef: React.RefObject<CameraViewHandle>;
@@ -64,6 +65,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       const source = video.srcObject;
       if (source === observedSource) return false;
       const hadActiveSource = observedSource !== undefined && observedSource !== null;
+      clearFingerPreviewFrame(video);
       observedSource = source;
       frameIdentityRef.current = createVideoFrameIdentityState();
       ++videoCallbackToken;
@@ -74,7 +76,11 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       return true;
     };
 
-    const captureOneFrame = (frameTimestampMs?: number, metadata?: { presentedFrames?: number; mediaTime?: number }): boolean => {
+    const captureOneFrame = (
+      frameTimestampMs?: number,
+      metadata?: { presentedFrames?: number; mediaTime?: number },
+      fromVideoCallback = false,
+    ): boolean => {
       if (!isProcessingRef.current || generation !== generationRef.current) return false;
       const video = cameraRef.current?.getVideoElement();
       if (!video) {
@@ -94,17 +100,19 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         return false;
       }
       try {
-        const quality = video.getVideoPlaybackQuality?.();
+        const quality = metadata ? undefined : video.getVideoPlaybackQuality?.();
         const identity = metadata ?? {
           presentedFrames: quality?.totalVideoFrames,
           mediaTime: video.currentTime,
         };
-        if (!acceptVideoFrame(frameIdentityRef.current, identity)) {
+        if (!acceptVideoFrame(frameIdentityRef.current, identity, fromVideoCallback)) {
           scheduleNext(video);
           return false;
         }
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        // Copia reducida para la guía antes de transferir el cuadro al DSP.
+        publishFingerPreviewFrame(video, imageData, getMonotonicNow());
         const captureState = cameraRef.current?.getAcquisitionState?.();
         if (captureState) processFrame(imageData, frameTimestampMs, { ...captureState });
         else processFrame(imageData, frameTimestampMs);
@@ -137,7 +145,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
           // guarda de base temporal y cae a `now` solo si el UA no informa nada.
           const clock = resolveFrameClock(metadata, now, performance.now());
           ppgPerf.markFrame(metadata, clock.timestamp);
-          captureOneFrame(clock.timestamp, metadata);
+          captureOneFrame(clock.timestamp, metadata, true);
         });
 
         clearStallWatchdog();
@@ -210,6 +218,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       frameStallTimerRef.current = null;
     }
     const video = cameraRef.current?.getVideoElement() as (HTMLVideoElement & { cancelVideoFrameCallback?: (handle: number) => void }) | null;
+    if (video) clearFingerPreviewFrame(video);
     if (videoFrameLoopRef.current !== null && typeof video?.cancelVideoFrameCallback === 'function') {
       video.cancelVideoFrameCallback(videoFrameLoopRef.current);
       videoFrameLoopRef.current = null;
