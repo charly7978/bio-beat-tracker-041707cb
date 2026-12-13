@@ -18,6 +18,8 @@ import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.BatteryManager;
@@ -83,25 +85,22 @@ public class NativeOpticalPlugin extends Plugin {
             JSArray entries = new JSArray();
             for (String id : manager.getCameraIdList()) {
                 CameraCharacteristics c = manager.getCameraCharacteristics(id);
-                JSObject entry = new JSObject();
-                entry.put("id", id);
-                entry.put("facing", c.get(CameraCharacteristics.LENS_FACING));
-                entry.put("hardwareLevel", c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL));
-                entry.put("timestampSource", c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE));
-                entry.put("focusCalibration", c.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION));
-                entry.put("minimumFocusDistance", c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE));
-                entry.put("flash", Boolean.TRUE.equals(c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)));
-                entry.put("aeLock", Boolean.TRUE.equals(c.get(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE)));
-                entry.put("awbLock", Boolean.TRUE.equals(c.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)));
-                entry.put("raw", capability(c, CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW));
-                entry.put("manualSensor", capability(c, CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR));
-                entry.put("fixed30", fixed30(c));
-                Range<Integer> iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
-                if (iso != null) { entry.put("isoMin", iso.getLower()); entry.put("isoMax", iso.getUpper()); }
+                JSObject entry = cameraEntry(id,c);
                 if (Build.VERSION.SDK_INT >= 28) {
-                    JSArray ids = new JSArray();
-                    for (String physical : c.getPhysicalCameraIds()) ids.put(physical);
-                    entry.put("physicalIds", ids);
+                    JSArray ids = new JSArray(), physicalEntries = new JSArray();
+                    for (String physical : c.getPhysicalCameraIds()) {
+                        ids.put(physical);
+                        try {
+                            JSObject info = cameraEntry(physical,manager.getCameraCharacteristics(physical));
+                            physicalEntries.put(info);
+                        } catch (Exception ignored) {
+                            // HAL may advertise a member that has no public characteristics.
+                            // Preserve its identity without claiming support.
+                            physicalEntries.put(new JSObject().put("id",physical).put("unavailable",true));
+                        }
+                    }
+                    entry.put("physicalIds", ids).put("physicalCameras",physicalEntries)
+                        .put("syncType",c.get(CameraCharacteristics.LOGICAL_MULTI_CAMERA_SENSOR_SYNC_TYPE));
                 }
                 entries.put(entry);
             }
@@ -124,6 +123,29 @@ public class NativeOpticalPlugin extends Plugin {
                 .put("cameraPermission", permission())
                 .put("fingerprintPresent", getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)));
         } catch (Exception e) { call.reject("No se pudo consultar Camera2: " + e.getMessage()); }
+    }
+
+    private static JSObject cameraEntry(String id, CameraCharacteristics c) {
+        JSObject entry = new JSObject();
+        entry.put("id", id);
+        entry.put("facing", c.get(CameraCharacteristics.LENS_FACING));
+        entry.put("hardwareLevel", c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL));
+        entry.put("timestampSource", c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE));
+        entry.put("focusCalibration", c.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION));
+        entry.put("minimumFocusDistance", c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE));
+        entry.put("flash", Boolean.TRUE.equals(c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)));
+        entry.put("aeLock", Boolean.TRUE.equals(c.get(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE)));
+        entry.put("awbLock", Boolean.TRUE.equals(c.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)));
+        entry.put("raw", capability(c, CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW));
+        entry.put("manualSensor", capability(c, CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR));
+        entry.put("fixed30", fixed30(c));
+        Range<Integer> iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        if (iso != null) { entry.put("isoMin", iso.getLower()); entry.put("isoMax", iso.getUpper()); }
+        JSArray focalLengths = new JSArray();
+        float[] focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        if (focal != null) for (float value : focal) if (Float.isFinite(value)) focalLengths.put((Object)Float.valueOf(value));
+        entry.put("focalLengths",focalLengths).put("orientation",c.get(CameraCharacteristics.SENSOR_ORIENTATION));
+        return entry;
     }
 
     private static boolean capability(CameraCharacteristics c, int desired) {
@@ -162,6 +184,7 @@ public class NativeOpticalPlugin extends Plugin {
         if (!permission()) { call.reject("Falta permiso de cámara."); return; }
         if (paused || tooHot()) { call.reject("Prueba no iniciada: aplicación en pausa o temperatura elevada."); return; }
         String id = call.getString("cameraId");
+        String physicalId = call.getString("physicalId");
         boolean torch = Boolean.TRUE.equals(call.getBoolean("torch", false));
         try {
             CameraManager cm = cameras();
@@ -169,14 +192,21 @@ public class NativeOpticalPlugin extends Plugin {
             for (String candidate : cm.getCameraIdList()) if (candidate.equals(id)) publicId = true;
             if (!publicId) { call.reject("La cámara no es accesible por la API pública."); return; }
             CameraCharacteristics c = cm.getCameraCharacteristics(id);
-            Size size = chooseSize(c);
+            CameraCharacteristics selected = c;
+            if (physicalId != null) {
+                if (Build.VERSION.SDK_INT < 28 || !c.getPhysicalCameraIds().contains(physicalId)) {
+                    call.reject("La lente física no pertenece a la cámara lógica seleccionada."); return;
+                }
+                selected = cm.getCameraCharacteristics(physicalId);
+            }
+            Size size = chooseSize(selected);
             if (size == null) { call.reject("No hay salida YUV compatible con el presupuesto de prueba."); return; }
             if (torch && !Boolean.TRUE.equals(c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) {
                 call.reject("La cámara seleccionada no dispone de flash."); return;
             }
             synchronized (guard) {
                 if (paused || active != null || motion != null) { call.reject("Ya existe una adquisición activa o la aplicación está en pausa."); return; }
-                active = new Probe(call, cm, id, c, size, torch);
+                active = new Probe(call, cm, id, physicalId, c, selected, size, torch);
                 active.begin();
             }
         } catch (Exception e) { call.reject("No se pudo iniciar Camera2: " + e.getMessage()); }
@@ -303,8 +333,9 @@ public class NativeOpticalPlugin extends Plugin {
     private final class Probe implements SensorEventListener {
         final PluginCall call;
         final CameraManager cm;
-        final String id;
-        final CameraCharacteristics characteristics;
+        final String id, physicalId;
+        final CameraCharacteristics characteristics, selectedCharacteristics;
+        final Set<String> observedPhysicalIds = new HashSet<>();
         final Size size;
         final boolean torch;
         final HandlerThread thread = new HandlerThread("BioBeat-Camera2-probe");
@@ -330,8 +361,8 @@ public class NativeOpticalPlugin extends Plugin {
                 else handler.postDelayed(this, 500);
             }
         };
-        Probe(PluginCall call, CameraManager cm, String id, CameraCharacteristics c, Size size, boolean torch) {
-            this.call=call; this.cm=cm; this.id=id; this.characteristics=c; this.size=size; this.torch=torch;
+        Probe(PluginCall call, CameraManager cm, String id, String physicalId, CameraCharacteristics c, CameraCharacteristics selected, Size size, boolean torch) {
+            this.call=call; this.cm=cm; this.id=id; this.physicalId=physicalId; this.characteristics=c; this.selectedCharacteristics=selected; this.size=size; this.torch=torch;
             thread.start();
             handler=new Handler(thread.getLooper());
         }
@@ -365,7 +396,7 @@ public class NativeOpticalPlugin extends Plugin {
         }
         void configure(){
             try {
-                device.createCaptureSession(Collections.singletonList(reader.getSurface()),new CameraCaptureSession.StateCallback(){
+                CameraCaptureSession.StateCallback callback = new CameraCaptureSession.StateCallback(){
                     @Override public void onConfigured(CameraCaptureSession configured){
                         if(done){configured.close();return;}
                         session=configured;
@@ -374,7 +405,7 @@ public class NativeOpticalPlugin extends Plugin {
                             request.addTarget(reader.getSurface());
                             request.set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON);
                             request.set(CaptureRequest.CONTROL_AWB_MODE,CaptureRequest.CONTROL_AWB_MODE_AUTO);
-                            if(fixed30(characteristics)) request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,new Range<>(30,30));
+                            if(fixed30(characteristics) && fixed30(selectedCharacteristics)) request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,new Range<>(30,30));
                             request.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
                             if(torch) request.set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_TORCH);
                             session.setRepeatingRequest(request.build(),captureCallback,handler);
@@ -383,27 +414,46 @@ public class NativeOpticalPlugin extends Plugin {
                         }catch(Exception e){finish("configuration_error");}
                     }
                     @Override public void onConfigureFailed(CameraCaptureSession failed){failed.close();finish("configuration_failed");}
-                },handler);
+                };
+                if (physicalId != null && Build.VERSION.SDK_INT >= 28) {
+                    OutputConfiguration output = new OutputConfiguration(reader.getSurface());
+                    output.setPhysicalCameraId(physicalId);
+                    device.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
+                        Collections.singletonList(output), command -> handler.post(command), callback));
+                } else {
+                    device.createCaptureSession(Collections.singletonList(reader.getSurface()),callback,handler);
+                }
             }catch(Exception e){finish("configuration_failed");}
         }
         final CameraCaptureSession.CaptureCallback captureCallback=new CameraCaptureSession.CaptureCallback(){
             @Override public void onCaptureCompleted(CameraCaptureSession s,CaptureRequest r,TotalCaptureResult result){
                 if(done)return;
                 resultCount++;
-                Long ts=result.get(CaptureResult.SENSOR_TIMESTAMP);
-                Integer ae=result.get(CaptureResult.CONTROL_AE_STATE), awb=result.get(CaptureResult.CONTROL_AWB_STATE);
-                if (Boolean.TRUE.equals(result.get(CaptureResult.CONTROL_AE_LOCK)) &&
-                    Boolean.TRUE.equals(result.get(CaptureResult.CONTROL_AWB_LOCK)) &&
+                CaptureResult observed = result;
+                if (Build.VERSION.SDK_INT >= 28) {
+                    if (physicalId != null) {
+                        observed = result.getPhysicalCameraTotalResults().get(physicalId);
+                        if (observed == null) return; // no metadata from another lens substituted
+                        observedPhysicalIds.add(physicalId);
+                    } else {
+                        String activeId = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+                        if (activeId != null) observedPhysicalIds.add(activeId);
+                    }
+                }
+                Long ts=observed.get(CaptureResult.SENSOR_TIMESTAMP);
+                Integer ae=observed.get(CaptureResult.CONTROL_AE_STATE), awb=observed.get(CaptureResult.CONTROL_AWB_STATE);
+                if (Boolean.TRUE.equals(observed.get(CaptureResult.CONTROL_AE_LOCK)) &&
+                    Boolean.TRUE.equals(observed.get(CaptureResult.CONTROL_AWB_LOCK)) &&
                     ae != null && ae == CaptureResult.CONTROL_AE_STATE_LOCKED &&
                     awb != null && awb == CaptureResult.CONTROL_AWB_STATE_LOCKED) confirmedLocks++;
                 if(ts!=null && metadata.size()<MAX_FRAMES*2){
-                    JSObject m=new JSObject().put("exposureNs",result.get(CaptureResult.SENSOR_EXPOSURE_TIME))
-                        .put("iso",result.get(CaptureResult.SENSOR_SENSITIVITY))
-                        .put("frameDurationNs",result.get(CaptureResult.SENSOR_FRAME_DURATION))
-                        .put("focus",result.get(CaptureResult.LENS_FOCUS_DISTANCE))
+                    JSObject m=new JSObject().put("exposureNs",observed.get(CaptureResult.SENSOR_EXPOSURE_TIME))
+                        .put("iso",observed.get(CaptureResult.SENSOR_SENSITIVITY))
+                        .put("frameDurationNs",observed.get(CaptureResult.SENSOR_FRAME_DURATION))
+                        .put("focus",observed.get(CaptureResult.LENS_FOCUS_DISTANCE))
                         .put("aeState",ae).put("awbState",awb)
-                        .put("aeLocked",result.get(CaptureResult.CONTROL_AE_LOCK))
-                        .put("awbLocked",result.get(CaptureResult.CONTROL_AWB_LOCK));
+                        .put("aeLocked",observed.get(CaptureResult.CONTROL_AE_LOCK))
+                        .put("awbLocked",observed.get(CaptureResult.CONTROL_AWB_LOCK));
                     metadata.put(ts,m);
                 }
                 // This short qualification tests locks only after observed automatic convergence.
@@ -435,6 +485,7 @@ public class NativeOpticalPlugin extends Plugin {
                 lastTimestamp=ts;
                 count++;
                 if(frames.length()<MAX_FRAMES)frames.put(new JSObject().put("timestampNs",Long.toString(ts))
+                    .put("receivedElapsedNs",Long.toString(SystemClock.elapsedRealtimeNanos()))
                     .put("y",y[0]).put("u",u[0]).put("v",v[0]).put("yNearBlackFraction",y[1]).put("yNearWhiteFraction",y[2]));
             }catch(Exception e){finish("image_error");}
         }
@@ -470,21 +521,30 @@ public class NativeOpticalPlugin extends Plugin {
             try{if(reader!=null)reader.close();}catch(Exception ignored){}
             JSArray sensors=new JSArray();
             for(JSObject stat:sensorStats.values())sensors.put(stat);
+            int matchedFrames=0, matchedLocks=0;
             for(int i=0;i<frames.length();i++){
                 try{
                     JSObject frame=(JSObject)frames.getJSONObject(i);
                     JSObject match=metadata.get(Long.parseLong(frame.getString("timestampNs")));
-                    if(match!=null)frame.put("metadata",match);
+                    if(match!=null){
+                        frame.put("metadata",match); matchedFrames++;
+                        if(match.optBoolean("aeLocked") && match.optBoolean("awbLocked") &&
+                            match.optInt("aeState",-1)==CaptureResult.CONTROL_AE_STATE_LOCKED &&
+                            match.optInt("awbState",-1)==CaptureResult.CONTROL_AWB_STATE_LOCKED) matchedLocks++;
+                    }
                 }catch(Exception ignored){}
             }
             double fps=count>1&&lastTimestamp>firstTimestamp?(count-1)*1e9/(lastTimestamp-firstTimestamp):0;
             if(!opening && device==null)release();
-            JSObject out=new JSObject().put("cameraId",id).put("reason",reason)
+            JSArray observedIds=new JSArray();
+            for(String observedId:observedPhysicalIds) observedIds.put(observedId);
+            JSObject out=new JSObject().put("cameraId",id).put("physicalId",physicalId).put("observedPhysicalIds",observedIds)
+                .put("matchedMetadataFrames",matchedFrames).put("reason",reason)
                 .put("width",size.getWidth()).put("height",size.getHeight()).put("torchRequested",torch)
-                .put("fixed30Requested",fixed30(characteristics)).put("frames",frames).put("frameCount",count)
+                .put("fixed30Requested",fixed30(characteristics) && fixed30(selectedCharacteristics)).put("frames",frames).put("frameCount",count)
                 .put("fpsMeasured",fps).put("gapsOver100Ms",gaps).put("captureResults",resultCount)
-                .put("lockRequested",requestedLock).put("confirmedLockFrames",confirmedLocks)
-                .put("cameraTimestampSource",characteristics.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE))
+                .put("lockRequested",requestedLock).put("confirmedLockFrames",matchedLocks).put("confirmedLockResults",confirmedLocks)
+                .put("cameraTimestampSource",selectedCharacteristics.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE))
                 .put("sensorClock","elapsedRealtimeNanos").put("sensors",sensors)
                 .put("elapsedMs",(SystemClock.elapsedRealtimeNanos()-started)/1e6);
             call.resolve(out);

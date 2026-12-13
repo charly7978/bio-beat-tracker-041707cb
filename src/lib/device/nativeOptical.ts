@@ -11,6 +11,10 @@ export interface NativeCamera {
   manualSensor: boolean;
   fixed30: boolean;
   physicalIds?: string[];
+  physicalCameras?: Array<NativeCamera | {id:string;unavailable:true}>;
+  focalLengths?: number[];
+  orientation?: number;
+  syncType?: number;
 }
 export interface NativeOpticalInventory {
   model: string;
@@ -22,6 +26,9 @@ export interface NativeOpticalInventory {
 }
 export interface NativeOpticalProbe {
   cameraId: string;
+  physicalId?: string;
+  observedPhysicalIds?: string[];
+  matchedMetadataFrames?: number;
   reason: string;
   frameCount: number;
   fpsMeasured: number;
@@ -40,7 +47,7 @@ export interface NativeMotionBatch {
 }
 interface NativeOpticalPlugin {
   inventory(): Promise<NativeOpticalInventory>;
-  probe(options:{cameraId:string;torch:boolean}):Promise<NativeOpticalProbe>;
+  probe(options:{cameraId:string;torch:boolean;physicalId?:string}):Promise<NativeOpticalProbe>;
   cancel():Promise<void>;
   startMotion(options:{sessionId:string}):Promise<{sessionId:string;sensorTypes:number[]}>;
   readMotion(options:{sessionId:string}):Promise<NativeMotionBatch>;
@@ -49,7 +56,11 @@ interface NativeOpticalPlugin {
 const optical = registerPlugin<NativeOpticalPlugin>('NativeOptical');
 export const hasNativeOptical = () => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('NativeOptical');
 export const readNativeOpticalInventory = () => optical.inventory();
-export const probeNativeOptical = (cameraId:string,torch:boolean) => optical.probe({cameraId,torch});
+export const probeNativeOptical = async (cameraId:string,torch:boolean,physicalId?:string) => {
+  const result = await optical.probe({cameraId,torch,physicalId});
+  await cancelNativeOptical(); // wait for actual HAL close before a subsequent lens
+  return result;
+};
 let cancelling: Promise<void> | null = null;
 // CameraView, sensor startup and lab teardown share one native close barrier.
 export const cancelNativeOptical = (): Promise<void> => {

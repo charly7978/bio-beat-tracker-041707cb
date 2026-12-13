@@ -2,8 +2,6 @@ name: Construir APK Android
 
 on:
   workflow_dispatch:
-  push:
-    branches: ['audit/native-optical-qualification']
 
 permissions:
   contents: read
