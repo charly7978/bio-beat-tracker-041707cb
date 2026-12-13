@@ -433,6 +433,13 @@ export const useSignalProcessor = () => {
             if (batch.sessionId!==sessionId) { await fallback(); return; }
             const check=estimateNativeMotionClock(before,now,batch.elapsedMs);
             if (check && Math.abs(check.offsetMs-offset)>75) { await fallback(); return; }
+            if (batch.dropped > 0) {
+              // An overrun is a discontinuity, never an uninterrupted IMU window.
+              workerRef.current?.postMessage({type:'motion',data:{
+                timestampMs:now,timeOriginMs:performance.timeOrigin,clockDomain:'page-performance',
+                accelerationIncludingGravity:null,rotationRate:null,
+              } satisfies MotionObservation});
+            }
             for (const sample of batch.samples) {
               const observed=mapNativeMotionSample(sample,offset,now,performance.timeOrigin,previous);
               if (!observed) continue;

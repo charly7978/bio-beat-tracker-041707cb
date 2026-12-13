@@ -50,7 +50,12 @@ const optical = registerPlugin<NativeOpticalPlugin>('NativeOptical');
 export const hasNativeOptical = () => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('NativeOptical');
 export const readNativeOpticalInventory = () => optical.inventory();
 export const probeNativeOptical = (cameraId:string,torch:boolean) => optical.probe({cameraId,torch});
-export const cancelNativeOptical = () => optical.cancel();
+let cancelling: Promise<void> | null = null;
+// CameraView, sensor startup and lab teardown share one native close barrier.
+export const cancelNativeOptical = (): Promise<void> => {
+  if (!cancelling) cancelling = optical.cancel().finally(() => { cancelling = null; });
+  return cancelling;
+};
 
 export const startNativeMotion = (sessionId:string) => optical.startMotion({sessionId});
 export const readNativeMotion = (sessionId:string) => optical.readMotion({sessionId});
