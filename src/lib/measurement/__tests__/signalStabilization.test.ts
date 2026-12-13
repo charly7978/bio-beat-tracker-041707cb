@@ -133,3 +133,14 @@ describe('signalStabilization (convergencia, no timer)', () => {
     expect(r.stage).toBe('READY');
   });
 });
+
+
+describe('convergencia sólo con observaciones vigentes', () => {
+  it('el paso del reloj sin BPM válido no completa la ventana', () => {
+    const st = createStabilizationState();
+    feed(st, 25, () => ({ confirmedRrCount: 0 }));
+    const r = updateStabilization(st, base(200, { bpm: 0, confirmedRrCount: 2 }));
+    expect(r.stabilized).toBe(false);
+    expect(st.bpmTimes).toHaveLength(0);
+  });
+});

@@ -27,7 +27,6 @@ import {
   drawGrid3DLines,
   drawPreviewWell3D,
   drawPreviewWellText,
-  silhouetteCentroid,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker, getFingerPreviewCanvas } from '@/lib/ui/fingerSilhouetteTracker';
@@ -677,7 +676,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const previewPlacementAge = previewPlacement && Number.isFinite(previewPlacement.updatedAtMs)
         // `updatedAtMs` y `rafTimestamp` viven en performance.now(); `now`
         // abajo está convertido a reloj de pared para las marcas del canvas.
-        ? Math.max(0, rafTimestamp - (previewPlacement.updatedAtMs as number))
+        ? Math.max(0, getMonotonicNow() - (previewPlacement.updatedAtMs as number))
         : Number.POSITIVE_INFINITY;
       // Se tolera un microcorte o bloqueo ISP sin colapsar la ventana; sólo al
       // vencer 1100 ms sin observaciones la guía vuelve a buscar señal.
@@ -688,7 +687,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         ? {
             ...p.diagnostics,
             placementEvidence: livePlacement.placementEvidence,
-            opticalSignalVerified: livePlacement.opticalSignalVerified === true,
+            opticalSignalVerified: livePlacement.opticalSignalVerified === true && previewPlacementAge <= 250,
             placementCorrection: livePlacement.placementCorrection,
             acquisitionStage: livePlacement.acquisitionStage ?? p.diagnostics?.acquisitionStage,
             acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
@@ -811,29 +810,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const targetMorph = silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.transitionHeld) ? 1 : 0;
       const preview = previewSignalRef.current;
       const ready = p.isMonitoring && hasVideo && liveDiagnostics?.opticalSignalVerified === true
-        && rafTimestamp - preview.readyAt < 500;
+        && previewNow - preview.readyAt >= 0 && previewNow - preview.readyAt <= 250;
       if (!ready && renderState.props.diagnostics?.opticalSignalVerified) {
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
       }
 
-      // Fuente geométrica ÚNICA para el fantasma y la flecha de corrección:
-      // si la silueta del vídeo está activa, tanto el centroide como el vector
-      // hacia la diana (0.5, 0.5) se calculan desde ese mismo punto para que el
-      // haz nunca cruce ni dispare fuera del objetivo. Cuando la lente ya está
-      // sellada (silueta retenida), la corrección conserva la fuente del worker.
-      const fingerAnchor = silhouette?.exact && silhouette.confidence >= 0.3 ? silhouetteCentroid(silhouette) : null;
-      const guideDiagnostics = fingerAnchor && renderState.props.diagnostics?.placementEvidence
-        ? {
-            ...renderState.props.diagnostics,
-            placementEvidence: {
-              ...renderState.props.diagnostics.placementEvidence,
-              centroid: { x: fingerAnchor.u, y: fingerAnchor.v },
-              offset: { x: 0.5 - fingerAnchor.u, y: 0.5 - fingerAnchor.v },
-            },
-            placementCorrection: { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v },
-          }
-        : renderState.props.diagnostics;
-      renderState.props.diagnostics = guideDiagnostics;
+      // El contorno es sólo presentación. La corrección y los cuadrantes provienen
+      // del mismo cuadro procesado por el worker, nunca del frame siguiente.
 
       // Destello y onda salen del mismo seguidor de ritmo; sin señal verificada no hay ninguno.
       const pulse = (pulseFeedbackRef.current ??= new PulseFeedbackTracker())

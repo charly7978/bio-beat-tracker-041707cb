@@ -366,3 +366,11 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
   };
 }
 
+
+/** Precondition for a positive placement indication; independent of the historical HR latch. */
+export function placementAllowsVerifiedSignal(e: FingerPlacementEvidence | undefined, wrongLensDark = false): boolean {
+  if (!e || wrongLensDark || !Number.isFinite(e.seal) || e.seal < COVER_MIN || e.pressure === 'HEAVY') return false;
+  const cause = e.etiology?.cause;
+  return cause !== 'NO_CONTACT' && cause !== 'EXCESS_PRESSURE' && cause !== 'MOTION' &&
+    cause !== 'SATURATED' && cause !== 'UNDEREXPOSED' && cause !== 'LOW_FPS';
+}

@@ -52,3 +52,9 @@ La primera corrida integral ejecutó 1092 tests (1082 OK, 10 fallos). Se conserv
 
 ## Ajuste fino de estabilidad y visor
 La presencia óptica confirmada se conserva sólo con evidencia actual y memoria acotada; una pausa no renueva esa evidencia. El cuadro inválido continúa excluido de estimadores. Contorno con respuesta adaptativa según movimiento coherente de filas (inspirado en 1€ filter, Casiez et al., DOI 10.1145/2207676.2208639), retención visual explícita de hasta 180 ms sin corregir posición ni recortar vídeo con datos antiguos. Huella guía +8% fija, gradiente de iluminación compartido, velos más ligeros; sin nueva captura ni desenfoque costoso. Los cambios no acreditan la lectura biométrica de crestas reales.
+
+## Auditoría: coordenadas, textura y verificación actual
+- El centroide de colocación se obtiene del barrido existente del cuadro completo, con centros de celdas. El ROI adaptativo conserva sus coordenadas independientes. El visor no sobrescribe el vector del worker con otro frame ni recupera un offset obsoleto.
+- El registro de tejido conserva la correlación medida también con desplazamiento cero; una textura uniforme no acredita correspondencia. No es identificación de crestas biométricas.
+- Confirmación actual exige ventana de calidad sostenida, RR confirmados, latido reciente, observación válida, no transferencia y antigüedad máxima 250 ms. Un segmento nuevo reinicia la convergencia, no borra lecturas históricas. La guía no confirma si hay lente equivocada, movimiento, presión excesiva o captura degradada.
+- Referencias: OptROIS, Sensors 2017;17:2385 (https://doi.org/10.3390/s17102385); OpenPPG (https://pmc.ncbi.nlm.nih.gov/articles/PMC12795118/); NIST SP 500-305 (https://www.nist.gov/publications/guidance-evaluating-contactless-fingerprint-acquisition-devices). Captura de huella requiere resolución y foco físico demostrados; no se presume que la captura PPG de 320×240 resuelva crestas.

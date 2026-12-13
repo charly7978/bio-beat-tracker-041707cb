@@ -71,16 +71,17 @@ export function updateStabilization(
   }
 
   // 1) Acumula BPM válido (suavizado) en la ventana deslizante.
-  if (s.bpm >= HR.MIN && s.bpm <= HR.MAX) {
+  if (s.bpm >= HR.MIN && s.bpm <= HR.MAX && Number.isFinite(s.nowMs) &&
+      (state.bpmTimes.length === 0 || s.nowMs > state.bpmTimes[state.bpmTimes.length - 1]!)) {
     state.bpmTimes.push(s.nowMs);
     state.bpmVals.push(s.bpm);
-    const cutoff = s.nowMs - C.WINDOW_MS;
-    let drop = 0;
-    while (drop < state.bpmTimes.length && state.bpmTimes[drop]! < cutoff) drop++;
-    if (drop > 0) {
-      state.bpmTimes.splice(0, drop);
-      state.bpmVals.splice(0, drop);
-    }
+  }
+  const cutoff = s.nowMs - C.WINDOW_MS;
+  let drop = 0;
+  while (drop < state.bpmTimes.length && state.bpmTimes[drop]! < cutoff) drop++;
+  if (drop > 0) {
+    state.bpmTimes.splice(0, drop);
+    state.bpmVals.splice(0, drop);
   }
 
   // 2) Calidad instantánea sostenida (dwell).
@@ -120,7 +121,7 @@ export function updateStabilization(
 
   // 5) Convergencia del BPM en la ventana (la lectura "dejó de moverse").
   const n = state.bpmVals.length;
-  const span = n > 0 ? s.nowMs - state.bpmTimes[0]! : 0;
+  const span = n > 0 ? state.bpmTimes[n - 1]! - state.bpmTimes[0]! : 0;
   let bmin = Infinity;
   let bmax = -Infinity;
   for (let i = 0; i < n; i++) {
@@ -134,7 +135,7 @@ export function updateStabilization(
     n >= minSamples && span >= minWindowMs && spread <= bpmSpreadMax && enoughRealBeats;
   const qualitySustained = state.qualityStreak >= C.QUALITY_DWELL_FRAMES;
 
-  if (converged && qualitySustained) state.stabilized = true; // latch
+  if (converged && qualitySustained && s.bpm >= HR.MIN && s.bpm <= HR.MAX) state.stabilized = true; // latch
 
   // 6) Progreso = el PEOR de los criterios (eslabón débil) → honesto.
   let target: number;

@@ -1564,10 +1564,7 @@ export function buildPreviewWellScene(
   // El router publica la corrección en el canal live para que la guía cambie
   // sin render React extra. Si todavía no llegó ese paquete, usar el offset de
   // la evidencia evita una diana muda durante el primer frame de contacto.
-  const placementCorrection = p.diagnostics?.placementCorrection
-    ?? (evidence?.offset
-      ? { u: evidence.offset.x, v: evidence.offset.y }
-      : undefined);
+  const placementCorrection = p.diagnostics?.placementCorrection;
   const view = deriveWellGuide({
     evidence,
     opticalSignalVerified: p.diagnostics?.opticalSignalVerified,

@@ -14,6 +14,7 @@ import {
 } from '@/lib/measurement/measurementSessionLatch';
 import { canCollectMorphologyFrame, evaluateMeasurementReadiness } from '@/lib/measurement/measurementReadiness';
 import { bpmFromEmittedRr } from '@/lib/measurement/peakEmitPolicy';
+import { placementAllowsVerifiedSignal } from '@/lib/finger/fingerPlacementEvidence';
 import {
   createStabilizationState,
   updateStabilization,
@@ -345,6 +346,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
    */
   const breakSignalSegment = useCallback(() => {
     processHeartBeat.breakSegment();
+    stabilizationRef.current = createStabilizationState();
     lastRrSnapshotRef.current = null;
     lastSanitySampleRef.current = { peakTime: -1, bpm: -1 };
     morphologyBatchRef.current = [];
@@ -569,13 +571,13 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     // revela la onda y el número.
     const stab = updateStabilization(stabilizationRef.current, {
       hasContact: hasUsableContact,
-      bpm: bpmLive,
+      bpm: sampleValid ? bpmLive : 0,
       sqi: sampleValid ? rawSqi : 0,
       perfusionIndex: lastSignal.perfusionIndex ?? 0,
       periodicity: typeof sqm.periodicity === 'number' ? sqm.periodicity : 0,
       motionScore: typeof sqm.motionScore === 'number' ? sqm.motionScore : 0,
       confirmedRrCount: rrForBpm.length,
-      nowMs: nowT,
+      nowMs: frameTimeMs,
     });
     if (stab.stabilized) acqReadyLatchRef.current = true;
     const acqStabilized = acqReadyLatchRef.current;
@@ -600,7 +602,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       (lastSignal.perfusionIndex ?? 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PI &&
       (typeof sqm.periodicity === 'number' ? sqm.periodicity : 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PERIODICITY &&
       (typeof sqm.motionScore === 'number' ? sqm.motionScore : Infinity) <= VITAL_THRESHOLDS.STABILIZATION.MAX_MOTION;
+    const frameAge = nowT - frameTimeMs;
+    const freshOptics = Number.isFinite(lastSignal.timestamp) && frameAge >= -16 && frameAge <= 250;
     const opticalSignalVerified = diag?.continuity?.valid === true && sampleValid && !staleStatus &&
+      freshOptics && !diag?.continuity?.transferActive && peakRecent && rrForBpm.length >= 2 &&
+      stabilizationRef.current.qualityStreak >= VITAL_THRESHOLDS.STABILIZATION.QUALITY_DWELL_FRAMES &&
+      placementAllowsVerifiedSignal(diag?.placementEvidence, diag?.previewOptics?.wrongLensDark) &&
       contactState === 'STABLE_CONTACT' && stab.stage === 'READY' && previewQualityReady;
     const md = mergedDiag as Record<string, unknown>;
     md.acquisitionStage = hasUsableContact ? stab.stage : 'SEARCHING';
@@ -890,7 +897,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       lastRrSnapshotRef.current = null;
     }
 
-    const emittedPeak = hasUsableContact && heartBeatResult.isPeak;
+    const emittedPeak = sampleValid && hasUsableContact && heartBeatResult.isPeak;
     // La evidencia de colocación ya contiene el desplazamiento del centroide
     // medido en el cuadro completo. Hasta ahora se actualizaba la huella, pero
     // se descartaba este vector antes de llegar a la diana de la previsualización:
@@ -911,12 +918,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       previewOptics: diag?.previewOptics,
       contactState,
       isFingerDetected: fingerConfirmed,
-      updatedAtMs: nowT,
+      updatedAtMs: frameTimeMs,
     });
     ppgMeterRef?.current?.updatePreviewSignal(
       opticalSignalVerified,
       emittedPeak,
-      nowT,
+      frameTimeMs,
       heartBeatResult.rrData?.lastPeakTime,
     );
 

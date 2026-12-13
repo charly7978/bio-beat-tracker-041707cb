@@ -403,3 +403,22 @@ describe('guía con lente completamente sellada', () => {
     expect(v.directionHint).toBeUndefined();
   });
 });
+
+
+describe('verificación no contradice la evidencia física', () => {
+  it('no confirma con presión excesiva aunque llegue un READY previo', () => {
+    const v = view({ opticalSignalVerified: true, evidence: evidence({ pressure: 'HEAVY' }) });
+    expect(v.phase).toBe('SETTLING'); expect(v.instruction).toBe('Aflojá un poco'); expect(v.lock).toBe(0);
+  });
+  it('lente equivocada invalida una confirmación anterior', () => {
+    const v = view({ opticalSignalVerified: true, wrongLensDark: true });
+    expect(v.phase).toBe('SEARCH'); expect(v.instruction).toBe('Lente equivocada');
+  });
+  it('sin evidencia no presenta un éxito', () => {
+    expect(view({ opticalSignalVerified: true, evidence: undefined }).phase).toBe('SEARCH');
+  });
+  it.each(['MOTION', 'SATURATED', 'UNDEREXPOSED', 'LOW_FPS'] as const)('no confirma si la causa actual es %s', cause => {
+    const v = view({ opticalSignalVerified: true, evidence: evidence({ etiology: { ...evidence().etiology, cause } }) });
+    expect(v.phase).not.toBe('LOCKED');
+  });
+});

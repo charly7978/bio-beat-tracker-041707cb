@@ -1,7 +1,7 @@
 /** Guía de contacto y confirmación de señal dentro de la previsualización. */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { clamp, clamp01Finite, smoothstep01 } from '@/utils/math';
-import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
+import { placementAllowsVerifiedSignal, type FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import type { FloorPreviewGeometry, ProjPoint } from './ppg3dProjection';
 import { inferOpticalGuide, type OpticalGuideClass } from './opticalGuideModel';
 
@@ -137,7 +137,7 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
       ? { phase: 'OPENING', instruction: 'Esperando cámara…', detail: '' }
       : { phase: 'INACTIVE', instruction: 'Sin señal', detail: '' };
   }
-  if (input.opticalSignalVerified === true) {
+  if (input.opticalSignalVerified === true && placementAllowsVerifiedSignal(input.evidence, input.wrongLensDark)) {
     return { phase: 'LOCKED', instruction: 'Capturando', detail: '' };
   }
   if (input.wrongLensDark === true) {
@@ -151,6 +151,12 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   const { evidence, placementCorrection } = input;
   if (!evidence || (evidence.placement === 'NO_FINGER' && evidence.seal < COVER_MIN)) {
     return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Sentate · Manos limpias' };
+  }
+
+  // La causa técnica debe resolverse antes de sugerir una recolocación.
+  const cause = evidence.etiology?.cause;
+  if (cause === 'SATURATED' || cause === 'UNDEREXPOSED' || cause === 'LOW_FPS') {
+    return { phase: 'SETTLING', instruction: 'Ajustando captura…', detail: 'Mantené el dedo quieto.' };
   }
 
   // Prioridad clínica 1: colapso transmural por exceso de presión (aplastar la
@@ -235,7 +241,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   const neural = inferOpticalGuide({
     evidence,
     wrongLensDark: input.wrongLensDark,
-    opticalSignalVerified: input.opticalSignalVerified,
+    opticalSignalVerified: status.phase === 'LOCKED',
     offsetMagnitude: Math.hypot(correction.u, correction.v),
   });
 
