@@ -21,7 +21,8 @@ import { clamp, smoothstep01 } from '@/utils/math';
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import { cachedGradient } from './gradientCache';
-import type { FingerSilhouette } from './fingerSilhouetteTracker';
+import { getFingerPreviewCanvas, type FingerSilhouette } from './fingerSilhouetteTracker';
+import { getMonotonicNow } from '@/utils/time';
 import {
   WELL_VEIL,
   deriveWellGuide,
@@ -1151,7 +1152,7 @@ function traceFingerOutline(
   const rB = profile.rightAt(vBottom);
   const lB = profile.leftAt(vBottom);
   const wB = Math.max(0, rB - lB);
-  if (wB > 0.0015) {
+  if (wB > 0.0015 && profile.cacheKey === 'anatomical') {
     const cu = (rB + lB) * 0.5;
     const capDepth = Math.max(0.004, (vBottom - vTop) * 0.05);
     for (let i = 1; i <= 6; i++) {
@@ -1373,7 +1374,8 @@ function drawFloorWarpedVideoToFinger(
   if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
   const screenH = Math.max(1, nearY - farY);
   const step = Math.max(2, screenH / 12);
-  const frame = snapshotVideoFrame(source);
+  const shared = getFingerPreviewCanvas(source, getMonotonicNow());
+  const frame = shared ? { image: shared, width: shared.width, height: shared.height } : snapshotVideoFrame(source);
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
@@ -1900,7 +1902,7 @@ export function drawPreviewWell3D(
   strokeFinger();
 
   // Marcas fiduciales discretas del dedo; permanecen estables entre latidos.
-  const fiducialAlpha = 0.28 * frameAlpha;
+  const fiducialAlpha = 0.24 * frameAlpha;
   if (fiducialAlpha > 0.004 && resolved.silhouette?.exact && resolved.silhouette.confidence >= 0.3) {
     for (const f of [0.30, 0.55, 0.80]) {
       const vPos = profile.vTop + (profile.vBottom - profile.vTop) * f;

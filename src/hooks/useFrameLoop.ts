@@ -112,7 +112,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         // Copia reducida para la guía antes de transferir el cuadro al DSP.
-        publishFingerPreviewFrame(video, imageData, getMonotonicNow());
+        publishFingerPreviewFrame(video, imageData, getMonotonicNow(), canvas);
         const captureState = cameraRef.current?.getAcquisitionState?.();
         if (captureState) processFrame(imageData, frameTimestampMs, { ...captureState });
         else processFrame(imageData, frameTimestampMs);

@@ -263,7 +263,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     isOverCompressed: evidence?.pressure === 'HEAVY',
     scan: reducedMotion ? 0.5 : (input.nowMs % OV.SCAN_PERIOD_MS) / OV.SCAN_PERIOD_MS,
     lock: status.phase === 'LOCKED' ? clamp01Finite(input.beatPulse) : 0,
-    breath: reducedMotion ? 1 : 0.9 + 0.1 * Math.sin(input.nowMs / 620),
+    breath: 1,
   };
 }
 
@@ -515,7 +515,7 @@ function drawRidgeSet(
   },
 ): void {
   const ridges = unitRidges();
-  const shrink = 1 - 0.06 * clamp01Finite(opts.contract);
+  const shrink = 1; // La referencia no cambia de tamaño con el latido.
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   for (let k = 0; k < ridges.length; k++) {
@@ -524,7 +524,13 @@ function drawRidgeSet(
     ctx.beginPath();
     traceRidge(ctx, geo, cu, cv, scale * shrink, ridges[k]);
     ctx.setLineDash(opts.dashed ? [5, 5] : []);
-    ctx.lineWidth = opts.lineWidth * (0.82 + 0.30 * (k / Math.max(1, ridges.length - 1)));
+    const weight = k / Math.max(1, ridges.length - 1);
+    ctx.lineWidth = opts.lineWidth * (0.70 + 0.25 * weight);
+    // Doble lectura óptica: relieve fino, sin blur ni desplazamiento.
+    ctx.strokeStyle = 'rgba(4, 15, 22, 0.48)';
+    ctx.lineWidth += 0.75;
+    ctx.stroke();
+    ctx.lineWidth -= 0.75;
     ctx.strokeStyle = `rgba(${opts.tint}, ${a.toFixed(3)})`;
     ctx.stroke();
   }
@@ -690,7 +696,7 @@ function drawOpticalTargetRing(
 
   // Pulso de alivio cuando hay colapso capilar por exceso de presión.
   if (view.isOverCompressed && !view.wrongLensDark) {
-    const squeeze = 1 - 0.10 * (1 - view.breath);
+    const squeeze = 1;
     ctx.beginPath();
     strokeWellEllipse(ctx, geo, view.target.u, view.target.v, ru * squeeze, rv * squeeze, 0, Math.PI * 2, 36);
     ctx.lineWidth = 2.0;
@@ -759,32 +765,7 @@ function drawOpticalMeterBars(
 }
 
 /** Retícula de búsqueda: anillos que colapsan sobre la diana. */
-function drawSearchReticle(
-  ctx: CanvasRenderingContext2D,
-  geo: FloorPreviewGeometry,
-  view: WellGuideView,
-  palette: WellGuidePalette,
-): void {
-  const cycle = (view.scan * 1.6) % 1;
-  ctx.save();
-  for (let i = 0; i < 2; i++) {
-    const t = (cycle + i * 0.5) % 1;
-    const s = 1.9 - 0.85 * t;
-    ctx.beginPath();
-    strokeWellEllipse(
-      ctx,
-      geo,
-      view.target.u,
-      view.target.v,
-      OV.RIDGE_U * s,
-      OV.RIDGE_V * s,
-    );
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = `rgba(${palette.tint}, ${(0.34 * (1 - t)).toFixed(3)})`;
-    ctx.stroke();
-  }
-  ctx.restore();
-}
+
 
 /**
  * Relleno de contraste del zócalo DENTRO del cristal.
@@ -920,18 +901,15 @@ export function drawWellFingerprintGuide(
   //    este bucle compite con la captura de frames del detector de latidos.
   ctx.save();
   drawRidgeSet(ctx, geo, view.target.u, view.target.v, 1, {
-    baseAlpha: view.targetAlpha * (searching ? 0.75 : 1) * view.breath,
-    lineWidth: OV.RIDGE_WIDTH,
-    glow: view.scan,
+    baseAlpha: view.targetAlpha * (searching ? 0.70 : 0.90),
+    lineWidth: OV.RIDGE_WIDTH * 0.68,
+    glow: locked ? view.lock : view.stabilizationProgress,
     tint: palette.tint,
     dashed: false,
     contract: locked ? view.lock : 0,
   });
   ctx.restore();
 
-  if (searching) {
-    drawSearchReticle(ctx, geo, view, palette);
-  }
   drawOpticalTargetRing(ctx, geo, view, palette);
   if (!locked) {
     drawOpticalMeterBars(ctx, geo, view, palette);
@@ -954,7 +932,7 @@ export function drawWellFingerprintGuide(
   // 3) CONFIRMACIÓN: onda que colapsa con el latido cuando todo está OK.
   if (locked) {
     ctx.save();
-    const s = 1.16 - 0.14 * view.lock;
+    const s = 1.16;
     ctx.beginPath();
     strokeWellEllipse(ctx, geo, view.target.u, view.target.v, OV.RIDGE_U * s, OV.RIDGE_V * s);
     ctx.lineWidth = 1.6;

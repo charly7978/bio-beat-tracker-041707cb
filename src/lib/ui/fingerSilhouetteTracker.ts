@@ -42,6 +42,7 @@ interface PreviewFrame {
   width: number;
   height: number;
   data: Uint8ClampedArray;
+  canvas?: HTMLCanvasElement;
 }
 
 // Un único cuadro reducido reciente por vídeo. Copiado antes de transferir
@@ -52,13 +53,21 @@ export function clearFingerPreviewFrame(video: HTMLVideoElement): void {
   previewFrames.delete(video);
 }
 
-export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageData, nowMs: number): void {
+export function getFingerPreviewCanvas(video: HTMLVideoElement, nowMs: number): HTMLCanvasElement | null {
+  const frame = previewFrames.get(video);
+  return frame && frame.source === video.srcObject && nowMs >= frame.timestamp &&
+    nowMs - frame.timestamp <= SILHOUETTE_HOLD_MS ? frame.canvas ?? null : null;
+}
+
+export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageData, nowMs: number, canvas?: HTMLCanvasElement): void {
   const source = video.srcObject;
   if (!source || !Number.isFinite(nowMs) || frame.width <= 0 || frame.height <= 0 ||
       video.videoWidth <= 0 || video.videoHeight <= 0 ||
       frame.data.length !== frame.width * frame.height * 4) return;
   const old = previewFrames.get(video);
-  if (old && old.source === source && nowMs - old.timestamp < SILHOUETTE_MIN_INTERVAL_MS) return;
+  // La imagen del visor y la máscara deben pertenecer al mismo cuadro.
+  // Si se comparte el canvas de captura, no saltar la actualización de máscara.
+  if (!canvas && old && old.source === source && nowMs - old.timestamp < SILHOUETTE_MIN_INTERVAL_MS) return;
   const scale = SILHOUETTE_MAX_SIDE / Math.max(video.videoWidth, video.videoHeight);
   const width = Math.max(16, Math.round(video.videoWidth * scale));
   const height = Math.max(16, Math.round(video.videoHeight * scale));
@@ -74,7 +83,7 @@ export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageD
       data[to + 2] = frame.data[from + 2]; data[to + 3] = frame.data[from + 3];
     }
   }
-  previewFrames.set(video, { source, timestamp: nowMs, width, height, data });
+  previewFrames.set(video, { source, timestamp: nowMs, width, height, data, canvas });
 }
 /** Anchura mínima (u) para considerar una fila parte del dedo al medir la extensión. */
 const SILHOUETTE_MIN_ROW_WIDTH = 0.004;
@@ -417,6 +426,10 @@ export class FingerSilhouetteTracker {
   private scratch: SilhouetteScratch | null = null;
   private smoothLeft = new Float32Array(0);
   private smoothRight = new Float32Array(0);
+  private observedTop = 0;
+  private observedBottom = 1;
+  private previousExact = false;
+  private previousRetained = false;
   private initialized = false;
   private lastUpdate = Number.NEGATIVE_INFINITY;
   private lastFrameAt = Number.NEGATIVE_INFINITY;
@@ -458,6 +471,8 @@ export class FingerSilhouetteTracker {
     this.lastSource = null;
     this.lastExactAt = Number.NEGATIVE_INFINITY;
     this.silhouette.size = 0;
+    this.previousExact = false;
+    this.previousRetained = false;
     // Evita que una nueva cámara pueda reutilizar por accidente una Path2D de
     // la sesión anterior que tuviera la misma revisión numérica.
     this.revision++;
@@ -536,26 +551,54 @@ export class FingerSilhouetteTracker {
     const a = 1 - Math.exp(-dt / this.smoothTauMs);
 
     const retained = this.initialized && analysis.coverage > MAX_COVERAGE;
-    if (analysis.exact) {
+    let geometryChanged = false;
+    if (analysis.exact && analysis.confidence >= 0.3) {
       if (!this.initialized || nowMs - this.lastExactAt > SILHOUETTE_HOLD_MS) {
         this.smoothLeft.set(analysis.left);
         this.smoothRight.set(analysis.right);
         this.initialized = true;
+        this.observedTop = analysis.vTop;
+        this.observedBottom = analysis.vBottom;
+        geometryChanged = true;
       } else {
+        // Una celda de la máscara es incertidumbre de cuantización, no movimiento.
+        // No permitir que cambios de luminosidad arrastren el contorno en reposo.
+        const horizontalNoise = 1.25 / Math.max(1, width - 1);
+        const verticalNoise = 1.25 / Math.max(1, height - 1);
+        if (Math.abs(analysis.vTop - this.observedTop) > verticalNoise ||
+            Math.abs(analysis.vBottom - this.observedBottom) > verticalNoise) {
+          this.observedTop = analysis.vTop;
+          this.observedBottom = analysis.vBottom;
+          geometryChanged = true;
+        }
+        const first = Math.round(this.observedTop * (height - 1));
+        const last = Math.round(this.observedBottom * (height - 1));
         for (let i = 0; i < height; i++) {
-          this.smoothLeft[i] += a * (analysis.left[i] - this.smoothLeft[i]);
-          this.smoothRight[i] += a * (analysis.right[i] - this.smoothRight[i]);
+          if (i < first || i > last) {
+            if (this.smoothLeft[i] !== 0.5 || this.smoothRight[i] !== 0.5) geometryChanged = true;
+            this.smoothLeft[i] = this.smoothRight[i] = 0.5;
+            continue;
+          }
+          // No arrastrar una fila recién desaparecida hacia el centro ficticio.
+          if (analysis.right[i] - analysis.left[i] <= SILHOUETTE_MIN_ROW_WIDTH) continue;
+          const dl = analysis.left[i] - this.smoothLeft[i];
+          const dr = analysis.right[i] - this.smoothRight[i];
+          if (Math.abs(dl) > horizontalNoise) { this.smoothLeft[i] += a * dl; geometryChanged = true; }
+          if (Math.abs(dr) > horizontalNoise) { this.smoothRight[i] += a * dr; geometryChanged = true; }
         }
       }
-      this.lastExactAt = nowMs;
+      this.lastExactAt = frame.timestamp;
     } else if (retained) {
-      this.lastExactAt = nowMs;
+      // Un sello completo no acredita el borde anterior ni renueva su vigencia.
     } else if (this.initialized && nowMs - this.lastExactAt > SILHOUETTE_HOLD_MS) {
       // Sin contorno fiable durante un tiempo: el siguiente válido arranca limpio.
       this.initialized = false;
     }
 
-    this.revision++;
+    const exact = analysis.exact && analysis.confidence >= 0.3 && this.initialized;
+    if (geometryChanged || exact !== this.previousExact || retained !== this.previousRetained) this.revision++;
+    this.previousExact = exact;
+    this.previousRetained = retained;
     const sil = this.silhouette;
     sil.left = this.smoothLeft;
     sil.right = this.smoothRight;
@@ -569,15 +612,15 @@ export class FingerSilhouetteTracker {
       while (vT < height && this.smoothRight[vT] - this.smoothLeft[vT] <= SILHOUETTE_MIN_ROW_WIDTH) vT++;
       let vB = height - 1;
       while (vB > vT && this.smoothRight[vB] - this.smoothLeft[vB] <= SILHOUETTE_MIN_ROW_WIDTH) vB--;
-      sil.vTop = vT / Math.max(1, height - 1);
-      sil.vBottom = vB / Math.max(1, height - 1);
+      sil.vTop = Math.max(this.observedTop, Math.min(vT, height - 1) / Math.max(1, height - 1));
+      sil.vBottom = Math.max(sil.vTop, Math.min(this.observedBottom, vB / Math.max(1, height - 1)));
     } else {
       sil.vTop = 0;
       sil.vBottom = 1;
     }
     sil.coverage = analysis.coverage;
     sil.confidence = analysis.confidence;
-    sil.exact = analysis.exact && this.initialized;
+    sil.exact = exact;
     sil.retained = retained;
     if (!retained) {
       sil.uLeft = analysis.uLeft;

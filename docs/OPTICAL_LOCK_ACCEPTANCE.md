@@ -34,3 +34,8 @@ Migración CameraX/Camera2 y comparación MSPTD/qppg requieren pruebas separadas
 - El histograma de luminancia se calcula directamente en RGBA con un buffer de 256 contadores; resultado aritméticamente equivalente al anterior, sin imagen gris intermedia.
 - No resetear DSP durante búsqueda sin historia; no repetir resets del detector por cada cuadro sin dedo. Calidad y estimadores quedan sujetos a validez instantánea.
 - Compilación y pruebas físicas son controles separados. Ninguna optimización acredita sensibilidad clínica ni continuidad perfecta sin sesiones comparativas reales.
+
+## Registro visual fijo
+- Proyección de cámara anclada al mismo plano durante la medición, sin zoom por SQI, fase o pulso.
+- La previsualización reutiliza el canvas de la captura PPG y la máscara deriva de los mismos píxeles. El contorno ignora la incertidumbre de aproximadamente una celda y renueva el trazado sólo con un cambio geométrico observado.
+- Crestas de guía finas, fijas y diferenciadas del contorno observado. No se modifica ninguna fórmula fisiológica ni se identifica una huella biométrica.

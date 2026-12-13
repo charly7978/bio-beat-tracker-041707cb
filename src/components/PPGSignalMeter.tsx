@@ -27,13 +27,12 @@ import {
   drawGrid3DLines,
   drawPreviewWell3D,
   drawPreviewWellText,
-  previewAdaptiveExpansion,
   silhouetteCentroid,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
-import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
-import { deriveWellPlacementStatus, type WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
-import { PreviewStage, PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
+import { FingerSilhouetteTracker, getFingerPreviewCanvas } from '@/lib/ui/fingerSilhouetteTracker';
+import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
+import { PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
 import { ActionButtons } from './ActionButtons';
@@ -180,7 +179,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const previewAnimRef = useRef({ alpha: 0, expansion: 0.14, morph: 0, init: false });
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({ readyAt: -Infinity, beatAt: -Infinity });
-  const previewStageRef = useRef<PreviewStage | null>(null);
   const pulseFeedbackRef = useRef<PulseFeedbackTracker | null>(null);
   const pulseFrameRef = useRef(createPulseFeedbackFrame());
   const previewPlacementRef = useRef<LivePreviewPlacement | null>(null);
@@ -344,7 +342,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       previewAnimRef.current.morph = 0;
       previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
       pulseFeedbackRef.current?.reset();
-      previewStageRef.current?.reset();
+
       previewPlacementRef.current = null;
       previewStatusRef.current = undefined;
       setPreviewStatus(undefined);
@@ -790,13 +788,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const cameraVideo = p.getPreviewVideo?.() ?? null;
       const source = cameraVideo?.srcObject ?? null;
       const video = source && cameraVideo && cameraVideo.readyState >= 2 &&
-        cameraVideo.videoWidth > 0 && cameraVideo.videoHeight > 0 ? cameraVideo : null;
+        cameraVideo.videoWidth > 0 && cameraVideo.videoHeight > 0 &&
+        getFingerPreviewCanvas(cameraVideo, rafTimestamp) ? cameraVideo : null;
       const hasVideo = video !== null;
-      const ev = liveDiagnostics?.placementEvidence;
-      const hasContact = p.isMonitoring && hasVideo && liveContactState !== 'NO_CONTACT' &&
-        ((ev?.seal ?? 0) > 0.05 || liveFingerOn);
 
-      silhouetteTrackerRef.current ??= new FingerSilhouetteTracker();
+      silhouetteTrackerRef.current ??= new FingerSilhouetteTracker({ minIntervalMs: 16 });
       const tracker = silhouetteTrackerRef.current;
       if (source !== previewSourceRef.current) {
         tracker.reset();
@@ -804,7 +800,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         previewSignalRef.current.readyAt = -Infinity;
         previewSignalRef.current.beatAt = -Infinity;
         pulseFeedbackRef.current?.reset();
-        previewStageRef.current?.reset();
+
       }
       // Recoge el borde durante la aproximación. Al sellarse la lente, el borde
       // puede desaparecer del encuadre y el tracker conserva el último perfil
@@ -824,8 +820,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // haz nunca cruce ni dispare fuera del objetivo. Cuando la lente ya está
       // sellada (silueta retenida), la corrección conserva la fuente del worker.
       const fingerAnchor = silhouette?.exact && silhouette.confidence >= 0.3 ? silhouetteCentroid(silhouette) : null;
-      const workerCorrection = renderState.props.diagnostics?.placementCorrection;
-      const silhouetteFresh = fingerAnchor !== null;
       const guideDiagnostics = fingerAnchor && renderState.props.diagnostics?.placementEvidence
         ? {
             ...renderState.props.diagnostics,
@@ -834,9 +828,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
               centroid: { x: fingerAnchor.u, y: fingerAnchor.v },
               offset: { x: 0.5 - fingerAnchor.u, y: 0.5 - fingerAnchor.v },
             },
-            placementCorrection: silhouetteFresh
-              ? { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v }
-              : workerCorrection,
+            placementCorrection: { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v },
           }
         : renderState.props.diagnostics;
       renderState.props.diagnostics = guideDiagnostics;
@@ -845,64 +837,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const pulse = (pulseFeedbackRef.current ??= new PulseFeedbackTracker())
         .sample(rafTimestamp, pulseFrameRef.current);
       const beatPulse = ready ? pulse.envelope : 0;
-      // La ventana abierta al iniciar cámara (GUIDE_FLOOR) permite ver el encuadre
-      // completo y la diana desde el primer instante; luego crece con cobertura/calidad.
-      const baseExpansion = previewAdaptiveExpansion(
-        hasContact, silhouette, signalStrengthNow, p.quality ?? 0, ready,
-      );
-      const targetExpansion =
-        p.isMonitoring && hasVideo
-          ? Math.max(VITAL_THRESHOLDS.PLACEMENT.OVERLAY.GUIDE_FLOOR, baseExpansion)
-          : baseExpansion;
-
+      // Proyección fija durante la sesión: SQI, pulso, exposición y cambios de
+      // fase nunca mueven la referencia geométrica. Sólo responde el contorno.
       const anim = previewAnimRef.current;
-      const dt = previewAnimAtRef.current === null
-        ? 16
+      const dt = previewAnimAtRef.current === null ? 16
         : Math.min(64, Math.max(1, rafTimestamp - previewAnimAtRef.current));
       previewAnimAtRef.current = rafTimestamp;
-
-      if (reducedMotionRef.current) {
-        anim.alpha = p.isMonitoring ? 1 : 0;
-        anim.expansion = targetExpansion;
-        anim.morph = targetMorph;
-      } else {
-        if (!anim.init) {
-          anim.alpha = p.isMonitoring ? 1 : 0;
-          anim.expansion = targetExpansion;
-          anim.morph = targetMorph;
-          anim.init = true;
-        }
-        // La guía debe seguir al dedo en el mismo gesto que actualiza la
-        // evidencia. Estas constantes sólo afectan presentación; la señal y
-        // sus gates continúan gobernados por el pipeline de medición.
-        anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 160));
-        anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 100));
-        anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 120));
-      }
-
-      // La fase se deriva de la evidencia VIGENTE, no del estado React del
-      // cuadro anterior. React queda para el texto accesible; la coordinación
-      // visual de la guía no puede esperar a un render asíncrono.
-      const liveStatus = deriveWellPlacementStatus({
-        evidence: renderState.props.diagnostics?.placementEvidence,
-        opticalSignalVerified: renderState.props.diagnostics?.opticalSignalVerified,
-        placementCorrection: renderState.props.diagnostics?.placementCorrection
-          ?? (renderState.props.diagnostics?.placementEvidence?.offset
-            ? {
-                u: renderState.props.diagnostics.placementEvidence.offset.x,
-                v: renderState.props.diagnostics.placementEvidence.offset.y,
-              }
-            : undefined),
-        wrongLensDark: renderState.props.diagnostics?.previewOptics?.wrongLensDark,
-        isMonitoring: p.isMonitoring,
-        hasVideo,
-      });
-      // Ampliada mientras se apoya o corrige el dedo; se repliega cuando la
-      // señal ya se está capturando. La histéresis sigue perteneciendo a
-      // PreviewStage, pero su entrada ya no tiene un frame de retraso.
-      const placing = p.isMonitoring && hasVideo && (liveStatus.phase === 'SEARCH' || liveStatus.phase === 'ALIGN');
-      const stage = (previewStageRef.current ??= new PreviewStage())
-        .update(placing, dt, reducedMotionRef.current);
+      anim.expansion = p.isMonitoring ? VITAL_THRESHOLDS.PLACEMENT.OVERLAY.GUIDE_FLOOR : 0.14;
+      anim.morph = targetMorph;
+      anim.alpha = reducedMotionRef.current || !anim.init ? (p.isMonitoring ? 1 : 0)
+        : anim.alpha + ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 160));
+      anim.init = true;
+      const stage = 0;
       const wellAnim = {
         alpha: anim.alpha,
         expansion: anim.expansion,
@@ -1029,7 +975,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     previewAnimRef.current.morph = 0;
     previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
     pulseFeedbackRef.current?.reset();
-    previewStageRef.current?.reset();
+
     previewPlacementRef.current = null;
     previewStatusRef.current = undefined;
     setPreviewStatus(undefined);

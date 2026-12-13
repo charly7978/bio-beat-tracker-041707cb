@@ -193,3 +193,28 @@ describe('captura compartida para la previsualización', () => {
     expect(tracker.update(video, 1702)).toBeNull();
   });
 });
+
+
+describe('contorno anclado a la evidencia', () => {
+  it('no desplaza el borde por cuantización de una celda; responde a un desplazamiento real', () => {
+    const video = document.createElement('video');
+    Object.defineProperties(video, { srcObject: { value: {} }, readyState: { value: 2 }, videoWidth: { value: W }, videoHeight: { value: H } });
+    const tracker = new FingerSilhouetteTracker({ minIntervalMs: 16 });
+    const canvas = document.createElement('canvas');
+    function observe(x: number, at: number) {
+      const mask = ellipseMask(W, H, x, H / 2, 20, 14);
+      const data = new Uint8ClampedArray(W * H * 4);
+      for (let i = 0; i < mask.length; i++) data.set(mask[i] ? [200, 50, 20, 255] : [128, 128, 128, 255], i * 4);
+      publishFingerPreviewFrame(video, { data, width: W, height: H } as ImageData, at, canvas);
+      return tracker.update(video, at);
+    }
+    const first = observe(40, 1000)!;
+    expect(first.exact).toBe(true);
+    const before = first.left.slice();
+    const rev = first.revision;
+    expect(observe(41, 1034)?.revision).toBe(rev);
+    expect(observe(40, 1068)?.left).toEqual(before);
+    expect(observe(47, 1102)?.revision).toBeGreaterThan(rev);
+    expect(observe(47, 1136)?.left[Math.floor(H / 2)]).toBeGreaterThan(before[Math.floor(H / 2)]);
+  });
+});
