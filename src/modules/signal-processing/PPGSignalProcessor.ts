@@ -128,6 +128,8 @@ interface ROIMetrics {
   centroidMotion: number;
   centroidX: number;
   centroidY: number;
+  placementCentroidX: number;
+  placementCentroidY: number;
   maskCorrelation: number;
   displacementPenalty: number;
 }
@@ -1206,8 +1208,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastPlacementEvidence = computePlacementEvidence({
       sealRatio: roi.sealRatio,
       perfusedFraction: roi.perfusedFraction,
-      centroidX: roi.centroidX,
-      centroidY: roi.centroidY,
+      centroidX: roi.placementCentroidX,
+      centroidY: roi.placementCentroidY,
       motionScore,
       // PI: se usa el último válido; con 0 el modelo no afirma nada.
       perfusionIndex: this.cachedPI,
@@ -1729,6 +1731,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       centroidMotion: frame.centroidMotion,
       centroidX: frame.centroidX,
       centroidY: frame.centroidY,
+      placementCentroidX: frame.placementCentroidX,
+      placementCentroidY: frame.placementCentroidY,
       maskCorrelation: frame.maskCorrelation,
       displacementPenalty: frame.displacementPenalty,
     };
