@@ -161,9 +161,8 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       if (typeof vAny.requestVideoFrameCallback === 'function') {
         const callbackToken = ++videoCallbackToken;
         videoFrameLoopRef.current = vAny.requestVideoFrameCallback((now, metadata) => {
-          if (callbackToken !== videoCallbackToken) return;
+          if (callbackToken !== videoCallbackToken || !isProcessingRef.current || generation !== generationRef.current) return;
           clearStallWatchdog();
-          if (!isProcessingRef.current || generation !== generationRef.current) return;
           // Timestamp de sub-frame por hardware: `captureTime` es el instante real
           // de captura del sensor y `presentationTime` el de entrega a composición
           // (misma base monótona que performance.now(), precisión de µs). `now` es

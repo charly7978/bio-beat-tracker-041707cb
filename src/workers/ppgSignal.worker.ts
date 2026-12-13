@@ -78,6 +78,7 @@ self.onmessage = async (event: MessageEvent) => {
       case 'start':
         if (processor && Number.isSafeInteger(runId)) {
           activeRunId = runId;
+          processor.setCameraRuntimeHints(undefined);
           ecgEstimator?.reset();
           labOptions = data?.acquisitionLab ?? null;
           labFrameId = 0;
