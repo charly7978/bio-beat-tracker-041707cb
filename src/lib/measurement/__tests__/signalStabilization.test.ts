@@ -144,3 +144,35 @@ describe('convergencia sólo con observaciones vigentes', () => {
     expect(st.bpmTimes).toHaveLength(0);
   });
 });
+
+describe('inicio con reloj y evidencia óptica válidos', () => {
+  it('no acredita calidad ni convergencia con callbacks repetidos', () => {
+    const st = createStabilizationState();
+    for (let i = 0; i < 200; i++) updateStabilization(st, base(0, { confirmedRrCount: 2 }));
+    expect(st.stabilized).toBe(false);
+    expect(st.bpmTimes).toHaveLength(1);
+    expect(st.qualityStreak).toBe(0);
+  });
+  it('no incorpora BPM de mala calidad y no une ventanas separadas', () => {
+    const st = createStabilizationState();
+    feed(st, 40, () => ({ sqi: 10, confirmedRrCount: 2 }));
+    expect(st.bpmTimes).toHaveLength(0);
+    updateStabilization(st, base(50, { confirmedRrCount: 2 }));
+    const r = updateStabilization(st, base(100, { confirmedRrCount: 2 }));
+    expect(r.stabilized).toBe(false);
+    expect(st.bpmTimes).toHaveLength(1);
+    expect(st.qualityStreak).toBe(0);
+  });
+  it('un progreso sin dos intervalos RR no llega al cien por ciento', () => {
+    const st = createStabilizationState();
+    const r = feed(st, 200, () => ({ confirmedRrCount: 1 }));
+    expect(r.progress).toBeLessThanOrEqual(0.75);
+    expect(r.stabilized).toBe(false);
+  });
+  it.each([15, 30, 60])('calidad sostenida equivalente a %i fps', fps => {
+    const st = createStabilizationState();
+    for (let i = 0; i <= fps; i++) updateStabilization(st, base(i, { nowMs: i * 1000 / fps, confirmedRrCount: 2 }));
+    expect(st.qualityStreak).toBe(18);
+    expect(st.stabilized).toBe(false);
+  });
+});

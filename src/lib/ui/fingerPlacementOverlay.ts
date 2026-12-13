@@ -179,7 +179,7 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
 
   const { evidence, placementCorrection } = input;
   if (!evidence || (evidence.placement === 'NO_FINGER' && evidence.seal < COVER_MIN)) {
-    return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Sentate · Manos limpias' };
+    return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Cubrí el centro de la lente sin apretar.' };
   }
 
   // La causa técnica debe resolverse antes de sugerir una recolocación.
@@ -213,9 +213,11 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   const offsetMag = placementCorrection ? Math.hypot(placementCorrection.u, placementCorrection.v) : 0;
   // Si la lente ya está bien sellada, solo pedimos mover por descentrado severo;
   // micro-desvíos con cobertura llena inducen movimiento innecesario.
-  const directionAllowed = input.frameCoverage !== undefined
-    ? input.frameCoverage < 0.94
-    : (!fullSeal || (evidence.seal < 0.94 && offsetMag >= 0.14));
+  // Un centroide desplazado no implica que el apoyo sea inútil. Si hay
+  // sellado y pulsatilidad, dejar trabajar a la ROI en vez de perseguir la diana.
+  const comfortableContact = fullSeal && evidence.pulsatility >= 0.25;
+  const directionAllowed = !comfortableContact && offsetMag >= 0.14 &&
+    (input.frameCoverage === undefined ? evidence.seal < 0.94 : input.frameCoverage < 0.94);
   if (directionHint && directionAllowed) {
     return {
       phase: 'ALIGN',
@@ -249,9 +251,8 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   const { evidence, reducedMotion } = input;
   const status = deriveWellPlacementStatus(input);
   const center = { u: 0.5, v: 0.5 };
-  const target = status.phase !== 'SEARCH' && input.opticalCenter
-    ? { u: clamp01Finite(input.opticalCenter.u), v: clamp01Finite(input.opticalCenter.v) }
-    : center;
+  // La referencia anatómica no persigue la ROI adaptativa ni el centroide.
+  const target = center;
   const rawU = frameToCrop(input.observedCenter?.u ?? evidence?.centroid.x ?? 0.5);
   const rawV = frameToCrop(input.observedCenter?.v ?? evidence?.centroid.y ?? 0.5);
   const ghost = { u: clamp01Finite(rawU), v: clamp01Finite(rawV) };

@@ -36,6 +36,9 @@ export interface StabilizationState {
   bpmTimes: number[];
   bpmVals: number[];
   qualityStreak: number;
+  qualityMs: number;
+  lastSampleMs: number | null;
+  lastQualityOk: boolean;
   stabilized: boolean;
   progress: number;
 }
@@ -51,7 +54,7 @@ export interface StabilizationResult {
 }
 
 export function createStabilizationState(): StabilizationState {
-  return { bpmTimes: [], bpmVals: [], qualityStreak: 0, stabilized: false, progress: 0 };
+  return { bpmTimes: [], bpmVals: [], qualityStreak: 0, qualityMs: 0, lastSampleMs: null, lastQualityOk: false, stabilized: false, progress: 0 };
 }
 
 export function updateStabilization(
@@ -61,18 +64,43 @@ export function updateStabilization(
   const C = VITAL_THRESHOLDS.STABILIZATION;
   const HR = VITAL_THRESHOLDS.HR;
 
-  if (!s.hasContact) {
+  // La presencia física y la validez de una muestra son decisiones distintas.
+  // El tiempo de captura, no la cantidad de callbacks, acredita la estabilidad.
+  if (!Number.isFinite(s.nowMs) || s.nowMs < 0 ||
+      (state.lastSampleMs !== null && s.nowMs <= state.lastSampleMs)) {
+    return { stage: state.stabilized ? 'READY' : state.lastSampleMs === null ? 'SEARCHING' : 'STABILIZING',
+      progress: state.progress, stabilized: state.stabilized, reason: 'WAIT_FRESH_FRAME' };
+  }
+  const gap = state.lastSampleMs === null ? 0 : s.nowMs - state.lastSampleMs;
+  state.lastSampleMs = s.nowMs;
+  const discontinuity = gap > 250;
+  const dt = discontinuity ? 0 : Math.min(gap, 125);
+  const frameUnits = dt * 30 / 1000;
+  if (!s.hasContact || discontinuity) {
     state.bpmTimes.length = 0;
     state.bpmVals.length = 0;
     state.qualityStreak = 0;
+    state.qualityMs = 0;
+    state.lastQualityOk = false;
+  }
+  if (!s.hasContact) {
     state.stabilized = false;
-    state.progress = Math.max(0, state.progress - C.PROGRESS_FALL * 2);
-    return { stage: 'SEARCHING', progress: state.progress, stabilized: false, reason: 'NO_CONTACT' };
+    state.progress = 0;
+    return { stage: 'SEARCHING', progress: 0, stabilized: false, reason: 'NO_CONTACT' };
   }
 
-  // 1) Acumula BPM válido (suavizado) en la ventana deslizante.
-  if (s.bpm >= HR.MIN && s.bpm <= HR.MAX && Number.isFinite(s.nowMs) &&
-      (state.bpmTimes.length === 0 || s.nowMs > state.bpmTimes[state.bpmTimes.length - 1]!)) {
+  const qualityOk = [s.sqi, s.perfusionIndex, s.periodicity, s.motionScore].every(Number.isFinite) &&
+    s.sqi >= C.MIN_SQI && s.perfusionIndex >= C.MIN_PI &&
+    s.periodicity >= C.MIN_PERIODICITY && s.motionScore >= 0 && s.motionScore <= C.MAX_MOTION;
+  const bpmOk = Number.isFinite(s.bpm) && s.bpm >= HR.MIN && s.bpm <= HR.MAX;
+  const lastAccepted = state.bpmTimes[state.bpmTimes.length - 1];
+  // Un microcorte no borra la sesión. Una interrupción sostenida, en cambio,
+  // no puede unir evidencia cardíaca anterior y posterior.
+  if (lastAccepted !== undefined && s.nowMs - lastAccepted > 250) {
+    state.bpmTimes.length = 0;
+    state.bpmVals.length = 0;
+  }
+  if (qualityOk && bpmOk) {
     state.bpmTimes.push(s.nowMs);
     state.bpmVals.push(s.bpm);
   }
@@ -84,21 +112,18 @@ export function updateStabilization(
     state.bpmVals.splice(0, drop);
   }
 
-  // 2) Calidad instantánea sostenida (dwell).
-  const qualityOk =
-    s.sqi >= C.MIN_SQI &&
-    s.perfusionIndex >= C.MIN_PI &&
-    s.periodicity >= C.MIN_PERIODICITY &&
-    s.motionScore <= C.MAX_MOTION;
-  state.qualityStreak = qualityOk
-    ? Math.min(state.qualityStreak + 1, C.QUALITY_DWELL_FRAMES)
-    : Math.max(0, state.qualityStreak - 2);
+  const dwellMs = C.QUALITY_DWELL_FRAMES * 1000 / 30;
+  state.qualityMs = qualityOk
+    ? Math.min(dwellMs, state.qualityMs + (state.lastQualityOk ? dt : 0))
+    : Math.max(0, state.qualityMs - 2 * dt);
+  state.lastQualityOk = qualityOk;
+  state.qualityStreak = state.qualityMs >= dwellMs ? C.QUALITY_DWELL_FRAMES : state.qualityMs * 30 / 1000;
 
   // 3) Cálculo del Índice de Estabilidad de Contacto (0..1)
-  const sMotion = clamp01(1 - s.motionScore / Math.max(0.01, C.MAX_MOTION));
-  const sSqi = clamp01(s.sqi / 80);
-  const sPi = clamp01(s.perfusionIndex / 0.005);
-  const sPeriodicity = clamp01(s.periodicity / 0.75);
+  const sMotion = qualityOk ? clamp01(1 - s.motionScore / Math.max(0.01, C.MAX_MOTION)) : 0;
+  const sSqi = qualityOk ? clamp01(s.sqi / 80) : 0;
+  const sPi = qualityOk ? clamp01(s.perfusionIndex / 0.005) : 0;
+  const sPeriodicity = qualityOk ? clamp01(s.periodicity / 0.75) : 0;
   const fStability = sMotion * (sSqi * 0.4 + sPi * 0.3 + sPeriodicity * 0.3);
 
   // 4) Umbrales dinámicos adaptativos basados en fStability
@@ -135,7 +160,7 @@ export function updateStabilization(
     n >= minSamples && span >= minWindowMs && spread <= bpmSpreadMax && enoughRealBeats;
   const qualitySustained = state.qualityStreak >= C.QUALITY_DWELL_FRAMES;
 
-  if (converged && qualitySustained && s.bpm >= HR.MIN && s.bpm <= HR.MAX) state.stabilized = true; // latch
+  if (converged && qualitySustained && qualityOk && bpmOk) state.stabilized = true; // latch
 
   // 6) Progreso = el PEOR de los criterios (eslabón débil) → honesto.
   let target: number;
@@ -148,7 +173,7 @@ export function updateStabilization(
     const pSamples = clamp01(n / minSamples);
     const pConv = n >= 4 ? clamp01(1 - (spread - bpmSpreadMax) / (bpmSpreadMax * 2)) : 0;
     const pQual = clamp01(state.qualityStreak / C.QUALITY_DWELL_FRAMES);
-    target = Math.min(pSpan, pSamples, pConv, pQual);
+    target = Math.min(0.96, pSpan, pSamples, pConv, pQual, enoughRealBeats ? 1 : 0.75);
     reason =
       pQual <= pConv && pQual <= pSpan && pQual <= pSamples
         ? 'WAIT_QUALITY'
@@ -160,8 +185,8 @@ export function updateStabilization(
   // Suavizado del progreso (sube algo más rápido de lo que baja).
   state.progress =
     target > state.progress
-      ? Math.min(target, state.progress + progressRise)
-      : Math.max(target, state.progress - progressFall);
+      ? Math.min(target, state.progress + progressRise * frameUnits)
+      : Math.max(target, state.progress - progressFall * frameUnits);
 
   return {
     stage: state.stabilized ? 'READY' : 'STABILIZING',

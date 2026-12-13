@@ -155,7 +155,7 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
 
   it('la corrección calibrada puede apuntar en dirección contraria al centro', () => {
     const v = view({
-      evidence: evidence({ placement: 'EDGE', centroid: { x: 0.75, y: 0.4 } }),
+      evidence: evidence({ placement: 'EDGE', centroid: { x: 0.75, y: 0.4 }, seal: 0.28 }),
       placementCorrection: { u: 0.15, v: -0.12 },
     });
     expect(v.phase).toBe('ALIGN');
@@ -170,9 +170,9 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
     placementCorrection => expect(view({ placementCorrection }).phase).toBe('SETTLING'),
   );
 
-  it('la mira de exploración sigue el centro de la región óptica observada', () => {
+  it('la mira permanece en el centro aunque la región óptica se adapte', () => {
     const opticalCenter = { u: 0.68, v: 0.22 };
-    expect(view({ opticalCenter }).target).toEqual(opticalCenter);
+    expect(view({ opticalCenter }).target).toEqual({ u: 0.5, v: 0.5 });
     expect(view({ opticalCenter, evidence: undefined }).target).toEqual({ u: 0.5, v: 0.5 });
   });
 
@@ -427,7 +427,7 @@ describe('verificación no contradice la evidencia física', () => {
 
 describe('registro visual comprobable', () => {
   const center = { u: 0.75, v: 0.32 };
-  const e = evidence({ centroid: { x: 0.75, y: 0.32 }, seal: 0.8 });
+  const e = evidence({ centroid: { x: 0.75, y: 0.32 }, seal: 0.28 });
   const input = { evidence: e, observedCenter: center, frameCoverage: 0.45, captureTimestamp: 1000, evidenceTimestamp: 965 };
   it('el vector termina exactamente en la diana de la imagen registrada', () => {
     const r = registerPlacementGuide(input)!;
@@ -438,5 +438,20 @@ describe('registro visual comprobable', () => {
   });
   it.each([{ evidenceTimestamp: 899 }, { frameCoverage: 0.99 }, { observedCenter: null }, { observedCenter: { u: 0.3, v: 0.5 } }, { captureTimestamp: null }])('no da una orden con registro no acreditado: %j', patch => {
     expect(registerPlacementGuide({ ...input, ...patch })).toBeNull();
+  });
+});
+
+describe('centrado cómodo durante el inicio', () => {
+  it('no obliga a recolocar tejido bien sellado y pulsátil antes de confirmar RR', () => {
+    const v = view({ evidence: evidence({ seal: 0.85, placement: 'EDGE', centroid: { x: 0.72, y: 0.5 } }),
+      frameCoverage: 0.65, placementCorrection: { u: -0.22, v: 0 } });
+    expect(v.phase).toBe('SETTLING');
+    expect(v.ghostVisible).toBe(false);
+    expect(v.lock).toBe(0);
+  });
+  it('ignora desviaciones pequeñas durante el contacto parcial', () => {
+    const v = view({ evidence: evidence({ seal: 0.25 }), frameCoverage: 0.3,
+      placementCorrection: { u: 0.06, v: 0.02 } });
+    expect(v.phase).toBe('SETTLING');
   });
 });
