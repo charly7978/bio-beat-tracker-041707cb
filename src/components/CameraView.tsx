@@ -9,7 +9,7 @@ import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/dev
 import type { CameraCaptureState } from '@/types/measurements';
 import { ConstraintLedger, deriveSupportFlags, type CameraPhase } from '@/lib/device/constraintLedger';
 import { selectTorchCapableStream, type TorchLensSelection } from '@/lib/device/torchLensSelection';
-import { hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive, stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus, physicalCameraPlans, additionalCameraPlans } from '@/lib/device/nativeOptical';
+import { hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive, stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus, physicalCameraPlans, additionalCameraPlans, qualifiedConcurrentStreams } from '@/lib/device/nativeOptical';
 import { LensPulseConsensus } from '@/lib/device/lensPulseConsensus';
 import { estimateNativeMotionClock } from '@/lib/device/nativeMotionClock';
 
@@ -503,12 +503,15 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 await startNativeLive(token,candidate.id,ids,additional);
                 const required=[...(ids??[candidate.id]),...additional];
                 const deadline=performance.now()+3000;
+                let previousStatus=await readNativeLiveStatus(token);
                 while(ownsCamera()&&performance.now()<deadline){
+                  await new Promise<void>(resolve=>window.setTimeout(resolve,450));
+                  if(!ownsCamera())break;
                   const status=await readNativeLiveStatus(token);
-                  if(required.every(id=>status.lenses.some(lens=>lens.physicalId===id&&lens.frames>=3&&lens.fps>0))){
+                  if(qualifiedConcurrentStreams(required,previousStatus.lenses,status.lenses,ids??[])){
                     opened=true;break;
                   }
-                  await new Promise<void>(resolve=>window.setTimeout(resolve,100));
+                  previousStatus=status;
                 }
                 if(!opened)throw new Error('No se confirmó la captura de todas las lentes solicitadas');
                 break;

@@ -235,7 +235,9 @@ public class NativeOpticalPlugin extends Plugin {
                     double fps = lens.count > 1 && lens.lastTimestamp > lens.firstTimestamp
                         ? (lens.count - 1) * 1e9 / (lens.lastTimestamp - lens.firstTimestamp) : 0;
                     streams.put(new JSObject().put("physicalId", lens.physicalId == null ? lens.ownerId : lens.physicalId)
-                        .put("frames", lens.count).put("fps", fps).put("gaps", lens.gaps));
+                        .put("frames", lens.count).put("fps", fps).put("gaps", lens.gaps)
+                        .put("ageMs",lens.lastReceivedNs>0?(SystemClock.elapsedRealtimeNanos()-lens.lastReceivedNs)/1e6:null)
+                        .put("physicalEvidence",lens.physicalId==null||p.observedPhysicalIds.contains(lens.physicalId)));
                 }
                 call.resolve(new JSObject().put("lenses", streams));
             });
@@ -287,7 +289,7 @@ public class NativeOpticalPlugin extends Plugin {
             CameraCharacteristics c = cm.getCameraCharacteristics(id);
             List<String> ids = new ArrayList<>();
             if (requestedIds != null) {
-                if (physicalId != null || requestedIds.length() < 2 || Build.VERSION.SDK_INT < 28 || requestedIds.length() > c.getPhysicalCameraIds().size()) {
+                if (physicalId != null || requestedIds.length() < 1 || Build.VERSION.SDK_INT < 28 || requestedIds.length() > c.getPhysicalCameraIds().size()) {
                     call.reject("Seleccioná lentes físicas distintas de la cámara lógica."); return;
                 }
                 for (int i=0;i<requestedIds.length();i++) ids.add(requestedIds.getString(i));
@@ -309,6 +311,7 @@ public class NativeOpticalPlugin extends Plugin {
             if (additionalIds != null) {
                 Set<String> used = new HashSet<>();
                 used.add(id);
+                if(Build.VERSION.SDK_INT>=28)used.addAll(c.getPhysicalCameraIds());
                 for (LensCapture lens:lenses) if(lens.physicalId!=null)used.add(lens.physicalId);
                 for (int i=0;i<additionalIds.length();i++) {
                     String extra=additionalIds.getString(i);
@@ -494,7 +497,7 @@ public class NativeOpticalPlugin extends Plugin {
         final JSArray frames = new JSArray();
         final Map<Long,JSObject> metadata = new LinkedHashMap<>();
         ImageReader reader;
-        long firstTimestamp,lastTimestamp;
+        long firstTimestamp,lastTimestamp,lastReceivedNs;
         int count,gaps,results,confirmedResults;
         LensCapture(String physicalId,CameraCharacteristics c,Size size,String ownerId){
             this.physicalId=physicalId;this.ownerId=ownerId;this.characteristics=c;this.size=size;
@@ -530,7 +533,7 @@ public class NativeOpticalPlugin extends Plugin {
             double[] v=planeStats(p[2],(image.getWidth()+1)/2,(image.getHeight()+1)/2,2);
             if(y==null||u==null||v==null)return;
             if(count==0)firstTimestamp=ts;else if(ts-lastTimestamp>100_000_000L)gaps++;
-            lastTimestamp=ts;count++;
+            lastTimestamp=ts;lastReceivedNs=SystemClock.elapsedRealtimeNanos();count++;
             if(frames.length()>=MAX_FRAMES)frames.remove(0);
             frames.put(new JSObject().put("timestampNs",Long.toString(ts))
                 .put("receivedElapsedNs",Long.toString(SystemClock.elapsedRealtimeNanos()))

@@ -65,7 +65,7 @@ export interface NativeLiveFrame {
 interface NativeOpticalPlugin {
   startLive(options:{sessionId:string;cameraId:string;torch:boolean;physicalIds?:string[];additionalCameraIds?:string[]}):Promise<{sessionId:string;cameraId:string}>;
   liveClock():Promise<{elapsedMs:number}>;
-  liveStatus(options:{sessionId:string}):Promise<{lenses:Array<{physicalId:string;frames:number;fps:number;gaps:number}>}>;
+  liveStatus(options:{sessionId:string}):Promise<{lenses:Array<{physicalId:string;frames:number;fps:number;gaps:number;ageMs?:number;physicalEvidence?:boolean}>}>;
   readLive(options:{sessionId:string;afterSequence:number}):Promise<{frame?:NativeLiveFrame;elapsedMs:number}>;
   stopLive(options:{sessionId:string}):Promise<void>;
   setLiveLock(options:{sessionId:string;lock:boolean}):Promise<void>;
@@ -125,19 +125,27 @@ export function decodeNativeYuv(frame:NativeLiveFrame):ImageData {
 
 export const readNativeLiveStatus = (sessionId:string) => optical.liveStatus({sessionId});
 
-/** Try all physical lenses first, then smaller groups including the preferred lens. */
+/** All unique physical groups, largest first, including nonpreferred pairs. */
 export function* physicalCameraPlans(ids: readonly string[]): Generator<string[] | undefined> {
   const unique = [...new Set(ids)];
-  const preferred = unique[0];
-  const rest = unique.slice(1);
   function* subsets(start:number, count:number, picked:string[]): Generator<string[]> {
-    if (count === 0) { yield [preferred, ...picked]; return; }
-    for (let i=start;i<=rest.length-count;i++) yield* subsets(i+1,count-1,[...picked,rest[i]]);
+    if (count === 0) { yield picked; return; }
+    for (let i=start;i<=unique.length-count;i++) yield* subsets(i+1,count-1,[...picked,unique[i]]);
   }
-  if (preferred !== undefined) {
-    for (let size=rest.length;size>=1;size--) yield* subsets(0,size,[]);
-  }
+  for(let size=unique.length;size>=1;size--) yield* subsets(0,size,[]);
   yield undefined;
+}
+
+export type LiveLensStatus={physicalId:string;frames:number;fps:number;gaps:number;ageMs?:number;physicalEvidence?:boolean};
+/** Require new frames from all requested streams over the same observation interval. */
+export function qualifiedConcurrentStreams(required:readonly string[],before:readonly LiveLensStatus[],after:readonly LiveLensStatus[],explicit:readonly string[]=[]):boolean {
+  if(!required.length||new Set(required).size!==required.length)return false;
+  return required.every(id=>{
+    const a=before.find(s=>s.physicalId===id),b=after.find(s=>s.physicalId===id);
+    return !!a&&!!b&&Number.isFinite(b.ageMs)&&b.ageMs!>=0&&b.ageMs!<=200&&
+      Number.isFinite(b.fps)&&b.fps>=8&&b.frames-a.frames>=3&&
+      (!explicit.includes(id)||b.physicalEvidence===true);
+  });
 }
 
 /** Distinct additional devices, largest groups first, including every singleton. */

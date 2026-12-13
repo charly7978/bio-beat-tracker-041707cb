@@ -17,7 +17,11 @@ export class LensPulseConsensus {
   private result:LensPulseResult={bpm:null,status:'insufficient',lenses:[]};
 
   ingest(batches:NativeLensBatch[], now:number, revision:number, settling=false):LensPulseResult {
-    if(!Number.isFinite(now))return this.result;
+    if(!Number.isFinite(now))return {bpm:null,status:'insufficient',lenses:[]};
+    if(now<this.lastEvaluation){
+      this.samples.clear();this.since=now;this.lastEvaluation=-Infinity;
+      this.result={bpm:null,status:'insufficient',lenses:[]};
+    }
     if(this.revision!==revision || settling){
       this.samples.clear();this.revision=revision;this.since=now;this.lastEvaluation=-Infinity;
       this.result={bpm:null,status:'insufficient',lenses:[]};
@@ -39,8 +43,11 @@ export class LensPulseConsensus {
       while(buffer.length && (now-buffer[0].receivedMs>12000||buffer.length>720))buffer.shift();
       this.samples.set(batch.id,buffer);
     }
-    for(const [id,buffer] of this.samples)if(!buffer.length||now-buffer[buffer.length-1].receivedMs>500)this.samples.delete(id);
-    if(now-this.lastEvaluation<500)return this.result;
+    let streamLost=false;
+    for(const [id,buffer] of this.samples)if(!buffer.length||now-buffer[buffer.length-1].receivedMs>500){
+      this.samples.delete(id);streamLost=true;
+    }
+    if(!streamLost&&now-this.lastEvaluation<500)return this.result;
     this.lastEvaluation=now;
     const lenses=[...this.samples].map(([id,buffer])=>this.analyze(id,buffer));
     const valid=lenses.filter(l=>l.bpm!==null).sort((a,b)=>b.quality-a.quality);
