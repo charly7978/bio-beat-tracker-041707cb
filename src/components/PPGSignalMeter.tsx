@@ -808,7 +808,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // puede desaparecer del encuadre y el tracker conserva el último perfil
       // fiable de este mismo stream para la salida visual.
       const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, previewNow) : null;
-      const targetMorph = silhouette?.exact && silhouette.confidence >= 0.3 ? 1 : 0;
+      const targetMorph = silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.transitionHeld) ? 1 : 0;
       const preview = previewSignalRef.current;
       const ready = p.isMonitoring && hasVideo && liveDiagnostics?.opticalSignalVerified === true
         && rafTimestamp - preview.readyAt < 500;

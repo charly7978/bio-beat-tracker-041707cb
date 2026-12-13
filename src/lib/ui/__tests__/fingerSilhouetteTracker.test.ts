@@ -221,3 +221,29 @@ describe('contorno anclado a la evidencia', () => {
     expect(observe(47, 1136)?.left[Math.floor(H / 2)]).toBeGreaterThan(before[Math.floor(H / 2)]);
   });
 });
+
+
+describe('transición visual con evidencia', () => {
+  it('mantiene brevemente el borde si la lente queda cubierta, sin declararlo exacto', () => {
+    const video = document.createElement('video');
+    Object.defineProperties(video, { srcObject: { value: {} }, readyState: { value: 2 }, videoWidth: { value: W }, videoHeight: { value: H } });
+    const tracker = new FingerSilhouetteTracker();
+    const canvas = document.createElement('canvas');
+    function observe(mask: Uint8Array, at: number) {
+      const data = new Uint8ClampedArray(W * H * 4);
+      for (let i = 0; i < mask.length; i++) data.set(mask[i] ? [200, 50, 20, 255] : [128, 128, 128, 255], i * 4);
+      publishFingerPreviewFrame(video, { data, width: W, height: H } as ImageData, at, canvas);
+      return tracker.update(video, at)!;
+    }
+    expect(observe(ellipseMask(W, H, W/2, H/2, 20, 14), 1000).exact).toBe(true);
+    const full = new Uint8Array(W * H).fill(1);
+    const held = observe(full, 1034);
+    expect(held.exact).toBe(false);
+    expect(held.transitionHeld).toBe(true);
+    expect(observe(full, 1200).transitionHeld).toBe(false);
+    expect(observe(ellipseMask(W, H, W/2, H/2, 20, 14), 1234).exact).toBe(true);
+    const empty = observe(new Uint8Array(W * H), 1268);
+    expect(empty.exact).toBe(false);
+    expect(empty.transitionHeld).toBe(false);
+  });
+});

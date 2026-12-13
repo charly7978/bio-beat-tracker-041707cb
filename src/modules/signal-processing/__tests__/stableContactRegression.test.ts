@@ -112,3 +112,21 @@ describe('historia durante adquisición inicial', () => {
     expect(internal.frameCount).toBe(60);
   });
 });
+
+
+describe('presencia óptica no equivale a señal válida', () => {
+  it('no acredita contacto cuando el flash queda abierto después de una pausa', () => {
+    const signals: ProcessedSignal[] = [];
+    const proc = new PPGSignalProcessor(s => signals.push(s));
+    proc.start();
+    for (let i = 0; i < 300; i++) {
+      const a = Math.sin(2 * Math.PI * 1.2 * i / 30);
+      proc.processFrame(makeFrame(64,64,Math.round(180+8*a),Math.round(95+5*a),Math.round(75+4*a)),1000+i*1000/30);
+    }
+    expect(signals.some(s => s.contactState === 'STABLE_CONTACT')).toBe(true);
+    for (let i = 0; i < 20; i++) proc.processFrame(makeFrame(64,64,245,245,245),11200+i*1000/30);
+    expect(signals.at(-1)?.fingerDetected).toBe(false);
+    expect(signals.at(-1)?.diagnostics?.continuity?.valid).toBe(false);
+    expect(signals.at(-1)?.filteredValue).toBe(0);
+  });
+});

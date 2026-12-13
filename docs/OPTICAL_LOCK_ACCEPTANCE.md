@@ -49,3 +49,6 @@ Migración CameraX/Camera2 y comparación MSPTD/qppg requieren pruebas separadas
 
 ### Validación aislada
 La primera corrida integral ejecutó 1092 tests (1082 OK, 10 fallos). Se conservaron los contratos de proyección y se verificó la posición real del marcador, sin reinstalar una huella decorativa duplicada. Para el test de layout de escritorio se verifica intersección en ambos ejes, no apilamiento de columnas. Las suites de almacenamiento se ejecutan con Storage de JSDOM aislado por origen y WebCrypto real de Node; sin cambios en el cifrado ni en la lógica de guardado de producción.
+
+## Ajuste fino de estabilidad y visor
+La presencia óptica confirmada se conserva sólo con evidencia actual y memoria acotada; una pausa no renueva esa evidencia. El cuadro inválido continúa excluido de estimadores. Contorno con respuesta adaptativa según movimiento coherente de filas (inspirado en 1€ filter, Casiez et al., DOI 10.1145/2207676.2208639), retención visual explícita de hasta 180 ms sin corregir posición ni recortar vídeo con datos antiguos. Huella guía +8% fija, gradiente de iluminación compartido, velos más ligeros; sin nueva captura ni desenfoque costoso. Los cambios no acreditan la lectura biométrica de crestas reales.

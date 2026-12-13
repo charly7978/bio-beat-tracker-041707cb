@@ -401,9 +401,9 @@ export const WELL_VEIL = {
   // Vídeo nítido y legible (<=0.50 para mantener contraste de onda y grilla).
   VIDEO_ALPHA: 0.49,
   // Velos más ligeros: la imagen de cámara gana protagonismo durante la colocación.
-  BODY_MAX: 0.14,
+  BODY_MAX: 0.12,
   SSS_MAX: 0.10,
-  VIGNETTE_MAX: 0.10,
+  VIGNETTE_MAX: 0.08,
   // Límite del degradado del zócalo (contraste de texto sin apagar la señal).
   SCRIM_MAX: 0.40,
   // Guía nítida y legible sobre el cristal: diana, cuadrantes y vector direccional.
@@ -510,30 +510,39 @@ function drawRidgeSet(
     glow: number;
     tint: string;
     dashed: boolean;
-    /** Contracción [0..1]: las crestas se cierran al confirmar. */
+    /** Intensidad del latido confirmado; sólo modifica iluminación. */
     contract: number;
   },
 ): void {
   const ridges = unitRidges();
-  const shrink = 1; // La referencia no cambia de tamaño con el latido.
+  const originAlpha = ctx.globalAlpha;
+  const top = projectWellUV(geo, cu, cv - OV.RIDGE_V * scale);
+  const bottom = projectWellUV(geo, cu, cv + OV.RIDGE_V * scale);
+  const light = ctx.createLinearGradient(top.x, top.y, bottom.x, bottom.y);
+  light.addColorStop(0, `rgba(${opts.tint}, 0.64)`);
+  light.addColorStop(0.33, `rgba(213, 240, 246, ${0.75 + 0.15 * clamp01Finite(opts.contract)})`);
+  light.addColorStop(0.68, `rgba(${opts.tint}, 0.90)`);
+  light.addColorStop(1, `rgba(${opts.tint}, 0.52)`);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   for (let k = 0; k < ridges.length; k++) {
     const a = clamp01Finite(opts.baseAlpha * (0.62 + 0.38 * ridgeGlow(opts.glow, k, ridges.length)));
     if (a <= 0.01) continue;
     ctx.beginPath();
-    traceRidge(ctx, geo, cu, cv, scale * shrink, ridges[k]);
+    traceRidge(ctx, geo, cu, cv, scale, ridges[k]);
     ctx.setLineDash(opts.dashed ? [5, 5] : []);
     const weight = k / Math.max(1, ridges.length - 1);
     ctx.lineWidth = opts.lineWidth * (0.70 + 0.25 * weight);
     // Doble lectura óptica: relieve fino, sin blur ni desplazamiento.
-    ctx.strokeStyle = 'rgba(4, 15, 22, 0.48)';
+    ctx.globalAlpha = originAlpha * a;
+    ctx.strokeStyle = 'rgba(4, 15, 22, 0.38)';
     ctx.lineWidth += 0.75;
     ctx.stroke();
     ctx.lineWidth -= 0.75;
-    ctx.strokeStyle = `rgba(${opts.tint}, ${a.toFixed(3)})`;
+    ctx.strokeStyle = light;
     ctx.stroke();
   }
+  ctx.globalAlpha = originAlpha;
   ctx.setLineDash([]);
 }
 
@@ -900,9 +909,9 @@ export function drawWellFingerprintGuide(
   //    Sin `shadowBlur`: el halo sobre trazos es de lo más caro del canvas 2D y
   //    este bucle compite con la captura de frames del detector de latidos.
   ctx.save();
-  drawRidgeSet(ctx, geo, view.target.u, view.target.v, 1, {
-    baseAlpha: view.targetAlpha * (searching ? 0.70 : 0.90),
-    lineWidth: OV.RIDGE_WIDTH * 0.68,
+  drawRidgeSet(ctx, geo, view.target.u, view.target.v, 1.08, {
+    baseAlpha: view.targetAlpha * (searching ? 0.76 : 0.95),
+    lineWidth: OV.RIDGE_WIDTH * 0.74,
     glow: locked ? view.lock : view.stabilizationProgress,
     tint: palette.tint,
     dashed: false,

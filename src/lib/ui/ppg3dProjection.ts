@@ -1592,7 +1592,7 @@ export function buildPreviewWellScene(
   // El contorno real sustituye al perfil genérico de forma continua: `morph`
   // mezcla ambos, así el dedo se transforma sin saltos al aparecer.
   const profile =
-    morph > 0 && silhouette?.exact && silhouette.confidence >= 0.3
+    morph > 0 && silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.transitionHeld)
       ? silhouetteFingerProfile(silhouette)
       : ANATOMICAL_PROFILE;
   const stage = clamp(anim?.stage ?? 0, 0, 1);
@@ -1807,7 +1807,8 @@ export function drawPreviewWell3D(
   //    de la lente y por dónde entra el dedo o fuga la luz.
   if (hasVideo && source) {
     // Cuando no hay un borde verificable, conservar el encuadre óptico entero.
-    const showFullOpticalField = profile.cacheKey === 'anatomical';
+    // El contorno retenido es referencia temporal, no evidencia para recortar vídeo.
+    const showFullOpticalField = profile.cacheKey === 'anatomical' || resolved.silhouette?.transitionHeld === true;
     ctx.save();
     if (showFullOpticalField) {
       const { nearLeft, nearRight, farRight, farLeft } = geo.quad;
@@ -1889,8 +1890,9 @@ export function drawPreviewWell3D(
   const pulseMod = beatPulse;
   ctx.save();
   traceFinger();
-  const rimMidAlpha = (isOptimal ? 0.55 : 0.35) * frameAlpha * (0.88 + 0.12 * pulseMod);
-  const rimGrad = cachedGradient(state, `rb|${Math.round(farY)}|${Math.round(nearY)}|${tint}|${accent}|${Math.round(frameAlpha * 100)}|${Math.round(pulseMod * 50)}`, () => {
+  const rimConfidence = resolved.silhouette?.transitionHeld ? 0.45 : 1;
+  const rimMidAlpha = (isOptimal ? 0.55 : 0.35) * frameAlpha * (0.88 + 0.12 * pulseMod) * rimConfidence;
+  const rimGrad = cachedGradient(state, `rb|${Math.round(farY)}|${Math.round(nearY)}|${tint}|${accent}|${Math.round(frameAlpha * 100)}|${Math.round(pulseMod * 50)}|${rimConfidence}`, () => {
     const g = ctx.createLinearGradient(0, farY, 0, nearY);
     g.addColorStop(0, `rgba(${tint}, ${(0.30 * frameAlpha).toFixed(3)})`);
     g.addColorStop(0.5, `rgba(${accent}, ${rimMidAlpha.toFixed(3)})`);

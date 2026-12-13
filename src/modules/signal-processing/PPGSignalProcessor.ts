@@ -469,7 +469,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
             this.beginAnalysisEpoch();
             this.epochBegunAtMs = timestamp;
             this.cadence.breakSegment();
-            this.lastOpticalContactMs = timestamp;
+            // La pausa no acredita contacto: sólo un cuadro observado puede renovarlo.
           } else {
             if (this.contactState !== 'NO_CONTACT') log.warn(`CORTE LONG_PAUSE ${gapMs.toFixed(0)}ms: reinicio completo`);
             this.reset();
@@ -644,13 +644,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     );
     this.lastEnsembleScore = fingerEnsemble.ensembleScore;
     const liveFinger = this.isLiveFingerFrame(roi);
+    const opticalHold = this.shouldHoldFingerContinuity(roi, timestamp);
 
     if (this.contactState !== 'NO_CONTACT' && !liveFinger) {
-      if (this.shouldHoldFingerContinuity(roi, timestamp)) {
-        // Dedo aún presente ópticamente: conservar filtros/adquisición, pero
-        // fingerUi permanece falso mientras liveFinger sea falso.
+      if (opticalHold) {
+        // La presencia física y la calidad cardíaca no son la misma decisión.
+        // No derribar el contacto ya confirmado por una observación transitoria.
         this.liveFingerMissStreak = 0;
-        this.contactState = 'UNSTABLE_CONTACT';
       } else {
         this.liveFingerMissStreak++;
         const grace = this.cameraHints.liveFingerMissGrace;
@@ -722,7 +722,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.onSignalReady({
         timestamp,
         rawValue: 0, filteredValue: 0, quality: 0,
-        fingerDetected: true, contactState: this.contactState,
+        fingerDetected: this.fingerDetected && (liveFinger || opticalHold), contactState: this.contactState,
         motionArtifact,
         roi: this.signalRoiFromMetrics(roi),
         perfusionIndex: this.cachedPI,
@@ -745,7 +745,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         this.stepAcquisition(false);
       }
       this.onSignalReady({ timestamp, rawValue: 0, filteredValue: 0, displayValue: 0, quality: 0,
-        fingerDetected: opticallyRecoverable, contactState: opticallyRecoverable ? 'UNSTABLE_CONTACT' : this.contactState, motionArtifact,
+        fingerDetected: this.fingerDetected && (liveFinger || opticalHold), contactState: this.contactState, motionArtifact,
         roi: this.signalRoiFromMetrics(roi), perfusionIndex: 0,
         rawRed: roi.rawRed, rawGreen: roi.rawGreen, rawBlue: roi.rawBlue,
         diagnostics: this.buildFingerDiagnostics(roi, 'NO_VALID_SIGNAL') });
@@ -1078,7 +1078,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       spo2Channels: signalPathActive && splitOut ? splitOut.spo2 : undefined,
       placementMode: this.placementMode,
       quality: displayQuality,
-      fingerDetected: fingerUi,
+      // Retener sólo la presencia óptica cuando la vía de señal está cerrada.
+      // No ampliar la autorización de muestras que antes exigía fingerUi.
+      fingerDetected: fingerUi || (!signalPathActive && this.fingerDetected && opticalHold),
       contactState: this.contactState,
       motionArtifact,
       roi: this.signalRoiFromMetrics(roi),
@@ -1275,9 +1277,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.stableContactCount = Math.max(0, this.stableContactCount - (hints.constrained ? 1 : 2));
 
       const rawSnap = this.rawRgbSnapshotFromRoi(roi);
-      const smoothSnap = this.rgbSnapshotFromSmoothed();
-      const flashOpen =
-        isOpenFlashWithoutContact(rawSnap) || isOpenFlashWithoutContact(smoothSnap);
+      // El veto inmediato pertenece al cuadro actual. La EMA puede contener
+      // luz de la escena anterior y no acredita que el dedo se haya retirado.
+      const flashOpen = isOpenFlashWithoutContact(rawSnap);
 
       if (flashOpen) {
         this.setNoContact(true);
@@ -1465,7 +1467,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const spatial = this.fingerSpatial(roi);
     const F = VITAL_THRESHOLDS.FINGER;
 
-    if (isOpenFlashWithoutContact(raw) || isOpenFlashWithoutContact(smoothed)) return false;
+    if (isOpenFlashWithoutContact(raw)) return false;
+    if (isOpenFlashWithoutContact(smoothed) && !this.fingerDetected) return false;
     if (this.cardiacModeReading?.proven === true) return true;
 
     if (this.fingerDetected) {

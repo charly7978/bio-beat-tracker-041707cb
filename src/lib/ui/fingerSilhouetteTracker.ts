@@ -35,6 +35,8 @@ export const SILHOUETTE_MIN_INTERVAL_MS = 30;
 export const SILHOUETTE_SMOOTH_TAU_MS = 70;
 /** Si no hay silueta válida durante este tiempo, el siguiente frame válido arranca de cero. */
 const SILHOUETTE_HOLD_MS = 520;
+/** Memoria visual breve, nunca una nueva observación de borde. */
+const SILHOUETTE_TRANSITION_MS = 180;
 
 interface PreviewFrame {
   source: MediaProvider;
@@ -121,6 +123,8 @@ export interface FingerSilhouette {
   readonly exact: boolean;
   /** Último contorno visible de este contacto, conservado mientras la lente queda cubierta. */
   readonly retained?: boolean;
+  /** Borde anterior visible sólo para evitar saltos de presentación; no sirve para corregir la posición. */
+  readonly transitionHeld?: boolean;
   /** Límites horizontales del tejido [0..1]. */
   readonly uLeft: number;
   readonly uRight: number;
@@ -398,6 +402,7 @@ interface MutableSilhouette {
   confidence: number;
   exact: boolean;
   retained: boolean;
+  transitionHeld: boolean;
   uLeft: number;
   uRight: number;
   revision: number;
@@ -430,6 +435,7 @@ export class FingerSilhouetteTracker {
   private observedBottom = 1;
   private previousExact = false;
   private previousRetained = false;
+  private previousTransitionHeld = false;
   private initialized = false;
   private lastUpdate = Number.NEGATIVE_INFINITY;
   private lastFrameAt = Number.NEGATIVE_INFINITY;
@@ -457,6 +463,7 @@ export class FingerSilhouetteTracker {
       confidence: 0,
       exact: false,
       retained: false,
+      transitionHeld: false,
       uLeft: 0.5,
       uRight: 0.5,
       revision: 0,
@@ -473,6 +480,7 @@ export class FingerSilhouetteTracker {
     this.silhouette.size = 0;
     this.previousExact = false;
     this.previousRetained = false;
+    this.previousTransitionHeld = false;
     // Evita que una nueva cámara pueda reutilizar por accidente una Path2D de
     // la sesión anterior que tuviera la misma revisión numérica.
     this.revision++;
@@ -514,6 +522,8 @@ export class FingerSilhouetteTracker {
       this.initialized = false;
       this.lastExactAt = Number.NEGATIVE_INFINITY;
       this.silhouette.size = 0;
+      this.previousExact = this.previousRetained = this.previousTransitionHeld = false;
+      this.revision++;
     }
     const frame = previewFrames.get(source);
     if (!frame || frame.source !== sourceObject || nowMs - frame.timestamp > SILHOUETTE_HOLD_MS) {
@@ -522,6 +532,11 @@ export class FingerSilhouetteTracker {
     }
     const elapsed = frame.timestamp - this.lastUpdate;
     if (frame.timestamp === this.lastFrameAt || (!frame.canvas && elapsed < this.minIntervalMs)) {
+      if (this.silhouette.transitionHeld && nowMs - this.lastExactAt > SILHOUETTE_TRANSITION_MS) {
+        this.silhouette.transitionHeld = false;
+        this.previousTransitionHeld = false;
+        this.silhouette.revision = ++this.revision;
+      }
       return this.silhouette.size > 0 ? this.silhouette : null;
     }
     this.lastUpdate = frame.timestamp;
@@ -548,7 +563,21 @@ export class FingerSilhouetteTracker {
     const analysis = analyzeSilhouetteMask(this.mask, width, height, scratch);
 
     const dt = Number.isFinite(elapsed) ? clamp(elapsed, 1, 1000) : 16;
-    const a = 1 - Math.exp(-dt / this.smoothTauMs);
+    // Respuesta adaptativa inspirada en 1€: un desplazamiento coherente de
+    // varias filas reduce el retardo; ruido local de borde mantiene el filtro.
+    let displacement = 0;
+    let support = 0;
+    if (this.initialized && analysis.exact) {
+      for (let i = 0; i < height; i++) {
+        if (analysis.right[i] - analysis.left[i] <= SILHOUETTE_MIN_ROW_WIDTH ||
+            this.smoothRight[i] - this.smoothLeft[i] <= SILHOUETTE_MIN_ROW_WIDTH) continue;
+        displacement += (analysis.left[i] + analysis.right[i] - this.smoothLeft[i] - this.smoothRight[i]) * 0.5;
+        support++;
+      }
+    }
+    const speed = support ? Math.abs(displacement / support) / Math.max(0.016, dt / 1000) : 0;
+    const tau = this.smoothTauMs / (1 + 2 * Math.min(1, speed));
+    const a = 1 - Math.exp(-dt / tau);
 
     const retained = this.initialized && analysis.coverage > MAX_COVERAGE;
     let geometryChanged = false;
@@ -596,9 +625,15 @@ export class FingerSilhouetteTracker {
     }
 
     const exact = analysis.exact && analysis.confidence >= 0.3 && this.initialized;
-    if (geometryChanged || exact !== this.previousExact || retained !== this.previousRetained) this.revision++;
+    // Nunca retener una escena vacía. El perfil anterior sólo se conserva
+    // brevemente si aún se observa tejido y falta precisión del borde.
+    const transitionHeld = !exact && this.initialized && analysis.coverage >= MIN_COVERAGE &&
+      frame.timestamp - this.lastExactAt <= SILHOUETTE_TRANSITION_MS;
+    if (geometryChanged || exact !== this.previousExact || retained !== this.previousRetained ||
+        transitionHeld !== this.previousTransitionHeld) this.revision++;
     this.previousExact = exact;
     this.previousRetained = retained;
+    this.previousTransitionHeld = transitionHeld;
     const sil = this.silhouette;
     sil.left = this.smoothLeft;
     sil.right = this.smoothRight;
@@ -622,7 +657,8 @@ export class FingerSilhouetteTracker {
     sil.confidence = analysis.confidence;
     sil.exact = exact;
     sil.retained = retained;
-    if (!retained) {
+    sil.transitionHeld = transitionHeld;
+    if (!retained && !transitionHeld) {
       sil.uLeft = analysis.uLeft;
       sil.uRight = analysis.uRight;
     }
