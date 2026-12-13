@@ -59,6 +59,12 @@ export function AcquisitionLabPanel({ isMonitoring, isRecording, completed, onSt
   useEffect(() => { if (isMonitoring && hasNativeOptical()) void cancelNativeOptical().catch(() => undefined); }, [isMonitoring]);
   const nativeAvailable = hasNativeOptical();
   const selectedCamera = inventory?.cameras.find(c=>c.id===cameraId);
+  const availablePhysicalIds = selectedCamera?.physicalCameras?.filter(c=>!('unavailable' in c)).map(c=>c.id) ?? [];
+  const testCamera = (group = false) => {
+    setNativeBusy(true); setNativeError(''); setNativeResult(null);
+    void probeNativeOptical(cameraId,torch,group ? undefined : physicalId || undefined,group ? availablePhysicalIds : undefined)
+      .then(result=>{if(alive.current)setNativeResult(result);}).catch(e=>{if(alive.current)setNativeError(String(e));}).finally(()=>{if(alive.current)setNativeBusy(false);});
+  };
   const afterCamera = completed?.firstSignal && completed.cameraReadyMs !== undefined
     ? Math.max(0, completed.firstSignal.atMs - completed.cameraReadyMs) : undefined;
 
@@ -120,7 +126,7 @@ export function AcquisitionLabPanel({ isMonitoring, isRecording, completed, onSt
       </div>
       {nativeAvailable && <div className="acquisition-lab-result">
         <p><strong>Camera2 · prueba nativa</strong></p>
-        <p>Prueba de tres segundos de una cámara a la vez. Sin estimaciones clínicas ni almacenamiento de imágenes.</p>
+        <p>Prueba de tres segundos: lente individual o grupo físico en una única sesión Camera2. Sin estimaciones clínicas ni almacenamiento de imágenes.</p>
         <button type="button" className="acquisition-lab-export" disabled={isMonitoring || nativeBusy} onClick={() => {
           setNativeError(''); setNativeBusy(true);
           void readNativeOpticalInventory().then(result => { if (!alive.current) return; setInventory(result); setCameraId(result.cameras.find(c => c.facing === 1 && c.flash)?.id ?? result.cameras[0]?.id ?? ''); setPhysicalId(''); setTorch(false); }).catch(e => { if (alive.current) setNativeError(String(e)); }).finally(() => { if (alive.current) setNativeBusy(false); });
@@ -130,14 +136,12 @@ export function AcquisitionLabPanel({ isMonitoring, isRecording, completed, onSt
           <label>Cámara <select aria-label="Cámara nativa" value={cameraId} disabled={isMonitoring || nativeBusy} onChange={e => {setCameraId(e.target.value);setPhysicalId('');setTorch(false);setNativeResult(null);}}>{inventory.cameras.map(c => <option key={c.id} value={c.id}>ID {c.id} · {c.facing === 1 ? 'trasera' : 'frontal/otra'}</option>)}</select></label>
           {selectedCamera?.physicalCameras?.length ? <label>Lente física <select aria-label="Lente física" value={physicalId} disabled={isMonitoring || nativeBusy} onChange={e=>{setPhysicalId(e.target.value);setNativeResult(null);}}><option value="">Selección lógica automática</option>{selectedCamera.physicalCameras.map(c=><option key={c.id} value={c.id} disabled={'unavailable' in c}>ID {c.id}{'unavailable' in c ? ' · no expuesta' : ` · ${c.focalLengths?.join('/') || '—'} mm`}</option>)}</select></label> : null}
           <label><input type="checkbox" checked={torch} disabled={isMonitoring || nativeBusy || !inventory.cameras.find(c=>c.id===cameraId)?.flash} onChange={e=>setTorch(e.target.checked)}/> Flash durante la prueba</label>
-          <button type="button" className="acquisition-lab-export" disabled={isMonitoring || nativeBusy || !cameraId} onClick={() => {
-            setNativeBusy(true); setNativeError(''); setNativeResult(null);
-            void probeNativeOptical(cameraId,torch,physicalId || undefined).then(result=>{if(alive.current)setNativeResult(result);}).catch(e=>{if(alive.current)setNativeError(String(e));}).finally(()=>{if(alive.current)setNativeBusy(false);});
-          }}>Probar adquisición nativa</button>
+          <button type="button" className="acquisition-lab-export" disabled={isMonitoring || nativeBusy || !cameraId} onClick={() => testCamera()}>Probar adquisición nativa</button>
+          {availablePhysicalIds.length >= 2 && availablePhysicalIds.length <= 3 && <button type="button" className="acquisition-lab-export" disabled={isMonitoring || nativeBusy} onClick={()=>testCamera(true)}>Probar {availablePhysicalIds.length} lentes simultáneas</button>}
         </>}
         {nativeBusy && <p role="status">Consultando el hardware…</p>}
         {nativeError && <p role="alert">{nativeError}</p>}
-        {nativeResult && <><p role="status">{nativeResult.reason === 'complete' ? 'Prueba terminada' : `Prueba interrumpida: ${nativeResult.reason}`} · {nativeResult.frameCount} cuadros · {seconds.format(nativeResult.fpsMeasured)} FPS · {nativeResult.confirmedLockFrames} cuadros con bloqueo confirmado. {nativeResult.matchedMetadataFrames ?? 0} cuadros con metadatos del sensor coincidentes.</p><button type="button" className="acquisition-lab-export" onClick={()=>{try{download(nativeResult);setExportError(false);}catch{setExportError(true);}}}>Exportar prueba Camera2</button></>}
+        {nativeResult && <><p role="status">{nativeResult.reason === 'complete' ? 'Prueba terminada' : `Prueba interrumpida: ${nativeResult.reason}`} · {nativeResult.frameCount} cuadros · {seconds.format(nativeResult.fpsMeasured)} FPS · {nativeResult.confirmedLockFrames} cuadros con bloqueo confirmado. {nativeResult.matchedMetadataFrames ?? 0} cuadros con metadatos del sensor coincidentes.</p>{(nativeResult.streams?.length ?? 0)>1 && <dl>{nativeResult.streams?.map((stream,i)=><div key={stream.physicalId ?? i}><dt>Lente {stream.physicalId ?? 'lógica'}</dt><dd>{stream.frameCount} cuadros · {seconds.format(stream.fpsMeasured)} FPS · {stream.matchedMetadataFrames ?? 0} metadatos coincidentes</dd></div>)}</dl>}<button type="button" className="acquisition-lab-export" onClick={()=>{try{download(nativeResult);setExportError(false);}catch{setExportError(true);}}}>Exportar prueba Camera2</button></>}
       </div>}
       {exportError && <p className="acquisition-lab-help" role="alert">El navegador no pudo descargar el archivo.</p>}
       {completed && !isRecording && (

@@ -29,6 +29,8 @@ export interface NativeOpticalProbe {
   physicalId?: string;
   observedPhysicalIds?: string[];
   matchedMetadataFrames?: number;
+  syncType?: number;
+  streams?: Array<Pick<NativeOpticalProbe,'physicalId'|'frameCount'|'fpsMeasured'|'gapsOver100Ms'|'matchedMetadataFrames'|'confirmedLockFrames'|'frames'>>;
   reason: string;
   frameCount: number;
   fpsMeasured: number;
@@ -47,7 +49,7 @@ export interface NativeMotionBatch {
 }
 interface NativeOpticalPlugin {
   inventory(): Promise<NativeOpticalInventory>;
-  probe(options:{cameraId:string;torch:boolean;physicalId?:string}):Promise<NativeOpticalProbe>;
+  probe(options:{cameraId:string;torch:boolean;physicalId?:string;physicalIds?:string[]}):Promise<NativeOpticalProbe>;
   cancel():Promise<void>;
   startMotion(options:{sessionId:string}):Promise<{sessionId:string;sensorTypes:number[]}>;
   readMotion(options:{sessionId:string}):Promise<NativeMotionBatch>;
@@ -56,8 +58,8 @@ interface NativeOpticalPlugin {
 const optical = registerPlugin<NativeOpticalPlugin>('NativeOptical');
 export const hasNativeOptical = () => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('NativeOptical');
 export const readNativeOpticalInventory = () => optical.inventory();
-export const probeNativeOptical = async (cameraId:string,torch:boolean,physicalId?:string) => {
-  const result = await optical.probe({cameraId,torch,physicalId});
+export const probeNativeOptical = async (cameraId:string,torch:boolean,physicalId?:string,physicalIds?:string[]) => {
+  const result = await optical.probe({cameraId,torch,physicalId,physicalIds});
   await cancelNativeOptical(); // wait for actual HAL close before a subsequent lens
   return result;
 };

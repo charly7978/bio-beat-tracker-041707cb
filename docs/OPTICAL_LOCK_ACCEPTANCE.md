@@ -97,3 +97,6 @@ El selector nativo distingue cámaras públicas y lentes miembros de la cámara 
 
 ## APK compilado en el propio TCL
 `scripts/build-android-termux.sh` comprueba ARM64, herramientas, SDK 36, árbol versionado limpio y AAPT2; ejecuta los controles y la compilación local, verifica la firma y calcula SHA-256. La opción `--install` sólo actualiza el T803E autorizado mediante `adb install -r`; nunca desinstala ni elimina datos ante diferencias de firma. No se garantiza que el AAPT2 local sea compatible con AGP 8.13.0: sólo un build exitoso lo demuestra. No se ejecuta ningún APK automáticamente en GitHub.
+
+## Calificación simultánea de lentes
+Una única sesión Camera2 puede solicitar 2–3 salidas físicas YUV del mismo dispositivo lógico (cuando las expone el HAL). No se abren cámaras adicionales independientes; el driver debe aceptar la configuración y cada lente debe entregar sus propios cuadros y metadatos. La misma clase procesa lente única y grupos; los buffers y las métricas se conservan separados. La prueba no certifica sincronía por el mero hecho de abrir una sesión y no mezcla señales fisiológicas. Continúa limitada a tres segundos, cancelación y protección térmica. La captura continua y la integración con el DSP todavía necesitan validación en Android. El lector biométrico no proporciona datos crudos accesibles por la API pública.
