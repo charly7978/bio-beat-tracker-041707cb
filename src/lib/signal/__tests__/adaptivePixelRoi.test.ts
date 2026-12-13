@@ -567,6 +567,8 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
       expect(seeded.spatialObservation.matchedPixels).toBe(0);
       expect(seeded.centroidX).toBeLessThan(previous.centroidX);
       expect(seeded.centroidY).toBeGreaterThan(previous.centroidY);
+      expect(seeded.placementCentroidX).toBeCloseTo(previous.placementCentroidX, 6);
+      expect(seeded.placementCentroidY).toBeCloseTo(previous.placementCentroidY, 6);
     });
   });
 });

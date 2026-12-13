@@ -64,6 +64,8 @@ export interface AdaptivePixelRoiFrame {
   roiH: number;
   centroidX: number;
   centroidY: number;
+  placementCentroidX: number;
+  placementCentroidY: number;
   trackedX: number;
   trackedY: number;
   centroidMotion: number;
@@ -699,9 +701,11 @@ export class AdaptivePixelRoi {
       meanLuma,
       fullDarkRatio,
       roiX, roiY, roiW, roiH,
-      // Placement is a full-frame measurement; ROI tracking above retains its own centre.
-      centroidX: fullTissueCount >= 4 ? fullSumX / fullTissueCount / width : effectiveCentroidX,
-      centroidY: fullTissueCount >= 4 ? fullSumY / fullTissueCount / height : effectiveCentroidY,
+      centroidX: effectiveCentroidX,
+      centroidY: effectiveCentroidY,
+      // Placement and adaptive extraction have different coordinate semantics.
+      placementCentroidX: fullTissueCount >= 4 ? fullSumX / fullTissueCount / width : effectiveCentroidX,
+      placementCentroidY: fullTissueCount >= 4 ? fullSumY / fullTissueCount / height : effectiveCentroidY,
       trackedX: this.trackedX, trackedY: this.trackedY,
       centroidMotion: clamp(shiftPx / Math.max(1, scanSide * 0.15), 0, 1),
       maskCorrelation: correlation, displacementPenalty: this.penaltyEma,
