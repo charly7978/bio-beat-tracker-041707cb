@@ -157,3 +157,36 @@ export function* additionalCameraPlans(ids: readonly string[]): Generator<string
   }
   for(let size=unique.length;size>=0;size--)yield* subsets(0,size,[]);
 }
+
+export interface ConcurrentOpticalPlan {
+  cameraId:string;
+  physicalIds?:string[];
+  additionalIds:string[];
+  requiredIds:string[];
+}
+
+/** Enumerate across all flash-capable primary cameras, then rank globally.
+ * A logical camera's own physical members are never opened as extra devices.
+ * Cardinality is only a trial priority, never evidence of actual concurrency.
+ */
+export function concurrentOpticalPlans(cameras:readonly NativeCamera[]):ConcurrentOpticalPlan[] {
+  const unique=[...new Map(cameras.map(c=>[c.id,c])).values()];
+  const focal=(c:NativeCamera)=>Math.max(0,...(c.focalLengths??[]));
+  const rear=unique.filter(c=>c.facing===1&&c.flash).sort((a,b)=>
+    (b.physicalIds?.length??0)-(a.physicalIds?.length??0)||focal(b)-focal(a));
+  const plans:ConcurrentOpticalPlan[]=[];
+  for(const candidate of rear){
+    const group=(candidate.physicalCameras??[])
+      .filter((p):p is NativeCamera=>!('unavailable' in p))
+      .sort((a,b)=>focal(b)-focal(a)).map(p=>p.id);
+    const excluded=new Set([candidate.id,...(candidate.physicalIds??[]),...group]);
+    const extras=unique.filter(c=>!excluded.has(c.id)&&!c.physicalIds?.length&&
+      (c.facing===1||c.facing===0)).map(c=>c.id);
+    for(const physicalIds of physicalCameraPlans(group))
+      for(const additionalIds of additionalCameraPlans(extras))
+        plans.push({cameraId:candidate.id,physicalIds,additionalIds,
+          requiredIds:[...(physicalIds??[candidate.id]),...additionalIds]});
+  }
+  return plans.sort((a,b)=>b.requiredIds.length-a.requiredIds.length||
+    (b.physicalIds?.length??0)-(a.physicalIds?.length??0));
+}

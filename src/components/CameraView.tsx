@@ -9,7 +9,7 @@ import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/dev
 import type { CameraCaptureState } from '@/types/measurements';
 import { ConstraintLedger, deriveSupportFlags, type CameraPhase } from '@/lib/device/constraintLedger';
 import { selectTorchCapableStream, type TorchLensSelection } from '@/lib/device/torchLensSelection';
-import { hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive, stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus, physicalCameraPlans, additionalCameraPlans, qualifiedConcurrentStreams } from '@/lib/device/nativeOptical';
+import { hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive, stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus, concurrentOpticalPlans, qualifiedConcurrentStreams } from '@/lib/device/nativeOptical';
 import { LensPulseConsensus } from '@/lib/device/lensPulseConsensus';
 import { estimateNativeMotionClock } from '@/lib/device/nativeMotionClock';
 
@@ -478,11 +478,8 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         if (hasNativeOptical()) {
           const inventory=await readNativeOpticalInventory();
           if(!ownsCamera())return;
-          const rear=inventory.cameras.filter(c=>c.facing===1&&c.flash).sort((a,b)=>{
-            const group=(c:typeof a)=>c.physicalCameras?.filter(p=>!('unavailable' in p)).length??0;
-            return group(b)-group(a)||Math.max(...(b.focalLengths??[0]))-Math.max(...(a.focalLengths??[0]));
-          });
-          if(!rear.length)throw new Error('No hay cámara trasera Camera2 con flash');
+          const plans=concurrentOpticalPlans(inventory.cameras);
+          if(!plans.length)throw new Error('No hay cámara trasera Camera2 con flash');
           const token='live-'+generation+'-'+performance.now();
           nativeTokenRef.current=token;
           nativeStateRef.current={revision:0,settling:true,streamGeneration:generation};
@@ -490,37 +487,27 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           // Each exposed rear camera is a fallback candidate, never an invented concurrent stream.
           let opened=false;
           const failures:string[]=[];
-          for(const candidate of rear){
-            const group=(candidate.physicalCameras??[]).filter(c=>!('unavailable' in c)).sort((a,b)=>Math.max(...('focalLengths' in b?b.focalLengths??[0]:[0]))-Math.max(...('focalLengths' in a?a.focalLengths??[0]:[0]))).map(c=>c.id);
-            const configurations=physicalCameraPlans(group);
-            for(const ids of configurations){
-              const excluded=new Set([candidate.id,...(ids??[]),...(candidate.physicalIds??[])]);
-              const extras=inventory.cameras.filter(c=>!excluded.has(c.id)&&!(c.physicalIds?.length)&&(c.facing===1||c.facing===0)).map(c=>c.id);
-              const plans=additionalCameraPlans(extras);
-              for(const additional of plans){
-              if(!ownsCamera()){await stopNativeLive(token);return;}
-              try {
-                await startNativeLive(token,candidate.id,ids,additional);
-                const required=[...(ids??[candidate.id]),...additional];
-                const deadline=performance.now()+3000;
-                let previousStatus=await readNativeLiveStatus(token);
-                while(ownsCamera()&&performance.now()<deadline){
-                  await new Promise<void>(resolve=>window.setTimeout(resolve,450));
-                  if(!ownsCamera())break;
-                  const status=await readNativeLiveStatus(token);
-                  if(qualifiedConcurrentStreams(required,previousStatus.lenses,status.lenses,ids??[])){
-                    opened=true;break;
-                  }
-                  previousStatus=status;
+          for(const plan of plans){
+            if(!ownsCamera()){await stopNativeLive(token);return;}
+            try {
+              await startNativeLive(token,plan.cameraId,plan.physicalIds,plan.additionalIds);
+              const deadline=performance.now()+3000;
+              let previousStatus=await readNativeLiveStatus(token);
+              while(ownsCamera()&&performance.now()<deadline){
+                await new Promise<void>(resolve=>window.setTimeout(resolve,450));
+                if(!ownsCamera())break;
+                const status=await readNativeLiveStatus(token);
+                if(qualifiedConcurrentStreams(plan.requiredIds,previousStatus.lenses,status.lenses,plan.physicalIds??[])){
+                  opened=true;break;
                 }
-                if(!opened)throw new Error('No se confirmó la captura de todas las lentes solicitadas');
-                break;
+                previousStatus=status;
               }
-              catch(error){failures.push(candidate.id+': '+String(error));await stopNativeLive(token);}
-              }
-              if(opened)break;
+              if(!opened)throw new Error('No se confirmó la captura de todas las lentes solicitadas');
+              break;
+            }catch(error){
+              failures.push(plan.cameraId+' ['+plan.requiredIds.join(',')+']: '+String(error));
+              await stopNativeLive(token);
             }
-            if(opened)break;
           }
           if(!opened)throw new Error('Ninguna cámara trasera abrió: '+failures.join('; '));
           if(!ownsCamera()){await stopNativeLive(token);return;}
