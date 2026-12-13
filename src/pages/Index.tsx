@@ -9,7 +9,6 @@ import { useHealthAnalysis } from "@/hooks/useHealthAnalysis";
 import { useFrameLoop } from "@/hooks/useFrameLoop";
 import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
-import { useLiveVitalAlerts } from "@/hooks/useLiveVitalAlerts";
 import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
 import { useAcquisitionLab } from "@/hooks/useAcquisitionLab";
@@ -111,7 +110,7 @@ const Index = () => {
   } = useVitalSignsProcessor();
   
   const { saveMeasurement } = useSaveMeasurement();
-  const { analysis, isAnalyzing, analyzeVitals, analyzeAlert, clearAnalysis } = useHealthAnalysis();
+  const { analysis, isAnalyzing, analyzeVitals, clearAnalysis } = useHealthAnalysis();
 
   const lab = useAcquisitionLab();
   const {

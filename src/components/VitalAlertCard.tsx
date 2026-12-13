@@ -13,7 +13,6 @@ function formatReading(reading: LiveVitalAlert['readings'][number]): string {
 }
 
 export function VitalAlertCard({ alert, advice, isAnalyzing }: VitalAlertCardProps) {
-  const urgent = alert.level === 'URGENT_MEDICAL_EVALUATION' || alert.level === 'EMERGENCY_SERVICES';
   return (
     <div className="monitor-vital-alert" role="alert" aria-live="assertive" aria-atomic="true">
       <div className="monitor-vital-alert-heading">

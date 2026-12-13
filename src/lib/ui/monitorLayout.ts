@@ -5,7 +5,6 @@ export const MONITOR_ACTIONS_H = 64;
 /** Altura real de una fila de controles DOM (botones de 44 px + borde). */
 export const MONITOR_CONTROL_ROW_H = 46;
 const MONITOR_FEEDBACK_H = 46;
-const MONITOR_ALERT_FEEDBACK_H = 108;
 export function monitorActionsTop(height: number, safeBottom: number): number {
   return height - (MONITOR_ACTIONS_H + safeBottom);
 }
@@ -23,7 +22,7 @@ export function hasInlineMonitorControls(width: number, height: number): boolean
  * sobra. Antes las lecturas y los controles flotaban sobre la grilla y tapaban la
  * escala, las crestas y el canal de derivadas.
  */
-export function computeMonitorLayout(width: number, height: number, safeBottom = 0, focus = false, copilot = false, vitalAlert = false): PpgLayout {
+export function computeMonitorLayout(width: number, height: number, safeBottom = 0, focus = false, copilot = false, _vitalAlert = false): PpgLayout {
   const wide = width >= 1024 && height >= 600;
   const short = height < 650;
   const landscape = hasInlineMonitorControls(width, height);
