@@ -1,6 +1,9 @@
 {
-  "buildCommand": "npm run typecheck && npm run build",
+  "buildCommand": "npm run check:all",
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }
