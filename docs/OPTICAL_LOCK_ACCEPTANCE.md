@@ -46,3 +46,6 @@ Migración CameraX/Camera2 y comparación MSPTD/qppg requieren pruebas separadas
 - Inicio de cámara bajo la sesión vigente, sin listener canplay que sobreviva al cierre. Los datos rechazados no alimentan estimadores.
 
 - El panel experimental de alertas y su hook, previamente desconectados, se conservan sin activarlos en la medición ni añadir llamadas a servicios; se prueban como unidad integrada y se impide que respuestas asíncronas de otra sesión reaparezcan.
+
+### Validación aislada
+La primera corrida integral ejecutó 1092 tests (1082 OK, 10 fallos). Se conservaron los contratos de proyección y se verificó la posición real del marcador, sin reinstalar una huella decorativa duplicada. Para el test de layout de escritorio se verifica intersección en ambos ejes, no apilamiento de columnas. Las suites de almacenamiento se ejecutan con Storage de JSDOM aislado por origen y WebCrypto real de Node; sin cambios en el cifrado ni en la lógica de guardado de producción.

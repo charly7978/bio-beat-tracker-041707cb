@@ -1,10 +1,15 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createBrowserStorageHarness } from '@/lib/__tests__/browserStorageHarness';
 import { appendLocalMeasurement, decryptLocalMeasurements } from '../useSaveMeasurement';
 
 const STORAGE_KEY = 'local_measurements';
 
 describe('decryptLocalMeasurements', () => {
+  let dispose: () => void;
+  let originalLocks: PropertyDescriptor | undefined;
   beforeEach(() => {
+    dispose = createBrowserStorageHarness();
+    originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
     localStorage.clear();
     Object.defineProperty(navigator, 'locks', {
       configurable: true,
@@ -12,6 +17,12 @@ describe('decryptLocalMeasurements', () => {
         request: async (_name: string, operation: () => Promise<unknown>) => operation(),
       },
     });
+  });
+
+  afterEach(() => {
+    if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
+    else Reflect.deleteProperty(navigator, 'locks');
+    dispose();
   });
 
   it('preserves readable legacy arrays stored as plain JSON', async () => {

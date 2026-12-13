@@ -170,7 +170,12 @@ describe('copiloto en su banda reservada', () => {
       expect(feedback).toBeDefined();
       expect(feedback.y + feedback.h).toBeLessThanOrEqual(layout.plot.y);
       expect(feedback.x + feedback.w).toBeLessThanOrEqual(w);
-      expect(feedback.y).toBeGreaterThanOrEqual(layout.metrics.y + layout.metrics.h);
+      // En escritorio las métricas viven en otra columna. El contrato es
+      // no intersección en 2D, no necesariamente apilamiento vertical.
+      const metrics = layout.metrics;
+      const overlapX = feedback.x < metrics.x + metrics.w && metrics.x < feedback.x + feedback.w;
+      const overlapY = feedback.y < metrics.y + metrics.h && metrics.y < feedback.y + feedback.h;
+      expect(overlapX && overlapY).toBe(false);
       expect(layout.plot.y + layout.plot.h).toBeLessThanOrEqual(monitorActionsTop(h, 24));
     }
   });
