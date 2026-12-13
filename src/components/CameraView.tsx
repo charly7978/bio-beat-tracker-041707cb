@@ -487,6 +487,17 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           if(!ownsCamera())return;
           const plans=concurrentOpticalPlans(inventory.cameras);
           if(!plans.length)throw new Error('No hay cámara trasera Camera2 con flash');
+          // Measure the bridge before the capture thread and WebView compete for
+          // CPU. Opening multiple streams can temporarily delay plugin replies.
+          let clock:ReturnType<typeof estimateNativeMotionClock>=null;
+          for(let i=0;i<8;i++){
+            if(!ownsCamera())return;
+            const before=performance.now(), time=await nativeLiveClock();
+            const sample=estimateNativeMotionClock(before,performance.now(),time.elapsedMs);
+            if(sample&&(!clock||sample.uncertaintyMs<clock.uncertaintyMs))clock=sample;
+            if(clock&&clock.uncertaintyMs<=5)break;
+          }
+          if(!clock)throw new Error('Reloj Camera2 no verificado antes de la captura');
           const token='live-'+generation+'-'+performance.now();
           nativeTokenRef.current=token;
           nativeStateRef.current={revision:0,settling:true,streamGeneration:generation};
@@ -524,13 +535,13 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           if(!opened||!selected)throw new Error('Ninguna cámara trasera abrió: '+failures.join('; '));
           const selectedPlan=selected;
           if(!ownsCamera()){await stopNativeLive(token);return;}
-          let clock:ReturnType<typeof estimateNativeMotionClock>=null;
-          for(let i=0;i<3;i++){
-            const before=performance.now(), time=await nativeLiveClock();
-            const sample=estimateNativeMotionClock(before,performance.now(),time.elapsedMs);
-            if(sample&&(!clock||sample.uncertaintyMs<clock.uncertaintyMs))clock=sample;
-          }
-          if(!clock)throw new Error('Reloj Camera2 no verificado');
+          // A delayed post-open reply is not a clock discontinuity. Retain
+          // the bounded pre-open calibration; only a reliable contradictory
+          // measurement can invalidate it.
+          const before=performance.now(), time=await nativeLiveClock();
+          const check=estimateNativeMotionClock(before,performance.now(),time.elapsedMs);
+          if(check&&Math.abs(check.offsetMs-clock.offsetMs)>75)throw new Error('Discontinuidad de reloj Camera2');
+          if(check&&check.uncertaintyMs<clock.uncertaintyMs)clock=check;
           if(!ownsCamera()){await stopNativeLive(token);return;}
           const offset=clock.offsetMs;
           const surface=document.createElement('canvas');surface.width=320;surface.height=240;
