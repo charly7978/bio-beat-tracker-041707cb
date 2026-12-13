@@ -18,6 +18,9 @@ describe('textura del cuadro observado',()=>{
     expect(result).not.toBeNull();
     expect(result.tiles.length).toBeGreaterThan(3);
     expect(result.tiles.every(t=>t.period===6)).toBe(true);
+    const bounded=measureFingerRidgeTexture(f, 8);
+    expect(bounded).not.toBeNull();
+    expect(bounded!.tiles.length).toBeLessThanOrEqual(8);
     const output=new Uint8ClampedArray(f.data.length);
     renderRidgeContrast(f,result,output);
     const k=(12*W+12)*4;

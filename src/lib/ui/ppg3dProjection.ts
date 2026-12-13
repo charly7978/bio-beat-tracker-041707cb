@@ -21,7 +21,7 @@ import { clamp, smoothstep01 } from '@/utils/math';
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import { cachedGradient } from './gradientCache';
-import { getFingerPreviewCanvas, getFingerRidgeContrastCanvas, type FingerSilhouette } from './fingerSilhouetteTracker';
+import { getFingerPreviewCanvas, getFingerPreviewCaptureTime, getFingerRidgeContrastCanvas, type FingerSilhouette } from './fingerSilhouetteTracker';
 import { getMonotonicNow } from '@/utils/time';
 import {
   WELL_VEIL,
@@ -1393,6 +1393,8 @@ export function computeWellVideoStrips(geo: FloorPreviewGeometry): { x: number; 
   return strips;
 }
 
+const projectedVideoCache = new WeakMap<HTMLVideoElement, { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; key: string }>();
+
 function drawFloorWarpedVideoToFinger(
   ctx: CanvasRenderingContext2D,
   source: HTMLVideoElement,
@@ -1405,20 +1407,57 @@ function drawFloorWarpedVideoToFinger(
   const shared = getFingerPreviewCanvas(source, getMonotonicNow());
   const frame = shared ? { image: shared, width: shared.width, height: shared.height } : snapshotVideoFrame(source);
 
+  const paint = (dest: CanvasRenderingContext2D, opacity: number, ox = 0, oy = 0) => {
+    dest.imageSmoothingEnabled = true;
+    for (const strip of computeWellVideoStrips(geo)) {
+      const stripAlpha = opacity * (1 - wellVeilAt((strip.v0 + strip.v1) / 2, size)) * WELL_VEIL.VIDEO_ALPHA;
+      if (stripAlpha <= 0.005) continue;
+      dest.globalAlpha = stripAlpha;
+      dest.drawImage(frame.image, 0, strip.v0 * frame.height, frame.width,
+        (strip.v1 - strip.v0) * frame.height, strip.x - ox, strip.y - oy, strip.w, strip.h);
+      if (texture && shared && texture.width === frame.width && texture.height === frame.height) {
+        dest.globalAlpha = Math.min(0.68, opacity * 0.68);
+        dest.drawImage(texture, 0, strip.v0 * frame.height, frame.width,
+          (strip.v1 - strip.v0) * frame.height, strip.x - ox, strip.y - oy, strip.w, strip.h);
+      }
+    }
+  };
   ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  for (const strip of computeWellVideoStrips(geo)) {
-    const stripAlpha = alpha * (1 - wellVeilAt((strip.v0 + strip.v1) / 2, size)) * WELL_VEIL.VIDEO_ALPHA;
-    if (stripAlpha <= 0.005) continue;
-    ctx.globalAlpha = stripAlpha;
-    ctx.drawImage(frame.image, 0, strip.v0 * frame.height, frame.width,
-      (strip.v1 - strip.v0) * frame.height, strip.x, strip.y, strip.w, strip.h);
-    if (texture && shared && texture.width === frame.width && texture.height === frame.height) {
-      ctx.globalAlpha = Math.min(0.68, alpha * 0.68);
-      ctx.drawImage(texture, 0, strip.v0 * frame.height, frame.width,
-        (strip.v1 - strip.v0) * frame.height, strip.x, strip.y, strip.w, strip.h);
+  const stamp = shared ? getFingerPreviewCaptureTime(source, getMonotonicNow()) : null;
+  const { quad } = geo;
+  const x = Math.floor(Math.min(quad.nearLeft.x, quad.farLeft.x));
+  const y = Math.floor(geo.farY);
+  const w = Math.ceil(Math.max(quad.nearRight.x, quad.farRight.x)) - x;
+  const h = Math.ceil(geo.nearY) - y;
+  // The cache is deliberately smaller than the monitor; large desktop views
+  // retain the direct rendering path. No GPU readback or layout measurement.
+  if (stamp !== null && w > 0 && h > 0 && w * h <= 400_000) {
+    let cache = projectedVideoCache.get(source);
+    if (!cache) {
+      try {
+        const canvas = document.createElement('canvas');
+        const c = canvas.getContext('2d', { alpha: true });
+        if (c) { cache = { canvas, ctx: c, key: '' }; projectedVideoCache.set(source, cache); }
+      } catch { /* direct renderer remains available */ }
+    }
+    if (cache) {
+      const key = [stamp, x,y,w,h,geo.proj.vpX,geo.proj.horizonY,geo.proj.floorSpanY,
+        geo.proj.zNear,quad.zn,quad.zf,quad.halfW,size,texture !== null].join('|');
+      if (cache.key !== key) {
+        if (cache.canvas.width !== w) cache.canvas.width = w;
+        if (cache.canvas.height !== h) cache.canvas.height = h;
+        cache.ctx.globalAlpha = 1;
+        cache.ctx.clearRect(0,0,w,h);
+        paint(cache.ctx, 1, x, y);
+        cache.key = key;
+      }
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(cache.canvas,x,y);
+      ctx.restore();
+      return;
     }
   }
+  paint(ctx, alpha);
   ctx.restore();
 }
 

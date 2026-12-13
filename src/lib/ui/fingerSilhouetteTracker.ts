@@ -110,8 +110,10 @@ export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageD
   let textureCanvas = old?.source === source ? old.textureCanvas : undefined;
   let textureImage = old?.source === source ? old.textureImage : undefined;
   let textureVisible = false;
-  if (canvas && frame.width <= 640 && frame.height <= 480) {
-    const texture = measureFingerRidgeTexture(frame);
+  // Optional detail: a fixed sparse, spatially distributed budget. Never
+  // increase camera resolution or iterate the full texture grid at 60 Hz.
+  if (canvas && frame.width <= 320 && frame.height <= 240) {
+    const texture = measureFingerRidgeTexture(frame, 18);
     if (texture) {
       try {
         textureCanvas ??= document.createElement('canvas');

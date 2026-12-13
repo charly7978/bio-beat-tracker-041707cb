@@ -573,8 +573,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
     // En Android, 30 fps de renderizado bastan para una captura PPG de ~30 Hz
     // y liberan tiempo de CPU para cámara y Worker. Escritorio conserva 60 fps.
-    const targetFps = isNative() || window.matchMedia('(pointer: coarse)').matches ? 30 : TARGET_FPS;
-    const frameTime = 1000 / targetFps;
+    const mobile = isNative() || window.matchMedia('(pointer: coarse)').matches;
+    let frameTime = 1000 / TARGET_FPS;
+    let renderCost = 0;
+    let overBudget = 0;
+    let underBudget = 0;
     let lastRenderTime = 0;
     let wasVisible = !document.hidden;
     const initialClockOffset = Date.now() - performance.now();
@@ -610,7 +613,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         animationRef.current = requestAnimationFrame(render);
         return;
       }
-      lastRenderTime = rafTimestamp;
+      // Preserve fractional cadence: do not drift into every third v-sync.
+      const elapsed = rafTimestamp - lastRenderTime;
+      lastRenderTime = elapsed > frameTime * 4 ? rafTimestamp : rafTimestamp - Math.max(0, elapsed - frameTime) % frameTime;
+      const renderStarted = performance.now();
       const now = rafTimestamp + (clockOffsetRef.current ?? initialClockOffset);
 
       const p = propsRef.current;
@@ -771,7 +777,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
       // El fondo con gradientes es invariable entre frames; rasterizarlo una vez
       // evita recrear gradientes y volver a cubrir toda la pantalla en cada RAF.
-      ctx.clearRect(0, 0, width, height);
+      // Background is opaque and covers the entire canvas; clearing first is redundant.
       ctx.drawImage(background, 0, 0, width, height);
       drawHeader(ctx, renderState);
       const fullLayout = renderState.layout;
@@ -858,7 +864,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const prevStatus = previewStatusRef.current;
       const phaseOrTitleChanged = phase !== prevStatus?.phase || instruction !== prevStatus?.instruction;
       const detailChanged = detail !== prevStatus?.detail;
-      if (phaseOrTitleChanged || (detailChanged && (phase === 'ALIGN' || rafTimestamp - previewStatusEmitAtRef.current >= 250))) {
+      if (phaseOrTitleChanged || (detailChanged && rafTimestamp - previewStatusEmitAtRef.current >= 150)) {
         const status = { phase, instruction, detail };
         previewStatusRef.current = status;
         previewStatusEmitAtRef.current = rafTimestamp;
@@ -927,6 +933,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       beatHistoryRef.current = renderState.beatHistory;
       amplitudeStatsRef.current = renderState.amplitudeStats;
 
+      // Lower only presentation cadence if the measured drawing cost is high.
+      // Recovery has hysteresis; optical samples retain their own clock.
+      const cost = performance.now() - renderStarted;
+      renderCost = renderCost ? renderCost * 0.9 + cost * 0.1 : cost;
+      if (mobile) {
+        overBudget = renderCost > 10 ? overBudget + 1 : 0;
+        underBudget = renderCost < 6 ? underBudget + 1 : 0;
+        if (overBudget >= 8) { frameTime = 1000 / 30; overBudget = 0; underBudget = 0; }
+        else if (underBudget >= 90) { frameTime = 1000 / TARGET_FPS; underBudget = 0; }
+      }
       animationRef.current = requestAnimationFrame(render);
     };
 

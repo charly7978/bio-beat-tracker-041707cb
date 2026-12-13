@@ -11,15 +11,21 @@ const TILE = 24;
 const P = VITAL_THRESHOLDS.PIXEL_ROI;
 const clampPixel = (n: number, limit: number) => Math.max(0, Math.min(limit - 1, Math.round(n)));
 
-export function measureFingerRidgeTexture(frame: Pick<ImageData, 'data' | 'width' | 'height'>): RidgeTexture | null {
+export function measureFingerRidgeTexture(frame: Pick<ImageData, 'data' | 'width' | 'height'>, tileBudget = Number.POSITIVE_INFINITY, phase = 0): RidgeTexture | null {
   const { data, width, height } = frame;
   if (width < 48 || height < 48 || data.length !== width * height * 4) return null;
   // Green often retains detail when red approaches saturation. No invented RGB.
   const green = (x: number, y: number) => data[(y * width + x) * 4 + 1];
   const profile = new Float64Array(19);
   const tiles: RidgeTextureTile[] = [];
+  const columns = Math.max(0, Math.ceil((width - 24) / TILE));
+  const rows = Math.max(0, Math.ceil((height - 24) / TILE));
+  const total = rows * columns;
+  const stride = Math.max(1, Math.ceil(total / Math.max(1, tileBudget)));
+  let index = 0;
   for (let y = 12; y < height - 12; y += TILE) {
     for (let x = 12; x < width - 12; x += TILE) {
+      if ((index++ + phase) % stride !== 0) continue;
       let xx = 0, xy = 0, yy = 0, tissue = 0, n = 0;
       for (let dy = -9; dy <= 9; dy += 2) for (let dx = -9; dx <= 9; dx += 2) {
         const px = x + dx, py = y + dy;

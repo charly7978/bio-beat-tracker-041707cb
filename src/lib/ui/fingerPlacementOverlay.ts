@@ -333,7 +333,7 @@ export function projectWellUV(
 
 /** Proyecta y traza sin asignar objetos: el bucle corre 60 veces por segundo. */
 function traceRidge(
-  ctx: CanvasRenderingContext2D,
+  ctx: CanvasRenderingContext2D | Path2D,
   geo: FloorPreviewGeometry,
   cu: number,
   cv: number,
@@ -529,59 +529,52 @@ function strokeWellEllipse(
 }
 
 /** Brillo de cada cresta según el barrido: una onda que viaja del centro al borde. */
-function ridgeGlow(scan: number, k: number, count: number): number {
-  const phase = count <= 1 ? 0 : k / (count - 1);
-  let d = Math.abs(scan - phase);
-  if (d > 0.5) d = 1 - d;
-  return Math.exp(-(d * d) / 0.030);
-}
-
+// One geometry entry per drawing context. No cache growth when the viewport changes.
+const ridgePaths = new WeakMap<CanvasRenderingContext2D, { key: string; path: Path2D }>();
 function drawRidgeSet(
   ctx: CanvasRenderingContext2D,
   geo: FloorPreviewGeometry,
   cu: number,
   cv: number,
   scale: number,
-  opts: {
-    baseAlpha: number;
-    lineWidth: number;
-    glow: number;
-    tint: string;
-    dashed: boolean;
-    /** Intensidad del latido confirmado; sólo modifica iluminación. */
-    contract: number;
-  },
+  opts: { baseAlpha: number; lineWidth: number; glow: number; tint: string; contract: number },
 ): void {
-  const ridges = unitRidges();
   const originAlpha = ctx.globalAlpha;
   const top = projectWellUV(geo, cu, cv - OV.RIDGE_V * scale);
   const bottom = projectWellUV(geo, cu, cv + OV.RIDGE_V * scale);
-  const light = ctx.createLinearGradient(top.x, top.y, bottom.x, bottom.y);
-  light.addColorStop(0, `rgba(${opts.tint}, 0.64)`);
-  light.addColorStop(0.33, `rgba(213, 240, 246, ${0.75 + 0.15 * clamp01Finite(opts.contract)})`);
-  light.addColorStop(0.68, `rgba(${opts.tint}, 0.90)`);
+  const light = ctx.createLinearGradient(top.x,top.y,bottom.x,bottom.y);
+  const focus = 0.18 + 0.64 * clamp01Finite(opts.glow);
+  light.addColorStop(0, `rgba(${opts.tint}, 0.52)`);
+  light.addColorStop(Math.max(0,focus-0.17), `rgba(${opts.tint}, 0.72)`);
+  light.addColorStop(focus, `rgba(221, 244, 248, ${0.78+0.14*clamp01Finite(opts.contract)})`);
+  light.addColorStop(Math.min(1,focus+0.17), `rgba(${opts.tint}, 0.72)`);
   light.addColorStop(1, `rgba(${opts.tint}, 0.52)`);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  for (let k = 0; k < ridges.length; k++) {
-    const a = clamp01Finite(opts.baseAlpha * (0.62 + 0.38 * ridgeGlow(opts.glow, k, ridges.length)));
-    if (a <= 0.01) continue;
-    ctx.beginPath();
-    traceRidge(ctx, geo, cu, cv, scale, ridges[k]);
-    ctx.setLineDash(opts.dashed ? [5, 5] : []);
-    const weight = k / Math.max(1, ridges.length - 1);
-    ctx.lineWidth = opts.lineWidth * (0.70 + 0.25 * weight);
-    // Doble lectura óptica: relieve fino, sin blur ni desplazamiento.
-    ctx.globalAlpha = originAlpha * a;
-    ctx.strokeStyle = 'rgba(4, 15, 22, 0.38)';
-    ctx.lineWidth += 0.75;
-    ctx.stroke();
-    ctx.lineWidth -= 0.75;
-    ctx.strokeStyle = light;
-    ctx.stroke();
-  }
-  ctx.globalAlpha = originAlpha;
   ctx.setLineDash([]);
+  const {proj,quad}=geo;
+  const key=[proj.vpX,proj.horizonY,proj.floorSpanY,proj.zNear,quad.zn,quad.zf,quad.halfW,cu,cv,scale].join('|');
+  let path: Path2D | undefined;
+  if(typeof Path2D !== 'undefined') {
+    const cached=ridgePaths.get(ctx);
+    if(cached?.key===key) path=cached.path;
+    else {
+      path=new Path2D();
+      for(const ridge of unitRidges()) traceRidge(path,geo,cu,cv,scale,ridge);
+      ridgePaths.set(ctx,{key,path});
+    }
+  } else {
+    ctx.beginPath();
+    for(const ridge of unitRidges()) traceRidge(ctx,geo,cu,cv,scale,ridge);
+  }
+  ctx.globalAlpha=originAlpha*clamp01Finite(opts.baseAlpha);
+  ctx.lineWidth=opts.lineWidth+0.65;
+  ctx.strokeStyle='rgba(4, 15, 22, 0.38)';
+  if(path)ctx.stroke(path);else ctx.stroke();
+  ctx.lineWidth=opts.lineWidth;
+  ctx.strokeStyle=light;
+  if(path)ctx.stroke(path);else ctx.stroke();
+  ctx.globalAlpha=originAlpha;
 }
 
 /** Haz de corrección: cuña translúcida del fantasma a la diana + flecha. */
@@ -928,9 +921,10 @@ export function drawWellFingerprintGuide(
     // La plantilla se subordina a la textura real; no confundirlas.
     baseAlpha: view.targetAlpha * (measuredTextureVisible ? 0.20 : searching ? 0.76 : 0.95),
     lineWidth: OV.RIDGE_WIDTH * 0.74,
-    glow: locked ? view.lock : view.stabilizationProgress,
+    // A moving specular reflection identifies the positioning surface only.
+    // It never moves the target or represents a physiological event.
+    glow: locked ? view.lock : 0.5 - 0.5 * Math.cos(2 * Math.PI * view.scan),
     tint: palette.tint,
-    dashed: false,
     contract: locked ? view.lock : 0,
   });
   ctx.restore();
