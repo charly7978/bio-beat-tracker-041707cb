@@ -26,6 +26,8 @@ import { getMonotonicNow } from '@/utils/time';
 import {
   WELL_VEIL,
   deriveWellGuide,
+  registerPlacementGuide,
+  projectWellUV,
   drawWellFingerprintGuide,
   drawWellGuideText,
   wellVeilAt,
@@ -889,6 +891,8 @@ export interface PreviewWellAnim {
   morph?: number;
   /** Silueta real del cuadro (undefined si aún no hay vídeo o no es fiable). */
   silhouette?: FingerSilhouette | null;
+  /** Identidad de captura compartida por cámara, máscara y worker. */
+  placementRegistration?: { captureTimestamp: number | null; evidenceTimestamp: number | null };
   /** Envolvente del mismo pico real para la escala y el brillo [0..1]. */
   beatPulse?: number;
   /** Ampliación de colocación [0..1]: la ventana ocupa el monitor mientras se apoya el dedo. */
@@ -1363,6 +1367,32 @@ function snapshotVideoFrame(source: HTMLVideoElement): PreviewVideoFrame {
   return { image: videoFrameCanvas, width: size.width, height: size.height };
 }
 
+/** Teselación adaptativa del mismo plano que usa projectWellUV.
+ * Bandas disjuntas: no se acumula opacidad en las costuras. El ancho se toma
+ * en el centro de cada banda, no en su extremo inferior. */
+export function computeWellVideoStrips(geo: FloorPreviewGeometry): { x: number; y: number; w: number; h: number; v0: number; v1: number }[] {
+  const first = Math.floor(geo.farY);
+  const last = Math.ceil(geo.nearY);
+  const h = Math.max(1, last - first);
+  const farWidth = geo.quad.farRight.x - geo.quad.farLeft.x;
+  const nearWidth = geo.quad.nearRight.x - geo.quad.nearLeft.x;
+  const n = Math.min(h, 48, Math.max(8, Math.ceil(Math.abs(nearWidth - farWidth) / 3), Math.ceil(h / 7)));
+  const strips = [];
+  for (let i = 0; i < n; i++) {
+    const y = first + Math.round(h * i / n);
+    const end = first + Math.round(h * (i + 1) / n);
+    if (end <= y) continue;
+    const v0 = geo.sourceVAt(y), v1 = geo.sourceVAt(end);
+    if (v1 <= v0) continue;
+    const v = geo.sourceVAt((y + end) * 0.5);
+    const left = projectWellUV(geo, 0, v).x;
+    const right = projectWellUV(geo, 1, v).x;
+    const x = Math.round(left);
+    strips.push({ x, y, w: Math.max(1, Math.round(right) - x), h: end - y, v0, v1 });
+  }
+  return strips;
+}
+
 function drawFloorWarpedVideoToFinger(
   ctx: CanvasRenderingContext2D,
   source: HTMLVideoElement,
@@ -1370,43 +1400,18 @@ function drawFloorWarpedVideoToFinger(
   alpha: number,
   size: number,
 ): void {
-  const { proj, quad, farY, nearY } = geo;
   if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
-  const screenH = Math.max(1, nearY - farY);
-  const step = Math.max(2, screenH / 12);
   const shared = getFingerPreviewCanvas(source, getMonotonicNow());
   const frame = shared ? { image: shared, width: shared.width, height: shared.height } : snapshotVideoFrame(source);
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  for (let y = farY; y < nearY; y += step) {
-    const y1 = Math.min(nearY, y + step);
-    const v0 = geo.sourceVAt(y);
-    const v1 = geo.sourceVAt(y1);
-    const scale = Math.max(0, (y1 - proj.horizonY) / proj.floorSpanY);
-    const left = proj.vpX - quad.halfW * scale;
-    const width = quad.halfW * 2 * scale;
-    const stripAlpha = alpha * (1 - wellVeilAt((v0 + v1) / 2, size)) * WELL_VEIL.VIDEO_ALPHA;
+  for (const strip of computeWellVideoStrips(geo)) {
+    const stripAlpha = alpha * (1 - wellVeilAt((strip.v0 + strip.v1) / 2, size)) * WELL_VEIL.VIDEO_ALPHA;
     if (stripAlpha <= 0.005) continue;
     ctx.globalAlpha = stripAlpha;
-    // MDN Optimizing canvas: coords de destino ENTERAS evitan el anti-aliasing
-    // de subpíxel. El solape de 1 px (en vez de 0.6) tapa costuras entre franjas
-    // sin reintroducir fracciones.
-    const dx = Math.round(left);
-    const dy = Math.round(y);
-    const dw = Math.max(1, Math.round(left + width) - dx);
-    const dh = Math.max(1, Math.round(y1) - dy + 1);
-    ctx.drawImage(
-      frame.image,
-      0,
-      v0 * frame.height,
-      frame.width,
-      Math.max(0.01, (v1 - v0) * frame.height),
-      dx,
-      dy,
-      dw,
-      dh,
-    );
+    ctx.drawImage(frame.image, 0, strip.v0 * frame.height, frame.width,
+      (strip.v1 - strip.v0) * frame.height, strip.x, strip.y, strip.w, strip.h);
   }
   ctx.restore();
 }
@@ -1564,12 +1569,25 @@ export function buildPreviewWellScene(
   // El router publica la corrección en el canal live para que la guía cambie
   // sin render React extra. Si todavía no llegó ese paquete, usar el offset de
   // la evidencia evita una diana muda durante el primer frame de contacto.
-  const placementCorrection = p.diagnostics?.placementCorrection
-    ?? (evidence?.offset ? { u: evidence.offset.x, v: evidence.offset.y } : undefined);
+  const registration = anim?.placementRegistration;
+  const liveSilhouette = anim?.silhouette;
+  const measuredCenter = liveSilhouette?.exact && liveSilhouette.confidence >= 0.3
+    ? silhouetteCentroid(liveSilhouette) : null;
+  const quadrantCoverage = photo?.quadrantSeal?.every(Number.isFinite)
+    ? photo.quadrantSeal.reduce((sum, value) => sum + clamp(value, 0, 1), 0) / 4 : undefined;
+  const frameCoverage = liveSilhouette ? Math.max(liveSilhouette.coverage, quadrantCoverage ?? 0) : quadrantCoverage;
+  const registered = registration ? registerPlacementGuide({
+    evidence, observedCenter: measuredCenter, frameCoverage: frameCoverage ?? 0,
+    captureTimestamp: registration.captureTimestamp, evidenceTimestamp: registration.evidenceTimestamp,
+  }) : null;
+  const placementCorrection = registration ? registered?.correction : (p.diagnostics?.placementCorrection
+    ?? (evidence?.offset ? { u: evidence.offset.x, v: evidence.offset.y } : undefined));
   const view = deriveWellGuide({
     evidence,
     opticalSignalVerified: p.diagnostics?.opticalSignalVerified,
     placementCorrection,
+    observedCenter: registered?.observedCenter,
+    frameCoverage: registration ? frameCoverage : undefined,
     // La ROI es adaptativa: sigue al tejido encontrado y por eso NO puede ser
     // la diana que el usuario debe alcanzar. La referencia de colocación es el
     // centro fijo del plano óptico; la ROI se conserva sólo como evidencia de
@@ -1808,7 +1826,8 @@ export function drawPreviewWell3D(
     // El contorno retenido es referencia temporal, no evidencia para recortar vídeo.
     const showFullOpticalField = profile.cacheKey === 'anatomical' || resolved.silhouette?.transitionHeld === true;
     ctx.save();
-    if (showFullOpticalField) {
+    // Mostrar toda la cámara: no ocultar fugas reales detrás de una máscara suavizada.
+    {
       const { nearLeft, nearRight, farRight, farLeft } = geo.quad;
       ctx.beginPath();
       ctx.moveTo(nearLeft.x, nearLeft.y);
@@ -1817,9 +1836,6 @@ export function drawPreviewWell3D(
       ctx.lineTo(farLeft.x, farLeft.y);
       ctx.closePath();
       ctx.clip();
-    } else {
-      traceFinger();
-      clipFinger();
     }
 
     // Transiluminación tenue del flash: no sustituye ni inventa píxeles del vídeo.
@@ -1830,6 +1846,9 @@ export function drawPreviewWell3D(
     const pulpCenter = proj.floorPoint((profileCenterU(profile) - 0.5) * 2 * quad.halfW, centerZ);
     const pulseMod = beatPulse;
     if (!showFullOpticalField) {
+      ctx.save();
+      traceFinger();
+      clipFinger();
       const rCore = 8 * pulpCenter.scale;
       const rScattered = quad.halfW * (0.85 + 0.15 * pulseMod) * pulpCenter.scale;
       const sssA = WELL_VEIL.SSS_MAX + 0.03 * pulseMod;
@@ -1846,6 +1865,7 @@ export function drawPreviewWell3D(
       });
       ctx.fillStyle = sssGrad;
       ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+      ctx.restore();
     }
 
     drawFloorWarpedVideoToFinger(ctx, source, geo, alpha, expansion);

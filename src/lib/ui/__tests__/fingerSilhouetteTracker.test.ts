@@ -9,6 +9,7 @@ import {
   publishFingerPreviewFrame,
   clearFingerPreviewFrame,
   getFingerPreviewCanvas,
+  getFingerPreviewCaptureTime,
 } from '../fingerSilhouetteTracker';
 
 function ellipseMask(
@@ -211,6 +212,8 @@ describe('contorno anclado a la evidencia', () => {
     }
     const first = observe(40, 1000)!;
     expect(getFingerPreviewCanvas(video, 1001)).toBe(canvas);
+    expect(getFingerPreviewCaptureTime(video, 1001)).toBe(1000);
+    expect(getFingerPreviewCaptureTime(video, 1600)).toBeNull();
     expect(getFingerPreviewCanvas(video, 1600)).toBeNull();
     expect(first.exact).toBe(true);
     const before = first.left.slice();

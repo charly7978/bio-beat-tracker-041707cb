@@ -41,6 +41,7 @@ const SILHOUETTE_TRANSITION_MS = 180;
 interface PreviewFrame {
   source: MediaProvider;
   timestamp: number;
+  captureTimestamp: number;
   width: number;
   height: number;
   data: Uint8ClampedArray;
@@ -61,9 +62,16 @@ export function getFingerPreviewCanvas(video: HTMLVideoElement, nowMs: number): 
     nowMs - frame.timestamp <= SILHOUETTE_HOLD_MS ? frame.canvas ?? null : null;
 }
 
-export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageData, nowMs: number, canvas?: HTMLCanvasElement): void {
+/** Identidad temporal de la imagen que ve el usuario, en el reloj del DSP. */
+export function getFingerPreviewCaptureTime(video: HTMLVideoElement, nowMs: number): number | null {
+  const frame = previewFrames.get(video);
+  return frame && frame.source === video.srcObject && nowMs >= frame.timestamp &&
+    nowMs - frame.timestamp <= SILHOUETTE_HOLD_MS ? frame.captureTimestamp : null;
+}
+
+export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageData, nowMs: number, canvas?: HTMLCanvasElement, captureTimestamp = nowMs): void {
   const source = video.srcObject;
-  if (!source || !Number.isFinite(nowMs) || frame.width <= 0 || frame.height <= 0 ||
+  if (!source || !Number.isFinite(nowMs) || !Number.isFinite(captureTimestamp) || frame.width <= 0 || frame.height <= 0 ||
       video.videoWidth <= 0 || video.videoHeight <= 0 ||
       frame.data.length !== frame.width * frame.height * 4) return;
   const old = previewFrames.get(video);
@@ -85,7 +93,7 @@ export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageD
       data[to + 2] = frame.data[from + 2]; data[to + 3] = frame.data[from + 3];
     }
   }
-  previewFrames.set(video, { source, timestamp: nowMs, width, height, data, canvas });
+  previewFrames.set(video, { source, timestamp: nowMs, captureTimestamp, width, height, data, canvas });
 }
 /** Anchura mínima (u) para considerar una fila parte del dedo al medir la extensión. */
 const SILHOUETTE_MIN_ROW_WIDTH = 0.004;

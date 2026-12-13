@@ -29,7 +29,7 @@ import {
   drawPreviewWellText,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
-import { FingerSilhouetteTracker, getFingerPreviewCanvas } from '@/lib/ui/fingerSilhouetteTracker';
+import { FingerSilhouetteTracker, getFingerPreviewCanvas, getFingerPreviewCaptureTime } from '@/lib/ui/fingerSilhouetteTracker';
 import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
 import { PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
@@ -680,7 +680,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         : Number.POSITIVE_INFINITY;
       // Se tolera un microcorte o bloqueo ISP sin colapsar la ventana; sólo al
       // vencer 1100 ms sin observaciones la guía vuelve a buscar señal.
-      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 1100
+      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 250
         ? previewPlacement
         : null;
       const liveDiagnostics: PpgRenderProps['diagnostics'] = livePlacement
@@ -693,7 +693,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
             previewOptics: livePlacement.previewOptics,
           }
-        : previewPlacement && p.isMonitoring && previewPlacementAge > 1100
+        : previewPlacement && p.isMonitoring && previewPlacementAge > 250
           ? {
               ...p.diagnostics,
               placementEvidence: undefined,
@@ -797,6 +797,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const tracker = silhouetteTrackerRef.current;
       if (source !== previewSourceRef.current) {
         tracker.reset();
+        // La evidencia de la lente anterior no puede dibujarse sobre la nueva.
+        previewPlacementRef.current = null;
+        renderState.props.diagnostics = { ...renderState.props.diagnostics,
+          placementEvidence: undefined, placementCorrection: undefined, previewOptics: undefined,
+          opticalSignalVerified: false, acquisitionProgress: 0, acquisitionStage: 'SEARCHING' };
         previewSourceRef.current = source;
         previewSignalRef.current.readyAt = -Infinity;
         previewSignalRef.current.beatAt = -Infinity;
@@ -809,7 +814,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, previewNow) : null;
       const targetMorph = silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.transitionHeld) ? 1 : 0;
       const preview = previewSignalRef.current;
-      const ready = p.isMonitoring && hasVideo && liveDiagnostics?.opticalSignalVerified === true
+      const ready = p.isMonitoring && hasVideo && renderState.props.diagnostics?.opticalSignalVerified === true
         && previewNow - preview.readyAt >= 0 && previewNow - preview.readyAt <= 250;
       if (!ready && renderState.props.diagnostics?.opticalSignalVerified) {
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
@@ -839,6 +844,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         expansion: anim.expansion,
         morph: anim.morph,
         silhouette,
+        placementRegistration: {
+          captureTimestamp: video ? getFingerPreviewCaptureTime(video, previewNow) : null,
+          evidenceTimestamp: previewPlacementRef.current?.updatedAtMs ?? null,
+        },
         beatPulse,
         stage,
         ripple: ready ? pulse.ripple : 0,
@@ -849,7 +858,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const prevStatus = previewStatusRef.current;
       const phaseOrTitleChanged = phase !== prevStatus?.phase || instruction !== prevStatus?.instruction;
       const detailChanged = detail !== prevStatus?.detail;
-      if (phaseOrTitleChanged || (detailChanged && rafTimestamp - previewStatusEmitAtRef.current >= 250)) {
+      if (phaseOrTitleChanged || (detailChanged && (phase === 'ALIGN' || rafTimestamp - previewStatusEmitAtRef.current >= 250))) {
         const status = { phase, instruction, detail };
         previewStatusRef.current = status;
         previewStatusEmitAtRef.current = rafTimestamp;

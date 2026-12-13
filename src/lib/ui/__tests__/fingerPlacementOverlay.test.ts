@@ -3,6 +3,7 @@ import {
   WELL_CROP_FRAC,
   WELL_VEIL,
   deriveWellGuide,
+  registerPlacementGuide,
   fingerprintRidges,
   frameToCrop,
   projectWellUV,
@@ -420,5 +421,22 @@ describe('verificación no contradice la evidencia física', () => {
   it.each(['MOTION', 'SATURATED', 'UNDEREXPOSED', 'LOW_FPS'] as const)('no confirma si la causa actual es %s', cause => {
     const v = view({ opticalSignalVerified: true, evidence: evidence({ etiology: { ...evidence().etiology, cause } }) });
     expect(v.phase).not.toBe('LOCKED');
+  });
+});
+
+
+describe('registro visual comprobable', () => {
+  const center = { u: 0.75, v: 0.32 };
+  const e = evidence({ centroid: { x: 0.75, y: 0.32 }, seal: 0.8 });
+  const input = { evidence: e, observedCenter: center, frameCoverage: 0.45, captureTimestamp: 1000, evidenceTimestamp: 965 };
+  it('el vector termina exactamente en la diana de la imagen registrada', () => {
+    const r = registerPlacementGuide(input)!;
+    expect(r.observedCenter.u + r.correction.u).toBeCloseTo(0.5, 12);
+    expect(r.observedCenter.v + r.correction.v).toBeCloseTo(0.5, 12);
+    const v = view({ evidence: e, ...r, placementCorrection: r.correction, frameCoverage: 0.45 });
+    expect(v.phase).toBe('ALIGN'); expect(v.ghost).toEqual(center);
+  });
+  it.each([{ evidenceTimestamp: 899 }, { frameCoverage: 0.99 }, { observedCenter: null }, { observedCenter: { u: 0.3, v: 0.5 } }, { captureTimestamp: null }])('no da una orden con registro no acreditado: %j', patch => {
+    expect(registerPlacementGuide({ ...input, ...patch })).toBeNull();
   });
 });

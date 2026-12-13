@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   computeFloorPreviewGeometry,
+  computeWellVideoStrips,
   computeCapturePreviewLayout,
   mapCapturePreviewRoi,
   buildPreviewWellScene,
@@ -302,7 +303,7 @@ describe('visor de captura frontal', () => {
       const { ctx, draws } = recordingContext();
       drawPreviewWell3D(ctx, monitoringState(), source(), undefined, { alpha: 1, expansion: 1 });
       expect(draws.length).toBeGreaterThan(0);
-      expect(draws.length).toBeLessThanOrEqual(14);
+      expect(draws.length).toBeLessThanOrEqual(48);
       for (const d of draws) {
         expect(d.sx).toBe(0);
         // En navegador se usa una copia acotada; jsdom no implementa canvas y
@@ -436,7 +437,7 @@ describe('visor de captura frontal', () => {
       expect(maxWidth(small.draws)).toBeLessThan(maxWidth(big.draws) * 0.5);
     });
 
-    it('usa coordenadas de destino enteras en drawImage con solape de 1 px (MDN)', () => {
+    it('usa coordenadas enteras y bandas disjuntas sin sobreexposición en costuras', () => {
       const { ctx, draws } = recordingContext();
       drawPreviewWell3D(ctx, monitoringState(), source(), undefined, { alpha: 1, expansion: 1 });
       expect(draws.length).toBeGreaterThan(0);
@@ -447,6 +448,7 @@ describe('visor de captura frontal', () => {
         expect(Number.isInteger(d.dh)).toBe(true);
         expect(d.dh).toBeGreaterThanOrEqual(1);
       }
+      for (let i = 1; i < draws.length; i++) expect(draws[i].dy).toBe(draws[i - 1].dy + draws[i - 1].dh);
     });
 
     it('al abrir con GUIDE_FLOOR (sin contacto aún), la ventana permite leer la instrucción y muestra el encuadre completo', () => {
@@ -936,5 +938,23 @@ describe('visor de captura frontal', () => {
       expect(renderPulse(0)).toHaveLength(0);
       expect(renderPulse(1)).toHaveLength(1);
     });
+  });
+});
+
+
+describe('teselación registrada con perspectiva', () => {
+  it.each([0.16, 0.78, 1])('cada banda usa su centro real a escala %s', expansion => {
+    const geo = computeFloorPreviewGeometry(makeState(), expansion);
+    const strips = computeWellVideoStrips(geo);
+    expect(strips.length).toBeGreaterThan(0);
+    expect(strips.length).toBeLessThanOrEqual(48);
+    expect(strips[0].v0).toBeCloseTo(0, 6);
+    expect(strips.at(-1)!.v1).toBeCloseTo(1, 6);
+    for (const [i, strip] of strips.entries()) {
+      const scale = (strip.y + strip.h * 0.5 - geo.proj.horizonY) / geo.proj.floorSpanY;
+      expect(Math.abs(strip.x + strip.w * 0.5 - geo.proj.vpX)).toBeLessThanOrEqual(1);
+      expect(Math.abs(strip.w - 2 * geo.quad.halfW * scale)).toBeLessThanOrEqual(2);
+      if (i > 0) { expect(strip.y).toBe(strips[i-1].y + strips[i-1].h); expect(strip.v0).toBeCloseTo(strips[i-1].v1, 10); }
+    }
   });
 });

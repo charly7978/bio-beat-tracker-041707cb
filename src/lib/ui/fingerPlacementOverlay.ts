@@ -39,6 +39,8 @@ export interface WellPlacementInput {
   opticalSignalVerified?: boolean;
   /** Desplazamiento calibrado en coordenadas normalizadas del cuadro. */
   placementCorrection?: { u: number; v: number };
+  /** Cobertura del cuadro completo, independiente de la ROI de extracción. */
+  frameCoverage?: number;
   /** Lente cubierta a oscuras con flash activo (probable lente auxiliar). */
   wrongLensDark?: boolean;
   isMonitoring?: boolean;
@@ -48,6 +50,8 @@ export interface WellPlacementInput {
 export interface WellGuideInput extends WellPlacementInput {
   /** Centro de la región que usa el procesador en el cuadro completo. */
   opticalCenter?: { u: number; v: number };
+  /** Centroide visible en el cuadro registrado, sólo para dibujar el marcador. */
+  observedCenter?: { u: number; v: number };
   /** Progreso normalizado [0..1] de estabilización de la señal. */
   acquisitionProgress?: number;
   /** Cobertura por cuadrante [TL, TR, BL, BR] del cuadro completo. */
@@ -130,6 +134,31 @@ function formatDirectionHint(u: number, v: number): string | undefined {
   return [vert, h].filter(Boolean).join(' y a ');
 }
 
+/** Calibración conservadora de la guía: dos observaciones del mismo plano y
+ * reloj deben coincidir. No modifica la evidencia fisiológica ni el ROI.
+ * Los límites son de presentación (no umbrales clínicos) y no impiden medir. */
+export function registerPlacementGuide(input: {
+  evidence?: FingerPlacementEvidence;
+  observedCenter: { u: number; v: number } | null;
+  frameCoverage: number;
+  captureTimestamp: number | null;
+  evidenceTimestamp: number | null;
+}): { observedCenter: { u: number; v: number }; correction: { u: number; v: number } } | null {
+  const { evidence: e, observedCenter: c, frameCoverage, captureTimestamp, evidenceTimestamp } = input;
+  if (!e || !c || captureTimestamp === null || evidenceTimestamp === null ||
+      ![captureTimestamp, evidenceTimestamp, frameCoverage, c.u, c.v, e.centroid.x, e.centroid.y].every(Number.isFinite) ||
+      Math.abs(captureTimestamp - evidenceTimestamp) > 100 || frameCoverage < 0.02 || frameCoverage >= 0.94 ||
+      c.u < 0 || c.u > 1 || c.v < 0 || c.v > 1 ||
+      Math.hypot(c.u - e.centroid.x, c.v - e.centroid.y) > 0.12) return null;
+  const correction = { u: 0.5 - c.u, v: 0.5 - c.v };
+  const workerU = 0.5 - e.centroid.x;
+  const workerV = 0.5 - e.centroid.y;
+  // No indicar un eje si el worker y el borde visible discrepan en su signo.
+  if ((Math.abs(correction.u) > OV.DEADBAND && Math.abs(workerU) > OV.DEADBAND && correction.u * workerU < 0) ||
+      (Math.abs(correction.v) > OV.DEADBAND && Math.abs(workerV) > OV.DEADBAND && correction.v * workerV < 0)) return null;
+  return { observedCenter: c, correction };
+}
+
 /** Comparte el mensaje de la cámara con la guía accesible del monitor. */
 export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacementStatus {
   if (!input.hasVideo) {
@@ -184,7 +213,10 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   const offsetMag = placementCorrection ? Math.hypot(placementCorrection.u, placementCorrection.v) : 0;
   // Si la lente ya está bien sellada, solo pedimos mover por descentrado severo;
   // micro-desvíos con cobertura llena inducen movimiento innecesario.
-  if (directionHint && (!fullSeal || (evidence.seal < 0.94 && offsetMag >= 0.14))) {
+  const directionAllowed = input.frameCoverage !== undefined
+    ? input.frameCoverage < 0.94
+    : (!fullSeal || (evidence.seal < 0.94 && offsetMag >= 0.14));
+  if (directionHint && directionAllowed) {
     return {
       phase: 'ALIGN',
       instruction: 'Mové apenas el dedo',
@@ -220,15 +252,15 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   const target = status.phase !== 'SEARCH' && input.opticalCenter
     ? { u: clamp01Finite(input.opticalCenter.u), v: clamp01Finite(input.opticalCenter.v) }
     : center;
-  const rawU = frameToCrop(evidence?.centroid.x ?? 0.5);
-  const rawV = frameToCrop(evidence?.centroid.y ?? 0.5);
+  const rawU = frameToCrop(input.observedCenter?.u ?? evidence?.centroid.x ?? 0.5);
+  const rawV = frameToCrop(input.observedCenter?.v ?? evidence?.centroid.y ?? 0.5);
   const ghost = { u: clamp01Finite(rawU), v: clamp01Finite(rawV) };
   const correction = status.phase === 'ALIGN' && input.placementCorrection
     ? input.placementCorrection
     : { u: 0, v: 0 };
-  const coverage = clamp01Finite(
-    ((evidence?.seal ?? 0) - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN),
-  );
+  const coverage = input.frameCoverage !== undefined
+    ? clamp01Finite(input.frameCoverage)
+    : clamp01Finite(((evidence?.seal ?? 0) - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN));
   const pulsatility = clamp01Finite(evidence?.pulsatility ?? 0);
   const readiness: WellReadiness = status.phase === 'LOCKED'
     ? 'READY'
@@ -574,8 +606,8 @@ function drawCorrectionBeam(
   const uy = dy / dist;
   const nx = -uy;
   const ny = ux;
-  const w0 = OV.BEAM_WIDTH * (0.55 + 0.45 * view.severity);
-  const w1 = 1.5;
+  const w0 = Math.min(dist * 0.20, OV.BEAM_WIDTH * (0.28 + 0.28 * view.severity));
+  const w1 = 0.75;
 
   const grad = ctx.createLinearGradient(from.x, from.y, to.x, to.y);
   grad.addColorStop(0, `rgba(${palette.accent}, ${(0.42 * view.breath).toFixed(3)})`);
@@ -589,25 +621,14 @@ function drawCorrectionBeam(
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Marca el origen en el cuadro desde el que se aplica el desplazamiento.
+  // La punta termina EN el destino, nunca más allá de la diana.
+  const head = Math.min(9, dist * 0.36);
   ctx.beginPath();
-  ctx.arc(from.x, from.y, 4.5, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(${palette.accent}, ${(0.85 * view.breath).toFixed(3)})`;
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(from.x, from.y, 8, 0, Math.PI * 2);
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = `rgba(${palette.accent}, ${(0.55 * view.breath).toFixed(3)})`;
-  ctx.stroke();
-
-  // Punta de flecha en la dirección calibrada.
-  const head = 9;
-  ctx.beginPath();
-  ctx.moveTo(to.x + ux * head, to.y + uy * head);
-  ctx.lineTo(to.x - ux * 2 + nx * head * 0.68, to.y - uy * 2 + ny * head * 0.68);
-  ctx.lineTo(to.x - ux * 2 - nx * head * 0.68, to.y - uy * 2 - ny * head * 0.68);
+  ctx.moveTo(to.x, to.y);
+  ctx.lineTo(to.x - ux * head + nx * head * 0.62, to.y - uy * head + ny * head * 0.62);
+  ctx.lineTo(to.x - ux * head - nx * head * 0.62, to.y - uy * head - ny * head * 0.62);
   ctx.closePath();
-  ctx.fillStyle = `rgba(${palette.accent}, ${(0.82 * view.breath).toFixed(3)})`;
+  ctx.fillStyle = `rgba(${palette.accent}, 0.86)`;
   ctx.fill();
 
   // Trazos que acompañan el desplazamiento.
@@ -615,8 +636,9 @@ function drawCorrectionBeam(
   ctx.setLineDash([3, 7]);
   ctx.lineDashOffset = -travel * 10;
   ctx.beginPath();
-  ctx.moveTo(from.x + ux * 10, from.y + uy * 10);
-  ctx.lineTo(to.x - ux * 6, to.y - uy * 6);
+  const inset = Math.min(5, dist * 0.18);
+  ctx.moveTo(from.x + ux * inset, from.y + uy * inset);
+  ctx.lineTo(to.x - ux * head, to.y - uy * head);
   ctx.lineWidth = 1.9;
   ctx.strokeStyle = `rgba(${palette.accent}, ${(0.78 * view.breath).toFixed(3)})`;
   ctx.stroke();
@@ -652,14 +674,11 @@ function drawOpticalTargetRing(
       { from: 0.14, to: Math.PI / 2 - 0.14, val: q[3] },
     ];
     for (const arc of arcs) {
-      const covered = clamp01Finite(arc.val / Math.max(1e-6, COVER_GOOD));
+      const covered = clamp01Finite(arc.val);
       ctx.beginPath();
       strokeWellEllipse(ctx, geo, view.target.u, view.target.v, ru, rv, arc.from, arc.to, 18);
-      ctx.lineWidth = covered >= 0.65 ? 2.6 : 1.6;
-      ctx.strokeStyle =
-        covered >= 0.65
-          ? `rgba(${palette.tint}, ${(0.45 + 0.45 * covered).toFixed(3)})`
-          : 'rgba(148, 163, 184, 0.28)';
+      ctx.lineWidth = 1.4 + 1.1 * covered;
+      ctx.strokeStyle = `rgba(${palette.tint}, ${(0.20 + 0.70 * covered).toFixed(3)})`;
       ctx.stroke();
     }
   } else {
@@ -680,18 +699,10 @@ function drawOpticalTargetRing(
 
   // Arco de estabilización o acoplamiento neuronal: muestra al instante qué tan
   // cerca está el apoyo actual de capturar una onda limpia (sin inventar datos).
-  const ringProgress = view.phase === 'SETTLING' && view.stabilizationProgress > 0.02
-    ? view.stabilizationProgress
-    : view.phase !== 'LOCKED' && view.couplingScore > 0.04
-      ? view.couplingScore
-      : 0;
+  const ringProgress = view.phase === 'SETTLING' ? Math.min(0.95, view.stabilizationProgress) : 0;
   if (!view.wrongLensDark && ringProgress > 0.02) {
     const progSweep = Math.PI * 2 * clamp01Finite(ringProgress);
-    const ringRgb = view.isOverCompressed
-      ? '244, 63, 94'
-      : ringProgress >= 0.72
-        ? '126, 224, 180'
-        : palette.tint;
+    const ringRgb = view.isOverCompressed ? '244, 63, 94' : palette.tint;
     ctx.beginPath();
     strokeWellEllipse(
       ctx,
@@ -720,18 +731,19 @@ function drawOpticalTargetRing(
   }
 
   // Miras de centrado finas en los 4 ejes cardinales de la diana.
+  // Cada marca se proyecta por separado: la mitad cercana no es simétrica
+  // respecto de la lejana bajo una perspectiva real.
   const c = projectWellUV(geo, view.target.u, view.target.v);
-  const top = projectWellUV(geo, view.target.u, view.target.v - rv);
-  const right = projectWellUV(geo, view.target.u + ru, view.target.v);
-  const rx = Math.max(4, Math.abs(right.x - c.x));
-  const ry = Math.max(4, Math.abs(c.y - top.y));
   ctx.lineWidth = 1.2;
   ctx.strokeStyle = `rgba(${palette.tint}, 0.50)`;
   ctx.beginPath();
-  ctx.moveTo(c.x - rx - 4, c.y); ctx.lineTo(c.x - rx + 3, c.y);
-  ctx.moveTo(c.x + rx - 3, c.y); ctx.lineTo(c.x + rx + 4, c.y);
-  ctx.moveTo(c.x, c.y - ry - 4); ctx.lineTo(c.x, c.y - ry + 3);
-  ctx.moveTo(c.x, c.y + ry - 3); ctx.lineTo(c.x, c.y + ry + 4);
+  for (const [u, v] of [[0, -rv], [ru, 0], [0, rv], [-ru, 0]]) {
+    const p = projectWellUV(geo, view.target.u + u, view.target.v + v);
+    const dx = p.x - c.x, dy = p.y - c.y;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    ctx.moveTo(p.x - dx / len * 3, p.y - dy / len * 3);
+    ctx.lineTo(p.x + dx / len * 4, p.y + dy / len * 4);
+  }
   ctx.stroke();
 
   ctx.restore();
@@ -762,7 +774,7 @@ function drawOpticalMeterBars(
   const cov = clamp01Finite(view.coverage);
   ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
   ctx.fillRect(anchorL.x, anchorL.y, barW, barH);
-  ctx.fillStyle = cov >= 0.75 ? 'rgba(126, 224, 180, 0.92)' : `rgba(${palette.tint}, 0.88)`;
+  ctx.fillStyle = `rgba(${palette.tint}, 0.88)`;
   ctx.fillRect(anchorL.x, anchorL.y, barW * cov, barH);
 
   // Barra derecha: pulsatilidad medida (o rojo si hay colapso por presión)
@@ -770,11 +782,7 @@ function drawOpticalMeterBars(
   const pul = clamp01Finite(view.pulsatility);
   ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
   ctx.fillRect(pulseX, anchorR.y, barW, barH);
-  ctx.fillStyle = view.isOverCompressed
-    ? 'rgba(244, 63, 94, 0.9)'
-    : pul >= 0.35
-      ? 'rgba(126, 224, 180, 0.92)'
-      : `rgba(${palette.tint}, 0.88)`;
+  ctx.fillStyle = view.isOverCompressed ? 'rgba(244, 63, 94, 0.9)' : `rgba(${palette.tint}, 0.88)`;
   ctx.fillRect(pulseX, anchorR.y, barW * pul, barH);
   ctx.restore();
 }
