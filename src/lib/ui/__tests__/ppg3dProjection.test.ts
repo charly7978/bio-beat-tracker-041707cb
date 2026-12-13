@@ -744,6 +744,9 @@ describe('visor de captura frontal', () => {
       });
       expect(fallback.profile.vTop).toBeCloseTo(0, 6);
       expect(fallback.profile.vBottom).toBeCloseTo(1, 6);
+      const partial = buildPreviewWellScene(state, null, { alpha: 1, expansion: 1, morph: 0.4, silhouette: s });
+      expect(partial.profile.vTop).toBeCloseTo(0.25, 6);
+      expect(partial.profile.vBottom).toBeCloseTo(0.75, 6);
     });
 
     it('silhouetteCentroid devuelve el centro del tejido ponderado por anchura', () => {

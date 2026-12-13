@@ -1592,7 +1592,7 @@ export function buildPreviewWellScene(
   // El contorno real sustituye al perfil genérico de forma continua: `morph`
   // mezcla ambos, así el dedo se transforma sin saltos al aparecer.
   const profile =
-    silhouette?.exact && silhouette.confidence >= 0.3
+    morph > 0 && silhouette?.exact && silhouette.confidence >= 0.3
       ? silhouetteFingerProfile(silhouette)
       : ANATOMICAL_PROFILE;
   const stage = clamp(anim?.stage ?? 0, 0, 1);
@@ -1807,7 +1807,7 @@ export function drawPreviewWell3D(
   //    de la lente y por dónde entra el dedo o fuga la luz.
   if (hasVideo && source) {
     // Cuando no hay un borde verificable, conservar el encuadre óptico entero.
-    const showFullOpticalField = !resolved.silhouette?.exact || resolved.silhouette.confidence < 0.3;
+    const showFullOpticalField = profile.cacheKey === 'anatomical';
     ctx.save();
     if (showFullOpticalField) {
       const { nearLeft, nearRight, farRight, farLeft } = geo.quad;
