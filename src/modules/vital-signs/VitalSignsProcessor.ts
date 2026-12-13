@@ -201,6 +201,7 @@ export class VitalSignsProcessor {
   resetOpticalWindow(): void {
     this.rgbData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
     this.spo2Calculator.reset();
+    this.displayHold.resetSpO2();
     this.lastPpgPerfusionIndex = 0;
     this.lastCoherentSpO2 = 0;
     this.spo2IncoherentStreak = 0;
@@ -548,6 +549,8 @@ export class VitalSignsProcessor {
   /** SpO2 ratio-of-ratios: no requiere ventana RR, solo RGB + perfusión mínima */
   private getSpo2Confidence(): 'LOW' | 'INVALID' {
     const sq = this.measurements.signalQuality;
+    if (![this.rgbData.redAC, this.rgbData.redDC, this.rgbData.greenAC, this.rgbData.greenDC].every(Number.isFinite) ||
+        this.rgbData.redDC < VITAL_THRESHOLDS.SPO2.MIN_RED_DC || this.rgbData.greenDC < VITAL_THRESHOLDS.SPO2.MIN_GREEN_DC) return 'INVALID';
     const piRgb = this.rgbData.greenDC > 0 ? this.rgbData.greenAC / this.rgbData.greenDC : 0;
     const pi = Math.max(piRgb, this.lastPpgPerfusionIndex);
     if (SignalQualityIndex.isAdequateForLiveVitals(sq, pi)) return 'LOW';
@@ -636,7 +639,7 @@ export class VitalSignsProcessor {
     );
     const spo2HasDisplay = spo2Shown >= 70 && spo2Shown <= 100;
 
-    const spo2Status: MeasurementStatus = !spo2UiReady && !spo2HasDisplay
+    const spo2Status: MeasurementStatus = !spo2UiReady
       ? "LOW_SIGNAL_QUALITY"
       : !spo2HasDisplay
         ? "NO_VALID_SIGNAL"

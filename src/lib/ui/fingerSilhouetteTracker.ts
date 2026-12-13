@@ -49,6 +49,7 @@ interface PreviewFrame {
   canvas?: HTMLCanvasElement;
   textureCanvas?: HTMLCanvasElement;
   textureVisible?: boolean;
+  textureImage?: ImageData;
 }
 
 // Un único cuadro reducido reciente por vídeo. Copiado antes de transferir
@@ -107,6 +108,7 @@ export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageD
   // ImageData original antes de transferirlo; si no se distinguen crestas,
   // la capa queda apagada. Limitar el coste a la resolución PPG ya existente.
   let textureCanvas = old?.source === source ? old.textureCanvas : undefined;
+  let textureImage = old?.source === source ? old.textureImage : undefined;
   let textureVisible = false;
   if (canvas && frame.width <= 640 && frame.height <= 480) {
     const texture = measureFingerRidgeTexture(frame);
@@ -117,15 +119,19 @@ export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageD
         if (textureCanvas.height !== frame.height) textureCanvas.height = frame.height;
         const textureCtx = textureCanvas.getContext('2d');
         if (textureCtx) {
-          const contrast = textureCtx.createImageData(frame.width, frame.height);
-          renderRidgeContrast(frame, texture, contrast.data);
-          textureCtx.putImageData(contrast, 0, 0);
+          if (!textureImage || textureImage.width !== frame.width || textureImage.height !== frame.height) {
+            textureImage = textureCtx.createImageData(frame.width, frame.height);
+          }
+          renderRidgeContrast(frame, texture, textureImage.data);
+          textureCtx.putImageData(textureImage, 0, 0);
           textureVisible = true;
         }
       } catch { textureVisible = false; }
     }
   }
-  previewFrames.set(video, { source, timestamp: nowMs, captureTimestamp, width, height, data, canvas, textureCanvas, textureVisible });
+  // No mantener información de textura cuando no es observable.
+  if (!textureVisible) { textureCanvas = undefined; textureImage = undefined; }
+  previewFrames.set(video, { source, timestamp: nowMs, captureTimestamp, width, height, data, canvas, textureCanvas, textureVisible, textureImage });
 }
 /** Anchura mínima (u) para considerar una fila parte del dedo al medir la extensión. */
 const SILHOUETTE_MIN_ROW_WIDTH = 0.004;
