@@ -76,7 +76,11 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       return true;
     };
 
-    const captureOneFrame = (frameTimestampMs?: number, metadata?: { presentedFrames?: number; mediaTime?: number }): boolean => {
+    const captureOneFrame = (
+      frameTimestampMs?: number,
+      metadata?: { presentedFrames?: number; mediaTime?: number },
+      fromVideoCallback = false,
+    ): boolean => {
       if (!isProcessingRef.current || generation !== generationRef.current) return false;
       const video = cameraRef.current?.getVideoElement();
       if (!video) {
@@ -96,12 +100,12 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         return false;
       }
       try {
-        const quality = video.getVideoPlaybackQuality?.();
+        const quality = metadata ? undefined : video.getVideoPlaybackQuality?.();
         const identity = metadata ?? {
           presentedFrames: quality?.totalVideoFrames,
           mediaTime: video.currentTime,
         };
-        if (!acceptVideoFrame(frameIdentityRef.current, identity)) {
+        if (!acceptVideoFrame(frameIdentityRef.current, identity, fromVideoCallback)) {
           scheduleNext(video);
           return false;
         }
@@ -141,7 +145,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
           // guarda de base temporal y cae a `now` solo si el UA no informa nada.
           const clock = resolveFrameClock(metadata, now, performance.now());
           ppgPerf.markFrame(metadata, clock.timestamp);
-          captureOneFrame(clock.timestamp, metadata);
+          captureOneFrame(clock.timestamp, metadata, true);
         });
 
         clearStallWatchdog();

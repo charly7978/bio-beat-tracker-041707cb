@@ -181,7 +181,10 @@ describe('captura compartida para la previsualización', () => {
     data.fill(0); // El buffer del DSP puede transferirse o reutilizarse.
     const silhouette = tracker.update(video, 1001);
     expect(silhouette?.exact).toBe(true);
-    expect(tracker.update(video, 1010)?.revision).toBe(silhouette?.revision);
+    const revision = silhouette?.revision;
+    expect(tracker.update(video, 1010)?.revision).toBe(revision);
+    publishFingerPreviewFrame(video, frame, 1033.4);
+    expect(tracker.update(video, 1034)?.revision).toBeGreaterThan(revision ?? 0);
     expect(tracker.update(video, 1600)).toBeNull();
     publishFingerPreviewFrame(video, frame, 1700);
     Object.defineProperty(video, 'srcObject', { value: {} });

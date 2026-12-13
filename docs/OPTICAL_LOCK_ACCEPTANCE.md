@@ -17,3 +17,8 @@ Ejecutar npm run check:all. Repetir fixtures de contacto real y movimiento, anti
 
 ## Pendiente de evidencia
 Migración CameraX/Camera2 y comparación MSPTD/qppg requieren pruebas separadas en dispositivo. No alterar umbrales, filtros o modelos clínicos a ciegas. El resultado de CI y la validación física son independientes. Estas metas no constituyen validación clínica.
+
+## Refuerzo de cadencia
+- La guía admite cada cuadro de una cámara a 30 fps; se elimina el mínimo de 36 ms que omitía alternadamente cuadros en una cadencia de 33,3 ms.
+- Los ticks RAF y watchdog no pueden emitir una observación sin identidad de vídeo verificable. El callback real de cámara puede hacerlo porque acredita la llegada de un cuadro nuevo.
+- CI anterior y del primer PR terminaron antes de asignar runner (runner_id=0, steps=[]). No se han ejecutado las pruebas integrales ni la validación física.

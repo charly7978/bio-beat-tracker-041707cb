@@ -39,6 +39,7 @@ export function createVideoFrameIdentityState(): VideoFrameIdentityState {
 export function acceptVideoFrame(
   state: VideoFrameIdentityState,
   metadata?: { presentedFrames?: number; mediaTime?: number },
+  allowUnidentified = true,
 ): boolean {
   const count = metadata?.presentedFrames;
   const media = metadata?.mediaTime;
@@ -47,6 +48,9 @@ export function acceptVideoFrame(
     : typeof media === 'number' && Number.isFinite(media) && media > 0
       ? 'media' : null;
   if (source === null) {
+    // Solo el callback de cuadro nuevo acredita una captura sin identidad.
+    // Un tick de pantalla o watchdog sin identidad no acredita píxeles nuevos.
+    if (!allowUnidentified) return false;
     // Un stream vivo puede omitir la identidad o devolver mediaTime=0. No se
     // inventa que dos adquisiciones son la misma porque tengan igual brillo.
     state.source = null;

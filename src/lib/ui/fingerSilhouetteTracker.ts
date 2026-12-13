@@ -29,8 +29,8 @@ const P = VITAL_THRESHOLDS.PIXEL_ROI;
 
 /** Lado mayor del búfer de trabajo (px). 96×72 ≈ 7 k píxeles en 16:9. */
 export const SILHOUETTE_MAX_SIDE = 96;
-/** Intervalo mínimo entre lecturas del cuadro (ms): cada cuadro nuevo de 30 fps. */
-export const SILHOUETTE_MIN_INTERVAL_MS = 36;
+/** Intervalo mínimo entre cuadros compartidos: admite 30 fps sin saltar uno de cada dos. */
+export const SILHOUETTE_MIN_INTERVAL_MS = 30;
 /** Constante de tiempo del suavizado temporal (ms). */
 export const SILHOUETTE_SMOOTH_TAU_MS = 70;
 /** Si no hay silueta válida durante este tiempo, el siguiente frame válido arranca de cero. */
@@ -488,6 +488,7 @@ export class FingerSilhouetteTracker {
       source.videoWidth <= 0 ||
       source.videoHeight <= 0
     ) {
+      if (this.initialized || this.silhouette.size > 0) this.reset();
       return null;
     }
     const sourceObject = source.srcObject ?? null;
