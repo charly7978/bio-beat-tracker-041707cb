@@ -688,18 +688,19 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const liveDiagnostics: PpgRenderProps['diagnostics'] = livePlacement
         ? {
             ...p.diagnostics,
-            placementEvidence: livePlacement.placementEvidence ?? p.diagnostics?.placementEvidence,
+            placementEvidence: livePlacement.placementEvidence,
             opticalSignalVerified: livePlacement.opticalSignalVerified === true,
             placementCorrection: livePlacement.placementCorrection,
             acquisitionStage: livePlacement.acquisitionStage ?? p.diagnostics?.acquisitionStage,
             acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
-            previewOptics: livePlacement.previewOptics ?? p.diagnostics?.previewOptics,
+            previewOptics: livePlacement.previewOptics,
           }
         : previewPlacement && p.isMonitoring && previewPlacementAge > 1100
           ? {
               ...p.diagnostics,
               placementEvidence: undefined,
               placementCorrection: undefined,
+              previewOptics: undefined,
               opticalSignalVerified: false,
               acquisitionStage: 'SEARCHING',
               acquisitionProgress: 0,
@@ -809,7 +810,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // puede desaparecer del encuadre y el tracker conserva el último perfil
       // fiable de este mismo stream para la salida visual.
       const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, rafTimestamp) : null;
-      const targetMorph = hasContact && silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.retained) ? 1 : 0;
+      const targetMorph = silhouette?.exact && silhouette.confidence >= 0.3 ? 1 : 0;
       const preview = previewSignalRef.current;
       const ready = p.isMonitoring && hasVideo && liveDiagnostics?.opticalSignalVerified === true
         && rafTimestamp - preview.readyAt < 500;
@@ -822,15 +823,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // hacia la diana (0.5, 0.5) se calculan desde ese mismo punto para que el
       // haz nunca cruce ni dispare fuera del objetivo. Cuando la lente ya está
       // sellada (silueta retenida), la corrección conserva la fuente del worker.
-      const fingerAnchor = silhouetteCentroid(silhouette);
+      const fingerAnchor = silhouette?.exact && silhouette.confidence >= 0.3 ? silhouetteCentroid(silhouette) : null;
       const workerCorrection = renderState.props.diagnostics?.placementCorrection;
-      const silhouetteFresh = silhouette?.exact === true;
+      const silhouetteFresh = fingerAnchor !== null;
       const guideDiagnostics = fingerAnchor && renderState.props.diagnostics?.placementEvidence
         ? {
             ...renderState.props.diagnostics,
             placementEvidence: {
               ...renderState.props.diagnostics.placementEvidence,
               centroid: { x: fingerAnchor.u, y: fingerAnchor.v },
+              offset: { x: 0.5 - fingerAnchor.u, y: 0.5 - fingerAnchor.v },
             },
             placementCorrection: silhouetteFresh
               ? { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v }

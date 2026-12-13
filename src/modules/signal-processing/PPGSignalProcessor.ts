@@ -987,7 +987,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
 
     const signalPathActive =
-      (fingerUi ||
+      liveFinger && (fingerUi ||
       (this.lastInstantFinger &&
         (hemoglobinScene || ensembleScene) &&
         this.smoothedCoverage >= VITAL_THRESHOLDS.FINGER.MIN_COVERAGE * 0.85)) &&
@@ -1275,7 +1275,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       } else if (this.shouldHoldFingerContinuity(roi, timestamp)) {
         // Microdeslizamiento confirmado por el sellado óptico: no perder
         // la historia DSP, sin declarar pulso en este frame.
-        this.contactState = 'UNSTABLE_CONTACT';
+        // No convertir cada microdeslizamiento ópticamente verificado en
+        // una adquisición nueva. El cuadro inválido sigue excluido del DSP.
+        if (previousState !== 'STABLE_CONTACT') this.contactState = 'UNSTABLE_CONTACT';
       } else if (this.fingerDetected) {
         if (this.instantLostStreak <= hints.instantLostToUnstable) {
           this.contactState = 'UNSTABLE_CONTACT';
@@ -1545,7 +1547,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       fingerByField ||
       (pulsatileContact && spatial.coverageRatio >= F.MIN_COVERAGE * 0.5);
     if (this.fingerDetected) {
-      return passesLiveFingerContact(raw, smoothed, spatial) || fingerByPulse;
+      // Mismo criterio de mantenimiento que la comprobación live. Adquirir
+      // contacto y conservarlo son operaciones distintas; el pulso sigue
+      // sujeto a la evidencia espacial, la perfusión y la calidad del cuadro.
+      return passesLiveFingerContact(raw, smoothed, spatial) ||
+        passesFingerMaintain(raw, smoothed, spatial, this.lastEnsembleScore) || fingerByPulse;
     }
     return (
       passesFingerAcquire(raw, smoothed, spatial, {
@@ -1591,7 +1597,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       roi.sealRatio < VITAL_THRESHOLDS.PRESSURE.COVER_MIN &&
       roi.fullDarkRatio > 0.78;
     return {
-      continuity: { epoch: this.analysisEpoch, valid: this.analysisValid, reason: this.analysisReason,
+      continuity: { epoch: this.analysisEpoch, valid: this.analysisValid && status !== 'NO_FINGER' &&
+        status !== 'NO_VALID_SIGNAL' && status !== 'SATURATED' && status !== 'UNDEREXPOSED' && status !== 'LOW_FPS', reason: this.analysisReason,
         overlap: roi.spatialObservation.overlapRatio, agreement: roi.spatialObservation.regionAgreement,
         registration: roi.spatialObservation.registration,
         transferMargin: roi.spatialObservation.transfer?.margin,

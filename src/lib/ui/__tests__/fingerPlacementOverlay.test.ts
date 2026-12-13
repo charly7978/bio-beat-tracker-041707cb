@@ -393,3 +393,13 @@ describe('guía clínica unificada y modelo neuronal de acoplamiento', () => {
     expect(optimal.couplingScore).toBeGreaterThan(crushed.couplingScore + 0.3);
   });
 });
+
+
+describe('guía con lente completamente sellada', () => {
+  it('no pide mover por un centroide luminoso cuando el borde no es visible', () => {
+    const v = view({ evidence: evidence({ seal: 0.99 }),
+      placementCorrection: { u: 0.25, v: -0.25 }, opticalSignalVerified: false });
+    expect(v.phase).not.toBe('ALIGN');
+    expect(v.directionHint).toBeUndefined();
+  });
+});

@@ -1559,7 +1559,6 @@ export function buildPreviewWellScene(
   const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
   const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
   const photo = p.diagnostics?.previewOptics;
-  const roi = mapCapturePreviewRoi(p.diagnostics?.roi, p.diagnostics?.frameSize, { x: 0, y: 0, w: 1, h: 1 });
   // El router publica la corrección en el canal live para que la guía cambie
   // sin render React extra. Si todavía no llegó ese paquete, usar el offset de
   // la evidencia evita una diana muda durante el primer frame de contacto.
@@ -1577,7 +1576,7 @@ export function buildPreviewWellScene(
     // captura (y no mueve visualmente el objetivo).
     opticalCenter: hasVideo ? { u: 0.5, v: 0.5 } : undefined,
     acquisitionProgress: p.diagnostics?.acquisitionProgress,
-    quadrantSeal: roi ? undefined : photo?.quadrantSeal,
+    quadrantSeal: photo?.quadrantSeal,
     wrongLensDark: photo?.wrongLensDark,
     isMonitoring: p.isMonitoring,
     hasVideo,
@@ -1591,8 +1590,8 @@ export function buildPreviewWellScene(
   // El contorno real sustituye al perfil genérico de forma continua: `morph`
   // mezcla ambos, así el dedo se transforma sin saltos al aparecer.
   const profile =
-    silhouette && morph > 0.001
-      ? blendFingerProfiles(ANATOMICAL_PROFILE, silhouetteFingerProfile(silhouette), morph)
+    silhouette?.exact && silhouette.confidence >= 0.3
+      ? silhouetteFingerProfile(silhouette)
       : ANATOMICAL_PROFILE;
   const stage = clamp(anim?.stage ?? 0, 0, 1);
   const geo = computeFloorPreviewGeometry(state, expansion, stage);
@@ -1805,7 +1804,8 @@ export function drawPreviewWell3D(
   //    completa (sin recortar a una yema estrecha) para que se vean los bordes
   //    de la lente y por dónde entra el dedo o fuga la luz.
   if (hasVideo && source) {
-    const showFullOpticalField = !isOptimal && resolved.morph < 0.5;
+    // Cuando no hay un borde verificable, conservar el encuadre óptico entero.
+    const showFullOpticalField = !resolved.silhouette?.exact || resolved.silhouette.confidence < 0.3;
     ctx.save();
     if (showFullOpticalField) {
       const { nearLeft, nearRight, farRight, farLeft } = geo.quad;
@@ -1901,7 +1901,7 @@ export function drawPreviewWell3D(
 
   // Marcas fiduciales discretas del dedo; permanecen estables entre latidos.
   const fiducialAlpha = 0.28 * frameAlpha;
-  if (fiducialAlpha > 0.004) {
+  if (fiducialAlpha > 0.004 && resolved.silhouette?.exact && resolved.silhouette.confidence >= 0.3) {
     for (const f of [0.30, 0.55, 0.80]) {
       const vPos = profile.vTop + (profile.vBottom - profile.vTop) * f;
       const zPos = quad.zn + (1 - vPos) * (quad.zf - quad.zn);

@@ -178,7 +178,7 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   const offsetMag = placementCorrection ? Math.hypot(placementCorrection.u, placementCorrection.v) : 0;
   // Si la lente ya está bien sellada, solo pedimos mover por descentrado severo;
   // micro-desvíos con cobertura llena inducen movimiento innecesario.
-  if (directionHint && (!fullSeal || offsetMag >= 0.14)) {
+  if (directionHint && (!fullSeal || (evidence.seal < 0.94 && offsetMag >= 0.14))) {
     return {
       phase: 'ALIGN',
       instruction: 'Mové apenas el dedo',
@@ -939,15 +939,14 @@ export function drawWellFingerprintGuide(
 
   // 2) FANTASMA + HAZ: la posición real del dedo y hacia dónde llevarlo.
   if (view.ghostVisible) {
+    // Centroide observado; no superponer otra huella de crestas predefinidas.
+    const measured = projectWellUV(geo, view.ghost.u, view.ghost.v);
     ctx.save();
-    drawRidgeSet(ctx, geo, view.ghost.u, view.ghost.v, view.ghostScale, {
-      baseAlpha: view.ghostAlpha * view.breath,
-      lineWidth: OV.RIDGE_WIDTH * 0.85,
-      glow: view.scan,
-      tint: palette.accent,
-      dashed: true,
-      contract: 0,
-    });
+    ctx.beginPath();
+    ctx.arc(measured.x, measured.y, 4, 0, Math.PI * 2);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = `rgba(${palette.accent}, 0.9)`;
+    ctx.stroke();
     ctx.restore();
     drawCorrectionBeam(ctx, geo, view, palette);
   }

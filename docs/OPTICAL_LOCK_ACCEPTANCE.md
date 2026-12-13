@@ -22,3 +22,8 @@ Migración CameraX/Camera2 y comparación MSPTD/qppg requieren pruebas separadas
 - La guía admite cada cuadro de una cámara a 30 fps; se elimina el mínimo de 36 ms que omitía alternadamente cuadros en una cadencia de 33,3 ms.
 - Los ticks RAF y watchdog no pueden emitir una observación sin identidad de vídeo verificable. El callback real de cámara puede hacerlo porque acredita la llegada de un cuadro nuevo.
 - CI anterior y del primer PR terminaron antes de asignar runner (runner_id=0, steps=[]). No se han ejecutado las pruebas integrales ni la validación física.
+
+## Evidencia visual y continuidad
+- Unificar los criterios de mantenimiento del contacto, conservar el estado óptico durante el microdeslizamiento con evidencia de tejido y excluir los cuadros inválidos.
+- Contorno procedente de máscara real. Sin borde fiable, se muestra todo el campo óptico; la diana es referencia, no lectura biométrica. El centroide observado sustituye la segunda huella predefinida. No pedir desplazamiento con sello completo.
+- La cámara PPG no garantiza resolución ni foco de crestas dactilares; no se afirma identificación biométrica. El registro espacial y correlación de tejido existentes son el soporte óptico.
