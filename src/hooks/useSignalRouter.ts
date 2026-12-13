@@ -89,6 +89,7 @@ interface VitalSignsProcessorAPI {
   ) => VitalSignsResult;
   resetMorphologyWindow: () => void;
   resetRespirationWindow: () => void;
+  resetOpticalWindow?: () => void;
   setPlacementMode: (mode: FingerPlacementMode) => void;
   setRGBData: (data: RGBData) => void;
   setOpticalEnvironment: (environment: {
@@ -353,6 +354,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     morphologyStreamActiveRef.current = false;
     processVitalSigns.resetMorphologyWindow();
     processVitalSigns.resetRespirationWindow();
+    processVitalSigns.resetOpticalWindow?.();
+    vitalSignsFrameCounter.current = 0;
     ppgMeterRef?.current?.markSignalGap();
   }, [processHeartBeat, processVitalSigns, ppgMeterRef]);
 
@@ -992,7 +995,9 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
         seal: framePressure?.seal,
       });
 
-      if (rgbStats.redDC > 0 && rgbStats.greenDC > 0) {
+      {
+        // Invalid stats explicitly clear current RGB rather than reusing a
+        // previous sample. The setter validates all four required channels.
         processVitalSigns.setRGBData({
           redAC: rgbStats.redAC,
           redDC: rgbStats.redDC,

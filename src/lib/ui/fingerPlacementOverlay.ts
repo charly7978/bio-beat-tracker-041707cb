@@ -902,6 +902,7 @@ export function drawWellFingerprintGuide(
   _font?: string,
   marksAlpha = 1,
   drawScrim = true,
+  measuredTextureVisible = false,
 ): void {
   const locked = view.phase === 'LOCKED';
   const searching = view.phase === 'SEARCH';
@@ -924,7 +925,8 @@ export function drawWellFingerprintGuide(
   //    este bucle compite con la captura de frames del detector de latidos.
   ctx.save();
   drawRidgeSet(ctx, geo, view.target.u, view.target.v, 1.08, {
-    baseAlpha: view.targetAlpha * (searching ? 0.76 : 0.95),
+    // La plantilla se subordina a la textura real; no confundirlas.
+    baseAlpha: view.targetAlpha * (measuredTextureVisible ? 0.20 : searching ? 0.76 : 0.95),
     lineWidth: OV.RIDGE_WIDTH * 0.74,
     glow: locked ? view.lock : view.stabilizationProgress,
     tint: palette.tint,

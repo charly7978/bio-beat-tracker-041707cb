@@ -24,6 +24,7 @@
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { clamp, clamp01Finite, smoothstep } from '@/utils/math';
+import { measureFingerRidgeTexture, renderRidgeContrast } from './fingerRidgeTexture';
 
 const P = VITAL_THRESHOLDS.PIXEL_ROI;
 
@@ -46,6 +47,8 @@ interface PreviewFrame {
   height: number;
   data: Uint8ClampedArray;
   canvas?: HTMLCanvasElement;
+  textureCanvas?: HTMLCanvasElement;
+  textureVisible?: boolean;
 }
 
 // Un único cuadro reducido reciente por vídeo. Copiado antes de transferir
@@ -60,6 +63,13 @@ export function getFingerPreviewCanvas(video: HTMLVideoElement, nowMs: number): 
   const frame = previewFrames.get(video);
   return frame && frame.source === video.srcObject && nowMs >= frame.timestamp &&
     nowMs - frame.timestamp <= SILHOUETTE_HOLD_MS ? frame.canvas ?? null : null;
+}
+
+/** Capa de contraste del mismo cuadro, efímera y sólo si hay textura observada. */
+export function getFingerRidgeContrastCanvas(video: HTMLVideoElement, nowMs: number): HTMLCanvasElement | null {
+  const frame = previewFrames.get(video);
+  return frame?.textureVisible && frame.source === video.srcObject && nowMs >= frame.timestamp &&
+    nowMs - frame.timestamp <= 100 ? frame.textureCanvas ?? null : null;
 }
 
 /** Identidad temporal de la imagen que ve el usuario, en el reloj del DSP. */
@@ -93,7 +103,29 @@ export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageD
       data[to + 2] = frame.data[from + 2]; data[to + 3] = frame.data[from + 3];
     }
   }
-  previewFrames.set(video, { source, timestamp: nowMs, captureTimestamp, width, height, data, canvas });
+  // No se hace otra captura ni se almacena la huella. El análisis usa el
+  // ImageData original antes de transferirlo; si no se distinguen crestas,
+  // la capa queda apagada. Limitar el coste a la resolución PPG ya existente.
+  let textureCanvas = old?.source === source ? old.textureCanvas : undefined;
+  let textureVisible = false;
+  if (canvas && frame.width <= 640 && frame.height <= 480) {
+    const texture = measureFingerRidgeTexture(frame);
+    if (texture) {
+      try {
+        textureCanvas ??= document.createElement('canvas');
+        if (textureCanvas.width !== frame.width) textureCanvas.width = frame.width;
+        if (textureCanvas.height !== frame.height) textureCanvas.height = frame.height;
+        const textureCtx = textureCanvas.getContext('2d');
+        if (textureCtx) {
+          const contrast = textureCtx.createImageData(frame.width, frame.height);
+          renderRidgeContrast(frame, texture, contrast.data);
+          textureCtx.putImageData(contrast, 0, 0);
+          textureVisible = true;
+        }
+      } catch { textureVisible = false; }
+    }
+  }
+  previewFrames.set(video, { source, timestamp: nowMs, captureTimestamp, width, height, data, canvas, textureCanvas, textureVisible });
 }
 /** Anchura mínima (u) para considerar una fila parte del dedo al medir la extensión. */
 const SILHOUETTE_MIN_ROW_WIDTH = 0.004;

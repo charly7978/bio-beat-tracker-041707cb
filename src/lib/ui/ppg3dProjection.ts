@@ -21,7 +21,7 @@ import { clamp, smoothstep01 } from '@/utils/math';
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import { cachedGradient } from './gradientCache';
-import { getFingerPreviewCanvas, type FingerSilhouette } from './fingerSilhouetteTracker';
+import { getFingerPreviewCanvas, getFingerRidgeContrastCanvas, type FingerSilhouette } from './fingerSilhouetteTracker';
 import { getMonotonicNow } from '@/utils/time';
 import {
   WELL_VEIL,
@@ -1399,6 +1399,7 @@ function drawFloorWarpedVideoToFinger(
   geo: FloorPreviewGeometry,
   alpha: number,
   size: number,
+  texture: HTMLCanvasElement | null,
 ): void {
   if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
   const shared = getFingerPreviewCanvas(source, getMonotonicNow());
@@ -1412,6 +1413,11 @@ function drawFloorWarpedVideoToFinger(
     ctx.globalAlpha = stripAlpha;
     ctx.drawImage(frame.image, 0, strip.v0 * frame.height, frame.width,
       (strip.v1 - strip.v0) * frame.height, strip.x, strip.y, strip.w, strip.h);
+    if (texture && shared && texture.width === frame.width && texture.height === frame.height) {
+      ctx.globalAlpha = Math.min(0.68, alpha * 0.68);
+      ctx.drawImage(texture, 0, strip.v0 * frame.height, frame.width,
+        (strip.v1 - strip.v0) * frame.height, strip.x, strip.y, strip.w, strip.h);
+    }
   }
   ctx.restore();
 }
@@ -1700,6 +1706,7 @@ export function drawPreviewWell3D(
 ): void {
   const p = state.props;
   const resolved = scene ?? buildPreviewWellScene(state, source, anim);
+  const texture = source && resolved.hasVideo ? getFingerRidgeContrastCanvas(source, getMonotonicNow()) : null;
   const { hasVideo, alpha, view, expansion, geo, palette, isOptimal, profile } = resolved;
   const beatPulse = resolved.beatPulse;
   // Mismo contrato que la cavidad: el estado chiquito no muestra un marco
@@ -1868,7 +1875,7 @@ export function drawPreviewWell3D(
       ctx.restore();
     }
 
-    drawFloorWarpedVideoToFinger(ctx, source, geo, alpha, expansion);
+    drawFloorWarpedVideoToFinger(ctx, source, geo, alpha, expansion, texture);
 
     // Viñeta volumétrica muy suave: la yema se curva sin volverse opaca.
     const radInner = quad.halfW * 0.28 * pulpCenter.scale;
@@ -1902,7 +1909,7 @@ export function drawPreviewWell3D(
   // 4) Guía sutil y registrada: diana, fantasma en la posición MEDIDA, haz de
   //    corrección y relleno de contraste. El texto se repinta después de la onda
   //    con `drawPreviewWellText` (misma escena, sin recalcular proyección).
-  drawWellFingerprintGuide(ctx, geo, view, palette, FONT, 1, !resolved.hasFeedback);
+  drawWellFingerprintGuide(ctx, geo, view, palette, FONT, 1, !resolved.hasFeedback, texture !== null);
 
   // 5) Bisel ergonómico y marcas anatómicas; la geometría no se deforma.
   const pulseMod = beatPulse;

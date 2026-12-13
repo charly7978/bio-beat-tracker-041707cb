@@ -193,7 +193,18 @@ export class VitalSignsProcessor {
   }
 
   setRGBData(data: RGBData): void {
-    this.rgbData = data;
+    this.rgbData = [data.redAC,data.redDC,data.greenAC,data.greenDC].every(Number.isFinite) && data.redDC > 0 && data.greenDC > 0
+      ? data : { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
+  }
+
+  /** A new optical regime invalidates spectral history, not saved results. */
+  resetOpticalWindow(): void {
+    this.rgbData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
+    this.spo2Calculator.reset();
+    this.lastPpgPerfusionIndex = 0;
+    this.lastCoherentSpO2 = 0;
+    this.spo2IncoherentStreak = 0;
+    this.measurements.spo2 = 0;
   }
 
   /**
@@ -284,7 +295,7 @@ export class VitalSignsProcessor {
     // Canal 2 (SpO2 AC/DC): si disponible, actualiza rgbData con los canales limpios del splitter
     if (splitterChannels?.spo2Channels) {
       const { acRed, dcRed, acGreen, dcGreen, acBlue, dcBlue } = splitterChannels.spo2Channels;
-      if (dcRed > 0 && dcGreen > 0) {
+      if ([acRed,dcRed,acGreen,dcGreen].every(Number.isFinite) && dcRed > 0 && dcGreen > 0) {
         // RGBData usa redAC/redDC/greenAC/greenDC (no acRed/dcRed). El canal AZUL
         // del splitter (banda 0.5–3.5 Hz limpia + DEMA-DC) es usado por SpO2Calculator
         // para la PI azul y como referencia espectral — fuente única vs. el rgbData
@@ -300,6 +311,8 @@ export class VitalSignsProcessor {
           blueAC: hasBlue ? acBlue : undefined,
           blueDC: hasBlue ? dcBlue : undefined,
         };
+      } else {
+        this.rgbData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
       }
     }
     // Control de calibración
