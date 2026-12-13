@@ -1254,7 +1254,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
       if (this.fingerConfidenceCount >= confirmFrames) {
         this.fingerDetected = true;
-        this.contactState = 'UNSTABLE_CONTACT';
+        // La confirmación óptica no debe degradar el contacto estable cada cuadro.
+        // reconcileStableContact conserva la autoridad sobre la evidencia pulsátil.
+        if (this.contactState === 'NO_CONTACT') this.contactState = 'UNSTABLE_CONTACT';
       }
     } else {
       this.instantLostStreak++;
@@ -1371,7 +1373,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       // REVERSION continua: sin pulso sostenido degrada, aunque la escena
       // siga "roja" (dedo apoyado sin flujo util = medicion invalida).
       this.contactState =
-        stable || this.stableNoPulseStreak < Q.STABLE_MAX_NO_PULSE_FRAMES
+        stable || (covOk && this.stableNoPulseStreak < Q.STABLE_MAX_NO_PULSE_FRAMES)
           ? 'STABLE_CONTACT'
           : 'UNSTABLE_CONTACT';
     } else {

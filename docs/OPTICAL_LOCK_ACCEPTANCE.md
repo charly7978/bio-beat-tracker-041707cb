@@ -1,0 +1,19 @@
+# Optical Lock — adquisición y continuidad
+
+## Cambio acotado
+- Conservar STABLE_CONTACT cuando la confirmación óptica se repite; la reconciliación de evidencia pulsátil sigue siendo obligatoria.
+- La previsualización usa una copia reducida del mismo cuadro PPG, antes de transferir los píxeles al Worker. No repite getImageData, no guarda imágenes de sesión ni afecta estimadores.
+- Caducidad visual a 520 ms; borrar copia al cambiar stream o detener captura.
+- Mantener ROI adaptativa, fusión RGB, control ISP, cancelación de movimiento y todos los estimadores existentes. No sustituir por módulos duplicados.
+
+## Verificación
+Ejecutar npm run check:all. Repetir fixtures de contacto real y movimiento, anti falso positivo y pruebas de silueta. En Android, medir con referencia independiente, mismo dispositivo y condiciones, antes/después:
+- Contacto físico p95 <= 300 ms; reconexión óptica p95 <= 500 ms.
+- Captura 30–60 fps cuando el hardware lo permita; registrar cadencia real y pérdidas.
+- 120 s continuos, objetivo >=99% tiempo válido con dedo quieto; cero latidos sin evidencia.
+- Probar objeto rojo, flash abierto, saturación, dedo retirado, micromovimiento, reinicio de cámara y presión variable.
+- Confirmar onda 3D, posición centrada, todas las mediciones y ausencia de falsos pulsos.
+- No confundir recuperación óptica con confirmación de BPM, que necesita RR reales.
+
+## Pendiente de evidencia
+Migración CameraX/Camera2 y comparación MSPTD/qppg requieren pruebas separadas en dispositivo. No alterar umbrales, filtros o modelos clínicos a ciegas. El resultado de CI y la validación física son independientes. Estas metas no constituyen validación clínica.

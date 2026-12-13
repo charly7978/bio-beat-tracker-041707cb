@@ -35,6 +35,47 @@ export const SILHOUETTE_MIN_INTERVAL_MS = 36;
 export const SILHOUETTE_SMOOTH_TAU_MS = 70;
 /** Si no hay silueta válida durante este tiempo, el siguiente frame válido arranca de cero. */
 const SILHOUETTE_HOLD_MS = 520;
+
+interface PreviewFrame {
+  source: MediaProvider;
+  timestamp: number;
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
+
+// Un único cuadro reducido reciente por vídeo. Copiado antes de transferir
+// los píxeles originales al Worker. No almacena imágenes de la sesión.
+const previewFrames = new WeakMap<HTMLVideoElement, PreviewFrame>();
+
+export function clearFingerPreviewFrame(video: HTMLVideoElement): void {
+  previewFrames.delete(video);
+}
+
+export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageData, nowMs: number): void {
+  const source = video.srcObject;
+  if (!source || !Number.isFinite(nowMs) || frame.width <= 0 || frame.height <= 0 ||
+      video.videoWidth <= 0 || video.videoHeight <= 0 ||
+      frame.data.length !== frame.width * frame.height * 4) return;
+  const old = previewFrames.get(video);
+  if (old && old.source === source && nowMs - old.timestamp < SILHOUETTE_MIN_INTERVAL_MS) return;
+  const scale = SILHOUETTE_MAX_SIDE / Math.max(video.videoWidth, video.videoHeight);
+  const width = Math.max(16, Math.round(video.videoWidth * scale));
+  const height = Math.max(16, Math.round(video.videoHeight * scale));
+  const data = old && old.source === source && old.width === width && old.height === height
+    ? old.data : new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const sy = Math.min(frame.height - 1, Math.floor((y + 0.5) * frame.height / height));
+    for (let x = 0; x < width; x++) {
+      const sx = Math.min(frame.width - 1, Math.floor((x + 0.5) * frame.width / width));
+      const from = 4 * (sy * frame.width + sx);
+      const to = 4 * (y * width + x);
+      data[to] = frame.data[from]; data[to + 1] = frame.data[from + 1];
+      data[to + 2] = frame.data[from + 2]; data[to + 3] = frame.data[from + 3];
+    }
+  }
+  previewFrames.set(video, { source, timestamp: nowMs, width, height, data });
+}
 /** Anchura mínima (u) para considerar una fila parte del dedo al medir la extensión. */
 const SILHOUETTE_MIN_ROW_WIDTH = 0.004;
 
@@ -370,8 +411,6 @@ export interface FingerSilhouetteTrackerOptions {
  * silueta nunca se usa para calcular BPM, SpO₂ ni presión.
  */
 export class FingerSilhouetteTracker {
-  private canvas: HTMLCanvasElement | null = null;
-  private ctx: CanvasRenderingContext2D | null = null;
   private width = 0;
   private height = 0;
   private mask = new Uint8Array(0);
@@ -380,7 +419,7 @@ export class FingerSilhouetteTracker {
   private smoothRight = new Float32Array(0);
   private initialized = false;
   private lastUpdate = Number.NEGATIVE_INFINITY;
-  private lastFrameKey: string | null = null;
+  private lastFrameAt = Number.NEGATIVE_INFINITY;
   private lastSource: MediaProvider | null = null;
   private lastExactAt = Number.NEGATIVE_INFINITY;
   private revision = 0;
@@ -392,7 +431,7 @@ export class FingerSilhouetteTracker {
   private readonly silhouette: MutableSilhouette;
 
   constructor(options: FingerSilhouetteTrackerOptions = {}) {
-    this.maxSide = Math.max(32, Math.round(options.maxSide ?? SILHOUETTE_MAX_SIDE));
+    this.maxSide = Math.min(SILHOUETTE_MAX_SIDE, Math.max(32, Math.round(options.maxSide ?? SILHOUETTE_MAX_SIDE)));
     this.minIntervalMs = Math.max(16, options.minIntervalMs ?? SILHOUETTE_MIN_INTERVAL_MS);
     this.smoothTauMs = Math.max(30, options.smoothTauMs ?? SILHOUETTE_SMOOTH_TAU_MS);
     this.silhouette = {
@@ -415,7 +454,7 @@ export class FingerSilhouetteTracker {
   reset(): void {
     this.initialized = false;
     this.lastUpdate = Number.NEGATIVE_INFINITY;
-    this.lastFrameKey = null;
+    this.lastFrameAt = Number.NEGATIVE_INFINITY;
     this.lastSource = null;
     this.lastExactAt = Number.NEGATIVE_INFINITY;
     this.silhouette.size = 0;
@@ -424,25 +463,10 @@ export class FingerSilhouetteTracker {
     this.revision++;
   }
 
-  private ensureCanvas(width: number, height: number): boolean {
-    if (typeof document === 'undefined') return false;
-    if (!this.canvas) {
-      const canvas = document.createElement('canvas');
-      let ctx: CanvasRenderingContext2D | null = null;
-      try {
-        ctx = canvas.getContext('2d', { willReadFrequently: true });
-      } catch {
-        ctx = null;
-      }
-      if (!ctx) return false;
-      this.canvas = canvas;
-      this.ctx = ctx;
-    }
+  private ensureScratch(width: number, height: number): void {
     if (this.width !== width || this.height !== height) {
       this.width = width;
       this.height = height;
-      this.canvas.width = width;
-      this.canvas.height = height;
       const n = width * height;
       this.mask = new Uint8Array(n);
       this.scratch = createSilhouetteScratch(width, height);
@@ -450,11 +474,10 @@ export class FingerSilhouetteTracker {
       this.smoothRight = new Float32Array(height);
       this.initialized = false;
     }
-    return true;
   }
 
   /**
-   * Actualiza la silueta con el cuadro actual del vídeo.
+   * Actualiza la silueta con el cuadro compartido por la captura PPG.
    * Devuelve el objeto reutilizado (válido hasta la siguiente actualización) o
    * `null` si todavía no hay vídeo/canvas.
    */
@@ -470,46 +493,41 @@ export class FingerSilhouetteTracker {
     const sourceObject = source.srcObject ?? null;
     if (sourceObject !== this.lastSource) {
       this.lastSource = sourceObject;
-      this.lastFrameKey = null;
+      this.lastFrameAt = Number.NEGATIVE_INFINITY;
+      this.lastUpdate = Number.NEGATIVE_INFINITY;
       this.initialized = false;
       this.lastExactAt = Number.NEGATIVE_INFINITY;
       this.silhouette.size = 0;
     }
-    const elapsed = nowMs - this.lastUpdate;
-    if (elapsed < this.minIntervalMs) {
+    const frame = previewFrames.get(source);
+    if (!frame || frame.source !== sourceObject || nowMs - frame.timestamp > SILHOUETTE_HOLD_MS) {
+      if (this.initialized || this.silhouette.size > 0) this.reset();
+      return null;
+    }
+    const elapsed = frame.timestamp - this.lastUpdate;
+    if (frame.timestamp === this.lastFrameAt || elapsed < this.minIntervalMs) {
       return this.silhouette.size > 0 ? this.silhouette : null;
     }
-    const quality = source.getVideoPlaybackQuality?.();
-    const presentedFrames = quality?.totalVideoFrames;
-    const frameKey = typeof presentedFrames === 'number' && Number.isFinite(presentedFrames) && presentedFrames > 0
-      ? `frames:${Math.floor(presentedFrames)}`
-      : typeof source.currentTime === 'number' && Number.isFinite(source.currentTime) && source.currentTime > 0
-        ? `time:${Math.round(source.currentTime * 1000)}`
-        : null;
-    // El monitor puede repintar a 60 Hz con una cámara de 30/15 Hz. No vuelvas
-    // a leer y segmentar los mismos píxeles: conservar la silueta no agrega
-    // latencia y evita que el propio visor compita con el Worker de medición.
-    if (frameKey !== null && frameKey === this.lastFrameKey) {
-      return this.silhouette.size > 0 ? this.silhouette : null;
-    }
-    this.lastUpdate = nowMs;
-
-    const vw = source.videoWidth;
-    const vh = source.videoHeight;
-    const scale = this.maxSide / Math.max(vw, vh);
-    const width = Math.max(16, Math.round(vw * scale));
-    const height = Math.max(16, Math.round(vh * scale));
-    if (!this.ensureCanvas(width, height)) return null;
-    const ctx = this.ctx;
+    this.lastUpdate = frame.timestamp;
+    this.lastFrameAt = frame.timestamp;
+    const scale = Math.min(1, this.maxSide / Math.max(frame.width, frame.height));
+    const width = Math.max(16, Math.round(frame.width * scale));
+    const height = Math.max(16, Math.round(frame.height * scale));
+    this.ensureScratch(width, height);
     const scratch = this.scratch;
-    if (!ctx || !scratch) return null;
-
-    ctx.drawImage(source, 0, 0, width, height);
-    const frame = ctx.getImageData(0, 0, width, height);
-    this.lastFrameKey = frameKey;
-    const pixels = width * height;
-
-    tissueMaskFromFrame(frame.data, this.mask, pixels);
+    if (!scratch) return null;
+    if (width === frame.width && height === frame.height) {
+      tissueMaskFromFrame(frame.data, this.mask, width * height);
+    } else {
+      const reduced = new Uint8ClampedArray(width * height * 4);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const from = 4 * (Math.floor(y * frame.height / height) * frame.width + Math.floor(x * frame.width / width));
+          reduced.set(frame.data.subarray(from, from + 4), 4 * (y * width + x));
+        }
+      }
+      tissueMaskFromFrame(reduced, this.mask, width * height);
+    }
     cleanSilhouetteMask(this.mask, scratch.tmp, width, height);
     const analysis = analyzeSilhouetteMask(this.mask, width, height, scratch);
 

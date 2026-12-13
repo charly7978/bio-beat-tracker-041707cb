@@ -5,6 +5,9 @@ import {
   createSilhouetteScratch,
   tissueMaskFromFrame,
   SILHOUETTE_MAX_SIDE,
+  FingerSilhouetteTracker,
+  publishFingerPreviewFrame,
+  clearFingerPreviewFrame,
 } from '../fingerSilhouetteTracker';
 
 function ellipseMask(
@@ -154,5 +157,36 @@ describe('SILHOUETTE_MAX_SIDE — contrato público', () => {
   it('expone el lado mayor de trabajo', () => {
     expect(SILHOUETTE_MAX_SIDE).toBeGreaterThanOrEqual(64);
     expect(SILHOUETTE_MAX_SIDE).toBeLessThanOrEqual(128);
+  });
+});
+
+describe('captura compartida para la previsualización', () => {
+  it('no necesita otro canvas y rechaza cuadros caducados o de otra cámara', () => {
+    const video = document.createElement('video');
+    Object.defineProperties(video, {
+      srcObject: { value: {}, writable: true },
+      readyState: { value: 2 },
+      videoWidth: { value: W },
+      videoHeight: { value: H },
+    });
+    const data = new Uint8ClampedArray(W * H * 4);
+    const mask = ellipseMask(W, H, W / 2, H / 2, 20, 14);
+    for (let i = 0; i < mask.length; i++) {
+      data.set(mask[i] ? [200, 50, 20, 255] : [128, 128, 128, 255], i * 4);
+    }
+    const frame = { data, width: W, height: H } as ImageData;
+    const tracker = new FingerSilhouetteTracker();
+    expect(tracker.update(video, 1000)).toBeNull();
+    publishFingerPreviewFrame(video, frame, 1000);
+    data.fill(0); // El buffer del DSP puede transferirse o reutilizarse.
+    const silhouette = tracker.update(video, 1001);
+    expect(silhouette?.exact).toBe(true);
+    expect(tracker.update(video, 1010)?.revision).toBe(silhouette?.revision);
+    expect(tracker.update(video, 1600)).toBeNull();
+    publishFingerPreviewFrame(video, frame, 1700);
+    Object.defineProperty(video, 'srcObject', { value: {} });
+    expect(tracker.update(video, 1701)).toBeNull();
+    clearFingerPreviewFrame(video);
+    expect(tracker.update(video, 1702)).toBeNull();
   });
 });

@@ -4,6 +4,7 @@ import type { CameraViewHandle } from '@/components/CameraView';
 import { acceptVideoFrame, createVideoFrameIdentityState, resolveFrameClock } from '@/lib/device/frameClock';
 import { ppgPerf, logWarn } from '@/utils/logger';
 import { getMonotonicNow } from '@/utils/time';
+import { publishFingerPreviewFrame, clearFingerPreviewFrame } from '@/lib/ui/fingerSilhouetteTracker';
 
 interface UseFrameLoopInput {
   cameraRef: React.RefObject<CameraViewHandle>;
@@ -64,6 +65,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       const source = video.srcObject;
       if (source === observedSource) return false;
       const hadActiveSource = observedSource !== undefined && observedSource !== null;
+      clearFingerPreviewFrame(video);
       observedSource = source;
       frameIdentityRef.current = createVideoFrameIdentityState();
       ++videoCallbackToken;
@@ -105,6 +107,8 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         }
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        // Copia reducida para la guía antes de transferir el cuadro al DSP.
+        publishFingerPreviewFrame(video, imageData, getMonotonicNow());
         const captureState = cameraRef.current?.getAcquisitionState?.();
         if (captureState) processFrame(imageData, frameTimestampMs, { ...captureState });
         else processFrame(imageData, frameTimestampMs);
@@ -210,6 +214,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       frameStallTimerRef.current = null;
     }
     const video = cameraRef.current?.getVideoElement() as (HTMLVideoElement & { cancelVideoFrameCallback?: (handle: number) => void }) | null;
+    if (video) clearFingerPreviewFrame(video);
     if (videoFrameLoopRef.current !== null && typeof video?.cancelVideoFrameCallback === 'function') {
       video.cancelVideoFrameCallback(videoFrameLoopRef.current);
       videoFrameLoopRef.current = null;
