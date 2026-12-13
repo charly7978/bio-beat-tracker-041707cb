@@ -134,6 +134,7 @@ describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
 
       h.fire(3, 2, 10_066);
       expect(h.processFrame).toHaveBeenCalledTimes(2);
+      expect(h.processFrame.mock.calls[1][2]).toEqual({ revision: 0, settling: false, streamGeneration: 1 });
     } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
   });
 

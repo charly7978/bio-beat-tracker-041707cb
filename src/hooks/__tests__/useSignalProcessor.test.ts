@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useSignalProcessor } from '../useSignalProcessor';
 
-type WorkerMessage = { type: string; data?: unknown };
+type WorkerMessage = { type: string; data?: unknown; runId?: number };
 
 class FakePpgWorker {
   onmessage: ((event: MessageEvent) => void) | null = null;
@@ -130,5 +130,41 @@ describe('useSignalProcessor: continuidad del Worker DSP', () => {
         root.unmount();
       });
     }
+  });
+});
+
+
+describe('aislamiento de sesiones DSP', () => {
+  afterEach(() => { fakeWorkers.length = 0; vi.unstubAllGlobals(); });
+  it('un resultado o ACK anterior no modifica la nueva sesión', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('Worker', FakePpgWorker);
+    let processor!: ReturnType<typeof useSignalProcessor>;
+    function Harness() { processor = useSignalProcessor(); return null; }
+    const root = createRoot(document.createElement('div'));
+    act(() => root.render(createElement(Harness)));
+    try {
+      const cb = vi.fn();
+      act(() => { processor.setSignalCallback(cb); processor.startProcessing(); });
+      await flushWorkerInit();
+      const worker = fakeWorkers[0];
+      const oldRun = worker.messages.find(m => m.type === 'start')!.runId;
+      act(() => { processor.stopProcessing(); processor.startProcessing(); });
+      const newRun = worker.messages.filter(m => m.type === 'start').at(-1)!.runId;
+      expect(newRun).not.toBe(oldRun);
+      const frame = { width: 2, height: 2, data: new Uint8ClampedArray(16) } as ImageData;
+      act(() => { processor.processFrame(frame, 100); processor.processFrame(frame, 133); });
+      const count = () => worker.messages.filter(m => m.type === 'processFrame').length;
+      const initial = count();
+      act(() => {
+        worker.onmessage?.({ data: { type: 'signalReady', runId: oldRun, data: { signal: {} } } } as MessageEvent);
+        worker.onmessage?.({ data: { type: 'frameProcessed', runId: oldRun } } as MessageEvent);
+        worker.onmessage?.({ data: { type: 'stopped', runId: oldRun } } as MessageEvent);
+      });
+      expect(cb).not.toHaveBeenCalled();
+      expect(count()).toBe(initial);
+      act(() => worker.onmessage?.({ data: { type: 'frameProcessed', runId: newRun } } as MessageEvent));
+      expect(count()).toBe(initial + 1);
+    } finally { act(() => { processor.stopProcessing(); root.unmount(); }); }
   });
 });

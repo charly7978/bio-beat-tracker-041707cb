@@ -239,6 +239,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private lastCutCause = 'NONE';
   private lastSpatialEpoch: number | null = null;
   private lastCameraRevision: number | null = null;
+  private lastStreamGeneration = 0;
   private analysisValid = false;
   private analysisReason = 'INITIALIZING';
   private invalidOpticalSinceMs = 0;
@@ -481,11 +482,20 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.updateSampleRate(timestamp);
     this.maybeAdaptBackpressure(timestamp);
 
-    const cameraChanged = !!captureState && this.lastCameraRevision !== null &&
-      captureState.revision !== this.lastCameraRevision;
+    const streamChanged = !!captureState && (captureState.streamGeneration ?? 0) !== this.lastStreamGeneration;
+    const cameraChanged = streamChanged || (!!captureState && this.lastCameraRevision !== null &&
+      captureState.revision !== this.lastCameraRevision);
     // La revisión de cámara pertenece al cuadro entrante. Invalidar la historia
     // antes de comparar píxeles evita mezclar dos regímenes fotométricos.
     if (cameraChanged) {
+      if (streamChanged) {
+        this.setNoContact(true);
+        this.cardiacMode.reset();
+        this.cardiacModeReading = null;
+        this.pulseFieldBlend = 0;
+        this.pulseFieldBlendTs = 0;
+        this.lastPlacementEvidence = null;
+      }
       this.pixelRoi.reset();
       this.resetAcquisitionAssist();
     }
@@ -563,7 +573,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       if (!observationValid) this.invalidOpticalEpochClosed = true;
     }
     this.lastSpatialEpoch = observation.epoch;
-    if (captureState) this.lastCameraRevision = captureState.revision;
+    if (captureState) {
+      this.lastCameraRevision = captureState.revision;
+      this.lastStreamGeneration = captureState.streamGeneration ?? 0;
+    }
     this.analysisValid = observationValid;
     this.analysisReason = opticallyRecoverable ? 'TRANSIENT_OPTICAL_GAP'
       : captureState?.settling ? 'CAMERA_SETTLING'
@@ -1952,6 +1965,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastPlacementEvidence = null;
     this.resetSignalTrackingBuffers();
     this.lastAcquisitionTimestampMs = 0;
+    this.lastCameraRevision = null;
+    this.lastStreamGeneration = 0;
+    this.lastSpatialEpoch = null;
+    this.analysisValid = false;
+    this.analysisReason = 'INITIALIZING';
+    this.epochBegunAtMs = 0;
+    this.stableNoPulseStreak = 0;
     this.cadence.reset();
     this.estimatedSampleRate = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE;
     this.fingerDetected = false;

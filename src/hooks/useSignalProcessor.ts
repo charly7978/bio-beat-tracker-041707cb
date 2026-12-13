@@ -28,6 +28,9 @@ export const useSignalProcessor = () => {
   const workerRef = useRef<Worker | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const isProcessingRef = useRef(false);
+  const runIdRef = useRef(0);
+  const cameraHintsCacheRef = useRef<Record<string, unknown> | null | undefined>(undefined);
+  const postFrameRef = useRef<((frame: PendingPpgFrame) => void) | null>(null);
   const [lastSignal, setLastSignal] = useState<ProcessedSignal | null>(null);
   const [currentStride, setCurrentStride] = useState<number>(3);
   const [lastBioMindActionResult, setLastBioMindActionResult] = useState<BioMindAcquisitionResult | null>(null);
@@ -99,7 +102,7 @@ export const useSignalProcessor = () => {
       workerRef.current = worker;
 
       const scheduleWorkerRecovery = (reason: string) => {
-        if (!isProcessingRef.current || workerRecoveryTimerRef.current !== null) return;
+        if (!isProcessingRef.current || workerRef.current !== worker || workerRecoveryTimerRef.current !== null) return;
 
         try { processingGapCallbackRef.current?.(); } catch { /* la recuperación no puede quedar bloqueada por la UI */ }
 
@@ -127,9 +130,8 @@ export const useSignalProcessor = () => {
       recoverWorkerRef.current = scheduleWorkerRecovery;
 
       const postFrame = (frame: PendingPpgFrame) => {
-        const worker = workerRef.current;
         if (
-          !worker ||
+          workerRef.current !== worker ||
           initializationState.current !== 'READY' ||
           !isProcessingRef.current
         ) return;
@@ -140,6 +142,7 @@ export const useSignalProcessor = () => {
           const buffer = frame.imageData.data.buffer;
           worker.postMessage({
             type: 'processFrame',
+            runId: runIdRef.current,
             data: {
               imageData: frame.imageData,
               timestamp: frame.timestamp,
@@ -149,8 +152,10 @@ export const useSignalProcessor = () => {
         } catch (error) {
           frameInFlightRef.current = false;
           log.error('Could not transfer PPG frame to Worker:', error);
+          scheduleWorkerRecovery('frame-transfer');
         }
       };
+      postFrameRef.current = postFrame;
 
       const releaseFrameAndFlushLatest = () => {
         frameInFlightRef.current = false;
@@ -163,7 +168,7 @@ export const useSignalProcessor = () => {
 
       worker.onmessage = (event: MessageEvent) => {
         if (workerRef.current !== worker) return;
-        const { type, data } = event.data;
+        const { type, data, runId } = event.data;
 
         if (type === 'initialized') {
           initializationState.current = 'READY';
@@ -172,10 +177,11 @@ export const useSignalProcessor = () => {
             workerInitTimerRef.current = null;
           }
           if (isProcessingRef.current) {
-            workerRef.current?.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
+            worker.postMessage({ type: 'start', runId: runIdRef.current, data: { acquisitionLab: acquisitionLabOptions.current } });
+            if (cameraHintsCacheRef.current !== undefined) worker.postMessage({ type: 'setCameraRuntimeHints', data: cameraHintsCacheRef.current });
           }
         } else if (type === 'signalReady') {
-          if (initializationState.current !== 'READY') return;
+          if (initializationState.current !== 'READY' || !isProcessingRef.current || runId !== runIdRef.current) return;
           workerRecoveryAttemptsRef.current = 0;
           const { signal, rgbStats, backpressureState } = data;
 
@@ -215,7 +221,8 @@ export const useSignalProcessor = () => {
             setLastSignal(signal);
           }
         } else if (type === 'frameProcessed') {
-          // ACK separado del payload: libera exactamente una imagen por captura.
+          // Un ACK tardío nunca libera la imagen en vuelo de otra sesión.
+          if (!isProcessingRef.current || runId !== runIdRef.current) return;
           lastFrameAckAtRef.current = getMonotonicNow();
           releaseFrameAndFlushLatest();
           if (data) acquisitionLabListener.current?.(data as AcquisitionLabMessage);
@@ -230,9 +237,12 @@ export const useSignalProcessor = () => {
         } else if (type === 'error') {
           const err = data as ProcessingError;
           console.error(`PPGSignalProcessor Web Worker error: ${err.code} ${err.message}`);
+          if (err.code === 'WORKER_INTERNAL_ERROR' && (runId === undefined || runId === runIdRef.current)) scheduleWorkerRecovery('internal-error');
         } else if (type === 'stopped') {
-          pendingFrameRef.current = null;
-          frameInFlightRef.current = false;
+          if (runId === runIdRef.current && !isProcessingRef.current) {
+            pendingFrameRef.current = null;
+            frameInFlightRef.current = false;
+          }
           if (typeof data?.acquisitionLabToken === 'number') {
             acquisitionLabEndListener.current?.(data.acquisitionLabToken);
           }
@@ -274,6 +284,9 @@ export const useSignalProcessor = () => {
         clearTimeout(workerInitTimerRef.current);
         workerInitTimerRef.current = null;
       }
+      workerRef.current?.terminate();
+      workerRef.current = null;
+      postFrameRef.current = null;
       initializationState.current = 'IDLE';
       if (isProcessingRef.current && workerRecoveryTimerRef.current === null) {
         workerRecoveryTimerRef.current = window.setTimeout(() => {
@@ -294,6 +307,8 @@ export const useSignalProcessor = () => {
       clearTimeout(workerInitTimerRef.current);
       workerInitTimerRef.current = null;
     }
+    isProcessingRef.current = false;
+    postFrameRef.current = null;
     pendingFrameRef.current = null;
     frameInFlightRef.current = false;
     if (workerRef.current) {
@@ -325,8 +340,10 @@ export const useSignalProcessor = () => {
     if (!isProcessing) return;
 
     let motionListenerActive = false;
+    let disposed = false;
 
     const handleMotionEvent = (event: DeviceMotionEvent) => {
+      if (disposed || !isProcessingRef.current) return;
       const acc = event.accelerationIncludingGravity;
       const rot = event.rotationRate;
       const observation: MotionObservation = {
@@ -350,7 +367,7 @@ export const useSignalProcessor = () => {
         if (typeof dme.requestPermission === 'function') {
           dme.requestPermission()
             .then((state: string) => {
-              if (state === 'granted') {
+              if (state === 'granted' && !disposed && isProcessingRef.current) {
                 window.addEventListener('devicemotion', handleMotionEvent, { passive: true });
                 motionListenerActive = true;
               }
@@ -366,6 +383,7 @@ export const useSignalProcessor = () => {
     }
 
     return () => {
+      disposed = true;
       if (motionListenerActive) {
         window.removeEventListener('devicemotion', handleMotionEvent);
       }
@@ -375,6 +393,8 @@ export const useSignalProcessor = () => {
   const startProcessing = useCallback(() => {
     if (isProcessingRef.current) return;
     pendingFrameRef.current = null;
+    frameInFlightRef.current = false;
+    runIdRef.current++;
     isProcessingRef.current = true;
     workerRecoveryAttemptsRef.current = 0;
     lastFrameSentAtRef.current = 0;
@@ -383,7 +403,8 @@ export const useSignalProcessor = () => {
     ensureWorker();
     const worker = workerRef.current;
     if (worker && initializationState.current === 'READY') {
-      worker.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
+      worker.postMessage({ type: 'start', runId: runIdRef.current, data: { acquisitionLab: acquisitionLabOptions.current } });
+      if (cameraHintsCacheRef.current !== undefined) worker.postMessage({ type: 'setCameraRuntimeHints', data: cameraHintsCacheRef.current });
     }
   }, [ensureWorker]);
 
@@ -415,7 +436,16 @@ export const useSignalProcessor = () => {
       workerInitTimerRef.current = null;
     }
     workerRecoveryAttemptsRef.current = 0;
-    if (workerRef.current) workerRef.current.postMessage({ type: 'stop' });
+    frameInFlightRef.current = false;
+    cameraHintsCacheRef.current = undefined;
+    if (initializationState.current === 'INITIALIZING') {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+      postFrameRef.current = null;
+      initializationState.current = 'IDLE';
+    } else if (workerRef.current) {
+      workerRef.current.postMessage({ type: 'stop', runId: runIdRef.current });
+    }
     setIsProcessing(false);
     setLastSignal(null);
     lastUiPushRef.current = 0;
@@ -438,23 +468,7 @@ export const useSignalProcessor = () => {
       return;
     }
 
-    frameInFlightRef.current = true;
-    lastFrameSentAtRef.current = getMonotonicNow();
-    try {
-      // Transferir el ArrayBuffer de píxeles sin copiar.
-      const buffer = imageData.data.buffer;
-      workerRef.current.postMessage({
-        type: 'processFrame',
-        data: {
-          imageData,
-          timestamp: frameTimestampMs,
-        captureState,
-        }
-      }, [buffer]);
-    } catch (error) {
-      frameInFlightRef.current = false;
-      log.error('Could not transfer PPG frame to Worker:', error);
-    }
+    postFrameRef.current?.({ imageData, timestamp: frameTimestampMs, captureState });
   }, []);
 
   const getRGBStats = useCallback(() => {
@@ -470,6 +484,7 @@ export const useSignalProcessor = () => {
   }, []);
 
   const setCameraRuntimeHints = useCallback((diag: Record<string, unknown> | null | undefined) => {
+    cameraHintsCacheRef.current = diag;
     workerRef.current?.postMessage({
       type: 'setCameraRuntimeHints',
       data: diag

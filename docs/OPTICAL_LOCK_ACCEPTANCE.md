@@ -39,3 +39,8 @@ Migración CameraX/Camera2 y comparación MSPTD/qppg requieren pruebas separadas
 - Proyección de cámara anclada al mismo plano durante la medición, sin zoom por SQI, fase o pulso.
 - La previsualización reutiliza el canvas de la captura PPG y la máscara deriva de los mismos píxeles. El contorno ignora la incertidumbre de aproximadamente una celda y renueva el trazado sólo con un cambio geométrico observado.
 - Crestas de guía finas, fijas y diferenciadas del contorno observado. No se modifica ninguna fórmula fisiológica ni se identifica una huella biométrica.
+
+## Auditoría de conexiones
+- Identidad de sesión en inicio/parada/cuadro/resultado/ACK del Worker; cola única, recuperación de hints y aislamiento de callbacks tardíos.
+- Generación de stream separada de revisión ISP; el DSP no mezcla tejido de dos cámaras. Timestamps no crecientes rechazados, watchdog activo también sin vídeo o con identidad repetida; limpieza al desmontar.
+- Inicio de cámara bajo la sesión vigente, sin listener canplay que sobreviva al cierre. Los datos rechazados no alimentan estimadores.

@@ -488,9 +488,9 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       statusForHeartbeat !== 'SATURATED' &&
       statusForHeartbeat !== 'UNDEREXPOSED' &&
       statusForHeartbeat !== 'LOW_FPS' &&
-      statusForHeartbeat !== 'NO_FINGER';
+      statusForHeartbeat !== 'NO_FINGER' && statusForHeartbeat !== 'NO_VALID_SIGNAL';
     // Una calidad histórica alta no vuelve válida una observación rechazada.
-    const rawSqi = sampleValid ? observedSqi : 0;
+    const rawSqi = sampleValid && Number.isFinite(observedSqi) ? observedSqi : 0;
     integrityRef.current.observeSampleValidity(sampleValid, hasUsableContact, nowT);
     const frameTimeMs =
       Number.isFinite(lastSignal.timestamp) && lastSignal.timestamp > 0

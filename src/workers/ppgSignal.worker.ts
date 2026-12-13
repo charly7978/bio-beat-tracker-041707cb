@@ -10,6 +10,7 @@ let ecgEstimator: PpgToEcgEstimator | null = null;
 let acquisitionBroker: AcquisitionBroker | null = null;
 let labOptions: AcquisitionLabOptions | null = null;
 let labFrameId = 0;
+let activeRunId: number | null = null;
 
 function recordLabEvent(event: AcquisitionLabEvent): void {
   if (!labOptions) return;
@@ -18,7 +19,7 @@ function recordLabEvent(event: AcquisitionLabEvent): void {
 
 // Escuchar mensajes del hilo principal
 self.onmessage = async (event: MessageEvent) => {
-  const { type, data } = event.data;
+  const { type, data, runId } = event.data;
 
   try {
     switch (type) {
@@ -45,6 +46,7 @@ self.onmessage = async (event: MessageEvent) => {
           // Serializar el resultado junto con las estadísticas necesarias
           self.postMessage({
             type: 'signalReady',
+            runId: activeRunId,
             data: {
               signal,
               rgbStats: processor ? processor.getRGBStats() : null,
@@ -74,7 +76,8 @@ self.onmessage = async (event: MessageEvent) => {
       }
 
       case 'start':
-        if (processor) {
+        if (processor && Number.isSafeInteger(runId)) {
+          activeRunId = runId;
           ecgEstimator?.reset();
           labOptions = data?.acquisitionLab ?? null;
           labFrameId = 0;
@@ -86,20 +89,21 @@ self.onmessage = async (event: MessageEvent) => {
         break;
 
       case 'stop':
-        if (processor) {
+        if (processor && runId === activeRunId) {
           ecgEstimator?.reset();
           acquisitionBroker?.stop();
           processor.setAcquisitionTraceEnabled(false);
           processor.stop();
           const token = labOptions?.token;
           labOptions = null;
-          self.postMessage({ type: 'stopped', data: { acquisitionLabToken: token } });
+          activeRunId = null;
+          self.postMessage({ type: 'stopped', runId, data: { acquisitionLabToken: token } });
         }
         break;
 
       case 'processFrame': {
-        if (!processor || !processor.isProcessing) {
-          self.postMessage({ type: 'frameProcessed' });
+        if (!processor || !processor.isProcessing || runId !== activeRunId) {
+          self.postMessage({ type: 'frameProcessed', runId });
           return;
         }
         const { imageData, timestamp, captureState } = data as { imageData: ImageData; timestamp?: number; captureState?: CameraCaptureState };
@@ -112,7 +116,7 @@ self.onmessage = async (event: MessageEvent) => {
             token: labOptions.token,
             event: { type: 'frame', frameId: ++labFrameId, captureTimestamp: timestamp } satisfies AcquisitionLabEvent,
           } : undefined;
-          self.postMessage({ type: 'frameProcessed', data });
+          self.postMessage({ type: 'frameProcessed', runId, data });
         }
         acquisitionBroker?.afterFrame(labOptions !== null);
         break;
@@ -153,6 +157,7 @@ self.onmessage = async (event: MessageEvent) => {
   } catch (error) {
     self.postMessage({
       type: 'error',
+      runId,
       data: {
         code: 'WORKER_INTERNAL_ERROR',
         message: error instanceof Error ? error.message : String(error)

@@ -241,7 +241,7 @@ export function useMeasurementSession({
 
   // === INICIO DE MONITOREO ===
   const startMonitoring = useCallback(() => {
-    if (isMonitoring) return;
+    if (isMonitoring || monitoringActiveRef.current) return;
     finalizingRef.current = false;
     monitoringActiveRef.current = true;
     monitoringStartedAtRef.current = performance.now();
@@ -283,21 +283,16 @@ export function useMeasurementSession({
 
   // === CUANDO LA CÁMARA ESTÁ LISTA ===
   const handleStreamReady = useCallback((stream: MediaStream) => {
-    setCameraStream(stream);
-    syncCameraHints();
-    const video = cameraRef.current?.getVideoElement();
-    if (video && video.readyState >= 2 && video.videoWidth > 0) {
-      startFrameLoop();
+    if (!monitoringActiveRef.current) {
+      stream.getTracks().forEach(track => track.stop());
       return;
     }
-    if (video) {
-      const onCanPlay = () => {
-        video.removeEventListener('canplay', onCanPlay);
-        startFrameLoop();
-      };
-      video.addEventListener('canplay', onCanPlay, { once: true });
-    }
-  }, [cameraRef, startFrameLoop, syncCameraHints]);
+    setCameraStream(stream);
+    syncCameraHints();
+    // El propio bucle espera readyState. No dejar listeners canplay vivos
+    // después de terminar o reiniciar la sesión.
+    startFrameLoop();
+  }, [startFrameLoop, syncCameraHints]);
 
   // === FINALIZAR MEDICIÓN ===
   const finalizeMeasurement = useCallback(async () => {
