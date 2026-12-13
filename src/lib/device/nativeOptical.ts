@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 export interface NativeCamera {
   id: string;
+  listed?:boolean;
   facing?: number;
   hardwareLevel?: number;
   timestampSource?: number;
@@ -42,16 +43,38 @@ export interface NativeOpticalProbe {
 export interface NativeMotionSample {
   elapsedMs:number; x:number; y:number; z:number;
   alpha?:number; beta?:number; gamma?:number;
+  linear?:{x:number;y:number;z:number;ageMs:number};
+  gravity?:{x:number;y:number;z:number;ageMs:number};
 }
+export interface NativeAcousticSample {elapsedMs:number;rmsDbfs:number;lowBandFraction:number;transientRatio:number;clipFraction:number;source:string;clock:string}
 export interface NativeMotionBatch {
   sessionId:string; elapsedMs:number; dropped:number; samples:NativeMotionSample[];
   environment:{type:number;elapsedMs:number;value:number}[];
+  acoustic?:NativeAcousticSample;
+}
+export interface NativeLensBatch { id:string; width:number; height:number; samples:Array<Record<string,unknown>> }
+export interface NativeLiveFrame {
+  sessionId:string; sequence:number; elapsedMs:number; sensorNs:string; clock:string;
+  width:number;height:number;yuv:string;cameraId:string;physicalId?:string;revision:number;
+  auxiliary?:Array<Record<string,unknown>>;
+  lensSamples?:NativeLensBatch[];
+  torchRequested?:boolean;
+  torchEvidence?:{source:string;ageMs?:number;mode?:number;state?:number;confirmed:boolean};
+  metadata?:Record<string,unknown>;
 }
 interface NativeOpticalPlugin {
+  startLive(options:{sessionId:string;cameraId:string;torch:boolean;physicalIds?:string[];additionalCameraIds?:string[]}):Promise<{sessionId:string;cameraId:string}>;
+  liveClock():Promise<{elapsedMs:number}>;
+  liveStatus(options:{sessionId:string}):Promise<{lenses:Array<{physicalId:string;frames:number;fps:number;gaps:number}>}>;
+  readLive(options:{sessionId:string;afterSequence:number}):Promise<{frame?:NativeLiveFrame;elapsedMs:number}>;
+  stopLive(options:{sessionId:string}):Promise<void>;
+  setLiveLock(options:{sessionId:string;lock:boolean}):Promise<void>;
   inventory(): Promise<NativeOpticalInventory>;
   probe(options:{cameraId:string;torch:boolean;physicalId?:string;physicalIds?:string[]}):Promise<NativeOpticalProbe>;
   cancel():Promise<void>;
-  startMotion(options:{sessionId:string}):Promise<{sessionId:string;sensorTypes:number[]}>;
+  startMotion(options:{sessionId:string;acoustic?:boolean}):Promise<{sessionId:string;sensorTypes:number[];acousticActive?:boolean}>;
+  requestAcousticPermission():Promise<{granted:boolean}>;
+  stopAcoustic():Promise<void>;
   readMotion(options:{sessionId:string}):Promise<NativeMotionBatch>;
   stopMotion(options:{sessionId:string}):Promise<void>;
 }
@@ -70,6 +93,59 @@ export const cancelNativeOptical = (): Promise<void> => {
   return cancelling;
 };
 
-export const startNativeMotion = (sessionId:string) => optical.startMotion({sessionId});
+export const startNativeMotion = (sessionId:string,acoustic=false) => optical.startMotion({sessionId,acoustic});
+export const requestNativeAcousticPermission = () => optical.requestAcousticPermission();
+export const stopNativeAcoustic = () => optical.stopAcoustic();
 export const readNativeMotion = (sessionId:string) => optical.readMotion({sessionId});
 export const stopNativeMotion = (sessionId:string) => optical.stopMotion({sessionId});
+
+export const startNativeLive = (sessionId:string,cameraId:string,physicalIds?:string[],additionalCameraIds?:string[]) => optical.startLive({sessionId,cameraId,torch:true,physicalIds,additionalCameraIds});
+export const nativeLiveClock = () => optical.liveClock();
+export const readNativeLive = (sessionId:string,afterSequence:number) => optical.readLive({sessionId,afterSequence});
+export const stopNativeLive = (sessionId:string) => optical.stopLive({sessionId});
+export const setNativeLiveLock = (sessionId:string,lock:boolean) => optical.setLiveLock({sessionId,lock});
+
+/** Convert actual planar YUV420 camera data without encoding to JPEG. */
+export function decodeNativeYuv(frame:NativeLiveFrame):ImageData {
+  const {width:w,height:h}=frame;
+  if(w!==320||h!==240)throw new Error('Dimensiones Camera2 inválidas');
+  const raw=atob(frame.yuv), n=w*h, cw=w/2;
+  if(raw.length!==n*3/2)throw new Error('Cuadro Camera2 incompleto');
+  const rgba=new Uint8ClampedArray(n*4);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,c=(y>>1)*cw+(x>>1),k=i*4;
+    const Y=Math.max(0,raw.charCodeAt(i)-16),U=raw.charCodeAt(n+c)-128,V=raw.charCodeAt(n+n/4+c)-128;
+    rgba[k]=(298*Y+409*V+128)>>8;
+    rgba[k+1]=(298*Y-100*U-208*V+128)>>8;
+    rgba[k+2]=(298*Y+516*U+128)>>8;
+    rgba[k+3]=255;
+  }
+  return new ImageData(rgba,w,h);
+}
+
+export const readNativeLiveStatus = (sessionId:string) => optical.liveStatus({sessionId});
+
+/** Try all physical lenses first, then smaller groups including the preferred lens. */
+export function* physicalCameraPlans(ids: readonly string[]): Generator<string[] | undefined> {
+  const unique = [...new Set(ids)];
+  const preferred = unique[0];
+  const rest = unique.slice(1);
+  function* subsets(start:number, count:number, picked:string[]): Generator<string[]> {
+    if (count === 0) { yield [preferred, ...picked]; return; }
+    for (let i=start;i<=rest.length-count;i++) yield* subsets(i+1,count-1,[...picked,rest[i]]);
+  }
+  if (preferred !== undefined) {
+    for (let size=rest.length;size>=1;size--) yield* subsets(0,size,[]);
+  }
+  yield undefined;
+}
+
+/** Distinct additional devices, largest groups first, including every singleton. */
+export function* additionalCameraPlans(ids: readonly string[]): Generator<string[]> {
+  const unique=[...new Set(ids)];
+  function* subsets(start:number,count:number,selected:string[]):Generator<string[]> {
+    if(count===0){yield selected;return;}
+    for(let i=start;i<=unique.length-count;i++)yield* subsets(i+1,count-1,[...selected,unique[i]]);
+  }
+  for(let size=unique.length;size>=0;size--)yield* subsets(0,size,[]);
+}

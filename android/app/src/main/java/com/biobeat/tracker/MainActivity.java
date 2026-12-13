@@ -20,7 +20,7 @@ public class MainActivity extends BridgeActivity {
                 String[] requestedResources = request.getResources();
                 for (String resource : requestedResources) {
                     if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
-                        request.grant(request.getResources());
+                        request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
                         return;
                     }
                 }

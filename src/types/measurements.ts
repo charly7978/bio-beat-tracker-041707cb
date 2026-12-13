@@ -12,6 +12,10 @@ export interface MotionObservation {
   timeOriginMs: number;
   clockDomain: 'page-performance';
   accelerationIncludingGravity: { x: number | null; y: number | null; z: number | null } | null; // m/s²
+  /** Causal fused IMU channels, optional; never counted as independent physiological sensors. */
+  linearAcceleration?: {x:number;y:number;z:number};
+  gravityVector?: {x:number;y:number;z:number};
+  acousticContext?: {rmsDbfs:number;transientRatio:number;clipFraction:number;lowBandFraction:number};
   rotationRate: { alpha: number | null; beta: number | null; gamma: number | null } | null; // grados/s
 }
 
@@ -151,4 +155,4 @@ export interface PeakDetectionResult {
 
 
 /** Estado de adquisición ISP asociado al cuadro observado. */
-export interface CameraCaptureState { revision: number; settling: boolean; streamGeneration?: number }
+export interface CameraCaptureState { revision: number; settling: boolean; streamGeneration?: number; lensPulse?: import("../lib/device/lensPulseConsensus").LensPulseResult }

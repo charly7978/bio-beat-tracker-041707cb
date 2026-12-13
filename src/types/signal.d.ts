@@ -62,6 +62,7 @@ export interface ProcessedSignal {
    */
   accelRespiration?: { rpm: number; quality: number };
   diagnostics?: {
+    lensPulse?: import("../lib/device/lensPulseConsensus").LensPulseResult;
     /** PPG a la entrada y salida del cancelador de movimiento, en unidades relativas.
      * Solo existe en cuadros procesados por el cancelador, antes del realce visual.
      */

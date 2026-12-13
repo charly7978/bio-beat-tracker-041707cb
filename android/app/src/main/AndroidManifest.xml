@@ -48,6 +48,8 @@
     <!-- Cámara: necesaria para getUserMedia en el WebView. Sin esto, Capacitor
          no puede pedir el permiso runtime y NINGUNA cámara abre en el APK. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- Hardware no obligatorio: la app degrada con gracia si falta -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />

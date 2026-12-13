@@ -11,7 +11,9 @@ import { createLogger } from '../utils/logger';
 import { getMonotonicNow } from '../utils/time';
 import type { AcquisitionLabMessage, AcquisitionLabOptions } from '../lib/finger/acquisitionLabEvents';
 import type { BioMindAcquisitionResult } from '../lib/finger/acquisitionBroker';
-import { hasNativeOptical, startNativeMotion, readNativeMotion, stopNativeMotion, cancelNativeOptical } from '../lib/device/nativeOptical';
+import { isNative } from "../lib/device/platform";
+import { hasNativeOptical, startNativeMotion, readNativeMotion, stopNativeMotion, type NativeAcousticSample } from '../lib/device/nativeOptical';
+import { isAcousticContextEnabled } from "@/lib/device/acousticPreference";
 import { estimateNativeMotionClock, mapNativeMotionSample } from '../lib/device/nativeMotionClock';
 
 const log = createLogger('useSignalProcessor');
@@ -406,13 +408,12 @@ export const useSignalProcessor = () => {
         timestampMs:performance.now(),timeOriginMs:performance.timeOrigin,clockDomain:'page-performance',
         accelerationIncludingGravity:null,rotationRate:null,
       });
-      startBrowserMotion();
+      if (!isNative()) startBrowserMotion();
     };
     const startNative = async () => {
       try {
-        await cancelNativeOptical();
         if (!current()) return;
-        await startNativeMotion(sessionId);
+        await startNativeMotion(sessionId,isAcousticContextEnabled());
         nativeStarted = true;
         if (!current() || nativeClosed) { await stopNativeMotion(sessionId); return; }
         let clock: ReturnType<typeof estimateNativeMotionClock> = null;
@@ -427,6 +428,7 @@ export const useSignalProcessor = () => {
         if (!clock) { await fallback(); return; }
         const offset=clock.offsetMs;
         let previous=0, lastFresh=performance.now();
+        let previousAcoustic:NativeAcousticSample|undefined;
         const poll=async () => {
           if (!current() || nativeClosed) return;
           try {
@@ -443,11 +445,13 @@ export const useSignalProcessor = () => {
               });
             }
             for (const sample of batch.samples) {
-              const observed=mapNativeMotionSample(sample,offset,now,performance.timeOrigin,previous);
+              const acoustic=batch.acoustic && batch.acoustic.elapsedMs<=sample.elapsedMs?batch.acoustic:previousAcoustic;
+              const observed=mapNativeMotionSample(sample,offset,now,performance.timeOrigin,previous,isAcousticContextEnabled()?acoustic:undefined);
               if (!observed) continue;
               previous=observed.timestampMs; lastFresh=now;
               sendMotion(observed);
             }
+            previousAcoustic=batch.acoustic;
             if(now-lastFresh>750){await fallback();return;}
             timer=window.setTimeout(()=>void poll(),60);
           } catch { await fallback(); }
@@ -456,7 +460,7 @@ export const useSignalProcessor = () => {
       } catch { await fallback(); }
     };
     if (hasNativeOptical()) void startNative();
-    else startBrowserMotion();
+    else if (!isNative()) startBrowserMotion();
 
     return () => {
       disposed = true;

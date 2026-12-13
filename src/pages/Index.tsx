@@ -11,8 +11,8 @@ import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
-import { useAcquisitionLab } from "@/hooks/useAcquisitionLab";
 import type { AcquisitionVariant } from "@/lib/finger/acquisitionLabEvents";
+import { useAcquisitionLab } from "@/hooks/useAcquisitionLab";
 import { DisclaimerModal } from "@/components/DisclaimerModal";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
 import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
@@ -20,6 +20,7 @@ import type { ContactState, ProcessedSignal } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
 import { useFacePulseChannel } from '@/hooks/useFacePulseChannel';
+import { isNative } from "@/lib/device/platform";
 import { useFacePulseEnabled } from '@/hooks/useFacePulseEnabled';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
@@ -240,7 +241,7 @@ const Index = () => {
   // La segunda cámara (frontal) es opt-in: en gama media duplica la carga del
   // sensor/ISP y puede saturar el pipeline completo durante la medición.
   const facePulseEnabled = useFacePulseEnabled();
-  const faceActive = session.isMonitoring && !isLocalCapture() && !!lastSignal?.fingerDetected && facePulseEnabled;
+  const faceActive = !isNative() && session.isMonitoring && !isLocalCapture() && !!lastSignal?.fingerDetected && facePulseEnabled;
   const facePulse = useFacePulseChannel(faceActive);
   const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
   const routeSignal = router.handleSignalRealtime;
@@ -729,13 +730,7 @@ const Index = () => {
                     submitAcquisitionRegion={submitBioMindRegion}
                     actionResult={lastBioMindActionResult}
                   />
-                  <AcquisitionLabPanel
-                    isMonitoring={session.isMonitoring}
-                    isRecording={lab.isRecording}
-                    completed={lab.completed}
-                    onStart={startLabCapture}
-                    onStop={stopCapture}
-                  />
+                  <AcquisitionLabPanel isMonitoring={session.isMonitoring} isRecording={lab.isRecording} completed={lab.completed} onStart={startLabCapture} onStop={stopCapture} />
                 </>
               }
               onClose={closeStabilization}

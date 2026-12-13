@@ -23,6 +23,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { clearLocalMeasurements, decryptLocalMeasurements } from '@/hooks/useSaveMeasurement';
 import { toast } from '@/hooks/use-toast';
 import { SessionRecordingSettings } from '@/components/SessionRecordingSettings';
+import { AcousticContextSettings } from '@/components/AcousticContextSettings';
 import { FacePulseSettings } from '@/components/FacePulseSettings';
 import { EmailAuthForm } from '@/components/EmailAuthForm';
 import { createLogger } from '@/utils/logger';
@@ -723,6 +724,7 @@ export function SettingsModal({
               <SessionRecordingSettings signedIn={!!currentUser} />
 
               <FacePulseSettings />
+              <AcousticContextSettings />
 
               <div className="space-y-2 max-h-[50vh] overflow-y-auto pr-1">
                 {history.length > 0 ? (

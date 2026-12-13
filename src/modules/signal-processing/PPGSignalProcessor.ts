@@ -1,3 +1,4 @@
+import { multisensorMotionScore } from '@/lib/device/multisensorMotion';
 import type { ProcessedSignal, ProcessingError, SignalProcessor as SignalProcessorInterface, ContactState } from '../../types/signal';
 import { BandpassFilter } from './BandpassFilter';
 import { MotionArtifactCanceller } from './MotionArtifactCanceller';
@@ -2118,9 +2119,17 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.gravityEma.y += alpha * (ay - this.gravityEma.y);
       this.gravityEma.z += alpha * (az - this.gravityEma.z);
     }
-    const linearX = ax - this.gravityEma.x;
-    const linearY = ay - this.gravityEma.y;
-    const linearZ = az - this.gravityEma.z;
+    // Use platform gravity compensation for adaptive artifact references when
+    // available and causal; preserve the original raw-accelerometer respiratory estimator.
+    const nativeLinear=observation.linearAcceleration;
+    const nativeGravity=observation.gravityVector;
+    const coherent=!!nativeLinear&&!!nativeGravity&&[nativeLinear.x,nativeLinear.y,nativeLinear.z,nativeGravity.x,nativeGravity.y,nativeGravity.z].every(Number.isFinite)
+      && Math.hypot(nativeGravity.x,nativeGravity.y,nativeGravity.z)>7
+      && Math.hypot(nativeGravity.x,nativeGravity.y,nativeGravity.z)<12
+      && Math.hypot(ax-nativeGravity.x-nativeLinear.x,ay-nativeGravity.y-nativeLinear.y,az-nativeGravity.z-nativeLinear.z)<1.5;
+    const linearX = coherent ? nativeLinear!.x : ax - this.gravityEma.x;
+    const linearY = coherent ? nativeLinear!.y : ay - this.gravityEma.y;
+    const linearZ = coherent ? nativeLinear!.z : az - this.gravityEma.z;
     const gMag = Math.hypot(this.gravityEma.x, this.gravityEma.y, this.gravityEma.z) || 1;
     const vertAccel =
       ((ax - this.gravityEma.x) * this.gravityEma.x +
@@ -2143,7 +2152,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     ) {
       gyroRMS = Math.sqrt(rot.alpha ** 2 + rot.beta ** 2 + rot.gamma ** 2) / 120;
     }
-    const rawScore = accelRMS * 0.5 + gyroRMS * 0.3;
+    const rawScore = multisensorMotionScore(accelRMS * 0.5 + gyroRMS * 0.3, observation.acousticContext);
     this.motionEma = this.motionEma * 0.85 + rawScore * 0.15;
     this.motionHistory.push({ timestampMs, x: linearX, y: linearY, z: linearZ, score: this.motionEma });
     if (this.motionHistory.length > 64) this.motionHistory.shift();

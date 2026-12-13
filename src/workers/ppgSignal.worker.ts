@@ -11,6 +11,7 @@ let acquisitionBroker: AcquisitionBroker | null = null;
 let labOptions: AcquisitionLabOptions | null = null;
 let labFrameId = 0;
 let activeRunId: number | null = null;
+let lensEvidence: CameraCaptureState["lensPulse"];
 
 function recordLabEvent(event: AcquisitionLabEvent): void {
   if (!labOptions) return;
@@ -33,6 +34,7 @@ self.onmessage = async (event: MessageEvent) => {
           ecgEstimator = null;
         }
         const onSignalReady = (signal: ProcessedSignal) => {
+          if(signal.diagnostics && signal.fingerDetected && lensEvidence) signal.diagnostics.lensPulse=lensEvidence;
           try {
             signal.ecgEstimate = ecgEstimator?.ingest(signal) ?? {
               modelId: 'ppg-to-ecg', status: 'INSUFFICIENT', samples: [], latencyMs: 0, reason: 'MODEL_ERROR',
@@ -78,6 +80,7 @@ self.onmessage = async (event: MessageEvent) => {
       case 'start':
         if (processor && Number.isSafeInteger(runId)) {
           activeRunId = runId;
+          lensEvidence=undefined;
           processor.setCameraRuntimeHints(undefined);
           ecgEstimator?.reset();
           labOptions = data?.acquisitionLab ?? null;
@@ -98,6 +101,7 @@ self.onmessage = async (event: MessageEvent) => {
           const token = labOptions?.token;
           labOptions = null;
           activeRunId = null;
+          lensEvidence=undefined;
           self.postMessage({ type: 'stopped', runId, data: { acquisitionLabToken: token } });
         }
         break;
@@ -109,6 +113,7 @@ self.onmessage = async (event: MessageEvent) => {
         }
         const { imageData, timestamp, captureState } = data as { imageData: ImageData; timestamp?: number; captureState?: CameraCaptureState };
         try {
+          lensEvidence=captureState?.settling?undefined:captureState?.lensPulse;
           processor.processFrame(imageData, timestamp, captureState);
         } finally {
           // ACK único por frame: signalReady es dato, frameProcessed es control

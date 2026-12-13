@@ -1,6 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Build locally on an authorized Android ARM64 device. Never uninstall.
 set -euo pipefail
+# Release hold: source lineage and device UI must be verified before installation.
+if [ "${1:-}" = "--install" ]; then
+  printf '%s\n' 'INSTALACION BLOQUEADA: pendiente verificar identidad de la version, interfaz 3D, pruebas fisicas y firma original.' >&2
+  exit 1
+fi
 cd "$(dirname "$0")/.."
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [ "$(uname -m)" = aarch64 ] || fail 'Este script requiere Termux ARM64.'

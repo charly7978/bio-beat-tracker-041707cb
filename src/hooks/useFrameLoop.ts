@@ -97,6 +97,23 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
     ): boolean => {
       if (!isProcessingRef.current || generation !== generationRef.current) return false;
       const video = cameraRef.current?.getVideoElement();
+      if(cameraRef.current?.isNativeAcquisition?.()){
+        const frame=cameraRef.current.takeNativeFrame?.();
+        if(video)syncVideoSource(video);
+        if(frame&&frame.timestamp>lastAcceptedTimestamp){
+          try{
+            if(video){
+              ctx.putImageData(frame.image,0,0);
+              publishFingerPreviewFrame(video,frame.image,getMonotonicNow(),canvas,frame.timestamp);
+            }
+            processFrame(frame.image,frame.timestamp,frame.state);
+            lastAcceptedTimestamp=frame.timestamp;lastAcceptedFrameAt=getMonotonicNow();
+            lastStallNotifiedAt=Number.NEGATIVE_INFINITY;
+          }catch{if(video)clearFingerPreviewFrame(video);noteStall();}
+        }else noteStall();
+        frameLoopRef.current=requestAnimationFrame(ts=>captureOneFrame(ts));
+        return !!frame;
+      }
       if (!video) {
         noteStall();
         frameLoopRef.current = requestAnimationFrame(ts => captureOneFrame(ts));
