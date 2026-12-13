@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(android.os.Bundle savedInstanceState) {
         registerPlugin(BioMindPlugin.class);
+        registerPlugin(NativeOpticalPlugin.class);
         super.onCreate(savedInstanceState);
 
         getBridge().getWebView().setWebChromeClient(new WebChromeClient() {

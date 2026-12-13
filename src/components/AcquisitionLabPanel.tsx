@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { hasNativeOptical, readNativeOpticalInventory, probeNativeOptical, cancelNativeOptical, type NativeOpticalInventory, type NativeOpticalProbe } from '@/lib/device/nativeOptical';
 import { Download, FlaskConical } from 'lucide-react';
 import type { AcquisitionVariant } from '@/lib/finger/acquisitionLabEvents';
 import type { AcquisitionTrace } from '@/lib/finger/acquisitionTrace';
@@ -27,13 +28,13 @@ const VARIANTS: ReadonlyArray<{ id: AcquisitionVariant; label: string; detail: s
 
 const seconds = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
 
-function download(trace: AcquisitionTrace): void {
+function download(trace: AcquisitionTrace | NativeOpticalProbe): void {
   const blob = new Blob([JSON.stringify(trace)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   const date = new Date().toISOString().replace(/[:.]/g, '-');
-  link.download = `bio-beat-${trace.variant}-${date}.json`;
+  link.download = `bio-beat-${'variant' in trace ? trace.variant : 'camera2'}-${date}.json`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -43,6 +44,19 @@ function download(trace: AcquisitionTrace): void {
 export function AcquisitionLabPanel({ isMonitoring, isRecording, completed, onStart, onStop }: AcquisitionLabPanelProps) {
   const [variant, setVariant] = useState<AcquisitionVariant>('biomind');
   const [exportError, setExportError] = useState(false);
+  const [inventory, setInventory] = useState<NativeOpticalInventory | null>(null);
+  const [cameraId, setCameraId] = useState('');
+  const [torch, setTorch] = useState(false);
+  const [nativeBusy, setNativeBusy] = useState(false);
+  const [nativeResult, setNativeResult] = useState<NativeOpticalProbe | null>(null);
+  const [nativeError, setNativeError] = useState('');
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; if (hasNativeOptical()) void cancelNativeOptical().catch(() => undefined); };
+  }, []);
+  useEffect(() => { if (isMonitoring && hasNativeOptical()) void cancelNativeOptical().catch(() => undefined); }, [isMonitoring]);
+  const nativeAvailable = hasNativeOptical();
   const afterCamera = completed?.firstSignal && completed.cameraReadyMs !== undefined
     ? Math.max(0, completed.firstSignal.atMs - completed.cameraReadyMs) : undefined;
 
@@ -74,7 +88,7 @@ export function AcquisitionLabPanel({ isMonitoring, isRecording, completed, onSt
         <button
           type="button"
           className="instrument-primary-action"
-          disabled={isMonitoring && !isRecording}
+          disabled={nativeBusy || (isMonitoring && !isRecording)}
           onClick={() => {
             setExportError(false);
             if (isRecording) onStop();
@@ -102,6 +116,26 @@ export function AcquisitionLabPanel({ isMonitoring, isRecording, completed, onSt
           </button>
         )}
       </div>
+      {nativeAvailable && <div className="acquisition-lab-result">
+        <p><strong>Camera2 · prueba nativa</strong></p>
+        <p>Prueba de tres segundos de una cámara a la vez. Sin estimaciones clínicas ni almacenamiento de imágenes.</p>
+        <button type="button" className="acquisition-lab-export" disabled={isMonitoring || nativeBusy} onClick={() => {
+          setNativeError(''); setNativeBusy(true);
+          void readNativeOpticalInventory().then(result => { if (!alive.current) return; setInventory(result); setCameraId(result.cameras.find(c => c.facing === 1 && c.flash)?.id ?? result.cameras[0]?.id ?? ''); setTorch(false); }).catch(e => { if (alive.current) setNativeError(String(e)); }).finally(() => { if (alive.current) setNativeBusy(false); });
+        }}>Consultar hardware nativo</button>
+        {inventory && <>
+          <p>{inventory.model} · {inventory.cameras.length} cámaras públicas · {inventory.sensors.length} sensores auxiliares</p>
+          <label>Cámara <select aria-label="Cámara nativa" value={cameraId} disabled={isMonitoring || nativeBusy} onChange={e => {setCameraId(e.target.value);setTorch(false);setNativeResult(null);}}>{inventory.cameras.map(c => <option key={c.id} value={c.id}>ID {c.id} · {c.facing === 1 ? 'trasera' : 'frontal/otra'}</option>)}</select></label>
+          <label><input type="checkbox" checked={torch} disabled={isMonitoring || nativeBusy || !inventory.cameras.find(c=>c.id===cameraId)?.flash} onChange={e=>setTorch(e.target.checked)}/> Flash durante la prueba</label>
+          <button type="button" className="acquisition-lab-export" disabled={isMonitoring || nativeBusy || !cameraId} onClick={() => {
+            setNativeBusy(true); setNativeError(''); setNativeResult(null);
+            void probeNativeOptical(cameraId,torch).then(result=>{if(alive.current)setNativeResult(result);}).catch(e=>{if(alive.current)setNativeError(String(e));}).finally(()=>{if(alive.current)setNativeBusy(false);});
+          }}>Probar adquisición nativa</button>
+        </>}
+        {nativeBusy && <p role="status">Consultando el hardware…</p>}
+        {nativeError && <p role="alert">{nativeError}</p>}
+        {nativeResult && <><p role="status">{nativeResult.reason === 'complete' ? 'Prueba terminada' : `Prueba interrumpida: ${nativeResult.reason}`} · {nativeResult.frameCount} cuadros · {seconds.format(nativeResult.fpsMeasured)} FPS · {nativeResult.confirmedLockFrames} cuadros con bloqueo confirmado.</p><button type="button" className="acquisition-lab-export" onClick={()=>{try{download(nativeResult);setExportError(false);}catch{setExportError(true);}}}>Exportar prueba Camera2</button></>}
+      </div>}
       {exportError && <p className="acquisition-lab-help" role="alert">El navegador no pudo descargar el archivo.</p>}
       {completed && !isRecording && (
         <div className="acquisition-lab-result" role="status">
