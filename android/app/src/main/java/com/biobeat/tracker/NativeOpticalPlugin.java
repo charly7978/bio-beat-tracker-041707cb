@@ -257,12 +257,13 @@ public class NativeOpticalPlugin extends Plugin {
     }
 
     @PluginMethod public void stopLive(PluginCall call) {
+        final Probe target;
         synchronized (guard) {
-            if (active != null && active.matchesLive(call.getString("sessionId"))) {
-                Probe p = active; p.handler.post(() -> p.finish("cancelled"));
-            } else { call.resolve(); return; }
+            if (active == null || !active.matchesLive(call.getString("sessionId"))) { call.resolve(); return; }
+            target = active;
+            target.handler.post(() -> target.finish("cancelled"));
         }
-        awaitRelease(call);
+        awaitRelease(call, target);
     }
 
     @PluginMethod public void setLiveLock(PluginCall call) {
@@ -335,20 +336,22 @@ public class NativeOpticalPlugin extends Plugin {
     }
 
     @PluginMethod public void cancel(PluginCall call) {
+        final Probe target;
         synchronized (guard) {
-            if (active != null && active.liveToken != null) { call.resolve(); return; }
+            if (active == null || active.liveToken != null) { call.resolve(); return; }
+            target = active;
+            target.handler.post(() -> target.finish("cancelled"));
         }
-        cancelActive("cancelled");
-        awaitRelease(call);
+        awaitRelease(call, target);
     }
-    private void awaitRelease(PluginCall call) {
+    private void awaitRelease(PluginCall call, Probe target) {
         // A close request is not proof of release. Never open the WebView camera
         // while a delayed Camera2 open still owns the native qualification.
         Handler main = new Handler(Looper.getMainLooper());
         long deadline = SystemClock.elapsedRealtime() + OPEN_TIMEOUT_MS + 1000;
         main.post(new Runnable() {
             @Override public void run() {
-                synchronized (guard) { if (active == null) { call.resolve(); return; } }
+                synchronized (guard) { if (active != target) { call.resolve(); return; } }
                 if (SystemClock.elapsedRealtime() >= deadline) { call.reject("Camera2 todavía no liberó la sesión."); return; }
                 main.postDelayed(this, 40);
             }

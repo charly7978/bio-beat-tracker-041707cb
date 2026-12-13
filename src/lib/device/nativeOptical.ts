@@ -190,3 +190,25 @@ export function concurrentOpticalPlans(cameras:readonly NativeCamera[]):Concurre
   return plans.sort((a,b)=>b.requiredIds.length-a.requiredIds.length||
     (b.physicalIds?.length??0)-(a.physicalIds?.length??0));
 }
+
+export type OpticalLiveStatus = {
+  phase:'idle'|'opening'|'live'|'error';
+  attempted:readonly string[];
+  active:readonly {id:string;fps:number}[];
+  at:number;
+  detail?:string;
+};
+
+export const OPTICAL_STATUS_EVENT='biobeat-optical-status';
+
+/** Runtime qualification uses newly received frames, not mere inventory or
+ * historical FPS. The caller supplies the same elapsed observation interval. */
+export function currentOpticalStreams(required:readonly string[],before:readonly LiveLensStatus[],after:readonly LiveLensStatus[],elapsedMs:number,explicit:readonly string[]=[]){
+  if(!Number.isFinite(elapsedMs)||elapsedMs<200||elapsedMs>2500)return [];
+  return [...new Set(required)].flatMap(id=>{
+    if(!qualifiedConcurrentStreams([id],before,after,explicit))return [];
+    const a=before.find(x=>x.physicalId===id)!,b=after.find(x=>x.physicalId===id)!;
+    const fps=(b.frames-a.frames)*1000/elapsedMs;
+    return Number.isFinite(fps)&&fps>=8&&fps<=240?[{id,fps}]:[];
+  });
+}
