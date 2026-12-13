@@ -40,7 +40,12 @@ dist=pathlib.Path('dist')
 with zipfile.ZipFile(sys.argv[1]) as z:
     expected={'assets/public/'+str(p.relative_to(dist)):p for p in dist.rglob('*') if p.is_file()}
     actual={n for n in z.namelist() if n.startswith('assets/public/') and not n.endswith('/')}
-    if actual!=set(expected): raise SystemExit('APK contiene recursos omitidos o antiguos: '+str(actual^set(expected)))
+    # Capacitor generates these two empty compatibility shims during sync.
+    stubs={'assets/public/cordova.js','assets/public/cordova_plugins.js'}
+    for name in actual & stubs - set(expected):
+        if z.read(name): raise SystemExit('Shim inesperado: '+name)
+    if (actual-stubs)!=(set(expected)-stubs) or not set(expected)<=actual:
+        raise SystemExit('APK contiene recursos omitidos o antiguos: '+str(actual^set(expected)))
     for name,p in expected.items():
         if z.read(name)!=p.read_bytes(): raise SystemExit('APK/dist no coinciden: '+name)
     meta=json.loads(z.read('assets/public/biobeat-build.json'))
