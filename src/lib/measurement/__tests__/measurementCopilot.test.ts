@@ -61,3 +61,26 @@ describe('copiloto: evidencia y tiempo útil', () => {
     expect(Math.min(...counts)).toBeGreaterThan(37_000);
   });
 });
+
+it('sólo suma tiempo entre verificaciones consecutivas con SQI crudo en el mismo segmento', () => {
+  const model = new MeasurementCopilot();
+  let t = 1000;
+  const frame = (verified = true, epoch = 1, valid = true, transferActive = false, sqi = 80) =>
+    model.observe({
+      timestamp: t += 40, quality: 80, fingerDetected: true, contactState: 'STABLE_CONTACT',
+      diagnostics: { cardiacMode: { proven: true }, sqm: { sqi, periodicity: .85, motionScore: .01 },
+        placementEvidence: { seal: .95, pulsatility: .4, pressureScore: .5, pressure: 'IDEAL' },
+        continuity: { epoch, valid, transferActive } },
+    } as Parameters<MeasurementCopilot['observe']>[0], verified);
+  for (let i=0;i<100;i++) frame();
+  const before = model.snapshot.usefulMs;
+  expect(before).toBeGreaterThan(0);
+  frame(true, 2);
+  frame(false);
+  frame(true, 1, false);
+  frame(true, 1, true, true);
+  frame(true, 1, true, false, 0);
+  frame();
+  expect(model.snapshot.usefulMs).toBe(before);
+  expect(frame().usefulMs).toBe(before+40);
+});

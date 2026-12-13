@@ -11,6 +11,7 @@ interface MeasurementSummaryData {
   totalBeats: number;
   arrhythmiaBeats: number;
   normalPercent: number;
+  usefulMs: number;
 }
 
 interface VitalSignsState {
@@ -39,7 +40,20 @@ interface ResultsModalProps {
   integritySnapshot?: IntegritySnapshot;
 }
 
-export function ResultsModal({
+export function ResultsModal(props: ResultsModalProps) {
+  if (!(props.summary.usefulMs > 0 && props.summary.totalBeats > 0 && props.vitalSigns.heartRate.status === "VALID" && (props.vitalSigns.heartRate.value ?? 0) > 0)) {
+    return <div className="instrument-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/80">
+      <section role="dialog" aria-modal="true" aria-labelledby="missing-signal" className="instrument-dialog w-[92%] max-w-sm p-6 text-white bg-slate-950 rounded-2xl">
+        <h2 id="missing-signal" className="text-xl font-semibold">Sin lectura de pulso</h2>
+        <p className="my-4 text-slate-200">La señal no se estabilizó. Para volver a medir, apoyá la mano y cubrí la cámara trasera con la yema sin apretar.</p>
+        <button autoFocus className="w-full py-3 rounded-lg bg-emerald-200 text-slate-950 font-semibold" onClick={props.onClose}>Volver al monitor</button>
+      </section>
+    </div>;
+  }
+  return <MeasuredResults {...props} />;
+}
+
+function MeasuredResults({
   summary,
   vitalSigns,
   rrIntervals,
@@ -54,7 +68,7 @@ export function ResultsModal({
   const avgBpm = (vitalSigns.heartRate.value ?? 0) > 0 ? Math.round(vitalSigns.heartRate.value!) : '--';
 
   const statusColor = normalPercent >= 95 ? 'emerald' : normalPercent >= 80 ? 'yellow' : 'red';
-  const statusText = normalPercent >= 95 ? 'RITMO NORMAL' : normalPercent >= 80 ? 'LEVE IRREGULARIDAD' : 'IRREGULARIDAD DETECTADA';
+  const statusText = arrhythmiaBeats > 0 ? 'INTERVALOS IRREGULARES MARCADOS' : 'SIN INTERVALOS MARCADOS';
   const StatusIcon = normalPercent >= 95 ? CheckCircle2 : normalPercent >= 80 ? AlertTriangle : XCircle;
 
   const riskAssessment = useMemo(() => {
@@ -195,13 +209,13 @@ export function ResultsModal({
               <span className="text-zinc-400 text-[10px] font-semibold tracking-wide">ANÁLISIS DE RITMO</span>
               <div className="flex items-center gap-1">
                 <Clock className="w-3 h-3 text-zinc-500" />
-                <span className="text-zinc-500 text-[9px]">60s</span>
+                <span className="text-zinc-500 text-[9px]">{Math.floor(summary.usefulMs / 1000)} s útiles</span>
               </div>
             </div>
 
             <div className="mb-2">
               <div className="flex justify-between items-center mb-0.5">
-                <span className="text-emerald-400 text-[9px] font-medium">■ Normales</span>
+                <span className="text-emerald-400 text-[9px] font-medium">Sin marca</span>
                 <span className="text-white text-xs font-bold">{normalBeats}</span>
               </div>
               <div className="w-full h-2 bg-zinc-900 rounded-full overflow-hidden">
@@ -212,12 +226,12 @@ export function ResultsModal({
 
             <div>
               <div className="flex justify-between items-center mb-0.5">
-                <span className="text-red-400 text-[9px] font-medium">■ Arrítmicos</span>
+                <span className="text-red-400 text-[9px] font-medium">Marcados como irregulares</span>
                 <span className="text-white text-xs font-bold">{arrhythmiaBeats}</span>
               </div>
               <div className="w-full h-2 bg-zinc-900 rounded-full overflow-hidden">
                 <div className={`h-full rounded-full transition-all duration-1000 ease-out ${arrhythmiaBeats > 0 ? 'bg-gradient-to-r from-red-600 to-red-400' : 'bg-slate-700'}`}
-                  style={{ width: `${totalBeats > 0 ? (arrhythmiaBeats / totalBeats) * 100 : 100}%` }} />
+                  style={{ width: `${totalBeats > 0 ? (arrhythmiaBeats / totalBeats) * 100 : 0}%` }} />
               </div>
             </div>
           </div>
@@ -249,7 +263,7 @@ export function ResultsModal({
               </div>
             </div>
             <div>
-              <div className="text-white text-xs font-semibold">Ritmo Normal</div>
+              <div className="text-white text-xs font-semibold">Latidos sin marca</div>
               <div className="text-zinc-500 text-[9px]">{totalBeats} latidos analizados</div>
               <div className={`text-[10px] font-semibold mt-0.5 ${textClass}`}>
                 {statusText}

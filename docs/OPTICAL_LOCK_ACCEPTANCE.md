@@ -100,3 +100,33 @@ El selector nativo distingue cámaras públicas y lentes miembros de la cámara 
 
 ## Calificación simultánea de lentes
 Una única sesión Camera2 puede solicitar 2–3 salidas físicas YUV del mismo dispositivo lógico (cuando las expone el HAL). No se abren cámaras adicionales independientes; el driver debe aceptar la configuración y cada lente debe entregar sus propios cuadros y metadatos. La misma clase procesa lente única y grupos; los buffers y las métricas se conservan separados. La prueba no certifica sincronía por el mero hecho de abrir una sesión y no mezcla señales fisiológicas. Continúa limitada a tres segundos, cancelación y protección térmica. La captura continua y la integración con el DSP todavía necesitan validación en Android. El lector biométrico no proporciona datos crudos accesibles por la API pública.
+
+## Fase 1 · Seguimiento de la yema y tiempo útil
+
+Esta revisión actualiza las secciones históricas sobre Camera2. La ruta nativa de Android usa Camera2 para obtener cuadros durante la sesión. La huella que aparece en el visor es una referencia de colocación. El sistema analiza cambios de luz en tejido, sin identificar a la persona por sus crestas.
+
+### Qué puede confirmar la pantalla
+
+- La guía muestra la acción concreta incluso con el copiloto activo. Cuando la cobertura y la pulsatilidad bastan, un centroide desplazado no exige mover la mano. La indicación de señal estable requiere evidencia reciente del visor y del router, convergencia del pulso, al menos dos intervalos RR y calidad sostenida. La detección de una yema por sí sola no habilita esa indicación.
+- El tiempo útil tiene requisitos adicionales. El contador exige que el campo pulsátil esté confirmado y que el modelo de calidad acepte la señal. Suma la diferencia entre dos instantes consecutivos aceptados de la misma época. Un salto mayor de 250 ms, una transferencia regional o una muestra inválida impiden sumar ese intervalo. Se conserva el tiempo útil anterior. Los 60 s son de señal aceptada y pueden requerir más tiempo de reloj.
+- La caducidad del pulso se respeta aunque queden intervalos antiguos en memoria. Después de una pausa, un nuevo pico puede iniciar otra racha sin reiniciar la sesión. Al finalizar sin evidencia suficiente se omiten el guardado y el informe de normalidad.
+
+### Movimiento, cámaras y límites
+
+La malla de la región de interés compara textura por correlación de Pearson. Prueba primero el paso grueso y después desplazamientos de uno y dos píxeles cuando la coincidencia no es concluyente. Conserva la fase de la malla y lee los píxeles actuales. Una escena uniforme, el recorte o dos soluciones ambiguas no autorizan desplazar la historia. La técnica requiere textura visible y no reconstruye muestras ausentes.
+
+Camera2 distingue salidas físicas del mismo dispositivo lógico y dispositivos independientes declarados concurrentes. Se priorizan grupos grandes. Se admiten hasta cuatro intentos múltiples, sin iniciar otro después de 2,5 s de búsqueda. Una operación en curso puede durar más. Se conserva la opción de una cámara trasera con flash. Los flujos auxiliares requieren cuadros nuevos y las salidas físicas requieren una coincidencia reciente de sello temporal con sus propios metadatos. La confirmación del flash exige modo antorcha y estado de disparo recientes. La pérdida de una cámara independiente ya iniciada descarta su aporte. Si el controlador detiene también la cámara principal, la sesión puede interrumpirse.
+
+### Prueba física pendiente
+
+En cada modelo, registrar versión de Android, identificadores solicitados y observados, FPS, antigüedad, recorte y temperatura. Comparar la revisión y su versión anterior en orden alternado, con consentimiento y referencia ECG sincronizada para los intervalos. Separar el tiempo hasta el contacto, el primer pulso verificado y los 60 s útiles. Incluir intentos fallidos en el denominador y reportar mediana, p95, fracción válida, interrupciones y error frente a referencia por modelo y condición.
+
+Probar apoyo suave, desplazamiento natural, retirada, falta de luz, objeto rojo, saturación, permiso denegado, pausa de la aplicación y pérdida de auxiliar. Interrumpir si se nota calor o molestia. Exigir cero confirmaciones y cero tiempo útil sobre controles negativos. No extrapolar las pruebas de software a precisión clínica, identificación biométrica ni a otras modalidades.
+
+### Fuentes y alcance
+
+- [Nam y Nam, 2017](https://doi.org/10.3390/s17102385). Regiones de interés, color, movimiento y presión en fotopletismografía móvil.
+- [Matsumura et al., 2014](https://doi.org/10.1371/journal.pone.0091205). Sensibilidad al movimiento según el canal de color.
+- [Bae et al., 2022](https://doi.org/10.1038/s43856-022-00102-x). Evaluación de pulso óptico y abstención por calidad. Sus resultados no miden la precisión de Bio Beat.
+- [Xuan et al., 2023](https://doi.org/10.3389/fdgth.2023.1301019). Efectos del procesado de imagen y calibración por dispositivo.
+- [CameraManager](https://developer.android.com/reference/android/hardware/camera2/CameraManager#getConcurrentCameraIds()) y [CaptureResult](https://developer.android.com/reference/android/hardware/camera2/CaptureResult#FLASH_STATE). Concurrencia declarada y observación del estado del flash.

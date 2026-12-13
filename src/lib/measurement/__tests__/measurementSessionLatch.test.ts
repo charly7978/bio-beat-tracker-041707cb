@@ -60,3 +60,10 @@ describe('measurementSessionLatch', () => {
     ).toBe(false);
   });
 });
+
+it('reinicia la racha con el primer pico tras una pausa sin levantar el dedo', () => {
+  let latch = createMeasurementSessionLatch();
+  for (const t of [1000, 1800, 7400]) latch = updateMeasurementSessionLatch(latch, true, 75, 80, t, true);
+  expect(latch).toMatchObject({ established: false, goodStreak: 1, lastPeakMs: 7400 });
+  expect(updateMeasurementSessionLatch(latch, true, 75, 80, 8200, true).established).toBe(true);
+});

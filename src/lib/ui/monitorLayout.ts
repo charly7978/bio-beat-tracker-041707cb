@@ -91,7 +91,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const viewControls = { x: margin, y: footer.y - 4 - MONITOR_CONTROL_ROW_H, w: width - margin * 2, h: MONITOR_CONTROL_ROW_H };
   const feedbackY = toolbar.y + toolbar.h + 6;
   const feedback = copilot || (!focus && !short)
-    ? { x: margin, y: feedbackY, w: width - margin * 2, h: MONITOR_FEEDBACK_H }
+    ? { x: margin, y: feedbackY, w: width - margin * 2, h: width < 380 && copilot ? 58 : MONITOR_FEEDBACK_H }
     : undefined;
   const plotY = feedback ? feedback.y + feedback.h + 8 : toolbar.y + toolbar.h + 4;
   const plotBottom = viewControls.y - 6;

@@ -109,7 +109,7 @@ export function readCopilotFeatures(signal: ProcessedSignal, out: CopilotFeature
   out.clipHigh = Math.max(finite(d?.photometry?.clippedRatio), finite(sqm?.saturationRatio));
   out.clipLow = finite(sqm?.clipLowRatio);
   out.motion = Math.max(finite(sqm?.motionScore), signal.motionArtifact ? 1 : 0);
-  out.sqi = finite(signal.quality) / 100;
+  out.sqi = finite(sqm?.sqi) / 100;
   out.periodicity = finite(sqm?.periodicity);
   out.proven = d?.cardiacMode?.proven === true;
   return out;
@@ -132,6 +132,7 @@ export class MeasurementCopilot {
   private sqiRef: number = C.sqiRefSeed;
   private learnedMs = 0;
   private previousUseful = false;
+  private epoch?: number;
   private motionRemoved = 0;
   private greenWeight: number | null = null;
   /** Línea de tiempo: fracción útil por segundo, en anillo. -1 = sin dedo. */
@@ -166,6 +167,7 @@ export class MeasurementCopilot {
     this.motionFloor = C.motionFloorSeed;
     this.sqiRef = C.sqiRefSeed;
     this.previousUseful = false;
+    this.epoch = undefined;
     this.motionRemoved = 0;
     this.greenWeight = null;
     this.timeline.fill(-1);
@@ -177,10 +179,14 @@ export class MeasurementCopilot {
   }
 
   /** Cuadro del pipeline → actualiza la creencia. */
-  observe(signal: ProcessedSignal): CopilotSnapshot {
+  observe(signal: ProcessedSignal, verified: boolean): CopilotSnapshot {
     if (!Number.isFinite(signal.timestamp) || (this.lastT !== null && signal.timestamp <= this.lastT)) return this.snapshot;
     readCopilotFeatures(signal, this.feat);
-    this.feat.proven = this.feat.proven && signal.contactState === 'STABLE_CONTACT' && !signal.motionArtifact;
+    const continuity = signal.diagnostics?.continuity;
+    if (this.epoch !== continuity?.epoch) this.previousUseful = false;
+    this.epoch = continuity?.epoch;
+    this.feat.proven = verified && this.feat.proven && signal.contactState === 'STABLE_CONTACT' &&
+      !signal.motionArtifact && continuity?.valid === true && Number.isFinite(this.epoch) && !continuity.transferActive;
     const d = signal.diagnostics;
     const mc = d?.motionCanceller;
     this.motionRemoved = mc && mc.state === 'CANCELLING' ? finite(mc.removedFraction) * finite(mc.gain, 1) : 0;

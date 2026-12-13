@@ -48,13 +48,8 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import { Camera, Info } from 'lucide-react';
 import { EcgModelInfo } from './EcgModelInfo';
-import type { CopilotSnapshot, CopilotCondition } from '@/lib/measurement/measurementCopilot';
+import type { CopilotSnapshot } from '@/lib/measurement/measurementCopilot';
 import { MEASUREMENT_COPILOT } from '@/config/signalProcessing';
-
-const COPILOT_LABELS: Record<CopilotCondition, string> = {
-  NO_FINGER: 'Sin contacto', SETTLING: 'Pulso sin confirmar', TOO_LIGHT: 'Contacto parcial',
-  TOO_HEAVY: 'Compresión del pulso', MOVING: 'Movimiento detectado', GLARE: 'Recorte óptico', CLEAN: 'Pulso confirmado',
-};
 
 export interface PPGSignalMeterProps {
   value: number;
@@ -1016,7 +1011,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ready = isMonitoring && previewStatus?.phase === 'LOCKED';
   const needsAdjustment = isMonitoring && previewStatus?.phase === 'ALIGN';
   const sessionLabel = viewport.inspecting ? 'Inspección' : !isMonitoring
-    ? preserveResults ? 'Registro guardado' : 'Cámara en espera'
+    ? preserveResults ? 'Medición finalizada' : 'Cámara en espera'
     : previewStatus && previewStatus.phase !== 'INACTIVE' ? previewStatus.instruction : 'Esperando cámara…';
   const sessionHint = viewport.inspecting ? (isMonitoring ? 'La captura continúa' : 'Registro de la sesión')
     : !isMonitoring ? (preserveResults ? 'Podés inspeccionar la onda' : '')
@@ -1025,6 +1020,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const usefulSeconds = Math.min(MEASUREMENT_COPILOT.usefulTargetS, (copilot?.usefulMs ?? 0) / 1000);
   const remainingSeconds = Math.ceil(MEASUREMENT_COPILOT.usefulTargetS - usefulSeconds);
   const showCopilot = isMonitoring && !!copilot;
+  // La creencia suavizada del copiloto nunca confirma un pulso. Sólo la
+  // observación registrada y vigente puede encender el indicador.
+  const paused = showCopilot && !viewport.inspecting && usefulSeconds > 0 &&
+    (!copilotFresh || !ready || copilot.actions.discarding);
+  const guideLabel = ready && !viewport.inspecting ? 'Señal estable' : sessionLabel;
+  const guideHint = ready && !viewport.inspecting ? 'Mantené el apoyo suave.'
+    : sessionLabel === 'Apoyá el dedo' ? 'Cubrí la lente junto al flash sin apretar.' : sessionHint;
   const { morphology } = splitMorphologyPlot(layoutUi.plot, hybrid && hasSamples, layoutUi.contentBottom);
   const progress = diagnostics?.acquisitionProgress;
   const showProgress = isMonitoring && previewStatus?.phase === 'SETTLING' && stage === 'STABILIZING'
@@ -1056,12 +1058,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       >
         <div className="monitor-feedback-main">
           {feedback && <span className="monitor-feedback-icon"><Camera size={17} aria-hidden="true" /></span>}
-          {showCopilot ? <div className="monitor-feedback-copy monitor-copilot-copy">
-            <strong title={COPILOT_LABELS[copilot.condition]}>Copiloto · {copilotFresh ? COPILOT_LABELS[copilot.condition] : 'Sin cuadros recientes'}</strong>
-            <span>{Math.floor(usefulSeconds)}/60 s útiles · {copilotFresh
-              ? `Limpia ${Math.round(copilot.confidence * 100)}% · SQI ${Math.round(copilot.features.sqi * 100)}`
-              : 'Conteo pausado'}</span>
-          </div> : <PressureCoach instruction={sessionLabel} detail={sessionHint} /> }
+          <PressureCoach instruction={guideLabel} detail={guideHint} />
         </div>
         {!showCopilot && feedback && showProgress && !viewport.inspecting && <div className="monitor-feedback-progress">
           <progress aria-label="Estabilización de la señal" max={100} value={acquisitionPercent} />
@@ -1069,8 +1066,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         {!showCopilot && feedback && ready && showPulse && !viewport.inspecting && <span className="monitor-feedback-beat">
           <PulseIndicator showPulse={showPulse} />
         </span>}
-        {showCopilot && <div className="monitor-copilot-time" role="timer" aria-label={`Faltan ${remainingSeconds} segundos de señal buena`}>
-          <strong>Faltan {remainingSeconds} s</strong>
+        {showCopilot && <div className="monitor-copilot-time" role="timer" aria-label={`${paused ? 'En pausa. ' : ''}Faltan ${remainingSeconds} segundos de señal buena`}>
+          <strong>{paused ? 'En pausa' : 'Faltan'} {remainingSeconds} s</strong>
           <progress aria-label="Segundos de señal buena" max={MEASUREMENT_COPILOT.usefulTargetS} value={usefulSeconds} />
         </div>}
       </div>

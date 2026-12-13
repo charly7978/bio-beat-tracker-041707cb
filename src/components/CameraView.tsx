@@ -9,7 +9,13 @@ import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/dev
 import type { CameraCaptureState } from '@/types/measurements';
 import { ConstraintLedger, deriveSupportFlags, type CameraPhase } from '@/lib/device/constraintLedger';
 import { selectTorchCapableStream, type TorchLensSelection } from '@/lib/device/torchLensSelection';
-import { hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive, stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus, concurrentOpticalPlans, qualifiedConcurrentStreams, currentOpticalStreams, OPTICAL_STATUS_EVENT, type OpticalLiveStatus, type LiveLensStatus } from '@/lib/device/nativeOptical';
+import {
+  hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive,
+  stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus,
+  concurrentOpticalPlans, observedCameraStreams, nativeTorchConfirmed, OPTICAL_STATUS_EVENT,
+  type NativeLiveFrame, type NativeLiveStatus, type OpticalLiveStatus,
+} from '@/lib/device/nativeOptical';
+import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import { LensPulseConsensus } from '@/lib/device/lensPulseConsensus';
 import { estimateNativeMotionClock } from '@/lib/device/nativeMotionClock';
 
@@ -243,7 +249,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   const nativeTokenRef=useRef<string|null>(null);
   const nativeLockRef=useRef(false);
   const nativeFrameRef=useRef<{image:ImageData;timestamp:number;state:CameraCaptureState}|null>(null);
-  const nativeDiagnosticsRef=useRef<Record<string,unknown>>({});
+  const nativeDiagnosticsRef=useRef<(Record<string,unknown> & {
+    captureAt:number; reportedAt:number; torchEvidence?:NativeLiveFrame['torchEvidence'];
+  })|null>(null);
   const nativeStateRef=useRef<CameraCaptureState>({revision:0,settling:false});
 
   const cameraGenerationRef = useRef(0);
@@ -273,7 +281,16 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     takeNativeFrame:()=>{const frame=nativeFrameRef.current;nativeFrameRef.current=null;return frame;},
     getAcquisitionState: () => nativeTokenRef.current ? nativeStateRef.current : exposureRecoveryRef.current.getAcquisitionState(),
     getDiagnostics: () => {
-      if(nativeTokenRef.current)return nativeDiagnosticsRef.current;
+      if(nativeTokenRef.current){
+        const diag=nativeDiagnosticsRef.current;
+        const now=performance.now();
+        if(!diag||now-diag.captureAt>CAPTURE_TIMING_DEFAULTS.maxFrameGapMs){
+          return {source:'Camera2',active:false,torchSupported:true,torchActive:false,torchApplyVerified:false};
+        }
+        const verified=nativeTorchConfirmed(diag.torchEvidence,now-diag.reportedAt);
+        return {...diag,torchActive:verified,torchApplyVerified:verified,
+          torchEvidence:diag.torchEvidence&&{...diag.torchEvidence,confirmed:verified}};
+      }
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (!track) return { active: false };
       try {
@@ -344,7 +361,16 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       }
     },
     optimizeForFinger: (redLevel: number) => {
-      if(nativeTokenRef.current){if(!nativeLockRef.current&&Number.isFinite(redLevel)&&redLevel>0){nativeLockRef.current=true;void setNativeLiveLock(nativeTokenRef.current,true).catch(()=>{nativeLockRef.current=false;});}return;}
+      const nativeToken=nativeTokenRef.current;
+      if(nativeToken){
+        if(!nativeLockRef.current&&Number.isFinite(redLevel)&&redLevel>0){
+          nativeLockRef.current=true;
+          void setNativeLiveLock(nativeToken,true).catch(()=>{
+            if(nativeTokenRef.current===nativeToken)nativeLockRef.current=false;
+          });
+        }
+        return;
+      }
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (!track || !Number.isFinite(redLevel) || redLevel <= 0) return;
       void exposureRecoveryRef.current.lockForFinger(track, (isCurrent, markChange) => lockConvergedTrack(track, isCurrent, markChange, { ledger: ledgerRef.current, phase: 'lock' }))
@@ -374,7 +400,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       if (mountedVideo?.srcObject === stream) mountedVideo.srcObject = null;
       const nativeToken=nativeTokenRef.current;
       if(nativeToken){
-        nativeTokenRef.current=null;nativeFrameRef.current=null;nativeDiagnosticsRef.current={};nativeLockRef.current=false;
+        nativeTokenRef.current=null;nativeFrameRef.current=null;nativeDiagnosticsRef.current=null;nativeLockRef.current=false;
         stream?.getTracks().forEach(track=>track.stop());
         retiringRef.current=stopNativeLive(nativeToken);
         return retiringRef.current;
@@ -485,7 +511,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         if (hasNativeOptical()) {
           const inventory=await readNativeOpticalInventory();
           if(!ownsCamera())return;
-          const plans=concurrentOpticalPlans(inventory.cameras);
+          const plans=concurrentOpticalPlans(inventory.cameras,inventory.concurrentCameraSets??[]);
           if(!plans.length)throw new Error('No hay cámara trasera Camera2 con flash');
           // Measure the bridge before the capture thread and WebView compete for
           // CPU. Opening multiple streams can temporarily delay plugin replies.
@@ -502,39 +528,57 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           nativeTokenRef.current=token;
           nativeStateRef.current={revision:0,settling:true,streamGeneration:generation};
           nativeLockRef.current=false;
-          // Each exposed rear camera is a fallback candidate, never an invented concurrent stream.
-          let opened=false;
-          let selected:typeof plans[number]|undefined;
-          let lastLensStatus:LiveLensStatus[]=[];
-          let lastLensAt=0;
+          // Start with the largest declared group. Bound retries for optional
+          // streams, preserving a bare rear camera even after a slow HAL reply.
+          const multiDeadline=performance.now()+2500;
+          let multiAttempts=0;
+          let selected:{plan:typeof plans[number];status:NativeLiveStatus;active:OpticalLiveStatus['active']}|undefined;
           const failures:string[]=[];
           for(const plan of plans){
-            if(!ownsCamera()){await stopNativeLive(token);return;}
+            if(!ownsCamera())return;
+            const multi=plan.requiredIds.length>1;
+            if(multi&&(performance.now()>=multiDeadline||multiAttempts>=4))continue;
+            if(multi)multiAttempts++;
             try {
               attempted=plan.requiredIds;
               publishOptical('opening');
               await startNativeLive(token,plan.cameraId,plan.physicalIds,plan.additionalIds);
-              const deadline=performance.now()+3000;
+              if(!ownsCamera())return;
               let previousStatus=await readNativeLiveStatus(token);
-              while(ownsCamera()&&performance.now()<deadline){
-                await new Promise<void>(resolve=>window.setTimeout(resolve,450));
-                if(!ownsCamera())break;
+              // Allow a second window for AE, first frames or a late auxiliary.
+              // Current primary frames are sufficient for a degraded session.
+              const windows=multi?4:8;
+              for(let interval=0;ownsCamera()&&interval<windows;interval++){
+                await new Promise<void>(resolve=>window.setTimeout(resolve,300));
+                if(!ownsCamera())return;
                 const status=await readNativeLiveStatus(token);
-                if(qualifiedConcurrentStreams(plan.requiredIds,previousStatus.lenses,status.lenses,plan.physicalIds??[])){
-                  opened=true;selected=plan;lastLensStatus=status.lenses;lastLensAt=performance.now();break;
-                }
+                if(!ownsCamera())return;
+                const transportMs=performance.now()-status.elapsedMs-clock.offsetMs+clock.uncertaintyMs;
+                const active=observedCameraStreams(plan,previousStatus,status,transportMs);
                 previousStatus=status;
+                const primary=active.find(lens=>lens.id===plan.requiredIds[0]);
+                if(!primary)continue;
+                // Don't retain optional streams at the cost of the main PPG.
+                // A single camera may report no flash metadata. Such frames can
+                // be inspected but must never be reported as verified torch.
+                const flash=nativeTorchConfirmed(status.torchEvidence,transportMs);
+                if(multi&&(!flash||primary.fps<20))continue;
+                if(interval===0&&(!flash||active.length!==plan.requiredIds.length))continue;
+                selected={plan,status,active};
+                break;
               }
-              if(!opened)throw new Error('No se confirmó la captura de todas las lentes solicitadas');
+              if(!selected)throw new Error('Sin confirmación de la cámara principal y su iluminación');
               break;
             }catch(error){
+              if(!ownsCamera())return;
               failures.push(plan.cameraId+' ['+plan.requiredIds.join(',')+']: '+String(error));
               await stopNativeLive(token);
             }
           }
-          if(!opened||!selected)throw new Error('Ninguna cámara trasera abrió: '+failures.join('; '));
-          const selectedPlan=selected;
-          if(!ownsCamera()){await stopNativeLive(token);return;}
+          if(!selected)throw new Error('No se pudo iniciar la captura: '+failures.join('; '));
+          const {plan:selectedPlan,active}=selected;
+          let lastStatus=selected.status;
+          if(!ownsCamera())return;
           // A delayed post-open reply is not a clock discontinuity. Retain
           // the bounded pre-open calibration; only a reliable contradictory
           // measurement can invalidate it.
@@ -543,7 +587,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           if(check&&Math.abs(check.offsetMs-clock.offsetMs)>75)throw new Error('Discontinuidad de reloj Camera2');
           if(check&&check.uncertaintyMs<clock.uncertaintyMs)clock=check;
           if(!ownsCamera()){await stopNativeLive(token);return;}
-          const offset=clock.offsetMs;
+          const {offsetMs:offset,uncertaintyMs}=clock;
           const surface=document.createElement('canvas');surface.width=320;surface.height=240;
           const surfaceCtx=surface.getContext('2d',{alpha:false});
           if(!surfaceCtx||!mountedVideo||typeof surface.captureStream!=='function')throw new Error('Previsualización Camera2 no disponible');
@@ -553,11 +597,23 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           streamRef.current=nativeStream;mountedVideo.srcObject=nativeStream;void mountedVideo.play().catch(()=>undefined);
           let previous=0,lastTime=0,lastFresh=performance.now(),ready=false,settleUntil=performance.now()+250;
           let effectiveFps=0;
-          const lensPulse=new LensPulseConsensus();
-          let statusBusy=false,lastStatusRequest=0;
+          let lensPulse=new LensPulseConsensus();
+          let activeIds=new Set(active.map(lens=>lens.id));
+          const updateActive=(fresh:OpticalLiveStatus['active'])=>{
+            if(activeIds.size!==fresh.length||fresh.some(lens=>!activeIds.has(lens.id))){
+              // Clear only the corroborating lens history. A disappearing
+              // auxiliary must not reset the primary detector or ISP.
+              lensPulse=new LensPulseConsensus();
+              activeIds=new Set(fresh.map(lens=>lens.id));
+            }
+            publishOptical('live',fresh);
+          };
+          updateActive(active);
+          let statusBusy=false,lastStatusRequest=performance.now();
           const poll=async()=>{
             if(!ownsCamera()||nativeTokenRef.current!==token)return;
             try{
+              const started=performance.now();
               const {frame,elapsedMs:receivedNow}=await readNativeLive(token,previous);
               if(!ownsCamera()||nativeTokenRef.current!==token)return;
               const now=performance.now();
@@ -565,30 +621,42 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 statusBusy=true;lastStatusRequest=now;
                 void readNativeLiveStatus(token).then(status=>{
                   if(!ownsCamera()||nativeTokenRef.current!==token)return;
-                  const at=performance.now();
-                  const fresh=currentOpticalStreams(selectedPlan.requiredIds,lastLensStatus,status.lenses,at-lastLensAt,selectedPlan.physicalIds??[]);
-                  lastLensStatus=status.lenses;lastLensAt=at;
-                  publishOptical('live',fresh);
-                }).catch(()=>{publishOptical('error',[],'Sin confirmación de cámaras');}).finally(()=>{statusBusy=false;});
+                  const delay=performance.now()-status.elapsedMs-offset+uncertaintyMs;
+                  updateActive(observedCameraStreams(selectedPlan,lastStatus,status,delay));
+                  lastStatus=status;
+                }).catch(()=>{
+                  if(ownsCamera()&&nativeTokenRef.current===token)updateActive([]);
+                }).finally(()=>{statusBusy=false;});
               }
-              if(frame&&frame.sessionId===token&&frame.sequence>previous){
+              if(frame&&frame.sessionId===token&&Number.isSafeInteger(frame.sequence)&&frame.sequence>previous&&
+                frame.cameraId===selectedPlan.cameraId&&(frame.physicalId??undefined)===selectedPlan.physicalIds?.[0]){
                 const timestamp=frame.elapsedMs+offset;
-                if(Number.isFinite(timestamp)&&timestamp>lastTime&&timestamp<=now+clock!.uncertaintyMs&&now-timestamp<500){
+                if(Number.isFinite(timestamp)&&timestamp>lastTime&&timestamp<=now+uncertaintyMs&&
+                    now-timestamp<=CAPTURE_TIMING_DEFAULTS.maxFrameGapMs){
                   const image=decodeNativeYuv(frame);
                   if(frame.revision!==nativeStateRef.current.revision)settleUntil=now+250;
                   const settling=now<settleUntil;
-                  const lensEvidence=lensPulse.ingest(frame.lensSamples??[],receivedNow,frame.revision,settling);
+                  const validStatus=receivedNow>=lastStatus.elapsedMs&&receivedNow-lastStatus.elapsedMs<=1500;
+                  const batches=validStatus?frame.lensSamples?.filter(batch=>activeIds.has(batch.id)):[];
+                  const lensEvidence=lensPulse.ingest(batches??[],receivedNow,frame.revision,settling||!validStatus);
                   nativeStateRef.current={revision:frame.revision,settling,streamGeneration:generation,lensPulse:lensEvidence};
                   nativeFrameRef.current={image,timestamp:Math.min(now,timestamp),state:nativeStateRef.current};
                   surfaceCtx.putImageData(image,0,0);previewTrack.requestFrame();
                   if(lastTime>0 && timestamp>lastTime){const fps=1000/(timestamp-lastTime);effectiveFps=effectiveFps>0?effectiveFps*.85+fps*.15:fps;}
                   previous=frame.sequence;lastTime=timestamp;lastFresh=now;
-                  nativeDiagnosticsRef.current={active:true,source:'Camera2',cameraId:frame.cameraId,physicalId:frame.physicalId,clock:frame.clock,sequence:frame.sequence,auxiliary:frame.auxiliary,lensPulse:lensEvidence,lensSizes:frame.lensSamples?.map(({id,width,height})=>({id,width,height})),torchRequested:true,torchSupported:true,torchActive:frame.torchEvidence?.confirmed===true,torchApplyVerified:frame.torchEvidence?.confirmed===true,torchEvidence:frame.torchEvidence,fpsEffective:effectiveFps,resolution:{width:320,height:240}};
+                  nativeDiagnosticsRef.current={
+                    active:true,source:'Camera2',cameraId:frame.cameraId,physicalId:frame.physicalId,
+                    clock:frame.clock,sequence:frame.sequence,auxiliary:frame.auxiliary,lensPulse:lensEvidence,
+                    lensSizes:frame.lensSamples?.map(({id,width,height})=>({id,width,height})),
+                    torchRequested:frame.torchRequested===true,torchSupported:true,torchEvidence:frame.torchEvidence,
+                    reportedAt:(frame.receivedElapsedMs??frame.elapsedMs)+offset-uncertaintyMs,
+                    captureAt:timestamp,fpsEffective:effectiveFps,resolution:{width:320,height:240},
+                  };
                   if(!ready){ready=true;onStreamReadyRef.current?.(nativeStream);}
                 }
               }
               if(now-lastFresh>1500)throw new Error('Camera2 no entrega cuadros recientes');
-              window.setTimeout(()=>void poll(),20);
+              window.setTimeout(()=>void poll(),Math.max(4,20-(performance.now()-started)));
             }catch(error){
               if(!ownsCamera())return;
               publishOptical('error',[],String(error));

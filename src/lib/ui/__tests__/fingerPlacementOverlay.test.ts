@@ -335,7 +335,7 @@ describe('guía clínica unificada y modelo neuronal de acoplamiento', () => {
   it('detecta lente auxiliar oscura y orienta hacia el flash', () => {
     const v = view({ wrongLensDark: true, evidence: undefined });
     expect(v.phase).toBe('SEARCH');
-    expect(v.instruction).toBe('Lente equivocada');
+    expect(v.instruction).toBe('Falta luz');
     expect(v.guideClass).toBe('WRONG_LENS');
     expect(v.couplingScore).toBe(0);
   });
@@ -364,7 +364,7 @@ describe('guía clínica unificada y modelo neuronal de acoplamiento', () => {
         },
       }),
     });
-    expect(v.instruction).toBe('Quedate quieto');
+    expect(v.instruction).toBe('Apoyá la mano');
     expect(v.guideClass).toBe('HOLD_STILL');
   });
 
@@ -379,7 +379,7 @@ describe('guía clínica unificada y modelo neuronal de acoplamiento', () => {
         },
       }),
     });
-    expect(v.instruction).toBe('Entibiando el dedo…');
+    expect(v.instruction).toBe('Pulso débil');
   });
 
   it('calcula couplingScore continuo y mayor para contacto óptimo que para colapso', () => {
@@ -413,7 +413,7 @@ describe('verificación no contradice la evidencia física', () => {
   });
   it('lente equivocada invalida una confirmación anterior', () => {
     const v = view({ opticalSignalVerified: true, wrongLensDark: true });
-    expect(v.phase).toBe('SEARCH'); expect(v.instruction).toBe('Lente equivocada');
+    expect(v.phase).toBe('SEARCH'); expect(v.instruction).toBe('Falta luz');
   });
   it('sin evidencia no presenta un éxito', () => {
     expect(view({ opticalSignalVerified: true, evidence: undefined }).phase).toBe('SEARCH');

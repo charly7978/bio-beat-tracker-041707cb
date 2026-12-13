@@ -41,7 +41,7 @@ export function updateMeasurementSessionLatch(
   isPeak: boolean,
 ): MeasurementSessionLatch {
   const peakStale =
-    latch.lastPeakMs > 0 && nowMs - latch.lastPeakMs > SESSION_LATCH.MAX_PEAK_GAP_MS;
+    latch.lastPeakMs > 0 && nowMs - latch.lastPeakMs >= SESSION_LATCH.MAX_PEAK_GAP_MS;
 
   if (!hasUsableContact) {
     return {
@@ -54,15 +54,8 @@ export function updateMeasurementSessionLatch(
     };
   }
 
-  if (peakStale) {
-    return {
-      established: latch.established && latch.goodStreak >= SESSION_LATCH.ESTABLISH_STREAK,
-      goodStreak: latch.goodStreak,
-      lastBpm: latch.lastBpm,
-      lastContactMs: nowMs,
-      lastPeakMs: latch.lastPeakMs,
-    };
-  }
+  // Al vencer la racha, el pico actual puede iniciar otra sin retirar el dedo.
+  if (peakStale) latch = createMeasurementSessionLatch();
 
   const nextBpm = bpm > 0 ? bpm : latch.lastBpm;
   const lastPeakMs = isPeak ? nowMs : latch.lastPeakMs;

@@ -11,7 +11,7 @@ interface ActionButtonsProps {
 }
 
 function ActionButtonsImpl({ isMonitoring, isLabCapture, onStartMeasurement, onOpenStabilization, onReset }: ActionButtonsProps) {
-  const primaryLabel = !isMonitoring ? 'Iniciar misión' : isLabCapture ? 'Terminar prueba' : 'Detener';
+  const primaryLabel = !isMonitoring ? 'Iniciar medición' : isLabCapture ? 'Terminar prueba' : 'Detener';
   return (
     <div
       className="monitor-actions fixed bottom-0 left-0 right-0 z-10"

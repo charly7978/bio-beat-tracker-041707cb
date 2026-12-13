@@ -5,7 +5,7 @@ import { logWarn } from '@/utils/logger';
 import { inferCameraRuntimeHints } from '@/lib/device/cameraDeviceProfile';
 import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsResult';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
-import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+
 import {
   setActiveProfile as setAuditProfile,
 } from '@/lib/sanity/sanityAuditLog';
@@ -44,7 +44,7 @@ interface UseMeasurementSessionInput {
   resetFingerContactSession: () => void;
   resetSessionRefs: () => void;
   setShowResults: (v: boolean) => void;
-  setMeasurementSummary: (v: { totalBeats: number; arrhythmiaBeats: number; normalPercent: number } | null) => void;
+  setMeasurementSummary: (v: { totalBeats: number; arrhythmiaBeats: number; normalPercent: number; usefulMs: number } | null) => void;
   setHeartbeatSignal: (v: number) => void;
   setBeatMarker: (v: number) => void;
   setRRIntervals: (v: number[]) => void;
@@ -104,6 +104,7 @@ export function useMeasurementSession({
     totalBeats: number;
     arrhythmiaBeats: number;
     normalPercent: number;
+    usefulMs: number;
   } | null>(null);
   const [showResults, setLocalShowResults] = useState(false);
   const [validationVerdict, setValidationVerdict] = useState<import('@/lib/acquisition/MeasurementWindowValidator').ValidationVerdict | null>(null);
@@ -129,11 +130,12 @@ export function useMeasurementSession({
     setCopilotFresh(frameAt !== null && performance.now() - frameAt <= MEASUREMENT_COPILOT.maxStepMs);
   }, []);
 
-  const observeCopilotSignal = useCallback((signal: import('@/types/signal').ProcessedSignal) => {
+  const observeCopilotSignal = useCallback((signal: import('@/types/signal').ProcessedSignal, verified: boolean) => {
     if (!monitoringActiveRef.current || isLocalLabCapture?.() ||
         !Number.isFinite(signal.timestamp) || performance.now() - signal.timestamp > MEASUREMENT_COPILOT.maxStepMs ||
-        signal.timestamp > performance.now() + MEASUREMENT_COPILOT.maxStepMs) return;
-    copilotRef.current!.observe(signal);
+        signal.timestamp > performance.now() + 16 ||
+        (lastCopilotFrameAtRef.current !== null && signal.timestamp <= lastCopilotFrameAtRef.current)) return;
+    copilotRef.current!.observe(signal, verified);
     lastCopilotFrameAtRef.current = signal.timestamp;
     if (copilotSessionComplete(copilotRef.current!.snapshot.usefulMs)) {
       publishCopilot();
@@ -330,11 +332,10 @@ export function useMeasurementSession({
       const sqForSave = Math.round(
         dataToSave.signalQuality ?? lastSignalRef.current?.quality ?? 0,
       );
-      const hasMeasurable =
-        (dataToSave.heartRate.value != null && dataToSave.heartRate.value > 0) ||
-        (dataToSave.spo2.value != null &&
-          dataToSave.spo2.value >= VITAL_THRESHOLDS.SPO2.MIN_VALID) ||
-        (dataToSave.bloodPressure.value?.systolic ?? 0) > 0;
+      const usefulMs = copilotRef.current!.snapshot.usefulMs;
+      const hasMeasurable = usefulMs > 0 && totalBeatsRef.current > 0 &&
+        dataToSave.heartRate.status === 'VALID' && Number.isFinite(dataToSave.heartRate.value) &&
+        (dataToSave.heartRate.value ?? 0) > 0;
 
       const totalCheckFrames = artifactCheckFramesRef.current;
       const artifactMetrics = totalCheckFrames > 0
@@ -377,15 +378,16 @@ export function useMeasurementSession({
         return;
       }
 
-      if (savedResults) setVitalSigns(savedResults);
+      setVitalSigns(hasMeasurable ? dataToSave : createDefaultVitalSignsResult());
       setLocalShowResults(true);
 
       const total = totalBeatsRef.current;
       const arrBeats = arrhythmiaBeatsRef.current;
       setLocalMeasurementSummary({
+        usefulMs: hasMeasurable ? usefulMs : 0,
         totalBeats: total,
         arrhythmiaBeats: arrBeats,
-        normalPercent: total > 0 ? Math.round(((total - arrBeats) / total) * 100) : 100,
+        normalPercent: total > 0 ? Math.round(((total - arrBeats) / total) * 100) : 0,
       });
 
       setElapsedTime(0);
