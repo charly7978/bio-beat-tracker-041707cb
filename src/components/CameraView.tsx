@@ -9,6 +9,7 @@ import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/dev
 import type { CameraCaptureState } from '@/types/measurements';
 import { ConstraintLedger, deriveSupportFlags, type CameraPhase } from '@/lib/device/constraintLedger';
 import { selectTorchCapableStream, type TorchLensSelection } from '@/lib/device/torchLensSelection';
+import { hasNativeOptical, cancelNativeOptical } from '@/lib/device/nativeOptical';
 
 const log = createLogger("CameraView");
 
@@ -208,7 +209,7 @@ async function lockConvergedTrack(track: MediaStreamTrack, isCurrent: () => bool
   }
   // Without a measured manual value, leave automatic exposure running. A
   // supported manual mode alone cannot reproduce the converged exposure.
-  if (caps.exposureMode?.includes('manual') && (iso !== undefined || exposureTime !== undefined)) {
+  if (caps.exposureMode?.includes('manual') && iso !== undefined && exposureTime !== undefined) {
     if (await applyCameraStep(track, { exposureMode: 'manual' }, 'exposición manual', isCurrent, markChange, audit)) {
       let preserved = true;
       if (iso !== undefined) preserved = await applyCameraStep(track, { iso }, 'ISO convergido', isCurrent, markChange, audit) && preserved;
@@ -449,6 +450,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       ledger.clear();
       lensSelectionRef.current = null;
       try {
+        // A native lab session must actually release Camera2 before WebView opens.
+        if (hasNativeOptical()) await cancelNativeOptical();
+        if (!ownsCamera()) return;
         // Fase 1 — stream base: perfil preferido y, si el driver no lo admite, relajado.
         let relaxed = false;
         const openWith = async (selector: MediaTrackConstraints): Promise<MediaStream> => {

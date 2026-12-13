@@ -24,6 +24,7 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Range;
@@ -36,6 +37,9 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.nio.ByteBuffer;
 import java.util.Collections;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -47,10 +51,25 @@ public class NativeOpticalPlugin extends Plugin {
     private static final long OPEN_TIMEOUT_MS = 5000;
     private final Object guard = new Object();
     private Probe active;
+    private MotionStream motion;
+    private static final int[] AUX_TYPES = {Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GYROSCOPE, Sensor.TYPE_LIGHT, Sensor.TYPE_PROXIMITY};
     private volatile boolean paused = false;
 
     private CameraManager cameras() {
         return (CameraManager) getContext().getSystemService(Context.CAMERA_SERVICE);
+    }
+
+    // Shared sensor registration policy for qualification and live DSP input.
+    // IMU: 50 Hz requested, environmental sensors: on-change / at most 5 Hz requested.
+    private Set<Integer> registerAuxiliarySensors(SensorManager sm, SensorEventListener listener, Handler handler) {
+        Set<Integer> enabled = new HashSet<>();
+        if (sm == null) return enabled;
+        for (int type : AUX_TYPES) {
+            Sensor sensor = sm.getDefaultSensor(type);
+            int periodUs = type == Sensor.TYPE_ACCELEROMETER || type == Sensor.TYPE_GYROSCOPE ? 20000 : 200000;
+            if (sensor != null && sm.registerListener(listener, sensor, periodUs, 0, handler)) enabled.add(type);
+        }
+        return enabled;
     }
 
     private boolean permission() {
@@ -96,7 +115,7 @@ public class NativeOpticalPlugin extends Plugin {
             }
             SensorManager sm = (SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
             JSArray sensors = new JSArray();
-            for (int type : new int[]{Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GYROSCOPE, Sensor.TYPE_LIGHT, Sensor.TYPE_PROXIMITY}) {
+            for (int type : AUX_TYPES) {
                 Sensor s = sm.getDefaultSensor(type);
                 if (s != null) sensors.put(new JSObject().put("type", type).put("name", s.getName()).put("minDelayUs", s.getMinDelay()));
             }
@@ -153,17 +172,127 @@ public class NativeOpticalPlugin extends Plugin {
                 call.reject("La cámara seleccionada no dispone de flash."); return;
             }
             synchronized (guard) {
-                if (paused || active != null) { call.reject("Ya existe una prueba activa o la aplicación está en pausa."); return; }
+                if (paused || active != null || motion != null) { call.reject("Ya existe una adquisición activa o la aplicación está en pausa."); return; }
                 active = new Probe(call, cm, id, c, size, torch);
                 active.begin();
             }
         } catch (Exception e) { call.reject("No se pudo iniciar Camera2: " + e.getMessage()); }
     }
 
-    @PluginMethod public void cancel(PluginCall call) { cancelActive("cancelled"); call.resolve(); }
-    @Override protected void handleOnPause() { paused = true; cancelActive("paused"); super.handleOnPause(); }
+    @PluginMethod public void cancel(PluginCall call) {
+        cancelActive("cancelled");
+        // A close request is not proof of release. Never open the WebView camera
+        // while a delayed Camera2 open still owns the native qualification.
+        Handler main = new Handler(Looper.getMainLooper());
+        long deadline = SystemClock.elapsedRealtime() + OPEN_TIMEOUT_MS + 1000;
+        main.post(new Runnable() {
+            @Override public void run() {
+                synchronized (guard) { if (active == null) { call.resolve(); return; } }
+                if (SystemClock.elapsedRealtime() >= deadline) { call.reject("Camera2 todavía no liberó la sesión."); return; }
+                main.postDelayed(this, 40);
+            }
+        });
+    }
+    @Override protected void handleOnPause() { paused = true; cancelActive("paused"); stopMotionInternal(null); super.handleOnPause(); }
     @Override protected void handleOnResume() { paused = false; super.handleOnResume(); }
-    @Override protected void handleOnDestroy() { paused = true; cancelActive("destroyed"); super.handleOnDestroy(); }
+    @Override protected void handleOnDestroy() { paused = true; cancelActive("destroyed"); stopMotionInternal(null); super.handleOnDestroy(); }
+
+    @PluginMethod public void startMotion(PluginCall call) {
+        String token = call.getString("sessionId");
+        if (token == null || token.isEmpty()) { call.reject("Sesión IMU inválida."); return; }
+        synchronized (guard) {
+            if (paused || active != null || motion != null) { call.reject("Sensores ocupados o aplicación en pausa."); return; }
+            MotionStream stream = new MotionStream(token);
+            try {
+                Set<Integer> enabled = registerAuxiliarySensors(stream.sm, stream, stream.handler);
+                if (!enabled.contains(Sensor.TYPE_ACCELEROMETER)) {
+                    stream.close(); call.reject("Acelerómetro nativo no disponible."); return;
+                }
+                motion = stream;
+                JSArray types = new JSArray();
+                for (int type : enabled) types.put(type);
+                call.resolve(new JSObject().put("sessionId", token).put("sensorTypes", types));
+            } catch (Exception e) { stream.close(); call.reject("No se pudo iniciar IMU nativa."); }
+        }
+    }
+    @PluginMethod public void readMotion(PluginCall call) {
+        synchronized (guard) {
+            String token = call.getString("sessionId");
+            if (motion == null || !motion.token.equals(token)) { call.reject("Sesión IMU no vigente."); return; }
+            call.resolve(motion.drain());
+        }
+    }
+    @PluginMethod public void stopMotion(PluginCall call) {
+        String token = call.getString("sessionId");
+        if (token != null) stopMotionInternal(token);
+        call.resolve();
+    }
+    private void stopMotionInternal(String token) {
+        synchronized (guard) {
+            if (motion != null && (token == null || motion.token.equals(token))) {
+                MotionStream previous = motion;
+                motion = null;
+                previous.close();
+            }
+        }
+    }
+
+    // Only one producer of motion samples; no camera, no physiological estimates,
+    // no storage. Bounded FIFO and sensor hardware timestamps.
+    private final class MotionStream implements SensorEventListener {
+        final String token;
+        final SensorManager sm = (SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
+        final HandlerThread thread = new HandlerThread("BioBeat-IMU");
+        final Handler handler;
+        final ArrayDeque<JSObject> samples = new ArrayDeque<>();
+        final Map<Integer, JSObject> environment = new HashMap<>();
+        float gx, gy, gz;
+        long gyroTime, lastAccelerationTime;
+        boolean closed;
+        int dropped;
+        MotionStream(String token) {
+            this.token = token;
+            thread.start();
+            handler = new Handler(thread.getLooper());
+        }
+        @Override public synchronized void onSensorChanged(SensorEvent event) {
+            if (closed || event.timestamp <= 0 || event.values.length == 0) return;
+            int type = event.sensor.getType();
+            for (float v : event.values) if (!Float.isFinite(v)) return;
+            if (type == Sensor.TYPE_GYROSCOPE && event.values.length >= 3) {
+                gx = event.values[0]; gy = event.values[1]; gz = event.values[2]; gyroTime = event.timestamp;
+            } else if (type == Sensor.TYPE_ACCELEROMETER && event.values.length >= 3 && event.timestamp > lastAccelerationTime) {
+                lastAccelerationTime = event.timestamp;
+                JSObject sample = new JSObject().put("elapsedMs", event.timestamp / 1e6)
+                    .put("x", (double)event.values[0]).put("y", (double)event.values[1]).put("z", (double)event.values[2]);
+                // Angular rates are optional, and cannot be paired with a stale or future gyro sample.
+                if (gyroTime > 0 && event.timestamp >= gyroTime && event.timestamp - gyroTime <= 60_000_000L) {
+                    sample.put("alpha", Math.toDegrees(gz)).put("beta", Math.toDegrees(gx)).put("gamma", Math.toDegrees(gy));
+                }
+                if (samples.size() >= 64) { samples.removeFirst(); dropped++; }
+                samples.addLast(sample);
+            } else if (type == Sensor.TYPE_LIGHT || type == Sensor.TYPE_PROXIMITY) {
+                // Keep context only: not a pulse, not contact on the rear lens, not blood pressure.
+                environment.put(type, new JSObject().put("type",type).put("elapsedMs",event.timestamp / 1e6).put("value",(double)event.values[0]));
+            }
+        }
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+        synchronized JSObject drain() {
+            JSArray batch = new JSArray();
+            while (!samples.isEmpty()) batch.put(samples.removeFirst());
+            JSArray context = new JSArray();
+            for (JSObject e : environment.values()) context.put(e);
+            int lost = dropped; dropped = 0;
+            return new JSObject().put("sessionId",token).put("samples",batch).put("dropped",lost)
+                .put("environment",context).put("elapsedMs",SystemClock.elapsedRealtimeNanos() / 1e6);
+        }
+        synchronized void close() {
+            closed = true;
+            if (sm != null) sm.unregisterListener(this);
+            samples.clear(); environment.clear();
+            thread.quitSafely();
+        }
+    }
     private void cancelActive(String reason) {
         synchronized (guard) { if (active != null) { Probe p = active; p.handler.post(() -> p.finish(reason)); } }
     }
@@ -210,20 +339,21 @@ public class NativeOpticalPlugin extends Plugin {
                 try {
                     reader=ImageReader.newInstance(size.getWidth(),size.getHeight(),ImageFormat.YUV_420_888,3);
                     reader.setOnImageAvailableListener(this::onImage,handler);
-                    for (int type : new int[]{Sensor.TYPE_ACCELEROMETER,Sensor.TYPE_GYROSCOPE,Sensor.TYPE_LIGHT,Sensor.TYPE_PROXIMITY}) {
+                    for (int type : registerAuxiliarySensors(sm,this,handler)) {
                         Sensor s=sm.getDefaultSensor(type);
-                        if(s!=null && sm.registerListener(this,s,20000,0,handler)) sensorStats.put(type,new JSObject().put("type",type).put("name",s.getName()).put("count",0));
+                        sensorStats.put(type,new JSObject().put("type",type).put("name",s.getName()).put("count",0));
                     }
                     opening=true;
                     cm.openCamera(id,new CameraDevice.StateCallback(){
                         @Override public void onOpened(CameraDevice camera){
                             opening=false;
-                            if(done){camera.close();release();thread.quitSafely();return;}
+                            if(done){device=camera;camera.close();return;}
                             device=camera;
                             configure();
                         }
-                        @Override public void onDisconnected(CameraDevice camera){opening=false;camera.close();if(done){release();thread.quitSafely();}else finish("disconnected");}
-                        @Override public void onError(CameraDevice camera,int error){opening=false;camera.close();if(done){release();thread.quitSafely();}else finish("camera_error_"+error);}
+                        @Override public void onDisconnected(CameraDevice camera){opening=false;device=camera;if(done)camera.close();else finish("disconnected");}
+                        @Override public void onError(CameraDevice camera,int error){opening=false;device=camera;if(done)camera.close();else finish("camera_error_"+error);}
+                        @Override public void onClosed(CameraDevice camera){if(done){release();thread.quitSafely();}}
                     },handler);
                     handler.postDelayed(openTimeout,OPEN_TIMEOUT_MS);
                     handler.postDelayed(thermalCheck,500);
@@ -345,7 +475,7 @@ public class NativeOpticalPlugin extends Plugin {
                 }catch(Exception ignored){}
             }
             double fps=count>1&&lastTimestamp>firstTimestamp?(count-1)*1e9/(lastTimestamp-firstTimestamp):0;
-            if(!opening)release();
+            if(!opening && device==null)release();
             JSObject out=new JSObject().put("cameraId",id).put("reason",reason)
                 .put("width",size.getWidth()).put("height",size.getHeight()).put("torchRequested",torch)
                 .put("fixed30Requested",fixed30(characteristics)).put("frames",frames).put("frameCount",count)
@@ -357,7 +487,7 @@ public class NativeOpticalPlugin extends Plugin {
             call.resolve(out);
             // A delayed open must close its camera in the callback. Until then
             // retain ownership; never issue a second open on an unresolved probe.
-            if(!opening)thread.quitSafely();
+            if(!opening && device==null)thread.quitSafely();
         }
         void release(){ synchronized(guard){if(active==this)active=null;} }
     }

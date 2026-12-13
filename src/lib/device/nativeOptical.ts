@@ -30,13 +30,28 @@ export interface NativeOpticalProbe {
   frames: Array<Record<string,unknown>>;
   sensors: Array<Record<string,unknown>>;
 }
+export interface NativeMotionSample {
+  elapsedMs:number; x:number; y:number; z:number;
+  alpha?:number; beta?:number; gamma?:number;
+}
+export interface NativeMotionBatch {
+  sessionId:string; elapsedMs:number; dropped:number; samples:NativeMotionSample[];
+  environment:{type:number;elapsedMs:number;value:number}[];
+}
 interface NativeOpticalPlugin {
   inventory(): Promise<NativeOpticalInventory>;
   probe(options:{cameraId:string;torch:boolean}):Promise<NativeOpticalProbe>;
   cancel():Promise<void>;
+  startMotion(options:{sessionId:string}):Promise<{sessionId:string;sensorTypes:number[]}>;
+  readMotion(options:{sessionId:string}):Promise<NativeMotionBatch>;
+  stopMotion(options:{sessionId:string}):Promise<void>;
 }
 const optical = registerPlugin<NativeOpticalPlugin>('NativeOptical');
 export const hasNativeOptical = () => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('NativeOptical');
 export const readNativeOpticalInventory = () => optical.inventory();
 export const probeNativeOptical = (cameraId:string,torch:boolean) => optical.probe({cameraId,torch});
 export const cancelNativeOptical = () => optical.cancel();
+
+export const startNativeMotion = (sessionId:string) => optical.startMotion({sessionId});
+export const readNativeMotion = (sessionId:string) => optical.readMotion({sessionId});
+export const stopNativeMotion = (sessionId:string) => optical.stopMotion({sessionId});

@@ -11,6 +11,8 @@ import { createLogger } from '../utils/logger';
 import { getMonotonicNow } from '../utils/time';
 import type { AcquisitionLabMessage, AcquisitionLabOptions } from '../lib/finger/acquisitionLabEvents';
 import type { BioMindAcquisitionResult } from '../lib/finger/acquisitionBroker';
+import { hasNativeOptical, startNativeMotion, readNativeMotion, stopNativeMotion, cancelNativeOptical } from '../lib/device/nativeOptical';
+import { estimateNativeMotionClock, mapNativeMotionSample } from '../lib/device/nativeMotionClock';
 
 const log = createLogger('useSignalProcessor');
 
@@ -341,6 +343,10 @@ export const useSignalProcessor = () => {
 
     let motionListenerActive = false;
     let disposed = false;
+    let timer: number | undefined;
+    let nativeStarted = false;
+    let nativeClosed = false;
+    const sessionId = `imu-${runIdRef.current}-${performance.now()}`;
 
     const handleMotionEvent = (event: DeviceMotionEvent) => {
       if (disposed || !isProcessingRef.current) return;
@@ -361,7 +367,9 @@ export const useSignalProcessor = () => {
       });
     };
 
-    try {
+    const startBrowserMotion = () => {
+      if (disposed || motionListenerActive || !isProcessingRef.current) return;
+      try {
       if (typeof DeviceMotionEvent !== 'undefined') {
         const dme = DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> };
         if (typeof dme.requestPermission === 'function') {
@@ -378,12 +386,72 @@ export const useSignalProcessor = () => {
           motionListenerActive = true;
         }
       }
-    } catch {
-      log.warn('DeviceMotionEvent not supported on this device');
-    }
+      } catch {
+        log.warn('DeviceMotionEvent not supported on this device');
+      }
+    };
+    const closeNative = async () => {
+      if (nativeClosed) return;
+      nativeClosed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (nativeStarted) await stopNativeMotion(sessionId).catch(() => undefined);
+    };
+    const fallback = async () => {
+      await closeNative();
+      if (disposed || !isProcessingRef.current) return;
+      // Explicit discontinuity: never join two sensor coordinate/clock sources as one segment.
+      workerRef.current?.postMessage({type:'motion',data:{
+        timestampMs:performance.now(),timeOriginMs:performance.timeOrigin,clockDomain:'page-performance',
+        accelerationIncludingGravity:null,rotationRate:null,
+      } satisfies MotionObservation});
+      startBrowserMotion();
+    };
+    const startNative = async () => {
+      try {
+        await cancelNativeOptical();
+        if (disposed) return;
+        await startNativeMotion(sessionId);
+        nativeStarted = true;
+        if (disposed || nativeClosed) { await stopNativeMotion(sessionId); return; }
+        let clock: ReturnType<typeof estimateNativeMotionClock> = null;
+        // Take the lowest-uncertainty bridge round trip, discard calibration batches.
+        for (let i=0;i<3;i++) {
+          const before=performance.now();
+          const batch=await readNativeMotion(sessionId);
+          const candidate=estimateNativeMotionClock(before,performance.now(),batch.elapsedMs);
+          if (candidate && (!clock || candidate.uncertaintyMs<clock.uncertaintyMs)) clock=candidate;
+          if (disposed || nativeClosed) return;
+        }
+        if (!clock) { await fallback(); return; }
+        const offset=clock.offsetMs;
+        let previous=0, lastFresh=performance.now();
+        const poll=async () => {
+          if (disposed || nativeClosed || !isProcessingRef.current) return;
+          try {
+            const before=performance.now(), batch=await readNativeMotion(sessionId), now=performance.now();
+            if (disposed || nativeClosed || !isProcessingRef.current) return;
+            if (batch.sessionId!==sessionId) { await fallback(); return; }
+            const check=estimateNativeMotionClock(before,now,batch.elapsedMs);
+            if (check && Math.abs(check.offsetMs-offset)>75) { await fallback(); return; }
+            for (const sample of batch.samples) {
+              const observed=mapNativeMotionSample(sample,offset,now,performance.timeOrigin,previous);
+              if (!observed) continue;
+              previous=observed.timestampMs; lastFresh=now;
+              workerRef.current?.postMessage({type:'motion',data:observed});
+            }
+            if(now-lastFresh>750){await fallback();return;}
+            timer=window.setTimeout(()=>void poll(),60);
+          } catch { await fallback(); }
+        };
+        void poll();
+      } catch { await fallback(); }
+    };
+    if (hasNativeOptical()) void startNative();
+    else startBrowserMotion();
 
     return () => {
       disposed = true;
+      void closeNative();
       if (motionListenerActive) {
         window.removeEventListener('devicemotion', handleMotionEvent);
       }
