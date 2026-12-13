@@ -77,3 +77,6 @@ La presencia óptica confirmada se conserva sólo con evidencia actual y memoria
 - No es un benchmark en Android. Verificar p95 de render, cadencia real de cámara, cuadros descartados y continuidad de RGB antes/después. MDN https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Tutorial/Optimizing_canvas ; CameraX https://developer.android.com/media/camera/camerax/analyze .
 
 - El contraste observado se compone a resolución de captura en la superficie visual antes de proyectarla; ya no duplica las franjas de vídeo. La cache se invalida al cambiar el stream, incluso si coincide el timestamp. La luz de confirmación necesita también un cuadro reciente (150 ms). Las órdenes textuales de dirección cambian junto a la flecha.
+
+## Presencia física durante movimiento
+La presencia ya confirmada puede conservarse con soporte óptico fuerte de cada cuadro actual, aunque la memoria de 320 ms expire. No renueva lastOpticalContactMs ni amplía la ventana de transferencia regional, no confirma STABLE_CONTACT y no autoriza muestras. Rechazo de NaN, flash abierto, cobertura insuficiente, saturación y cromaticidad incompatible. Los límites son conservadores de ingeniería, pendientes de contraste con capturas físicas de Android.

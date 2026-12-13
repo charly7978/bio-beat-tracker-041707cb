@@ -37,7 +37,7 @@ import {
 } from '../../lib/finger/acquisitionProbe';
 import { PulseSourceRanker, type PulseSourceContext } from './PulseSourceRanker';
 import { CardiacModeLockIn, type CardiacModeReading } from '../../lib/finger/cardiacModeLockIn';
-import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '../../lib/finger/fingerMotionContinuity';
+import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity, hasStrongCurrentOpticalContact } from '../../lib/finger/fingerMotionContinuity';
 import {
   hasFingerHemoglobinSignature,
   computeFingerEnsemble,
@@ -647,9 +647,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastEnsembleScore = fingerEnsemble.ensembleScore;
     const liveFinger = this.isLiveFingerFrame(roi);
     const opticalHold = this.shouldHoldFingerContinuity(roi, timestamp);
+    const physicalPresence = opticalHold || this.hasCurrentPhysicalContact(roi, timestamp);
 
     if (this.contactState !== 'NO_CONTACT' && !liveFinger) {
-      if (opticalHold) {
+      if (physicalPresence) {
         // La presencia física y la calidad cardíaca no son la misma decisión.
         // No derribar el contacto ya confirmado por una observación transitoria.
         this.liveFingerMissStreak = 0;
@@ -724,7 +725,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.onSignalReady({
         timestamp,
         rawValue: 0, filteredValue: 0, quality: 0,
-        fingerDetected: this.fingerDetected && (liveFinger || opticalHold), contactState: this.contactState,
+        fingerDetected: this.fingerDetected && (liveFinger || physicalPresence), contactState: this.contactState,
         motionArtifact,
         roi: this.signalRoiFromMetrics(roi),
         perfusionIndex: this.cachedPI,
@@ -747,7 +748,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         this.stepAcquisition(false);
       }
       this.onSignalReady({ timestamp, rawValue: 0, filteredValue: 0, displayValue: 0, quality: 0,
-        fingerDetected: this.fingerDetected && (liveFinger || opticalHold), contactState: this.contactState, motionArtifact,
+        fingerDetected: this.fingerDetected && (liveFinger || physicalPresence), contactState: this.contactState, motionArtifact,
         roi: this.signalRoiFromMetrics(roi), perfusionIndex: 0,
         rawRed: roi.rawRed, rawGreen: roi.rawGreen, rawBlue: roi.rawBlue,
         diagnostics: this.buildFingerDiagnostics(roi, 'NO_VALID_SIGNAL') });
@@ -1082,7 +1083,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       quality: displayQuality,
       // Retener sólo la presencia óptica cuando la vía de señal está cerrada.
       // No ampliar la autorización de muestras que antes exigía fingerUi.
-      fingerDetected: fingerUi || (!signalPathActive && this.fingerDetected && opticalHold),
+      fingerDetected: fingerUi || (!signalPathActive && this.fingerDetected && physicalPresence),
       contactState: this.contactState,
       motionArtifact,
       roi: this.signalRoiFromMetrics(roi),
@@ -1236,8 +1237,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     return 'OK';
   }
 
-  private shouldHoldFingerContinuity(roi: ROIMetrics, timestamp: number): boolean {
-    return shouldPreserveFingerContinuity({
+  private currentContactEvidence(roi: ROIMetrics, timestamp: number) {
+    return {
       previouslyConfirmed: this.fingerDetected && this.lastOpticalContactMs > 0,
       msSinceLastOpticalContact: timestamp - this.lastOpticalContactMs,
       opticalSeal: roi.sealRatio,
@@ -1247,7 +1248,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       green: roi.rawGreen,
       blue: roi.rawBlue,
       openFlash: isOpenFlashWithoutContact(this.rawRgbSnapshotFromRoi(roi)),
-    });
+    };
+  }
+
+  private shouldHoldFingerContinuity(roi: ROIMetrics, timestamp: number): boolean {
+    return shouldPreserveFingerContinuity(this.currentContactEvidence(roi, timestamp));
+  }
+
+  private hasCurrentPhysicalContact(roi: ROIMetrics, timestamp: number): boolean {
+    return hasStrongCurrentOpticalContact(this.currentContactEvidence(roi, timestamp));
   }
 
   private updateContactState(roi: ROIMetrics, timestamp: number): void {
@@ -1285,6 +1294,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
       if (flashOpen) {
         this.setNoContact(true);
+      } else if (this.hasCurrentPhysicalContact(roi, timestamp)) {
+        // The current image still shows strong physical contact. Do not renew
+        // lastOpticalContactMs or preserve STABLE_CONTACT on this path: the
+        // separate physiological gates and segment limits remain unchanged.
+        this.contactState = 'UNSTABLE_CONTACT';
       } else if (this.shouldHoldFingerContinuity(roi, timestamp)) {
         // Microdeslizamiento confirmado por el sellado óptico: no perder
         // la historia DSP, sin declarar pulso en este frame.

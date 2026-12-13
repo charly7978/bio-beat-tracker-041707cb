@@ -130,3 +130,20 @@ describe('presencia óptica no equivale a señal válida', () => {
     expect(signals.at(-1)?.filteredValue).toBe(0);
   });
 });
+
+
+describe('presencia actual no renueva la prueba pulsátil', () => {
+  it('conserva contacto físico confirmado sin reiniciar ni renovar reloj de pulso durante un movimiento', () => {
+    const proc=new PPGSignalProcessor(()=>{});
+    const internal=proc as unknown as {contactState:string;fingerDetected:boolean;lastOpticalContactMs:number;fingerConfidenceCount:number;detectFingerInstant:()=>boolean;updateContactState:(r:unknown,t:number)=>void;hasCurrentPhysicalContact:(r:unknown,t:number)=>boolean;shouldHoldFingerContinuity:(r:unknown,t:number)=>boolean;rawRgbSnapshotFromRoi:(r:unknown)=>unknown};
+    internal.contactState='STABLE_CONTACT';internal.fingerDetected=true;internal.lastOpticalContactMs=1000;internal.fingerConfidenceCount=100;
+    internal.detectFingerInstant=()=>false;
+    internal.rawRgbSnapshotFromRoi=()=>({red:180,green:95,blue:68,coverage:0.8,fingerScore:0.9});
+    internal.hasCurrentPhysicalContact=()=>true;
+    internal.shouldHoldFingerContinuity=()=>false;
+    for(let k=0;k<30;k++)internal.updateContactState({},1400+k*33);
+    expect(internal.fingerDetected).toBe(true);
+    expect(internal.contactState).toBe('UNSTABLE_CONTACT');
+    expect(internal.lastOpticalContactMs).toBe(1000);
+  });
+});
