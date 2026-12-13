@@ -66,7 +66,7 @@ interface UseMeasurementSessionInput {
 }
 
 export function useMeasurementSession({
-  cameraRef,
+  cameraRef: _cameraRef,
   startFrameLoop, stopFrameLoop,
   startProcessing, stopProcessing, isLocalLabCapture,
   startCalibration, forceCalibrationCompletion,
