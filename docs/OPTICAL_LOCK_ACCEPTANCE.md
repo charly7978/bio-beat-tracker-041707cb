@@ -94,3 +94,6 @@ NativeOptical alimenta el único contrato MotionObservation y el DSP existente m
 
 ## Calificación individual de lentes físicas
 El selector nativo distingue cámaras públicas y lentes miembros de la cámara lógica. Si la lente está expuesta por Camera2, se solicita mediante OutputConfiguration con su ID físico, sin abrir otra cámara independiente. Se contabilizan metadatos exactos por timestamp y se informa si el HAL devuelve la identidad física solicitada. Se espera la liberación de Camera2 antes de probar otra lente. La combinación simultánea no se activa sin una calificación de sincronía, geometría y coste. No se utiliza una lente auxiliar como evidencia fisiológica sin validación. El build APK se traslada a ejecución local por petición del propietario; no se dispara por push.
+
+## APK compilado en el propio TCL
+`scripts/build-android-termux.sh` comprueba ARM64, herramientas, SDK 36, árbol versionado limpio y AAPT2; ejecuta los controles y la compilación local, verifica la firma y calcula SHA-256. La opción `--install` sólo actualiza el T803E autorizado mediante `adb install -r`; nunca desinstala ni elimina datos ante diferencias de firma. No se garantiza que el AAPT2 local sea compatible con AGP 8.13.0: sólo un build exitoso lo demuestra. No se ejecuta ningún APK automáticamente en GitHub.

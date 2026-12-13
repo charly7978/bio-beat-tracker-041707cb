@@ -435,7 +435,7 @@ public class NativeOpticalPlugin extends Plugin {
                         observed = result.getPhysicalCameraTotalResults().get(physicalId);
                         if (observed == null) return; // no metadata from another lens substituted
                         observedPhysicalIds.add(physicalId);
-                    } else {
+                    } else if (Build.VERSION.SDK_INT >= 29) {
                         String activeId = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
                         if (activeId != null) observedPhysicalIds.add(activeId);
                     }
