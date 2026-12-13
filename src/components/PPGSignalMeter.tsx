@@ -508,7 +508,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     idleSettleRef.current = 0;
   }, [viewport.windowMs, viewport.inspecting, viewport.annotations, viewport.focus, hybrid, analysisMode]);
 
-  const showCopilot = isMonitoring && !!copilot;
+  const layoutHasCopilot = isMonitoring && !!copilot;
   const recomputeLayout = useCallback(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -533,11 +533,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     mainCtxRef.current = ctx;
     if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    layoutRef.current = computeMonitorLayout(cssW, cssH, getSafeAreaBottom(), viewportRef.current.focus, showCopilot);
+    layoutRef.current = computeMonitorLayout(cssW, cssH, getSafeAreaBottom(), viewportRef.current.focus, layoutHasCopilot);
     setLayoutUi(layoutRef.current);
     // Un nuevo layout cambia el encuadre pintado: fuerza un frame de dibujo.
     idleSettleRef.current = 0;
-  }, [viewportRef, showCopilot]);
+  }, [viewportRef, layoutHasCopilot]);
 
   useLayoutEffect(() => {
     recomputeLayout();

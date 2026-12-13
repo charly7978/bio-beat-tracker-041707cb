@@ -24,7 +24,8 @@ export function useLiveVitalAlerts({ vitalSigns, quality, active, analyzeAlert }
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; generationRef.current++; };
+    generationRef.current++;
+    return () => { mountedRef.current = false; };
   }, []);
 
   useEffect(() => {
