@@ -44,3 +44,5 @@ Migración CameraX/Camera2 y comparación MSPTD/qppg requieren pruebas separadas
 - Identidad de sesión en inicio/parada/cuadro/resultado/ACK del Worker; cola única, recuperación de hints y aislamiento de callbacks tardíos.
 - Generación de stream separada de revisión ISP; el DSP no mezcla tejido de dos cámaras. Timestamps no crecientes rechazados, watchdog activo también sin vídeo o con identidad repetida; limpieza al desmontar.
 - Inicio de cámara bajo la sesión vigente, sin listener canplay que sobreviva al cierre. Los datos rechazados no alimentan estimadores.
+
+- El panel experimental de alertas y su hook, previamente desconectados, se conservan sin activarlos en la medición ni añadir llamadas a servicios; se prueban como unidad integrada y se impide que respuestas asíncronas de otra sesión reaparezcan.
