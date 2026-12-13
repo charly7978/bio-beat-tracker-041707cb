@@ -17,17 +17,19 @@ export function useLiveVitalAlerts({ vitalSigns, quality, active, analyzeAlert }
   const lastEvaluationRef = useRef(Number.NEGATIVE_INFINITY);
   const alertRef = useRef<LiveVitalAlert | null>(null);
   const mountedRef = useRef(true);
+  const generationRef = useRef(0);
   const [alert, setAlert] = useState<LiveVitalAlert | null>(null);
   const [advice, setAdvice] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => { mountedRef.current = false; generationRef.current++; };
   }, []);
 
   useEffect(() => {
     if (!active) {
+      generationRef.current++;
       trackerRef.current!.reset();
       alertRef.current = null;
       lastEvaluationRef.current = Number.NEGATIVE_INFINITY;
@@ -53,13 +55,17 @@ export function useLiveVitalAlerts({ vitalSigns, quality, active, analyzeAlert }
     if (!request) return;
 
     const signature = request.signature;
+    const generation = generationRef.current;
+    const isCurrent = () => mountedRef.current && generationRef.current === generation && alertRef.current?.signature === signature;
     setAdvice(null);
     setIsAnalyzing(true);
     void analyzeAlert({ vitalSigns, quality }).then(text => {
-      if (!mountedRef.current || alertRef.current?.signature !== signature) return;
+      if (!isCurrent()) return;
       setAdvice(text);
+    }).catch(() => {
+      if (isCurrent()) setAdvice(null);
     }).finally(() => {
-      if (mountedRef.current && alertRef.current?.signature === signature) setIsAnalyzing(false);
+      if (isCurrent()) setIsAnalyzing(false);
     });
   }, [active, vitalSigns, quality, analyzeAlert]);
 
