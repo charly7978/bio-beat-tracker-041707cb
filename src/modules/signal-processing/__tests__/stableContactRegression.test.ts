@@ -100,3 +100,15 @@ describe('histéresis de contacto óptico', () => {
     expect(internal.contactState).toBe('STABLE_CONTACT');
   });
 });
+
+
+describe('historia durante adquisición inicial', () => {
+  it('no vuelve a resetear el DSP con la lente abierta antes de adquirir contacto', () => {
+    const proc = new PPGSignalProcessor(() => {});
+    const internal = proc as unknown as { frameCount: number; setNoContact: (hard: boolean) => void };
+    internal.frameCount = 60;
+    internal.setNoContact(true);
+    internal.setNoContact(true);
+    expect(internal.frameCount).toBe(60);
+  });
+});

@@ -94,11 +94,11 @@ export const useHeartBeatProcessor = () => {
       noContactFramesRef.current += 1;
       wasNoContactRef.current = true;
 
-      if (noContactFramesRef.current >= NO_CONTACT_PEAK_RESET_FRAMES) {
+      if (noContactFramesRef.current === NO_CONTACT_PEAK_RESET_FRAMES) {
         processorRef.current.resetPeakTracking();
         lastBpmRef.current = 0;
       }
-      if (noContactFramesRef.current >= NO_CONTACT_FULL_RESET_FRAMES) {
+      if (noContactFramesRef.current === NO_CONTACT_FULL_RESET_FRAMES) {
         processorRef.current.reset();
         lastBpmRef.current = 0;
         lastConfidenceRef.current = 0;

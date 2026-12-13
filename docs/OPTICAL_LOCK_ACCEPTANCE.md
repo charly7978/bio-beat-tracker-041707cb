@@ -27,3 +27,10 @@ Migración CameraX/Camera2 y comparación MSPTD/qppg requieren pruebas separadas
 - Unificar los criterios de mantenimiento del contacto, conservar el estado óptico durante el microdeslizamiento con evidencia de tejido y excluir los cuadros inválidos.
 - Contorno procedente de máscara real. Sin borde fiable, se muestra todo el campo óptico; la diana es referencia, no lectura biométrica. El centroide observado sustituye la segunda huella predefinida. No pedir desplazamiento con sello completo.
 - La cámara PPG no garantiza resolución ni foco de crestas dactilares; no se afirma identificación biométrica. El registro espacial y correlación de tejido existentes son el soporte óptico.
+
+## Revisión integral de reinicios y coste del cuadro
+- AE/AWB permanece bloqueado durante microcortes; se rearma al detectar lente descubierta sostenida durante la política de sesión existente (2500 ms). Bloqueo inicial con 250 ms de observación estable válida.
+- El retorno automático a mayor densidad espacial se aplaza hasta estar sin contacto; cada cambio de densidad necesita su propio intervalo de contrapresión. No reconstruir el ROI por una recuperación de FPS durante la lectura.
+- El histograma de luminancia se calcula directamente en RGBA con un buffer de 256 contadores; resultado aritméticamente equivalente al anterior, sin imagen gris intermedia.
+- No resetear DSP durante búsqueda sin historia; no repetir resets del detector por cada cuadro sin dedo. Calidad y estimadores quedan sujetos a validez instantánea.
+- Compilación y pruebas físicas son controles separados. Ninguna optimización acredita sensibilidad clínica ni continuidad perfecta sin sesiones comparativas reales.

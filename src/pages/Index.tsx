@@ -25,6 +25,8 @@ import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
 import { getMonotonicNow } from "@/utils/time";
+import { contactSessionExpired } from "@/lib/measurement/contactSessionPolicy";
+import { VITAL_THRESHOLDS } from "@/config/vitalThresholds";
 
 // Code-splitting: modales y paneles pesados se cargan bajo demanda para
 // reducir el parse/execución del chunk inicial en dispositivos gama media.
@@ -279,26 +281,63 @@ const Index = () => {
   // Al estabilizarse el contacto, bloquear la exposición de la cámara a la
   // escena real del dedo iluminado. Frena la deriva del auto-exposure.
   const exposureLockedRef = useRef(false);
-  const lastRawRedRef = useRef(0);
-  if (typeof lastSignal?.rawRed === 'number') lastRawRedRef.current = lastSignal.rawRed;
+  const exposureStableSinceRef = useRef<number | null>(null);
+  const exposureUncoveredSinceRef = useRef<number | null>(null);
+  const exposureHintTimerRef = useRef<number | null>(null);
 
+  // La cámara cambia de régimen sólo por una nueva colocación sostenida.
+  // Un cuadro rechazado o un microcorte no desbloquean AE/AWB.
   useEffect(() => {
-    const cs = lastSignal?.contactState;
-    if (cs === 'NO_CONTACT' || cs == null) {
-      if (exposureLockedRef.current) cameraRef.current?.resumeFingerAcquisition();
+    if (!session.isMonitoring) {
       exposureLockedRef.current = false;
+      exposureStableSinceRef.current = null;
+      exposureUncoveredSinceRef.current = null;
+      if (exposureHintTimerRef.current !== null) {
+        window.clearTimeout(exposureHintTimerRef.current);
+        exposureHintTimerRef.current = null;
+      }
       return;
     }
-    if (!exposureLockedRef.current && cs === 'STABLE_CONTACT') {
-      exposureLockedRef.current = true;
-      cameraRef.current?.optimizeForFinger?.(lastRawRedRef.current);
-      // Tras el lock ISP, refrescar la CCT medida para que la mBLL use la
-      // temperatura de color realmente fijada, no la de la escena previa.
-      const hintTimer = window.setTimeout(syncCameraHints, 1500);
-      return () => window.clearTimeout(hintTimer);
+    if (!lastSignal) return;
+    const timestamp = lastSignal.timestamp;
+    if (!Number.isFinite(timestamp) || timestamp <= 0) return;
+    const seal = lastSignal.diagnostics?.photometry?.sealRatio;
+    const uncovered = lastSignal.contactState === 'NO_CONTACT' &&
+      typeof seal === 'number' && seal < VITAL_THRESHOLDS.PRESSURE.COVER_MIN;
+    if (uncovered) {
+      if (exposureUncoveredSinceRef.current === null || timestamp < exposureUncoveredSinceRef.current) {
+        exposureUncoveredSinceRef.current = timestamp;
+      }
+      if (exposureLockedRef.current && contactSessionExpired(exposureUncoveredSinceRef.current, timestamp)) {
+        exposureLockedRef.current = false;
+        cameraRef.current?.resumeFingerAcquisition();
+      }
+    } else {
+      exposureUncoveredSinceRef.current = null;
     }
-    return undefined;
-  }, [lastSignal?.contactState, syncCameraHints]);
+    const stable = lastSignal.contactState === 'STABLE_CONTACT' &&
+      lastSignal.diagnostics?.continuity?.valid === true && !lastSignal.motionArtifact;
+    if (!stable) {
+      exposureStableSinceRef.current = null;
+      return;
+    }
+    if (exposureStableSinceRef.current === null || timestamp < exposureStableSinceRef.current) {
+      exposureStableSinceRef.current = timestamp;
+    }
+    if (!exposureLockedRef.current && timestamp - exposureStableSinceRef.current >= 250) {
+      exposureLockedRef.current = true;
+      cameraRef.current?.optimizeForFinger?.(lastSignal.rawRed ?? 0);
+      if (exposureHintTimerRef.current !== null) window.clearTimeout(exposureHintTimerRef.current);
+      exposureHintTimerRef.current = window.setTimeout(() => {
+        exposureHintTimerRef.current = null;
+        syncCameraHints();
+      }, 1500);
+    }
+  }, [lastSignal, session.isMonitoring, syncCameraHints]);
+
+  useEffect(() => () => {
+    if (exposureHintTimerRef.current !== null) window.clearTimeout(exposureHintTimerRef.current);
+  }, []);
 
   // Recuperar recorte sostenido mientras AE sigue automático. También se recibe
   // fotometría en NO_CONTACT: un ROI recortado aún no puede confirmar pulso.

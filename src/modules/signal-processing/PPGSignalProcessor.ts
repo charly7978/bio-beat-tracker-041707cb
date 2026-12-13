@@ -41,6 +41,7 @@ import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '..
 import {
   hasFingerHemoglobinSignature,
   computeFingerEnsemble,
+  computeRgbaHistogramStats,
   calibrateZlo,
   getZlo,
   resetZlo,
@@ -267,7 +268,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private lastOpticalContactMs = 0;
 
   // Ensemble de detecciÃ³n universal: gray buffer + temporal variance + ZLO
-  private grayBuffer: Uint8ClampedArray | null = null;
+  private readonly grayHistogram = new Uint32Array(256);
   private lastEnsembleScore = 0;
   private zloFrameCount = 0;
   private readonly ZLO_CALIBRATION_FRAMES = 10;
@@ -589,12 +590,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
 
     // Gray buffer para histograma + varianza temporal (ensemble detection)
     const endGray = ppgPerf.start('gray');
-    if (!this.grayBuffer || this.grayBuffer.length !== imageData.width * imageData.height) {
-      this.grayBuffer = new Uint8ClampedArray(imageData.width * imageData.height);
-    }
-    for (let i = 0; i < imageData.data.length; i += 4) {
-      this.grayBuffer[i / 4] = (imageData.data[i] * 77 + imageData.data[i + 1] * 150 + imageData.data[i + 2] * 29) >> 8;
-    }
+    const grayStats = computeRgbaHistogramStats(imageData.data, this.grayHistogram);
     endGray();
 
     this.updateContactState(roi, timestamp);
@@ -628,7 +624,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
     const fingerEnsemble = computeFingerEnsemble(
       { red: roi.rawRed, green: roi.rawGreen, blue: roi.rawBlue, coverage: roi.coverageRatio, fingerScore: roi.fingerScore },
-      this.grayBuffer,
+      grayStats,
       nPulse >= Fpulse.ROI_PULSE_MIN_SAMPLES
         ? this.lastRoiRedCv * this.lastRoiRedCv
         : null,
@@ -1302,10 +1298,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
 
     if (previousState === 'NO_CONTACT' && this.contactState !== 'NO_CONTACT') {
-      // Siempre resetear al salir de NO_CONTACT: si el gap fue corto (p. ej.
-      // dedo se pierde 1-2 frames y se recoloca), los filtros llevan estado
-      // sucio que produce ringing al heartbeat processor.
-      this.resetSignalTrackingBuffers();
+      // Abrir segmento sólo si sobrevivió historia de señal. Un reset
+      // completo aquí borraba también la evidencia óptica recién adquirida.
+      if (this.analysisAnchor !== null || this.filteredBuffer.length > 0) this.beginAnalysisEpoch();
       this.consecutiveNoContactFrames = 0;
       this.noContactHardStreak = 0;
     } else if (this.contactState !== 'NO_CONTACT') {
@@ -1405,8 +1400,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.stableNoPulseStreak = 0;
     resetPlacementEvidence();
 
-    if (hardReset) {
-      // El lock-in debe acumular evidencia durante la búsqueda inicial de contacto.
+    if (hardReset && (hadConfirmedFinger || this.analysisAnchor !== null || this.filteredBuffer.length > 0)) {
+      // No reiniciar filtros, cadencia y calibración repetidamente mientras
+      // todavía se busca el primer contacto. Sólo hay una historia que borrar
+      // después de una adquisición efectiva.
       if (hadConfirmedFinger) {
         this.cardiacMode.reset();
         this.cardiacModeReading = null;
@@ -2242,13 +2239,18 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       if (this.lowFpsSinceMs === 0) this.lowFpsSinceMs = nowMs;
       else if (this.pixelStride < cfg.maxStride && nowMs - this.lowFpsSinceMs >= cfg.sustainMs) {
         this.pixelStride = Math.min(cfg.maxStride, this.pixelStride + 1);
+        this.lowFpsSinceMs = nowMs;
         log.warn(`Backpressure ON â€” fps=${fps.toFixed(1)} stride=${this.pixelStride}`);
       }
     } else if (fps >= cfg.highFpsThreshold || dropRatio <= BACKPRESSURE_CLEAR_DROP_RATIO) {
       this.lowFpsSinceMs = 0;
       if (this.highFpsSinceMs === 0) this.highFpsSinceMs = nowMs;
-      else if (this.pixelStride > 3 && nowMs - this.highFpsSinceMs >= cfg.sustainMs) {
+      else if (this.pixelStride > 3 && nowMs - this.highFpsSinceMs >= cfg.sustainMs &&
+        this.contactState === 'NO_CONTACT' && !this.fingerDetected) {
+        // Restaurar densidad reconstruye el ROI y rompe el segmento. No hacerlo
+        // durante una medición; esperar a la próxima colocación.
         this.pixelStride = Math.max(3, this.pixelStride - 1);
+        this.highFpsSinceMs = nowMs;
         log.info(`Backpressure OFF â€” fps=${fps.toFixed(1)} stride=${this.pixelStride}`);
       }
     } else {

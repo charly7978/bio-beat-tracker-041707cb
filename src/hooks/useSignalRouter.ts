@@ -471,7 +471,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       (contactState === 'STABLE_CONTACT'
         ? Q.MIN_ENSEMBLE_CONF_STABLE
         : Q.MIN_ENSEMBLE_CONF_UNSTABLE) * hints.ensembleConfScale;
-    const rawSqi =
+    const observedSqi =
       (diag && typeof diag === 'object' && diag.sqm && typeof diag.sqm.sqi === 'number'
         ? diag.sqm.sqi
         : lastSignal.quality) || 0;
@@ -489,6 +489,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       statusForHeartbeat !== 'UNDEREXPOSED' &&
       statusForHeartbeat !== 'LOW_FPS' &&
       statusForHeartbeat !== 'NO_FINGER';
+    // Una calidad histórica alta no vuelve válida una observación rechazada.
+    const rawSqi = sampleValid ? observedSqi : 0;
     integrityRef.current.observeSampleValidity(sampleValid, hasUsableContact, nowT);
     const frameTimeMs =
       Number.isFinite(lastSignal.timestamp) && lastSignal.timestamp > 0
@@ -699,7 +701,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     // reducida de VitalSignsProcessor. Los timestamps provienen del frame real.
     const morphologyValue = lastSignal.morphologyFiltered;
     const morphologyFrame = {
-      vitalsDspReady: vitalsDspReady && !diag?.continuity?.transferActive,
+      vitalsDspReady: sampleValid && vitalsDspReady && !diag?.continuity?.transferActive,
       hasUsableContact,
       contactState,
       motionArtifact: !!lastSignal.motionArtifact,
@@ -948,7 +950,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
     // Un traspaso regional prueba pulso R/G, pero no certifica que sus
     // coeficientes cromáticos sean comparables para SpO2/PA/glucosa.
-    if (!vitalsDspReady || diag?.continuity?.transferActive) {
+    if (!sampleValid || !vitalsDspReady || diag?.continuity?.transferActive) {
       if (
         hasUsableContact &&
         (vitalSignsRef.current.spo2.value ?? 0) > 0 &&
