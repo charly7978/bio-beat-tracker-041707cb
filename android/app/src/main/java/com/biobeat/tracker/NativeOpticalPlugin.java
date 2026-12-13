@@ -218,12 +218,12 @@ public class NativeOpticalPlugin extends Plugin {
                     cm.openCamera(id,new CameraDevice.StateCallback(){
                         @Override public void onOpened(CameraDevice camera){
                             opening=false;
-                            if(done){camera.close();thread.quitSafely();return;}
+                            if(done){camera.close();release();thread.quitSafely();return;}
                             device=camera;
                             configure();
                         }
-                        @Override public void onDisconnected(CameraDevice camera){opening=false;camera.close();if(done)thread.quitSafely();else finish("disconnected");}
-                        @Override public void onError(CameraDevice camera,int error){opening=false;camera.close();if(done)thread.quitSafely();else finish("camera_error_"+error);}
+                        @Override public void onDisconnected(CameraDevice camera){opening=false;camera.close();if(done){release();thread.quitSafely();}else finish("disconnected");}
+                        @Override public void onError(CameraDevice camera,int error){opening=false;camera.close();if(done){release();thread.quitSafely();}else finish("camera_error_"+error);}
                     },handler);
                     handler.postDelayed(openTimeout,OPEN_TIMEOUT_MS);
                     handler.postDelayed(thermalCheck,500);
@@ -322,7 +322,7 @@ public class NativeOpticalPlugin extends Plugin {
             if(n==0)stat.put("firstTimestampNs",Long.toString(event.timestamp));
             stat.put("lastTimestampNs",Long.toString(event.timestamp)).put("count",n+1);
             JSArray values=new JSArray();
-            for(float value:event.values)if(Float.isFinite(value))values.put(value);
+            for(float value:event.values)if(Float.isFinite(value))values.put((Object) Float.valueOf(value));
             stat.put("latest",values);
         }
         @Override public void onAccuracyChanged(Sensor sensor,int accuracy){}
@@ -345,7 +345,7 @@ public class NativeOpticalPlugin extends Plugin {
                 }catch(Exception ignored){}
             }
             double fps=count>1&&lastTimestamp>firstTimestamp?(count-1)*1e9/(lastTimestamp-firstTimestamp):0;
-            synchronized(guard){if(active==this)active=null;}
+            if(!opening)release();
             JSObject out=new JSObject().put("cameraId",id).put("reason",reason)
                 .put("width",size.getWidth()).put("height",size.getHeight()).put("torchRequested",torch)
                 .put("fixed30Requested",fixed30(characteristics)).put("frames",frames).put("frameCount",count)
@@ -355,8 +355,10 @@ public class NativeOpticalPlugin extends Plugin {
                 .put("sensorClock","elapsedRealtimeNanos").put("sensors",sensors)
                 .put("elapsedMs",(SystemClock.elapsedRealtimeNanos()-started)/1e6);
             call.resolve(out);
-            if(opening) handler.postDelayed(thread::quitSafely,15000);
-            else thread.quitSafely();
+            // A delayed open must close its camera in the callback. Until then
+            // retain ownership; never issue a second open on an unresolved probe.
+            if(!opening)thread.quitSafely();
         }
+        void release(){ synchronized(guard){if(active==this)active=null;} }
     }
 }
