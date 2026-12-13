@@ -11,6 +11,7 @@ import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
+import { OpticalStatus } from "@/components/OpticalStatus";
 import type { AcquisitionVariant } from "@/lib/finger/acquisitionLabEvents";
 import { useAcquisitionLab } from "@/hooks/useAcquisitionLab";
 import { DisclaimerModal } from "@/components/DisclaimerModal";
@@ -608,7 +609,7 @@ const Index = () => {
             <div className="welcome-instrument" aria-hidden="true"><div/><div/><div/><span>PPG</span></div>
             <p className="welcome-kicker">FOTOPLETISMOGRAFÍA POR CÁMARA</p>
             <h1>Monitor óptico <span>de pulso</span></h1>
-            <p className="welcome-description">Registrá la señal de tu pulso y explorá su forma en 2D o 3D.</p>
+            <p className="welcome-description">Registrá la señal de tu pulso y explorá su forma en el monitor 3D.</p>
             <div className="welcome-steps">
               <p><b>01</b><span>Sentate.</span></p>
               <p><b>02</b><span>Asegurate de tener las manos limpias.</span></p>
@@ -631,6 +632,7 @@ const Index = () => {
           />
         </div>
 
+        <OpticalStatus enabled={isNative() && session.isCameraOn} />
         {/* BOTÓN AJUSTES */}
         <button
           type="button"

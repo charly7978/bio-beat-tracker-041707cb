@@ -9,7 +9,7 @@ import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/dev
 import type { CameraCaptureState } from '@/types/measurements';
 import { ConstraintLedger, deriveSupportFlags, type CameraPhase } from '@/lib/device/constraintLedger';
 import { selectTorchCapableStream, type TorchLensSelection } from '@/lib/device/torchLensSelection';
-import { hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive, stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus, concurrentOpticalPlans, qualifiedConcurrentStreams } from '@/lib/device/nativeOptical';
+import { hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive, stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus, concurrentOpticalPlans, qualifiedConcurrentStreams, currentOpticalStreams, OPTICAL_STATUS_EVENT, type OpticalLiveStatus, type LiveLensStatus } from '@/lib/device/nativeOptical';
 import { LensPulseConsensus } from '@/lib/device/lensPulseConsensus';
 import { estimateNativeMotionClock } from '@/lib/device/nativeMotionClock';
 
@@ -358,6 +358,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     const abort = new AbortController();
     const ownsCamera = () => cameraGenerationRef.current === generation && !abort.signal.aborted;
     let detachTrackEnded: () => void = () => undefined;
+    let attempted:readonly string[]=[];
+    const publishOptical=(phase:OpticalLiveStatus['phase'],active:OpticalLiveStatus['active']=[],detail?:string)=>{
+      if(ownsCamera())window.dispatchEvent(new CustomEvent<OpticalLiveStatus>(OPTICAL_STATUS_EVENT,{detail:{phase,attempted,active,at:performance.now(),detail}}));
+    };
+
 
     const stopCamera = () => {
       const recovery = exposureRecoveryRef.current;
@@ -459,9 +464,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       // next stream only after that instance has released its hardware.
       await retiringRef.current;
       if (!ownsCamera()) return;
+      if(isNative())publishOptical('opening');
       const permitted = await requestCameraPermission();
       if (!ownsCamera()) return;
       if (!permitted) {
+        publishOptical('error',[],'Permiso de cámara denegado');
         window.dispatchEvent(new CustomEvent('camera-error', {
           detail: { type: 'permission_denied', message: 'Permiso de cámara denegado' },
         }));
@@ -486,10 +493,15 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           nativeLockRef.current=false;
           // Each exposed rear camera is a fallback candidate, never an invented concurrent stream.
           let opened=false;
+          let selected:typeof plans[number]|undefined;
+          let lastLensStatus:LiveLensStatus[]=[];
+          let lastLensAt=0;
           const failures:string[]=[];
           for(const plan of plans){
             if(!ownsCamera()){await stopNativeLive(token);return;}
             try {
+              attempted=plan.requiredIds;
+              publishOptical('opening');
               await startNativeLive(token,plan.cameraId,plan.physicalIds,plan.additionalIds);
               const deadline=performance.now()+3000;
               let previousStatus=await readNativeLiveStatus(token);
@@ -498,7 +510,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 if(!ownsCamera())break;
                 const status=await readNativeLiveStatus(token);
                 if(qualifiedConcurrentStreams(plan.requiredIds,previousStatus.lenses,status.lenses,plan.physicalIds??[])){
-                  opened=true;break;
+                  opened=true;selected=plan;lastLensStatus=status.lenses;lastLensAt=performance.now();break;
                 }
                 previousStatus=status;
               }
@@ -509,7 +521,8 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
               await stopNativeLive(token);
             }
           }
-          if(!opened)throw new Error('Ninguna cámara trasera abrió: '+failures.join('; '));
+          if(!opened||!selected)throw new Error('Ninguna cámara trasera abrió: '+failures.join('; '));
+          const selectedPlan=selected;
           if(!ownsCamera()){await stopNativeLive(token);return;}
           let clock:ReturnType<typeof estimateNativeMotionClock>=null;
           for(let i=0;i<3;i++){
@@ -530,12 +543,23 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           let previous=0,lastTime=0,lastFresh=performance.now(),ready=false,settleUntil=performance.now()+250;
           let effectiveFps=0;
           const lensPulse=new LensPulseConsensus();
+          let statusBusy=false,lastStatusRequest=0;
           const poll=async()=>{
             if(!ownsCamera()||nativeTokenRef.current!==token)return;
             try{
               const {frame,elapsedMs:receivedNow}=await readNativeLive(token,previous);
               if(!ownsCamera()||nativeTokenRef.current!==token)return;
               const now=performance.now();
+              if(now-lastStatusRequest>=600&&!statusBusy){
+                statusBusy=true;lastStatusRequest=now;
+                void readNativeLiveStatus(token).then(status=>{
+                  if(!ownsCamera()||nativeTokenRef.current!==token)return;
+                  const at=performance.now();
+                  const fresh=currentOpticalStreams(selectedPlan.requiredIds,lastLensStatus,status.lenses,at-lastLensAt,selectedPlan.physicalIds??[]);
+                  lastLensStatus=status.lenses;lastLensAt=at;
+                  publishOptical('live',fresh);
+                }).catch(()=>{publishOptical('error',[],'Sin confirmación de cámaras');}).finally(()=>{statusBusy=false;});
+              }
               if(frame&&frame.sessionId===token&&frame.sequence>previous){
                 const timestamp=frame.elapsedMs+offset;
                 if(Number.isFinite(timestamp)&&timestamp>lastTime&&timestamp<=now+clock!.uncertaintyMs&&now-timestamp<500){
@@ -556,6 +580,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
               window.setTimeout(()=>void poll(),20);
             }catch(error){
               if(!ownsCamera())return;
+              publishOptical('error',[],String(error));
               void stopCamera();
               window.dispatchEvent(new CustomEvent('camera-error',{detail:{type:'unknown',message:String(error)}}));
             }
@@ -668,6 +693,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       } catch (error) {
         if (!ownsCamera()) return;
         const type = classifyCameraError(error);
+        publishOptical('error',[],String(error));
         log.error(`Error al inicializar cámara trasera (${type})`, error);
         void stopCamera();
         window.dispatchEvent(new CustomEvent('camera-error', {
@@ -677,7 +703,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     };
 
     if (isMonitoring) void startCamera();
-    else void stopCamera();
+    else {publishOptical('idle');void stopCamera();}
     const releaseCamera = () => {
       detachTrackEnded();
       if (cameraGenerationRef.current === generation) {
