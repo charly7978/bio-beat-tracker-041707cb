@@ -44,3 +44,9 @@
 - [ ] Mostrar inferencia, evidencia y segundos útiles restantes en la franja del monitor.
 - [ ] Cerrar con 60 segundos útiles; conservar resultados, guardado y cierre de cámara.
 - [ ] Pruebas de conteo, interrupciones, cierre único y revisión en tamaño teléfono.
+
+# Alertas IA en el panel de medición
+- [ ] Detectar valores anormales solo con estado válido y calidad suficiente, usando la política clínica existente.
+- [ ] Exigir persistencia temporal y limitar las consultas para no llamar a la IA por cuadro.
+- [ ] Mostrar valores exactos, nivel de alerta y consejos de IA en el panel; nunca completar datos ausentes.
+- [ ] Probar umbrales, ausencia de datos, persistencia, fallo de IA y presentación en tamaño teléfono.

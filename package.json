@@ -23,6 +23,7 @@
     "@capacitor/core": "^8.6.0",
     "@capacitor/haptics": "^8.0.2",
     "@capgo/capacitor-health": "^8.6.2",
+    "@lovable.dev/ai-gateway": "^0.2.1",
     "@radix-ui/react-toast": "^1.2.1",
     "@supabase/supabase-js": "^2.93.3",
     "class-variance-authority": "^0.7.1",

@@ -6,6 +6,7 @@ export interface VitalSignsInput {
   arrhythmiaCount?: number;
   quality: number;
   confidence?: string;
+  mode: 'full' | 'alert';
 }
 
 export function validateInput(data: unknown): { valid: boolean; error?: string; parsed?: VitalSignsInput } {
@@ -14,7 +15,11 @@ export function validateInput(data: unknown): { valid: boolean; error?: string; 
   }
   const d = data as Record<string, unknown>;
   const bounds = { heartRate: [20, 300], spo2: [50, 100], systolic: [50, 300], diastolic: [30, 200] } as const;
-  const parsed: VitalSignsInput = { quality: 0 };
+  const parsed: VitalSignsInput = { quality: 0, mode: 'full' };
+  if (d.mode !== undefined) {
+    if (d.mode !== 'full' && d.mode !== 'alert') return { valid: false, error: 'mode must be full or alert' };
+    parsed.mode = d.mode;
+  }
   let hasVital = false;
   for (const field of ['heartRate', 'spo2', 'systolic', 'diastolic'] as const) {
     const value = d[field];

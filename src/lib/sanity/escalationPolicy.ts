@@ -116,6 +116,12 @@ export function evaluateEscalation(
     } else if (bp.sys >= E.BP_CONTACT_SYSTOLIC || bp.dia >= E.BP_CONTACT_DIASTOLIC) {
       raise('CONTACT_HEALTHCARE_PROFESSIONAL');
       triggers.push('BP_HIGH');
+    } else if (bp.sys >= E.BP_ELEVATED_SYSTOLIC || bp.dia >= E.BP_ELEVATED_DIASTOLIC) {
+      raise('MONITOR_TREND');
+      triggers.push('BP_ELEVATED');
+    } else if (bp.sys < E.BP_LOW_SYSTOLIC || bp.dia < E.BP_LOW_DIASTOLIC) {
+      raise('MONITOR_TREND');
+      triggers.push('BP_LOW');
     }
   }
 
@@ -127,13 +133,24 @@ export function evaluateEscalation(
     } else if (spo2 <= E.SPO2_CONTACT) {
       raise('CONTACT_HEALTHCARE_PROFESSIONAL');
       triggers.push('SPO2_LOW');
+    } else if (spo2 < E.SPO2_MONITOR) {
+      raise('MONITOR_TREND');
+      triggers.push('SPO2_BELOW_USUAL');
     }
   }
 
   const hr = num(usable('heartRate')?.value);
-  if (hr != null && (hr <= E.HR_CONTACT_MIN || hr >= E.HR_CONTACT_MAX)) {
-    raise('CONTACT_HEALTHCARE_PROFESSIONAL');
-    triggers.push('HR_EXTREME');
+  if (hr != null) {
+    if (hr <= E.HR_CONTACT_MIN || hr >= E.HR_CONTACT_MAX) {
+      raise('CONTACT_HEALTHCARE_PROFESSIONAL');
+      triggers.push('HR_EXTREME');
+    } else if (hr < E.HR_MONITOR_MIN) {
+      raise('MONITOR_TREND');
+      triggers.push('HR_LOW');
+    } else if (hr > E.HR_MONITOR_MAX) {
+      raise('MONITOR_TREND');
+      triggers.push('HR_HIGH');
+    }
   }
 
   // Integridad crítica reciente → nunca dar tranquilidad sobre datos dudosos.
@@ -159,6 +176,8 @@ function messageFor(level: EscalationLevel): string {
       return 'Esta lectura está en un rango que merece evaluación médica urgente. Si tiene síntomas preocupantes (dolor de pecho, dificultad para respirar, debilidad, cambios en la visión o del habla), no espere: busque atención inmediata.';
     case 'CONTACT_HEALTHCARE_PROFESSIONAL':
       return 'Esta lectura está fuera del rango habitual. Compártala con un profesional de salud y repita la medición en reposo para confirmar.';
+    case 'MONITOR_TREND':
+      return 'Hay un cambio fuera del rango habitual o la medición fue parcial. Repite en reposo y confirma con un dispositivo clínico si el cambio se mantiene.';
     default:
       return 'La medición fue parcial. Repítela cuando pueda y compara las lecturas de los próximos días.';
   }

@@ -973,15 +973,29 @@ export const VITAL_THRESHOLDS = {
     /** PA sistólica/diastólica (mmHg) que amerita contacto con profesional. */
     BP_CONTACT_SYSTOLIC: 180,
     BP_CONTACT_DIASTOLIC: 120,
+    /** PA elevada o baja que conviene confirmar en reposo y con un tensiómetro. */
+    BP_ELEVATED_SYSTOLIC: 140,
+    BP_ELEVATED_DIASTOLIC: 90,
+    BP_LOW_SYSTOLIC: 90,
+    BP_LOW_DIASTOLIC: 60,
     /** PA extrema que amerita evaluación urgente. */
     BP_URGENT_SYSTOLIC: 200,
     BP_URGENT_DIASTOLIC: 130,
-    /** SpO2 (%) umbrales: contacto profesional / evaluación urgente. */
+    /** SpO2 (%) umbrales: observación / contacto profesional / evaluación urgente. */
+    SPO2_MONITOR: 95,
     SPO2_CONTACT: 90,
     SPO2_URGENT: 88,
-    /** FC (lpm) fuera de rango que amerita consulta (con lectura válida). */
+    /** FC (lpm) fuera de rango habitual / extremo (con lectura válida). */
+    HR_MONITOR_MIN: 50,
+    HR_MONITOR_MAX: 100,
     HR_CONTACT_MIN: 40,
     HR_CONTACT_MAX: 150,
+    /** Alertas en vivo: calidad mínima, persistencia de entrada y salida. */
+    LIVE_MIN_QUALITY: 40,
+    LIVE_EVALUATE_EVERY_MS: 500,
+    LIVE_ENTER_MS: 8000,
+    LIVE_EXIT_MS: 4000,
+    LIVE_AI_COOLDOWN_MS: 60000,
   },
 };
 
