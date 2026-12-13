@@ -820,7 +820,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, previewNow) : null;
       const targetMorph = silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.transitionHeld) ? 1 : 0;
       const preview = previewSignalRef.current;
-      const ready = p.isMonitoring && hasVideo && renderState.props.diagnostics?.opticalSignalVerified === true
+      const captureTimestamp = video ? getFingerPreviewCaptureTime(video, previewNow) : null;
+      const captureAge = captureTimestamp === null ? Infinity : previewNow - captureTimestamp;
+      const ready = p.isMonitoring && hasVideo && captureAge >= -16 && captureAge <= 150 &&
+        renderState.props.diagnostics?.opticalSignalVerified === true
         && previewNow - preview.readyAt >= 0 && previewNow - preview.readyAt <= 250;
       if (!ready && renderState.props.diagnostics?.opticalSignalVerified) {
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
@@ -851,7 +854,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         morph: anim.morph,
         silhouette,
         placementRegistration: {
-          captureTimestamp: video ? getFingerPreviewCaptureTime(video, previewNow) : null,
+          captureTimestamp,
           evidenceTimestamp: previewPlacementRef.current?.updatedAtMs ?? null,
         },
         beatPulse,
@@ -864,7 +867,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const prevStatus = previewStatusRef.current;
       const phaseOrTitleChanged = phase !== prevStatus?.phase || instruction !== prevStatus?.instruction;
       const detailChanged = detail !== prevStatus?.detail;
-      if (phaseOrTitleChanged || (detailChanged && rafTimestamp - previewStatusEmitAtRef.current >= 150)) {
+      if (phaseOrTitleChanged || (detailChanged && (phase === 'ALIGN' || rafTimestamp - previewStatusEmitAtRef.current >= 150))) {
         const status = { phase, instruction, detail };
         previewStatusRef.current = status;
         previewStatusEmitAtRef.current = rafTimestamp;

@@ -66,7 +66,7 @@ export function getFingerPreviewCanvas(video: HTMLVideoElement, nowMs: number): 
     nowMs - frame.timestamp <= SILHOUETTE_HOLD_MS ? frame.canvas ?? null : null;
 }
 
-/** Capa de contraste del mismo cuadro, efímera y sólo si hay textura observada. */
+/** Cuadro real con contraste local compuesto, efímero y sólo si hay textura observada. */
 export function getFingerRidgeContrastCanvas(video: HTMLVideoElement, nowMs: number): HTMLCanvasElement | null {
   const frame = previewFrames.get(video);
   return frame?.textureVisible && frame.source === video.srcObject && nowMs >= frame.timestamp &&
@@ -126,6 +126,11 @@ export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageD
           }
           renderRidgeContrast(frame, texture, textureImage.data);
           textureCtx.putImageData(textureImage, 0, 0);
+          textureCtx.save();
+          textureCtx.globalCompositeOperation = 'destination-over';
+          textureCtx.globalAlpha = 1;
+          textureCtx.drawImage(canvas, 0, 0, frame.width, frame.height);
+          textureCtx.restore();
           textureVisible = true;
         }
       } catch { textureVisible = false; }

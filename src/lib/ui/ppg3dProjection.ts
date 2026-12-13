@@ -1393,7 +1393,7 @@ export function computeWellVideoStrips(geo: FloorPreviewGeometry): { x: number; 
   return strips;
 }
 
-const projectedVideoCache = new WeakMap<HTMLVideoElement, { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; key: string }>();
+const projectedVideoCache = new WeakMap<HTMLVideoElement, { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; key: string; source: MediaProvider | null }>();
 
 function drawFloorWarpedVideoToFinger(
   ctx: CanvasRenderingContext2D,
@@ -1405,7 +1405,8 @@ function drawFloorWarpedVideoToFinger(
 ): void {
   if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
   const shared = getFingerPreviewCanvas(source, getMonotonicNow());
-  const frame = shared ? { image: shared, width: shared.width, height: shared.height } : snapshotVideoFrame(source);
+  const image = shared && texture && texture.width === shared.width && texture.height === shared.height ? texture : shared;
+  const frame = image ? { image, width: image.width, height: image.height } : snapshotVideoFrame(source);
 
   const paint = (dest: CanvasRenderingContext2D, opacity: number, ox = 0, oy = 0) => {
     dest.imageSmoothingEnabled = true;
@@ -1415,11 +1416,7 @@ function drawFloorWarpedVideoToFinger(
       dest.globalAlpha = stripAlpha;
       dest.drawImage(frame.image, 0, strip.v0 * frame.height, frame.width,
         (strip.v1 - strip.v0) * frame.height, strip.x - ox, strip.y - oy, strip.w, strip.h);
-      if (texture && shared && texture.width === frame.width && texture.height === frame.height) {
-        dest.globalAlpha = Math.min(0.68, opacity * 0.68);
-        dest.drawImage(texture, 0, strip.v0 * frame.height, frame.width,
-          (strip.v1 - strip.v0) * frame.height, strip.x - ox, strip.y - oy, strip.w, strip.h);
-      }
+
     }
   };
   ctx.save();
@@ -1437,19 +1434,20 @@ function drawFloorWarpedVideoToFinger(
       try {
         const canvas = document.createElement('canvas');
         const c = canvas.getContext('2d', { alpha: true });
-        if (c) { cache = { canvas, ctx: c, key: '' }; projectedVideoCache.set(source, cache); }
+        if (c) { cache = { canvas, ctx: c, key: '', source: source.srcObject }; projectedVideoCache.set(source, cache); }
       } catch { /* direct renderer remains available */ }
     }
     if (cache) {
       const key = [stamp, x,y,w,h,geo.proj.vpX,geo.proj.horizonY,geo.proj.floorSpanY,
         geo.proj.zNear,quad.zn,quad.zf,quad.halfW,size,texture !== null].join('|');
-      if (cache.key !== key) {
+      if (cache.key !== key || cache.source !== source.srcObject) {
         if (cache.canvas.width !== w) cache.canvas.width = w;
         if (cache.canvas.height !== h) cache.canvas.height = h;
         cache.ctx.globalAlpha = 1;
         cache.ctx.clearRect(0,0,w,h);
         paint(cache.ctx, 1, x, y);
         cache.key = key;
+        cache.source = source.srcObject;
       }
       ctx.globalAlpha = alpha;
       ctx.drawImage(cache.canvas,x,y);
