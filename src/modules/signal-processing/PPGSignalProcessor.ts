@@ -299,8 +299,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private motionListenerActive = false;
   private lastAcceleration = { x: 0, y: 0, z: 0 };
   /** Aceleración sin gravedad de la última muestra IMU (referencia del cancelador). */
-  private readonly linearAccel = { x: 0, y: 0, z: 0 };
-  private linearAccelMs = -1;
+  private motionEma = 0;
+  // Bounded causal history; a delayed camera frame must not see a future IMU sample.
+  private readonly motionHistory: { timestampMs: number; x: number; y: number; z: number; score: number }[] = [];
+  private frameImuAvailable = false;
   private readonly MOTION_THRESHOLD = VITAL_THRESHOLDS.QUALITY.MAX_MOTION;
   /** Plazo monotónico de recuperación del pasabanda después de movimiento. */
   private postMotionRecoveryUntilMs = 0;
@@ -479,6 +481,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         }
       }
       this.lastAcquisitionTimestampMs = timestamp;
+    }
+    const frameMotion = this.selectMotionForFrame(timestamp);
+    this.motionScore = frameMotion?.score ?? 0;
+    const imuAvailable = frameMotion !== null;
+    if (imuAvailable !== this.frameImuAvailable) {
+      // Restart only reference filters on source availability transitions, not the optical DSP.
+      this.motionCanceller.breakSegment();
+      this.frameImuAvailable = imuAvailable;
     }
     this.frameCount++;
     this.updateSampleRate(timestamp);
@@ -876,12 +886,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // Resta del micromovimiento predicho por las referencias medidas. En reposo
     // (o sin beneficio medido) devuelve `bandpassed` sin tocar.
     const mcRefs = this.motionCanceller.references;
-    const imuFresh = this.linearAccelMs >= 0 &&
-      Math.abs(timestamp - this.linearAccelMs) <= MOTION_CANCELLER.maxImuAgeMs;
     mcRefs[0] = roi.centroidX; mcRefs[1] = roi.centroidY; mcRefs[2] = roi.coverageRatio;
-    mcRefs[3] = imuFresh ? this.linearAccel.x : 0;
-    mcRefs[4] = imuFresh ? this.linearAccel.y : 0;
-    mcRefs[5] = imuFresh ? this.linearAccel.z : 0;
+    mcRefs[3] = frameMotion?.x ?? 0;
+    mcRefs[4] = frameMotion?.y ?? 0;
+    mcRefs[5] = frameMotion?.z ?? 0;
     const filtered = this.motionCanceller.process(bandpassed, timestamp, !!transfer);
     const morphFiltered = this.morphBandpassFilter.filter(boundedMorph);
     const enhanced = applyPulseAgc(
@@ -1953,6 +1961,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.displaySqiEma = 0;
     this.signalQuality = 0;
     this.motionScore = 0;
+    this.frameImuAvailable = false;
     this.postMotionRecoveryUntilMs = 0;
     this.cadence.breakSegment();
     this.lastLogTime = 0;
@@ -2041,7 +2050,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastAccelRespComputeMs = 0;
     this.accelRespEstimate = null;
     this.lastAcceleration = { x: 0, y: 0, z: 0 };
-    this.linearAccelMs = -1;
+    this.motionHistory.length = 0;
+    this.motionEma = 0;
     this.motionScore = 0;
   }
 
@@ -2108,10 +2118,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.gravityEma.y += alpha * (ay - this.gravityEma.y);
       this.gravityEma.z += alpha * (az - this.gravityEma.z);
     }
-    this.linearAccel.x = ax - this.gravityEma.x;
-    this.linearAccel.y = ay - this.gravityEma.y;
-    this.linearAccel.z = az - this.gravityEma.z;
-    this.linearAccelMs = timestampMs;
+    const linearX = ax - this.gravityEma.x;
+    const linearY = ay - this.gravityEma.y;
+    const linearZ = az - this.gravityEma.z;
     const gMag = Math.hypot(this.gravityEma.x, this.gravityEma.y, this.gravityEma.z) || 1;
     const vertAccel =
       ((ax - this.gravityEma.x) * this.gravityEma.x +
@@ -2135,7 +2144,18 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       gyroRMS = Math.sqrt(rot.alpha ** 2 + rot.beta ** 2 + rot.gamma ** 2) / 120;
     }
     const rawScore = accelRMS * 0.5 + gyroRMS * 0.3;
-    this.motionScore = this.motionScore * 0.85 + rawScore * 0.15;
+    this.motionEma = this.motionEma * 0.85 + rawScore * 0.15;
+    this.motionHistory.push({ timestampMs, x: linearX, y: linearY, z: linearZ, score: this.motionEma });
+    if (this.motionHistory.length > 64) this.motionHistory.shift();
+  }
+
+  private selectMotionForFrame(timestampMs: number) {
+    for (let i = this.motionHistory.length - 1; i >= 0; i--) {
+      const sample = this.motionHistory[i]!;
+      if (sample.timestampMs > timestampMs) continue;
+      return timestampMs - sample.timestampMs <= MOTION_CANCELLER.maxImuAgeMs ? sample : null;
+    }
+    return null;
   }
 
   private handleMotionEvent = (event: DeviceMotionEvent) => {

@@ -137,3 +137,20 @@ describe('adquisición temporal IMU', () => {
     expect(processor.getAccelRespirationEstimate(START_MS + 25_000)).toBeNull();
   });
 });
+
+
+describe('registro causal IMU y cámara', () => {
+  it('elige sólo el movimiento anterior al cuadro y caduca el movimiento viejo', () => {
+    const processor = new PPGSignalProcessor(() => {});
+    const view = processor as unknown as { selectMotionForFrame(t:number): { timestampMs:number; score:number } | null };
+    processor.ingestMotionSample(observation(START_MS));
+    processor.ingestMotionSample(observation(START_MS + 20, { accelerationIncludingGravity: {x: 10, y: 0, z: 9.81} }));
+    expect(view.selectMotionForFrame(START_MS - 1)).toBeNull();
+    expect(view.selectMotionForFrame(START_MS + 10)?.timestampMs).toBe(START_MS);
+    expect(view.selectMotionForFrame(START_MS + 10)?.score).toBe(0);
+    expect(view.selectMotionForFrame(START_MS + 20)!.score).toBeGreaterThan(0);
+    expect(view.selectMotionForFrame(START_MS + 271)).toBeNull();
+    processor.ingestMotionSample(observation(START_MS + 30, {accelerationIncludingGravity:null}));
+    expect(view.selectMotionForFrame(START_MS + 30)).toBeNull();
+  });
+});

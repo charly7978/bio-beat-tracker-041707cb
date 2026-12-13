@@ -139,12 +139,15 @@ public class NativeOpticalPlugin extends Plugin {
     private static Size chooseSize(CameraCharacteristics c) {
         StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         Size[] sizes = map == null ? null : map.getOutputSizes(ImageFormat.YUV_420_888);
-        Size best = null;
+        Size best = null, fast = null;
         if (sizes != null) for (Size s : sizes) {
             if (s.getWidth() > 640 || s.getHeight() > 480) continue;
             if (best == null || s.getWidth() * s.getHeight() > best.getWidth() * best.getHeight()) best = s;
+            long duration = map.getOutputMinFrameDuration(ImageFormat.YUV_420_888, s);
+            if (duration > 0 && duration <= 34_000_000L &&
+                (fast == null || s.getWidth() * s.getHeight() > fast.getWidth() * fast.getHeight())) fast = s;
         }
-        return best;
+        return fast != null ? fast : best;
     }
     private boolean tooHot() {
         Intent battery = getContext().registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));

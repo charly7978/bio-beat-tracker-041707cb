@@ -346,10 +346,15 @@ export const useSignalProcessor = () => {
     let timer: number | undefined;
     let nativeStarted = false;
     let nativeClosed = false;
-    const sessionId = `imu-${runIdRef.current}-${performance.now()}`;
+    const motionRunId = runIdRef.current;
+    const sessionId = `imu-${motionRunId}-${performance.now()}`;
+    const current = () => !disposed && isProcessingRef.current && runIdRef.current === motionRunId;
+    const sendMotion = (data: MotionObservation) => {
+      if (current()) workerRef.current?.postMessage({ type: 'motion', runId: motionRunId, data });
+    };
 
     const handleMotionEvent = (event: DeviceMotionEvent) => {
-      if (disposed || !isProcessingRef.current) return;
+      if (!current()) return;
       const acc = event.accelerationIncludingGravity;
       const rot = event.rotationRate;
       const observation: MotionObservation = {
@@ -361,21 +366,18 @@ export const useSignalProcessor = () => {
         rotationRate: rot ? { alpha: rot.alpha, beta: rot.beta, gamma: rot.gamma } : null,
       };
 
-      workerRef.current?.postMessage({
-        type: 'motion',
-        data: observation,
-      });
+      sendMotion(observation);
     };
 
     const startBrowserMotion = () => {
-      if (disposed || motionListenerActive || !isProcessingRef.current) return;
+      if (!current() || motionListenerActive) return;
       try {
       if (typeof DeviceMotionEvent !== 'undefined') {
         const dme = DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> };
         if (typeof dme.requestPermission === 'function') {
           dme.requestPermission()
             .then((state: string) => {
-              if (state === 'granted' && !disposed && isProcessingRef.current) {
+              if (state === 'granted' && current()) {
                 window.addEventListener('devicemotion', handleMotionEvent, { passive: true });
                 motionListenerActive = true;
               }
@@ -398,21 +400,21 @@ export const useSignalProcessor = () => {
     };
     const fallback = async () => {
       await closeNative();
-      if (disposed || !isProcessingRef.current) return;
+      if (!current()) return;
       // Explicit discontinuity: never join two sensor coordinate/clock sources as one segment.
-      workerRef.current?.postMessage({type:'motion',data:{
+      sendMotion({
         timestampMs:performance.now(),timeOriginMs:performance.timeOrigin,clockDomain:'page-performance',
         accelerationIncludingGravity:null,rotationRate:null,
-      } satisfies MotionObservation});
+      });
       startBrowserMotion();
     };
     const startNative = async () => {
       try {
         await cancelNativeOptical();
-        if (disposed) return;
+        if (!current()) return;
         await startNativeMotion(sessionId);
         nativeStarted = true;
-        if (disposed || nativeClosed) { await stopNativeMotion(sessionId); return; }
+        if (!current() || nativeClosed) { await stopNativeMotion(sessionId); return; }
         let clock: ReturnType<typeof estimateNativeMotionClock> = null;
         // Take the lowest-uncertainty bridge round trip, discard calibration batches.
         for (let i=0;i<3;i++) {
@@ -420,31 +422,31 @@ export const useSignalProcessor = () => {
           const batch=await readNativeMotion(sessionId);
           const candidate=estimateNativeMotionClock(before,performance.now(),batch.elapsedMs);
           if (candidate && (!clock || candidate.uncertaintyMs<clock.uncertaintyMs)) clock=candidate;
-          if (disposed || nativeClosed) return;
+          if (!current() || nativeClosed) return;
         }
         if (!clock) { await fallback(); return; }
         const offset=clock.offsetMs;
         let previous=0, lastFresh=performance.now();
         const poll=async () => {
-          if (disposed || nativeClosed || !isProcessingRef.current) return;
+          if (!current() || nativeClosed) return;
           try {
             const before=performance.now(), batch=await readNativeMotion(sessionId), now=performance.now();
-            if (disposed || nativeClosed || !isProcessingRef.current) return;
+            if (!current() || nativeClosed) return;
             if (batch.sessionId!==sessionId) { await fallback(); return; }
             const check=estimateNativeMotionClock(before,now,batch.elapsedMs);
             if (check && Math.abs(check.offsetMs-offset)>75) { await fallback(); return; }
             if (batch.dropped > 0) {
               // An overrun is a discontinuity, never an uninterrupted IMU window.
-              workerRef.current?.postMessage({type:'motion',data:{
+              sendMotion({
                 timestampMs:now,timeOriginMs:performance.timeOrigin,clockDomain:'page-performance',
                 accelerationIncludingGravity:null,rotationRate:null,
-              } satisfies MotionObservation});
+              });
             }
             for (const sample of batch.samples) {
               const observed=mapNativeMotionSample(sample,offset,now,performance.timeOrigin,previous);
               if (!observed) continue;
               previous=observed.timestampMs; lastFresh=now;
-              workerRef.current?.postMessage({type:'motion',data:observed});
+              sendMotion(observed);
             }
             if(now-lastFresh>750){await fallback();return;}
             timer=window.setTimeout(()=>void poll(),60);

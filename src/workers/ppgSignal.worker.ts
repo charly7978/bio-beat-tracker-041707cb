@@ -124,7 +124,7 @@ self.onmessage = async (event: MessageEvent) => {
       }
 
       case 'motion': {
-        if (!processor) return;
+        if (!processor || !processor.isProcessing || runId !== activeRunId) return;
         // Mantener el reloj de la página: también es el de processFrame(timestamp).
         processor.ingestMotionSample(data as MotionObservation);
         break;
