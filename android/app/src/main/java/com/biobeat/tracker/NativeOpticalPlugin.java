@@ -185,10 +185,19 @@ public class NativeOpticalPlugin extends Plugin {
         CameraCaptureSession session;
         ImageReader reader;
         CaptureRequest.Builder request;
-        boolean done, requestedLock;
+        boolean done, requestedLock, opening;
         long firstTimestamp, lastTimestamp;
         int count, gaps, resultCount, confirmedLocks;
         long started;
+        final Runnable openTimeout = () -> finish("open_timeout");
+        final Runnable captureTimeout = () -> finish("complete");
+        final Runnable thermalCheck = new Runnable() {
+            @Override public void run() {
+                if (done) return;
+                if (tooHot()) finish("thermal_limit");
+                else handler.postDelayed(this, 500);
+            }
+        };
         Probe(PluginCall call, CameraManager cm, String id, CameraCharacteristics c, Size size, boolean torch) {
             this.call=call; this.cm=cm; this.id=id; this.characteristics=c; this.size=size; this.torch=torch;
             thread.start();
@@ -205,17 +214,20 @@ public class NativeOpticalPlugin extends Plugin {
                         Sensor s=sm.getDefaultSensor(type);
                         if(s!=null && sm.registerListener(this,s,20000,0,handler)) sensorStats.put(type,new JSObject().put("type",type).put("name",s.getName()).put("count",0));
                     }
+                    opening=true;
                     cm.openCamera(id,new CameraDevice.StateCallback(){
                         @Override public void onOpened(CameraDevice camera){
-                            if(done){camera.close();return;}
+                            opening=false;
+                            if(done){camera.close();thread.quitSafely();return;}
                             device=camera;
                             configure();
                         }
-                        @Override public void onDisconnected(CameraDevice camera){camera.close();finish("disconnected");}
-                        @Override public void onError(CameraDevice camera,int error){camera.close();finish("camera_error_"+error);}
+                        @Override public void onDisconnected(CameraDevice camera){opening=false;camera.close();if(done)thread.quitSafely();else finish("disconnected");}
+                        @Override public void onError(CameraDevice camera,int error){opening=false;camera.close();if(done)thread.quitSafely();else finish("camera_error_"+error);}
                     },handler);
-                    handler.postDelayed(() -> finish("open_timeout"),OPEN_TIMEOUT_MS);
-                } catch (Exception e){ finish("open_failed"); }
+                    handler.postDelayed(openTimeout,OPEN_TIMEOUT_MS);
+                    handler.postDelayed(thermalCheck,500);
+                } catch (Exception e){ opening=false;finish("open_failed"); }
             });
         }
         void configure(){
@@ -233,8 +245,8 @@ public class NativeOpticalPlugin extends Plugin {
                             request.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
                             if(torch) request.set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_TORCH);
                             session.setRepeatingRequest(request.build(),captureCallback,handler);
-                            handler.removeCallbacksAndMessages(null);
-                            handler.postDelayed(() -> finish("complete"),CAPTURE_MS);
+                            handler.removeCallbacks(openTimeout);
+                            handler.postDelayed(captureTimeout,CAPTURE_MS);
                         }catch(Exception e){finish("configuration_error");}
                     }
                     @Override public void onConfigureFailed(CameraCaptureSession failed){failed.close();finish("configuration_failed");}
@@ -316,7 +328,9 @@ public class NativeOpticalPlugin extends Plugin {
         @Override public void onAccuracyChanged(Sensor sensor,int accuracy){}
         void finish(String reason){
             if(done)return;done=true;
-            handler.removeCallbacksAndMessages(null);
+            handler.removeCallbacks(openTimeout);
+            handler.removeCallbacks(captureTimeout);
+            handler.removeCallbacks(thermalCheck);
             try{sm.unregisterListener(this);}catch(Exception ignored){}
             try{if(session!=null)session.close();}catch(Exception ignored){}
             try{if(device!=null)device.close();}catch(Exception ignored){}
@@ -341,7 +355,8 @@ public class NativeOpticalPlugin extends Plugin {
                 .put("sensorClock","elapsedRealtimeNanos").put("sensors",sensors)
                 .put("elapsedMs",(SystemClock.elapsedRealtimeNanos()-started)/1e6);
             call.resolve(out);
-            thread.quitSafely();
+            if(opening) handler.postDelayed(thread::quitSafely,15000);
+            else thread.quitSafely();
         }
     }
 }
