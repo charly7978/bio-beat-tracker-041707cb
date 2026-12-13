@@ -521,7 +521,7 @@ export class FingerSilhouetteTracker {
       return null;
     }
     const elapsed = frame.timestamp - this.lastUpdate;
-    if (frame.timestamp === this.lastFrameAt || elapsed < this.minIntervalMs) {
+    if (frame.timestamp === this.lastFrameAt || (!frame.canvas && elapsed < this.minIntervalMs)) {
       return this.silhouette.size > 0 ? this.silhouette : null;
     }
     this.lastUpdate = frame.timestamp;

@@ -786,10 +786,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
       // La ventana usa exclusivamente el vídeo de la cámara de medición.
       const cameraVideo = p.getPreviewVideo?.() ?? null;
+      const previewNow = getMonotonicNow();
       const source = cameraVideo?.srcObject ?? null;
       const video = source && cameraVideo && cameraVideo.readyState >= 2 &&
         cameraVideo.videoWidth > 0 && cameraVideo.videoHeight > 0 &&
-        getFingerPreviewCanvas(cameraVideo, rafTimestamp) ? cameraVideo : null;
+        getFingerPreviewCanvas(cameraVideo, previewNow) ? cameraVideo : null;
       const hasVideo = video !== null;
 
       silhouetteTrackerRef.current ??= new FingerSilhouetteTracker({ minIntervalMs: 16 });
@@ -805,7 +806,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // Recoge el borde durante la aproximación. Al sellarse la lente, el borde
       // puede desaparecer del encuadre y el tracker conserva el último perfil
       // fiable de este mismo stream para la salida visual.
-      const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, rafTimestamp) : null;
+      const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, previewNow) : null;
       const targetMorph = silhouette?.exact && silhouette.confidence >= 0.3 ? 1 : 0;
       const preview = previewSignalRef.current;
       const ready = p.isMonitoring && hasVideo && liveDiagnostics?.opticalSignalVerified === true

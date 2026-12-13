@@ -117,6 +117,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         if (captureState) processFrame(imageData, frameTimestampMs, { ...captureState });
         else processFrame(imageData, frameTimestampMs);
       } catch {
+        clearFingerPreviewFrame(video);
         logWarn('useFrameLoop', 'drawImage/getImageData failed (video teardown)');
         scheduleNext(video);
         return false;
