@@ -22,6 +22,23 @@ describe('VitalSignsProcessor', () => {
       expect.any(Object),
     );
   });
+  it('clears spectral evidence at a segment boundary and does not revalidate old oxygen from a good HR', () => {
+    const calculate = vi.spyOn(SpO2Calculator.prototype, 'calculate').mockReturnValue(97.25);
+    const processor = new VitalSignsProcessor();
+    processor.setRGBData({ redAC: 1, redDC: 100, greenAC: 1, greenDC: 80 });
+    expect(processor.processSignal(1, 80, 72, undefined, 0.005).spo2.value).toBe(97.25);
+    processor.resetOpticalWindow();
+    calculate.mockReturnValue(0);
+    const next = processor.processSignal(1, 80, 72, undefined, 0.005);
+    expect(next.spo2.value).toBeNull();
+    expect(next.spo2.status).not.toBe('VALID');
+    expect(calculate).toHaveBeenLastCalledWith({ redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 }, expect.any(Number), undefined, expect.any(Object));
+    processor.setRGBData({ redAC: 1, redDC: 100, greenAC: 1, greenDC: 80 });
+    processor.processSignal(1, 80, 72, undefined, 0.005, undefined, 1, {
+      spo2Channels: { acRed: 0, dcRed: 0, acGreen: 0, dcGreen: 0 },
+    });
+    expect(calculate).toHaveBeenLastCalledWith({ redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 }, expect.any(Number), undefined, expect.any(Object));
+  });
   it('preserves an observed zero from the morphology channel for older callers', () => {
     const processor = new VitalSignsProcessor();
     const internals = processor as unknown as {

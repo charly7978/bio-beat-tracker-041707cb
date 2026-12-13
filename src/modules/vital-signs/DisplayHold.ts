@@ -69,6 +69,10 @@ export class DisplayHold {
     };
   }
 
+  resetSpO2(): void {
+    this.holdSpO2 = 0;
+  }
+
   reset(): void {
     this.holdSpO2 = 0;
     this.holdSystolic = 0;

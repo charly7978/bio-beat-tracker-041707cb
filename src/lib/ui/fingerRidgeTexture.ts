@@ -21,7 +21,7 @@ export function measureFingerRidgeTexture(frame: Pick<ImageData, 'data' | 'width
   for (let y = 12; y < height - 12; y += TILE) {
     for (let x = 12; x < width - 12; x += TILE) {
       let xx = 0, xy = 0, yy = 0, tissue = 0, n = 0;
-      for (let dy = -9; dy <= 9; dy += 3) for (let dx = -9; dx <= 9; dx += 3) {
+      for (let dy = -9; dy <= 9; dy += 2) for (let dx = -9; dx <= 9; dx += 2) {
         const px = x + dx, py = y + dy;
         const k = (py * width + px) * 4;
         const r = data[k], g = data[k+1], b = data[k+2];
