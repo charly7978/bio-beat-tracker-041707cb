@@ -353,7 +353,7 @@ public class NativeOpticalPlugin extends Plugin {
     @PluginMethod public void cancel(PluginCall call) {
         final Probe target;
         synchronized (guard) {
-            if (active == null || active.liveToken != null) { call.resolve(); return; }
+            if (active == null) { call.resolve(); return; }
             target = active;
             target.handler.post(() -> target.finish("cancelled"));
         }
