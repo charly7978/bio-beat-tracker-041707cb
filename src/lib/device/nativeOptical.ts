@@ -54,7 +54,7 @@ export interface NativeMotionBatch {
 }
 export interface NativeLensBatch { id:string; width:number; height:number; samples:Array<Record<string,unknown>> }
 export interface NativeLiveFrame {
-  sessionId:string; sequence:number; elapsedMs:number; sensorNs:string; clock:string;
+  sessionId:string; sequence:number; elapsedMs:number; receivedElapsedMs?:number; sensorNs:string; clock:string;
   width:number;height:number;yuv:string;cameraId:string;physicalId?:string;revision:number;
   auxiliary?:Array<Record<string,unknown>>;
   lensSamples?:NativeLensBatch[];
@@ -62,10 +62,15 @@ export interface NativeLiveFrame {
   torchEvidence?:{source:string;ageMs?:number;mode?:number;state?:number;confirmed:boolean};
   metadata?:Record<string,unknown>;
 }
+export interface NativeLiveStatus {
+  elapsedMs:number;
+  lenses:LiveLensStatus[];
+  torchEvidence?:NativeLiveFrame['torchEvidence'];
+}
 interface NativeOpticalPlugin {
   startLive(options:{sessionId:string;cameraId:string;torch:boolean;physicalIds?:string[];additionalCameraIds?:string[]}):Promise<{sessionId:string;cameraId:string}>;
   liveClock():Promise<{elapsedMs:number}>;
-  liveStatus(options:{sessionId:string}):Promise<{lenses:Array<{physicalId:string;frames:number;fps:number;gaps:number;ageMs?:number;physicalEvidence?:boolean}>}>;
+  liveStatus(options:{sessionId:string}):Promise<NativeLiveStatus>;
   readLive(options:{sessionId:string;afterSequence:number}):Promise<{frame?:NativeLiveFrame;elapsedMs:number}>;
   stopLive(options:{sessionId:string}):Promise<void>;
   setLiveLock(options:{sessionId:string;lock:boolean}):Promise<void>;
@@ -142,7 +147,9 @@ export function qualifiedConcurrentStreams(required:readonly string[],before:rea
   if(!required.length||new Set(required).size!==required.length)return false;
   return required.every(id=>{
     const a=before.find(s=>s.physicalId===id),b=after.find(s=>s.physicalId===id);
-    return !!a&&!!b&&Number.isFinite(b.ageMs)&&b.ageMs!>=0&&b.ageMs!<=200&&
+    return !!a&&!!b&&before.filter(x=>x.physicalId===id).length===1&&after.filter(x=>x.physicalId===id).length===1&&
+      Number.isSafeInteger(a.frames)&&a.frames>=0&&Number.isSafeInteger(b.frames)&&
+      Number.isFinite(b.ageMs)&&b.ageMs!>=0&&b.ageMs!<=200&&
       Number.isFinite(b.fps)&&b.fps>=8&&b.frames-a.frames>=3&&
       (!explicit.includes(id)||b.physicalEvidence===true);
   });
@@ -165,30 +172,70 @@ export interface ConcurrentOpticalPlan {
   requiredIds:string[];
 }
 
-/** Enumerate across all flash-capable primary cameras, then rank globally.
- * A logical camera's own physical members are never opened as extra devices.
- * Cardinality is only a trial priority, never evidence of actual concurrency.
+/**
+ * Independent devices come from getConcurrentCameraIds. Physical outputs are
+ * streams of a single logical device and do not need to appear in those sets.
+ * Keep the largest group, alternatives with the primary lens, and a bare
+ * rear camera. Never materialize the powerset of the phone's lenses.
  */
-export function concurrentOpticalPlans(cameras:readonly NativeCamera[]):ConcurrentOpticalPlan[] {
-  const unique=[...new Map(cameras.map(c=>[c.id,c])).values()];
+export function concurrentOpticalPlans(
+  cameras:readonly NativeCamera[],
+  concurrentCameraSets?:readonly (readonly string[])[],
+):ConcurrentOpticalPlan[] {
+  const inventory=new Map(cameras.filter(c=>!!c.id).map(c=>[c.id,c]));
+  const unique=[...inventory.values()];
   const focal=(c:NativeCamera)=>Math.max(0,...(c.focalLengths??[]));
+  const aliases=(c:NativeCamera)=>[c.id,...(c.physicalIds??[]),...(c.physicalCameras??[]).map(p=>p.id)];
   const rear=unique.filter(c=>c.facing===1&&c.flash).sort((a,b)=>
-    (b.physicalIds?.length??0)-(a.physicalIds?.length??0)||focal(b)-focal(a));
-  const plans:ConcurrentOpticalPlan[]=[];
+    (b.physicalIds?.length??0)-(a.physicalIds?.length??0)||Number(b.fixed30)-Number(a.fixed30)||focal(b)-focal(a));
+  const plans=new Map<string,ConcurrentOpticalPlan>();
   for(const candidate of rear){
-    const group=(candidate.physicalCameras??[])
-      .filter((p):p is NativeCamera=>!('unavailable' in p))
-      .sort((a,b)=>focal(b)-focal(a)).map(p=>p.id);
-    const excluded=new Set([candidate.id,...(candidate.physicalIds??[]),...group]);
-    const extras=unique.filter(c=>!excluded.has(c.id)&&!c.physicalIds?.length&&
-      (c.facing===1||c.facing===0)).map(c=>c.id);
-    for(const physicalIds of physicalCameraPlans(group))
-      for(const additionalIds of additionalCameraPlans(extras))
-        plans.push({cameraId:candidate.id,physicalIds,additionalIds,
-          requiredIds:[...(physicalIds??[candidate.id]),...additionalIds]});
+    const group=[...new Set((candidate.physicalCameras??[])
+      .filter((p):p is NativeCamera=>!('unavailable' in p)&&!!p.id&&
+        (!candidate.physicalIds||candidate.physicalIds.includes(p.id)))
+      .sort((a,b)=>Number(b.flash)-Number(a.flash)||Number(b.fixed30)-Number(a.fixed30)||focal(b)-focal(a))
+      .map(p=>p.id))];
+    const add=(physicalIds:string[]|undefined,additionalIds:string[]=[])=>{
+      const key=JSON.stringify([candidate.id,physicalIds,additionalIds]);
+      plans.set(key,{cameraId:candidate.id,physicalIds,additionalIds,
+        requiredIds:[...(physicalIds??[candidate.id]),...additionalIds]});
+    };
+    // A caller without capability metadata can still request a candidate
+    // ordering. CameraView always passes the actual sets, including [].
+    const sets=concurrentCameraSets??[[candidate.id,...unique.filter(c=>!c.physicalIds?.length).map(c=>c.id)]];
+    for(const set of sets){
+      if(!set.includes(candidate.id))continue;
+      const used=new Set(aliases(candidate));
+      const extras:string[]=[];
+      for(const id of set){
+        const extra=inventory.get(id);
+        if(!extra||extra.listed===false||(extra.facing!==0&&extra.facing!==1))continue;
+        const ids=aliases(extra);
+        if(ids.some(x=>used.has(x)))continue;
+        ids.forEach(x=>used.add(x));
+        extras.push(id);
+      }
+      if(!extras.length)continue;
+      extras.sort();
+      if(group.length>=2)add(group,extras);
+      add(undefined,extras);
+    }
+    if(group.length>=2)add(group);
+    if(group.length>2)for(const other of group.slice(1))add([group[0],other]);
+    add(undefined);
   }
-  return plans.sort((a,b)=>b.requiredIds.length-a.requiredIds.length||
+  return [...plans.values()].sort((a,b)=>b.requiredIds.length-a.requiredIds.length||
     (b.physicalIds?.length??0)-(a.physicalIds?.length??0));
+}
+
+/** FLASH_MODE_TORCH and FLASH_STATE_FIRED are CaptureResult values, not requests.
+ * Charge the bridge and any subsequent display delay to the age of the result. */
+export function nativeTorchConfirmed(
+  evidence:NativeLiveFrame['torchEvidence'], elapsedSinceReportMs:number,
+):boolean {
+  return evidence?.confirmed===true&&evidence.mode===2&&evidence.state===3&&
+    typeof evidence.ageMs==='number'&&evidence.ageMs>=0&&Number.isFinite(elapsedSinceReportMs)&&
+    elapsedSinceReportMs>=0&&evidence.ageMs+elapsedSinceReportMs<=200;
 }
 
 export type OpticalLiveStatus = {
@@ -211,4 +258,15 @@ export function currentOpticalStreams(required:readonly string[],before:readonly
     const fps=(b.frames-a.frames)*1000/elapsedMs;
     return Number.isFinite(fps)&&fps>=8&&fps<=240?[{id,fps}]:[];
   });
+}
+
+/** Measure both endpoints on Android's elapsed clock. A delayed bridge reply
+ * is not a new set of frames, even if status was fresh on the native thread. */
+export function observedCameraStreams(
+  plan:ConcurrentOpticalPlan, before:NativeLiveStatus, after:NativeLiveStatus, transportMs:number,
+) {
+  if(!Number.isFinite(transportMs)||transportMs<0||transportMs>200)return [];
+  return currentOpticalStreams(plan.requiredIds,before.lenses,
+    after.lenses.map(lens=>({...lens,ageMs:lens.ageMs!=null&&lens.ageMs>=0?lens.ageMs+transportMs:undefined})),
+    after.elapsedMs-before.elapsedMs,plan.physicalIds);
 }

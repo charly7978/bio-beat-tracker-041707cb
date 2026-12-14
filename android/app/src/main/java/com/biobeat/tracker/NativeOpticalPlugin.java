@@ -135,7 +135,7 @@ public class NativeOpticalPlugin extends Plugin {
             SensorManager sm = (SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
             JSArray sensors = new JSArray();
             for (int type : AUX_TYPES) {
-                Sensor s = sm.getDefaultSensor(type);
+                Sensor s = sm == null ? null : sm.getDefaultSensor(type);
                 if (s != null) sensors.put(new JSObject().put("type", type).put("name", s.getName()).put("minDelayUs", s.getMinDelay()));
             }
             call.resolve(new JSObject().put("model", Build.MODEL).put("cameras", entries)
@@ -229,18 +229,23 @@ public class NativeOpticalPlugin extends Plugin {
                 call.reject("Captura Camera2 no vigente."); return;
             }
             Probe p = active;
-            p.handler.post(() -> {
+            boolean enqueued = p.handler.post(() -> {
+                if (p.done) { call.reject("Captura Camera2 finalizada."); return; }
+                long now = SystemClock.elapsedRealtimeNanos();
                 JSArray streams = new JSArray();
                 for (LensCapture lens : p.lenses) {
+                    if (lens.disabled) continue;
                     double fps = lens.count > 1 && lens.lastTimestamp > lens.firstTimestamp
                         ? (lens.count - 1) * 1e9 / (lens.lastTimestamp - lens.firstTimestamp) : 0;
                     streams.put(new JSObject().put("physicalId", lens.physicalId == null ? lens.ownerId : lens.physicalId)
                         .put("frames", lens.count).put("fps", fps).put("gaps", lens.gaps)
-                        .put("ageMs",lens.lastReceivedNs>0?(SystemClock.elapsedRealtimeNanos()-lens.lastReceivedNs)/1e6:null)
-                        .put("physicalEvidence",lens.physicalId==null||p.observedPhysicalIds.contains(lens.physicalId)));
+                        .put("ageMs",lens.lastReceivedNs>0?(now-lens.lastReceivedNs)/1e6:null)
+                        .put("physicalEvidence",lens.physicalId!=null && lens.hasCurrentIdentity(now)));
                 }
-                call.resolve(new JSObject().put("lenses", streams));
+                call.resolve(new JSObject().put("lenses", streams).put("elapsedMs",now/1e6)
+                    .put("torchEvidence",p.torchEvidence(now)));
             });
+            if (!enqueued) call.reject("Captura Camera2 finalizada.");
         }
     }
 
@@ -286,7 +291,8 @@ public class NativeOpticalPlugin extends Plugin {
         boolean torch = Boolean.TRUE.equals(call.getBoolean("torch", false));
         try {
             CameraManager cm = cameras();
-            if (!candidateIds(cm).contains(id)) { call.reject("ID no cualificado para esta familia de dispositivos."); return; }
+            Set<String> available = candidateIds(cm);
+            if (!available.contains(id)) { call.reject("ID no cualificado para esta familia de dispositivos."); return; }
             CameraCharacteristics c = cm.getCameraCharacteristics(id);
             List<String> ids = new ArrayList<>();
             if (requestedIds != null) {
@@ -309,20 +315,29 @@ public class NativeOpticalPlugin extends Plugin {
                 if (size == null) { call.reject("No hay salida YUV compatible para la lente "+lensId); return; }
                 lenses.add(new LensCapture(lensId, selected, size, id));
             }
-            if (additionalIds != null) {
+            if (additionalIds != null && additionalIds.length() > 0) {
+                if (Build.VERSION.SDK_INT < 30) { call.reject("Camera2 no declara grupos concurrentes."); return; }
+                Set<String> devices = new HashSet<>();
+                devices.add(id);
                 Set<String> used = new HashSet<>();
                 used.add(id);
-                if(Build.VERSION.SDK_INT>=28)used.addAll(c.getPhysicalCameraIds());
-                for (LensCapture lens:lenses) if(lens.physicalId!=null)used.add(lens.physicalId);
+                used.addAll(c.getPhysicalCameraIds());
                 for (int i=0;i<additionalIds.length();i++) {
                     String extra=additionalIds.getString(i);
-                    if(!candidateIds(cm).contains(extra)||!used.add(extra))throw new IllegalArgumentException("Cámara adicional inválida o duplicada");
+                    if(!available.contains(extra)||!used.add(extra))throw new IllegalArgumentException("Cámara adicional inválida o duplicada");
                     CameraCharacteristics ec=cm.getCameraCharacteristics(extra);
-                    if(Build.VERSION.SDK_INT>=28&&!ec.getPhysicalCameraIds().isEmpty())throw new IllegalArgumentException("No duplicar cámaras lógicas");
+                    // A second logical device can be independent, e.g. a front camera.
+                    // Never request a member of another device a second time.
+                    if(!Collections.disjoint(used,ec.getPhysicalCameraIds()))throw new IllegalArgumentException("Las cámaras comparten una lente física");
+                    used.addAll(ec.getPhysicalCameraIds());
+                    devices.add(extra);
                     Size es=chooseSize(ec);
                     if(es==null)throw new IllegalArgumentException("Sin YUV en "+extra);
                     lenses.add(new LensCapture(null,ec,es,extra));
                 }
+                boolean declared=false;
+                for (Set<String> set:cm.getConcurrentCameraIds()) if(set.containsAll(devices)){declared=true;break;}
+                if (!declared) { call.reject("Combinación no declarada por Camera2."); return; }
             }
             if (torch && !Boolean.TRUE.equals(c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) {
                 call.reject("La cámara seleccionada no dispone de flash."); return;
@@ -491,6 +506,36 @@ public class NativeOpticalPlugin extends Plugin {
         synchronized (guard) { if (active != null) { Probe p = active; p.handler.post(() -> p.finish(reason)); } }
     }
 
+    // A physical ID seen once is not proof that an output is still delivering
+    // its own frames. Keep timestamps only. Camera2 can deliver metadata before
+    // or after ImageReader, and two lenses can share a sensor timestamp.
+    static final class ImageEvidence {
+        static final long MAX_AGE_NS = 200_000_000L;
+        private final long[] sensor = new long[32];
+        private final long[] arrival = new long[sensor.length];
+        private int next;
+
+        void record(long timestamp, long receivedNs) {
+            sensor[next] = timestamp;
+            arrival[next] = receivedNs;
+            next = (next + 1) % sensor.length;
+        }
+
+        static boolean fresh(long timestamp, long now) {
+            return timestamp > 0 && now >= timestamp && now - timestamp <= MAX_AGE_NS;
+        }
+
+        boolean matched(long now, boolean realtime, Map<Long, ?> metadata) {
+            for (int i = 1; i <= sensor.length; i++) {
+                int index = (next + sensor.length - i) % sensor.length;
+                if (!fresh(arrival[index], now)) break;
+                long ts = sensor[index];
+                if (ts > 0 && (!realtime || fresh(ts, now)) && metadata.containsKey(ts)) return true;
+            }
+            return false;
+        }
+    }
+
     // One per-stream buffer and metadata index; the same implementation is used
     // for single, dual and triple configurations. No additional DSP or raw image retention.
     private static final class LensCapture {
@@ -499,11 +544,19 @@ public class NativeOpticalPlugin extends Plugin {
         final Size size;
         final JSArray frames = new JSArray();
         final Map<Long,JSObject> metadata = new LinkedHashMap<>();
+        final ImageEvidence evidence = new ImageEvidence();
+        final boolean realtime;
+        boolean disabled;
         ImageReader reader;
         long firstTimestamp,lastTimestamp,lastReceivedNs;
         int count,gaps,results,confirmedResults;
         LensCapture(String physicalId,CameraCharacteristics c,Size size,String ownerId){
             this.physicalId=physicalId;this.ownerId=ownerId;this.characteristics=c;this.size=size;
+            Integer source=c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
+            realtime=source!=null && source==CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME;
+        }
+        boolean hasCurrentIdentity(long now){
+            return !disabled && (physicalId==null || evidence.matched(now,realtime,metadata));
         }
         void observeResult(CaptureResult result){
             results++;
@@ -537,9 +590,10 @@ public class NativeOpticalPlugin extends Plugin {
             if(y==null||u==null||v==null)return;
             if(count==0)firstTimestamp=ts;else if(ts-lastTimestamp>100_000_000L)gaps++;
             lastTimestamp=ts;lastReceivedNs=SystemClock.elapsedRealtimeNanos();count++;
+            if(physicalId!=null)evidence.record(ts,lastReceivedNs);
             if(frames.length()>=MAX_FRAMES)frames.remove(0);
             frames.put(new JSObject().put("timestampNs",Long.toString(ts))
-                .put("receivedElapsedNs",Long.toString(SystemClock.elapsedRealtimeNanos()))
+                .put("receivedElapsedNs",Long.toString(lastReceivedNs))
                 .put("y",y[0]).put("u",u[0]).put("v",v[0])
                 .put("yNearBlackFraction",y[1]).put("yNearWhiteFraction",y[2]));
         }
@@ -563,12 +617,37 @@ public class NativeOpticalPlugin extends Plugin {
 
     private static double[] planeStats(Image.Plane plane,int width,int height,int stride){
         ByteBuffer buf=plane.getBuffer();int base=buf.position(),n=0,low=0,high=0;long sum=0;
+        int rowStride=plane.getRowStride(),pixelStride=plane.getPixelStride();
         for(int y=0;y<height;y+=stride)for(int x=0;x<width;x+=stride){
-            int index=base+y*plane.getRowStride()+x*plane.getPixelStride();
+            int index=base+y*rowStride+x*pixelStride;
             if(index<base||index>=buf.limit())continue;
             int value=buf.get(index)&255;sum+=value;n++;if(value<=16)low++;if(value>=235)high++;
         }
         return n>0?new double[]{(double)sum/n,(double)low/n,(double)high/n}:null;
+    }
+
+    // Preserve plane padding and interleaved chroma. The common 1:1 Y plane
+    // goes through a bulk copy instead of 76,800 individual buffer lookups.
+    static boolean copyPlane(ByteBuffer source, int rowStride, int pixelStride, int sw, int sh,
+                             byte[] out, int offset, int w, int h) {
+        if (sw <= 0 || sh <= 0 || w <= 0 || h <= 0 || rowStride <= 0 || pixelStride <= 0 ||
+            offset < 0 || offset + (long) w * h > out.length) return false;
+        ByteBuffer buffer=source.duplicate();
+        int base=buffer.position();
+        if (base + (long)(sh-1)*rowStride + (long)(sw-1)*pixelStride >= buffer.limit()) return false;
+        if (pixelStride == 1 && sw == w && sh == h) {
+            if(rowStride==w) buffer.get(out,offset,w*h);
+            else for(int y=0;y<h;y++) {
+                buffer.position(base+y*rowStride);
+                buffer.get(out,offset+y*w,w);
+            }
+        } else {
+            for(int y=0;y<h;y++) {
+                int row=base+(y*sh/h)*rowStride;
+                for(int x=0;x<w;x++) out[offset++]=buffer.get(row+(x*sw/w)*pixelStride);
+            }
+        }
+        return true;
     }
 
     private static byte[] packYuv(Image image,int width,int height) {
@@ -578,15 +657,11 @@ public class NativeOpticalPlugin extends Plugin {
         int offset=0;
         for(int i=0;i<3;i++){
             Image.Plane plane=planes[i]; ByteBuffer buffer=plane.getBuffer();
-            int base=buffer.position(), w=i==0?width:width/2, h=i==0?height:height/2;
+            int w=i==0?width:width/2, h=i==0?height:height/2;
             int sw=i==0?image.getWidth():(image.getWidth()+1)/2;
             int sh=i==0?image.getHeight():(image.getHeight()+1)/2;
-            for(int y=0;y<h;y++) for(int x=0;x<w;x++){
-                int sx=Math.min(sw-1,x*sw/w),sy=Math.min(sh-1,y*sh/h);
-                int at=base+sy*plane.getRowStride()+sx*plane.getPixelStride();
-                if(at<base||at>=buffer.limit())return null;
-                out[offset++]=buffer.get(at);
-            }
+            if(!copyPlane(buffer,plane.getRowStride(),plane.getPixelStride(),sw,sh,out,offset,w,h))return null;
+            offset+=w*h;
         }
         return out;
     }
@@ -610,7 +685,7 @@ public class NativeOpticalPlugin extends Plugin {
         final Set<String> pendingExtra=new HashSet<>();
         int configuredExtras;
         boolean mainClosed;
-        volatile boolean frameRequested=true;
+        volatile boolean frameRequested;
         CaptureRequest.Builder request;
         volatile boolean done;
         boolean requestedLock,opening;
@@ -619,7 +694,8 @@ public class NativeOpticalPlugin extends Plugin {
         boolean liveResolved, contactLock;
         long liveSensorAnchor, liveElapsedAnchor;
         int liveRevision;
-        long logicalFlashObservedNs;
+        long logicalFlashObservedNs, logicalFlashSensorNs;
+        final boolean logicalRealtime;
         Integer logicalFlashMode, logicalFlashState;
         boolean matchesLive(String token) { return liveToken != null && liveToken.equals(token); }
 
@@ -637,19 +713,27 @@ public class NativeOpticalPlugin extends Plugin {
             }
         }
 
+        JSObject torchEvidence(long now) {
+            boolean fresh=ImageEvidence.fresh(logicalFlashObservedNs,now);
+            return new JSObject().put("source","logical-capture-result")
+                .put("ageMs",fresh?(now-logicalFlashObservedNs)/1e6:null)
+                .put("mode",logicalFlashMode).put("state",logicalFlashState)
+                .put("confirmed",fresh && logicalFlashMode!=null && logicalFlashMode==CaptureResult.FLASH_MODE_TORCH
+                    && logicalFlashState!=null && logicalFlashState==CaptureResult.FLASH_STATE_FIRED);
+        }
+
         void publishLive(Image image, LensCapture lens) {
             if(!frameRequested)return;
             long sensor = image.getTimestamp(), received = SystemClock.elapsedRealtimeNanos();
-            if(sensor <= 0) return;
+            if(sensor <= 0 || !lens.hasCurrentIdentity(received)) return;
             if(liveSensorAnchor == 0) {liveSensorAnchor=sensor; liveElapsedAnchor=received;}
-            Integer source=lens.characteristics.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
-            boolean realtime=source!=null && source==CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME;
-            long mapped=realtime?sensor:liveElapsedAnchor+(sensor-liveSensorAnchor);
+            long mapped=lens.realtime?sensor:liveElapsedAnchor+(sensor-liveSensorAnchor);
             if(mapped > received+20_000_000L || received-mapped > 500_000_000L) return;
+            frameRequested=false;
             byte[] packed=packYuv(image,320,240);
             if(packed==null) return;
             JSArray auxiliary=new JSArray();
-            for(LensCapture other:lenses) if(other!=lens && other.frames.length()>0) {
+            for(LensCapture other:lenses) if(other!=lens && other.hasCurrentIdentity(received) && other.frames.length()>0) {
                 JSONObject latest=other.frames.optJSONObject(other.frames.length()-1);
                 if(latest!=null) {
                     try {
@@ -663,6 +747,7 @@ public class NativeOpticalPlugin extends Plugin {
             // used only for freshness, never as proof of cross-sensor phase.
             JSArray lensSamples=new JSArray();
             for(LensCapture stream:lenses){
+                if(!stream.hasCurrentIdentity(received))continue;
                 JSArray batch=new JSArray();
                 for(int i=Math.max(0,stream.frames.length()-12);i<stream.frames.length();i++){
                     JSONObject sample=stream.frames.optJSONObject(i);
@@ -677,20 +762,12 @@ public class NativeOpticalPlugin extends Plugin {
                     .put("width",stream.size.getWidth()).put("height",stream.size.getHeight())
                     .put("samples",batch));
             }
-            long flashAge=received-logicalFlashObservedNs;
-            boolean flashFresh=logicalFlashObservedNs>0 && flashAge>=0 && flashAge<=200_000_000L;
-            JSObject torchEvidence=new JSObject().put("source","logical-capture-result")
-                .put("ageMs",flashFresh?flashAge/1e6:null)
-                .put("mode",logicalFlashMode).put("state",logicalFlashState)
-                .put("confirmed",flashFresh && logicalFlashMode!=null && logicalFlashMode==CaptureResult.FLASH_MODE_TORCH
-                    && logicalFlashState!=null && logicalFlashState==CaptureResult.FLASH_STATE_FIRED);
-            frameRequested=false;
             latestLiveFrame=new JSObject().put("sessionId",liveToken).put("sequence",lens.count)
                 .put("sensorNs",Long.toString(sensor)).put("elapsedMs",mapped/1e6)
-                .put("clock",realtime?"sensor-realtime":"sensor-relative")
+                .put("receivedElapsedMs",received/1e6).put("clock",lens.realtime?"sensor-realtime":"sensor-relative")
                 .put("width",320).put("height",240).put("yuv",Base64.encodeToString(packed,Base64.NO_WRAP))
                 .put("cameraId",id).put("physicalId",lens.physicalId).put("revision",liveRevision)
-                .put("torchRequested",torch).put("torchEvidence",torchEvidence).put("metadata",lens.metadata.get(sensor))
+                .put("torchRequested",torch).put("torchEvidence",torchEvidence(received)).put("metadata",lens.metadata.get(sensor))
                 .put("auxiliary",auxiliary).put("lensSamples",lensSamples);
         }
         long started;
@@ -704,8 +781,10 @@ public class NativeOpticalPlugin extends Plugin {
         };
         Probe(PluginCall call,CameraManager cm,String id,CameraCharacteristics c,List<LensCapture> lenses,boolean torch,String liveToken){
             this.call=call;this.cm=cm;this.id=id;this.characteristics=c;this.lenses=lenses;this.torch=torch;this.liveToken=liveToken;
+            Integer source=c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
+            logicalRealtime=source!=null && source==CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME;
             boolean fixed=fixed30(c);
-            for(LensCapture lens:lenses)fixed=fixed&&fixed30(lens.characteristics);
+            for(LensCapture lens:lenses)if(id.equals(lens.ownerId))fixed=fixed&&fixed30(lens.characteristics);
             fixedFps=fixed;thread.start();handler=new Handler(thread.getLooper());
         }
         void begin(){
@@ -717,8 +796,13 @@ public class NativeOpticalPlugin extends Plugin {
                         lens.reader=ImageReader.newInstance(lens.size.getWidth(),lens.size.getHeight(),ImageFormat.YUV_420_888,3);
                         lens.reader.setOnImageAvailableListener(source->{
                             if(done)return;
-                            try(Image image=source.acquireLatestImage()){if(image!=null&&!done){int before=lens.count;lens.observeImage(image);if(liveToken!=null&&lens==lenses.get(0)&&lens.count>before)publishLive(image,lens);}}
-                            catch(Exception e){if(!done)finish("image_error");}
+                            try(Image image=source.acquireLatestImage()){if(image!=null&&!done&&!lens.disabled){int before=lens.count;lens.observeImage(image);if(liveToken!=null&&lens==lenses.get(0)&&lens.count>before)publishLive(image,lens);}}
+                            catch(Exception e){
+                                if(done || lens.disabled)return;
+                                CameraDevice extra=extraDevices.get(lens.ownerId);
+                                if(extra!=null)auxiliaryFailed(lens.ownerId,extra,"extra_image_error");
+                                else finish("image_error");
+                            }
                         },handler);
                     }
                     if(liveToken==null) for(int type:registerAuxiliarySensors(sm,this,handler)){
@@ -737,6 +821,17 @@ public class NativeOpticalPlugin extends Plugin {
                 }catch(Exception e){opening=false;finish("open_failed");}
             });
         }
+        // After startup a lost independent camera must not stop the rear PPG.
+        // Keep device ownership until onClosed so a retry cannot race the HAL.
+        void auxiliaryFailed(String extra, CameraDevice cam, String reason) {
+            pendingExtra.remove(extra);
+            extraDevices.put(extra, cam);
+            for (LensCapture lens : lenses) if (extra.equals(lens.ownerId)) lens.disabled = true;
+            CameraCaptureSession failed = extraSessions.remove(extra);
+            if (failed != null) failed.close();
+            cam.close();
+            if (!liveResolved) finish(reason);
+        }
         void openExtras(){
             for(LensCapture lens:lenses)if(!id.equals(lens.ownerId)&&!extraDevices.containsKey(lens.ownerId)){
                 final String extra=lens.ownerId;
@@ -748,10 +843,10 @@ public class NativeOpticalPlugin extends Plugin {
                             if(done){cam.close();return;}openExtras();
                         }
                         @Override public void onDisconnected(CameraDevice cam){
-                            pendingExtra.remove(extra);extraDevices.put(extra,cam);cam.close();finish("extra_disconnected_"+extra);
+                            auxiliaryFailed(extra,cam,"extra_disconnected_"+extra);
                         }
                         @Override public void onError(CameraDevice cam,int error){
-                            pendingExtra.remove(extra);extraDevices.put(extra,cam);cam.close();finish("extra_error_"+extra+"_"+error);
+                            auxiliaryFailed(extra,cam,"extra_error_"+extra+"_"+error);
                         }
                         @Override public void onClosed(CameraDevice cam){
                             extraDevices.remove(extra);pendingExtra.remove(extra);if(done)maybeRelease();
@@ -840,15 +935,21 @@ public class NativeOpticalPlugin extends Plugin {
         final CameraCaptureSession.CaptureCallback captureCallback=new CameraCaptureSession.CaptureCallback(){
             @Override public void onCaptureCompleted(CameraCaptureSession s,CaptureRequest r,TotalCaptureResult result){
                 if(done)return;
-                logicalFlashMode=result.get(CaptureResult.FLASH_MODE);
-                logicalFlashState=result.get(CaptureResult.FLASH_STATE);
-                logicalFlashObservedNs=SystemClock.elapsedRealtimeNanos();
+                Long timestamp=result.get(CaptureResult.SENSOR_TIMESTAMP);
+                if(timestamp!=null && timestamp>logicalFlashSensorNs) {
+                    logicalFlashSensorNs=timestamp;
+                    logicalFlashMode=result.get(CaptureResult.FLASH_MODE);
+                    logicalFlashState=result.get(CaptureResult.FLASH_STATE);
+                    logicalFlashObservedNs=logicalRealtime?timestamp:SystemClock.elapsedRealtimeNanos();
+                }
                 boolean converged=true;
                 for(LensCapture lens:lenses){
                     if(!id.equals(lens.ownerId))continue;
                     CaptureResult observed=result;
                     if(lens.physicalId!=null&&Build.VERSION.SDK_INT>=28){
-                        observed=result.getPhysicalCameraResults().get(lens.physicalId);
+                        observed=Build.VERSION.SDK_INT>=31
+                            ?result.getPhysicalCameraTotalResults().get(lens.physicalId)
+                            :result.getPhysicalCameraResults().get(lens.physicalId);
                         if(observed!=null)observedPhysicalIds.add(lens.physicalId);
                     }else if(Build.VERSION.SDK_INT>=29){
                         String activeId=result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);

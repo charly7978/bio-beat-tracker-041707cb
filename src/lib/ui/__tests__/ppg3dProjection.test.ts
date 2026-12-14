@@ -489,8 +489,13 @@ describe('visor de captura frontal', () => {
       const scene = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.78 });
       expect(scene.view.target).toEqual({ u: 0.5, v: 0.5 });
       expect(scene.view.ghost).toEqual({ u: 0.72, v: 0.18 });
-      expect(scene.view.correction).toEqual({ u: -0.22, v: 0.32 });
-      expect(scene.view.phase).toBe('ALIGN');
+      // Con sellado y pulsatilidad suficientes no se persigue la diana.
+      expect(scene.view.correction).toEqual({ u: 0, v: 0 });
+      expect(scene.view.phase).toBe('SETTLING');
+      state.props.diagnostics!.placementEvidence!.seal = 0.28;
+      const partial = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.78 });
+      expect(partial.view.correction).toEqual({ u: -0.22, v: 0.32 });
+      expect(partial.view.phase).toBe('ALIGN');
     });
 
     it('muestra la espera de cámara antes de recibir vídeo, salvo si la fila de estado ya es visible', () => {

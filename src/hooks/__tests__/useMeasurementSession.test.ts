@@ -14,6 +14,7 @@ function mountSession() {
   vi.spyOn(performance, 'now').mockImplementation(() => clock);
   const vitals = createDefaultVitalSignsResult();
   vitals.heartRate.value = 72;
+  vitals.heartRate.status = 'VALID';
   const stopTrack = vi.fn();
   const stopFrameLoop = vi.fn();
   const stopProcessing = vi.fn();
@@ -36,17 +37,18 @@ function mountSession() {
   const root = createRoot(document.createElement('div'));
   act(() => root.render(createElement(Harness)));
   act(() => session.startMonitoring());
+  inputs.totalBeatsRef.current = 12;
   act(() => session.setCameraStream({ getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream));
   function emit(end: number, overrides: Partial<ProcessedSignal> = {}) {
     for (; clock <= end; clock += 40) {
       const signal = {
         timestamp: clock, rawValue: .1, filteredValue: .1, quality: 80, fingerDetected: true,
         contactState: 'STABLE_CONTACT', roi: { x: 0, y: 0, width: 10, height: 10 },
-        diagnostics: { cardiacMode: { proven: true }, sqm: { periodicity: .85, motionScore: .01 },
+        diagnostics: { cardiacMode: { proven: true }, continuity: { epoch: 1, valid: true }, sqm: { sqi: 80, periodicity: .85, motionScore: .01 },
           placementEvidence: { seal: .95, pulsatility: .4, pressureScore: .5, pressure: 'IDEAL' } },
         ...overrides,
       } as ProcessedSignal;
-      session.observeCopilotSignal(signal);
+      session.observeCopilotSignal(signal, signal.contactState === 'STABLE_CONTACT');
     }
   }
   return { root, emit, get session() { return session; }, get renders() { return renders; },
@@ -90,4 +92,16 @@ describe('sesión conectada al copiloto', () => {
       expect(vi.getTimerCount()).toBe(0);
     } finally { act(() => h.root.unmount()); }
   });
+});
+
+it('detener sin señal útil no guarda un pulso anterior ni lo acredita al resumen', async () => {
+  const h = mountSession();
+  try {
+    act(() => h.emit(5000, { contactState: 'NO_CONTACT', fingerDetected: false }));
+    await act(async () => h.session.finalizeMeasurement());
+    expect(h.session.showResults).toBe(true);
+    expect(h.session.measurementSummary?.usefulMs).toBe(0);
+    expect(h.saveMeasurement).not.toHaveBeenCalled();
+    expect(h.stopTrack).toHaveBeenCalledTimes(1);
+  } finally { act(() => h.root.unmount()); }
 });

@@ -39,3 +39,9 @@ describe('Global ranking without physical aliases',()=>{
     expect(plans.every(p=>!p.requiredIds.includes('5')&&new Set(p.requiredIds).size===p.requiredIds.length)).toBe(true);
   });
 });
+
+it('limita aperturas independientes a conjuntos declarados y conserva la principal',()=>{
+ const cameras=Array.from({length:32},(_,i)=>({id:String(i),flash:i===0,facing:i===0?1:0,raw:false,manualSensor:false,fixed30:true}));
+ expect(concurrentOpticalPlans(cameras,[]).map(p=>p.requiredIds)).toEqual([['0']]);
+ expect(concurrentOpticalPlans(cameras,[['0','3'],['1','2']]).map(p=>p.requiredIds)).toEqual([['0','3'],['0']]);
+});

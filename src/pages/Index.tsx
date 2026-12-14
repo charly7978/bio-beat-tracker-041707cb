@@ -252,8 +252,8 @@ const Index = () => {
     setSignalCallback((signal) => {
       // El grabador solo copia el cuadro; la medición sigue su camino intacta.
       recordFrame(signal, recorderVitalsRef.current.heartRate.value);
-      routeSignal(signal);
-      observeCopilotSignal(signal);
+      const verified = routeSignal(signal);
+      observeCopilotSignal(signal, verified);
       stabilizationListenerRef.current?.(signal);
     });
     return () => setSignalCallback(null);
@@ -423,8 +423,8 @@ const Index = () => {
       });
     } else {
       toast({
-        title: "✓ Rendimiento óptimo",
-        description: `Muestreo completo restaurado.`,
+        title: "Muestreo restaurado",
+        description: `La cámara recuperó la frecuencia de muestreo.`,
         duration: 2500,
       });
     }
@@ -441,7 +441,7 @@ const Index = () => {
     const diagNow = getMonotonicNow();
     const diagCache = cameraDiagCacheRef.current;
     let cam = diagCache.value;
-    if (!diagCache.value || diagNow - diagCache.at >= 500) {
+    if (cameraRef.current?.isNativeAcquisition?.() || !diagCache.value || diagNow - diagCache.at >= 500) {
       cam = cameraRef.current?.getDiagnostics?.() as Record<string, unknown> | undefined;
       cameraDiagCacheRef.current = { at: diagNow, value: cam };
     }
@@ -488,6 +488,7 @@ const Index = () => {
         resetMeasurement();
         return;
       }
+      resetMeasurement();
       const titles: Record<string, string> = {
         permission_denied: "Permiso de cámara denegado",
         not_found: "No se encontró cámara trasera",
@@ -611,9 +612,9 @@ const Index = () => {
             <h1>Monitor óptico <span>de pulso</span></h1>
             <p className="welcome-description">Registrá la señal de tu pulso y explorá su forma en el monitor 3D.</p>
             <div className="welcome-steps">
-              <p><b>01</b><span>Sentate.</span></p>
-              <p><b>02</b><span>Asegurate de tener las manos limpias.</span></p>
-              <p><b>03</b><span>Apoyá el dedo cuando lo indique la ventana de cámara.</span></p>
+              <p><b>01</b><span>Sentate y apoyá la mano en una mesa.</span></p>
+              <p><b>02</b><span>Con las manos limpias, ubicá la cámara trasera junto al flash.</span></p>
+              <p><b>03</b><span>Al iniciar, cubrí la lente con la yema sin apretar. Si sentís calor, retirá el dedo.</span></p>
             </div>
             <button onClick={session.enterFullScreen} className="welcome-start">Abrir monitor <ScanLine size={18} aria-hidden="true" /></button>
             <p className="welcome-note">Estimaciones orientativas · Sin validación clínica</p>

@@ -172,20 +172,20 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   if (input.wrongLensDark === true) {
     return {
       phase: 'SEARCH',
-      instruction: 'Lente equivocada',
-      detail: 'Deslizá el dedo hacia el flash.',
+      instruction: 'Falta luz',
+      detail: 'Revisá la lente junto al flash.',
     };
   }
 
   const { evidence, placementCorrection } = input;
   if (!evidence || (evidence.placement === 'NO_FINGER' && evidence.seal < COVER_MIN)) {
-    return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Cubrí el centro de la lente sin apretar.' };
+    return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Sobre la lente, suave.' };
   }
 
   // La causa técnica debe resolverse antes de sugerir una recolocación.
   const cause = evidence.etiology?.cause;
   if (cause === 'SATURATED' || cause === 'UNDEREXPOSED' || cause === 'LOW_FPS') {
-    return { phase: 'SETTLING', instruction: 'Ajustando captura…', detail: 'Mantené el dedo quieto.' };
+    return { phase: 'SETTLING', instruction: 'Ajustando captura…', detail: 'Dejá la mano apoyada.' };
   }
 
   // Prioridad clínica 1: colapso transmural por exceso de presión (aplastar la
@@ -194,7 +194,7 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
     return {
       phase: 'SETTLING',
       instruction: 'Aflojá un poco',
-      detail: 'Estás presionando demasiado la yema.',
+      detail: 'Dejá la yema sobre la lente.',
     };
   }
 
@@ -202,8 +202,8 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   if (evidence.etiology?.cause === 'MOTION') {
     return {
       phase: 'SETTLING',
-      instruction: 'Quedate quieto',
-      detail: 'Apoyá la mano para no mover el dedo.',
+      instruction: 'Apoyá la mano',
+      detail: 'Dejá que se estabilice la señal.',
     };
   }
 
@@ -221,7 +221,7 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   if (directionHint && directionAllowed) {
     return {
       phase: 'ALIGN',
-      instruction: 'Mové apenas el dedo',
+      instruction: 'Cubrí la lente',
       detail: `Hacia ${directionHint}.`,
       directionHint,
     };
@@ -231,15 +231,15 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   if (evidence.etiology?.cause === 'VASOCONSTRICTION') {
     return {
       phase: 'SETTLING',
-      instruction: 'Entibiando el dedo…',
-      detail: 'Mantené suave sin apretar.',
+      instruction: 'Pulso débil',
+      detail: 'Mantené el apoyo suave.',
     };
   }
   if (evidence.pressure === 'LIGHT' && fullSeal && evidence.pulsatility < 0.25) {
     return {
       phase: 'SETTLING',
       instruction: 'Apoyá apenas más firme',
-      detail: 'Sin aplastar el pulpejo.',
+      detail: 'Sin apretar la yema.',
     };
   }
 

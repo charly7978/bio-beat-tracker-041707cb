@@ -28,6 +28,12 @@ const P = VITAL_THRESHOLDS.PIXEL_ROI;
 const F = VITAL_THRESHOLDS.FINGER;
 /** Candidatos en orden de costo: reposo primero, desplazamientos menores después. */
 const MOTION_GRID_OFFSETS = [0, -1, 1, -2, 2] as const;
+const REGISTRATION_AXIS = 20;
+
+function isTissuePixel(red: number, green: number, blue: number): boolean {
+  return red - (green + blue) * 0.5 >= P.TISSUE_DOMINANCE_MIN &&
+    red >= P.TISSUE_RED_MIN && green >= P.TISSUE_GREEN_MIN;
+}
 
 export interface AdaptivePixelRoiFrame {
   spatialObservation: SpatialObservation;
@@ -266,6 +272,10 @@ export class AdaptivePixelRoi {
   private stride = 0;
   private gridW = 0;
   private gridH = 0;
+  private phaseX = 0;
+  private phaseY = 0;
+  private readonly registrationOffsets = new Int32Array(REGISTRATION_AXIS ** 2);
+  private readonly registrationValues = new Float32Array(REGISTRATION_AXIS ** 2);
   private frameNumber = 0;
   private lastTimestamp: number | null = null;
   private epoch = 1;
@@ -350,6 +360,7 @@ export class AdaptivePixelRoi {
     this.seen.fill(0);
     this.effectiveMask.fill(0);
     this.prevMask.fill(0);
+    this.phaseX = this.phaseY = 0;
     this.frameNumber = 0;
     this.previousObservablePixels = 0;
     this.previousRegionObservable.fill(0);
@@ -396,28 +407,22 @@ export class AdaptivePixelRoi {
     const startY = clamp(Math.floor(this.trackedY * height - scanSide / 2), 0, Math.max(0, height - scanSide));
     const endX = Math.min(width, startX + scanSide);
     const endY = Math.min(height, startY + scanSide);
-    const gx0 = Math.max(0, Math.ceil(startX / s));
-    const gy0 = Math.max(0, Math.ceil(startY / s));
-    const gx1 = Math.min(this.gridW - 1, Math.floor((endX - 1) / s));
-    const gy1 = Math.min(this.gridH - 1, Math.floor((endY - 1) / s));
-    this.effectiveMask.fill(0);
-    // Preparar la única máscara de tejido antes de transportar las muestras.
-    // El bucle DSP posterior consume exactamente esta máscara (no la recalcula).
-    for (let gy = gy0; gy <= gy1; gy++) {
-      const y = gy * s;
-      for (let gx = gx0; gx <= gx1; gx++) {
-        const x = gx * s;
-        const off = (y * width + x) * 4;
-        const r = data[off], g = data[off + 1], b = data[off + 2];
-        this.effectiveMask[gy * this.gridW + gx] =
-          r - (g + b) * 0.5 >= P.TISSUE_DOMINANCE_MIN &&
-          r >= P.TISSUE_RED_MIN && g >= P.TISSUE_GREEN_MIN ? 1 : 0;
-      }
-    }
-    const registration = this.estimateOpticalTranslation(data, width, gx0, gy0, gx1, gy1, s);
+    const registration = this.estimateOpticalTranslation(data, width, startX, startY, endX, endY, s);
     if (registration.dx !== 0 || registration.dy !== 0) {
-      this.shiftPreviousHistory(registration.dx, registration.dy);
+      // Coordenada real = celda * paso + fase. Sólo transportar la historia
+      // por celdas enteras; el resto se observa en los píxeles del cuadro
+      // actual. floor mantiene la fase en [0, paso) también al retroceder.
+      const x = this.phaseX + registration.dx, y = this.phaseY + registration.dy;
+      const cellsX = Math.floor(x / s), cellsY = Math.floor(y / s);
+      this.phaseX = x - cellsX * s;
+      this.phaseY = y - cellsY * s;
+      if (cellsX || cellsY) this.shiftPreviousHistory(cellsX, cellsY);
     }
+    const gx0 = Math.ceil((startX - this.phaseX) / s);
+    const gy0 = Math.ceil((startY - this.phaseY) / s);
+    const gx1 = Math.floor((endX - 1 - this.phaseX) / s);
+    const gy1 = Math.floor((endY - 1 - this.phaseY) / s);
+    this.effectiveMask.fill(0);
     this.regionCounts.fill(0);
     this.regionObservable.fill(0);
     this.regionBlueCounts.fill(0);
@@ -432,15 +437,16 @@ export class AdaptivePixelRoi {
     const matchedPrevious = [0, 0, 0];
 
     for (let gy = gy0; gy <= gy1; gy++) {
-      const y = gy * s;
+      const y = gy * s + this.phaseY;
       for (let gx = gx0; gx <= gx1; gx++) {
-        const x = gx * s;
+        const x = gx * s + this.phaseX;
         const i = (y * width + x) * 4;
         const r = data[i], g = data[i + 1], b = data[i + 2];
         const idx = gy * this.gridW + gx;
         sampled++;
         const dominance = r - (g + b) * 0.5;
-        const isTissue = this.effectiveMask[idx] !== 0;
+        const isTissue = isTissuePixel(r, g, b);
+        this.effectiveMask[idx] = isTissue ? 1 : 0;
         if (isTissue) {
           tissuePixels++;
           tissueRedSum += r;
@@ -545,7 +551,7 @@ export class AdaptivePixelRoi {
       continuityModel: { learnedPairs: this.transferModel.learnedPairs, selectedScore: null },
       regionAgreement: regionCount > 0 ? coherentRegions / regionCount : 0,
       registration: {
-        dxPx: registration.dx * s, dyPx: registration.dy * s,
+        dxPx: registration.dx, dyPx: registration.dy,
         correlation: registration.correlation,
         applied: registration.dx !== 0 || registration.dy !== 0,
       },
@@ -625,10 +631,7 @@ export class AdaptivePixelRoi {
         fullLumaSum += (r + g + b) / 3;
         const isUnderexposed = r <= P.UNDEREXPOSED_RED;
         if (isUnderexposed) fullDark++;
-        const isTissue =
-          r - (g + b) * 0.5 >= P.TISSUE_DOMINANCE_MIN &&
-          r >= P.TISSUE_RED_MIN &&
-          g >= P.TISSUE_GREEN_MIN;
+        const isTissue = isTissuePixel(r, g, b);
         if (isTissue) {
           qCounts[qIdx]++;
           fullTissueCount++;
@@ -734,63 +737,74 @@ export class AdaptivePixelRoi {
   }
 
   /**
-   * Único registro geométrico del ROI. Busca un desplazamiento corto sobre la
-   * textura óptica normalizada (Pearson), que tolera una variación común del
-   * brillo. Exige superioridad clara sobre el emparejamiento fijo.
-   * CardiacModeLockIn comprueba latidos; NO duplica este registro de píxeles.
+   * Pearson entre muestras previas válidas y los píxeles actuales en cada
+   * desplazamiento candidato. La misma lista de orígenes sirve para todos
+   * los candidatos y deja dos celdas de margen para no salir de la imagen.
    */
   private estimateOpticalTranslation(
     data: Uint8ClampedArray, width: number,
-    gx0: number, gy0: number, gx1: number, gy1: number, s: number,
+    startX: number, startY: number, endX: number, endY: number, s: number,
   ): { dx: number; dy: number; correlation: number } {
     const unchanged = { dx: 0, dy: 0, correlation: 0 };
     if (!this.hasPrevMask || this.frameNumber < 2) return unchanged;
-    let visible = 0;
-    for (let gy = gy0 + 1; gy < gy1; gy += 2)
-      for (let gx = gx0 + 1; gx < gx1; gx += 2)
-        if (this.effectiveMask[gy * this.gridW + gx]) visible++;
-    if (visible < 24) return unchanged;
+
+    const gx0 = Math.ceil((startX - this.phaseX) / s) + 2;
+    const gy0 = Math.ceil((startY - this.phaseY) / s) + 2;
+    const gx1 = Math.floor((endX - 1 - this.phaseX) / s) - 2;
+    const gy1 = Math.floor((endY - 1 - this.phaseY) / s) - 2;
+    const step = Math.max(2, Math.ceil(Math.max(gx1 - gx0 + 1, gy1 - gy0 + 1) / REGISTRATION_AXIS));
+    let visible = 0, sum = 0, sumSq = 0;
+    for (let gy = gy0; gy <= gy1; gy += step) {
+      const row = (gy * s + this.phaseY) * width;
+      for (let gx = gx0; gx <= gx1; gx += step) {
+        const old = gy * this.gridW + gx;
+        if (this.seen[old] !== this.frameNumber - 1) continue;
+        const b = 0.5 * (this.previousRed[old] + this.previousGreen[old]);
+        this.registrationOffsets[visible] = (row + gx * s + this.phaseX) * 4;
+        this.registrationValues[visible] = b;
+        visible++; sum += b; sumSq += b*b;
+      }
+    }
+    // Ningún subconjunto con el soporte mínimo puede tener varianza suficiente.
+    if (visible < 24 || sumSq - sum*sum/visible < 4 * 0.60 * visible) return unchanged;
 
     let first = -Infinity, second = -Infinity, zero = -Infinity, zeroCorrelation = 0;
     let bestDx = 0, bestDy = 0, bestCorrelation = 0;
-    for (const dy of MOTION_GRID_OFFSETS) {
-      for (const dx of MOTION_GRID_OFFSETS) {
-        let n = 0, aSum = 0, bSum = 0, aa = 0, bb = 0, ab = 0;
-        for (let gy = gy0 + 1; gy < gy1; gy += 2) {
-          const oldY = gy - dy;
-          if (oldY < 0 || oldY >= this.gridH) continue;
-          for (let gx = gx0 + 1; gx < gx1; gx += 2) {
-            const oldX = gx - dx;
-            if (oldX < 0 || oldX >= this.gridW) continue;
-            const idx = gy * this.gridW + gx;
-            const old = oldY * this.gridW + oldX;
-            if (!this.effectiveMask[idx] || !this.prevMask[old] ||
-                this.seen[old] !== this.frameNumber - 1) continue;
-            const off = (gy * s * width + gx * s) * 4;
-            const a = 0.5 * (data[off] + data[off + 1]);
-            const b = 0.5 * (this.previousRed[old] + this.previousGreen[old]);
+    // Primero el paso normal de la malla. En reposo basta una evaluación.
+    // Si no hay coincidencia inequívoca, comparar también 1 y 2 píxeles.
+    for (let pass = 0; pass < (s > 1 ? 2 : 1); pass++) {
+      const unit = pass === 0 ? s : 1;
+      for (const y of MOTION_GRID_OFFSETS) {
+        for (const x of MOTION_GRID_OFFSETS) {
+          const dx = x * unit, dy = y * unit;
+          if (pass && dx % s === 0 && dy % s === 0) continue;
+          const shift = (dy * width + dx) * 4;
+          let n = 0, aSum = 0, bSum = 0, aa = 0, bb = 0, ab = 0;
+          for (let i = 0; i < visible; i++) {
+            const off = this.registrationOffsets[i] + shift;
+            const r = data[off], g = data[off + 1];
+            if (r >= P.SATURATION_RED || g >= 255 || !isTissuePixel(r, g, data[off + 2])) continue;
+            const a = 0.5 * (r + g), b = this.registrationValues[i];
             n++; aSum += a; bSum += b; aa += a*a; bb += b*b; ab += a*b;
           }
+          if (n < 24 || n / visible < 0.60) continue;
+          const varA = aa - aSum*aSum/n, varB = bb - bSum*bSum/n;
+          if (varA / n < 4 || varB / n < 4) continue;
+          const corr = (ab - aSum*bSum/n) / Math.sqrt(Math.max(1e-9, varA*varB));
+          if (!Number.isFinite(corr)) continue;
+          const score = corr*(0.7 + 0.3*n/visible) - 0.015*(Math.abs(dx) + Math.abs(dy))/s;
+          if (dx === 0 && dy === 0) {
+            zero = score;
+            zeroCorrelation = corr;
+            if (corr > 0.985 && n / visible > 0.97) return { ...unchanged, correlation: corr };
+          }
+          if (score > first) {
+            second = first; first = score;
+            bestDx = dx; bestDy = dy; bestCorrelation = corr;
+          } else if (score > second) second = score;
         }
-        if (n < 24 || n / visible < 0.60) continue;
-        const varA = aa - aSum*aSum/n, varB = bb - bSum*bSum/n;
-        // Sin variación espacial no es posible inferir el desplazamiento.
-        if (varA / n < 4 || varB / n < 4) continue;
-        const corr = (ab - aSum*bSum/n) / Math.sqrt(Math.max(1e-9, varA*varB));
-        if (!Number.isFinite(corr)) continue;
-        const score = corr*(0.7 + 0.3*n/visible) - 0.015*(Math.abs(dx) + Math.abs(dy));
-        if (dx === 0 && dy === 0) {
-          zero = score;
-          zeroCorrelation = corr;
-          // Camino rápido: 1 evaluación en reposo, no 25. Conserva sensibilidad
-          // al micromovimiento cuando la coincidencia fija deja de ser excelente.
-          if (corr > 0.985 && n / visible > 0.97) return { ...unchanged, correlation: corr };
-        }
-        if (score > first) {
-          second = first; first = score;
-          bestDx = dx; bestDy = dy; bestCorrelation = corr;
-        } else if (score > second) second = score;
       }
+      if (bestCorrelation > 0.985 && first - zero >= 0.065 && first - second >= 0.025) break;
     }
     if ((!bestDx && !bestDy) || bestCorrelation < 0.88 ||
         first - zero < 0.065 || first - second < 0.025) return { ...unchanged, correlation: Math.max(0, zeroCorrelation) };

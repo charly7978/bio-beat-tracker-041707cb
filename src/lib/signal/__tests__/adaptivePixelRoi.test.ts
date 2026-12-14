@@ -355,6 +355,46 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
         return [185 + texture + pulse, 98 + texture + pulse, 68];
       });
 
+    // Textura con contraste a escala del píxel. Los desplazamientos son
+    // enteros del sensor, pero menores que el paso de la malla del DSP.
+    const fineTexture = (dx: number, dy: number, pulse = 0) =>
+      makeFrame(157, 121, (x, y) => {
+        const u = x - dx, v = y - dy;
+        const value = Math.round(7 * Math.sin(u * 0.82 + v * 0.43)
+          + 6 * Math.cos(v * 1.02 - u * 0.74) + 3 * Math.sin(0.013 * u * v));
+        return [182 + value, 70 + value + pulse, 57];
+      });
+
+    it.each([3, 4])('sigue desplazamientos de 1 y 2 px con paso %i sin añadir modulación', stride => {
+      const roi = new AdaptivePixelRoi();
+      const initial = roi.processFrame(fineTexture(0, 0), stride, 1000).spatialObservation;
+      let x = 0, y = 0, at = 1000;
+      for (const [dx, dy] of [[1, 0], [1, -1], [2, 1], [-1, 2], [-2, -2], [-1, 0]]) {
+        x += dx; y += dy; at += 33;
+        const obs = roi.processFrame(fineTexture(x, y), stride, at).spatialObservation;
+        expect(obs.registration).toMatchObject({ dxPx: dx, dyPx: dy, applied: true });
+        expect(obs.epoch).toBe(initial.epoch);
+        expect(obs.valid).toBe(true);
+        expect(obs.green.fractionalChange).toBe(0);
+        expect(obs.green.pulse).toBe(0);
+        expect(obs.red.pulse).toBe(0);
+      }
+    });
+
+    it('preserva el cambio común de verde y reinicia la malla tras un hueco', () => {
+      const roi = new AdaptivePixelRoi();
+      const first = fineTexture(0, 0);
+      roi.processFrame(first, 3, 1000);
+      const moved = roi.processFrame(fineTexture(-1, 2, 1), 3, 1033).spatialObservation;
+      expect(moved.registration).toMatchObject({ dxPx: -1, dyPx: 2, applied: true });
+      expect(moved.green.current - moved.green.previous).toBeCloseTo(1, 8);
+      expect(moved.green.pulse).toBeLessThan(0);
+      expect(moved.red.pulse).toBe(0);
+      const restart = roi.processFrame(first, 3, 1600);
+      expect(restart.spatialObservation).toMatchObject({ valid: false, matchedPixels: 0 });
+      expect(restart.rawGreen).toBe(new AdaptivePixelRoi().processFrame(first, 3, 1600).rawGreen);
+    });
+
     it('traslada la historia de tejido al mover el dedo una celda, sin crear pulso', () => {
       const roi = new AdaptivePixelRoi();
       for (let t = 0; t < 12; t++) {
