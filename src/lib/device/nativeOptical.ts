@@ -228,6 +228,45 @@ export function concurrentOpticalPlans(
     (b.physicalIds?.length??0)-(a.physicalIds?.length??0));
 }
 
+const OPTICAL_PLAN_STORAGE_KEY='biobeat-native-optical-plan-v1';
+type OpticalPlanStorage=Pick<Storage,'getItem'|'setItem'>;
+
+function sameOpticalPlan(a:ConcurrentOpticalPlan,b:ConcurrentOpticalPlan):boolean {
+  return a.cameraId===b.cameraId&&JSON.stringify(a.physicalIds??[])===JSON.stringify(b.physicalIds??[])&&
+    JSON.stringify(a.additionalIds)===JSON.stringify(b.additionalIds);
+}
+
+/** The WebView storage is local to this app installation/device; stale plans are ignored. */
+export function readPreferredOpticalPlan(
+  plans:readonly ConcurrentOpticalPlan[],storage?:OpticalPlanStorage,
+):ConcurrentOpticalPlan|undefined {
+  try {
+    const saved=JSON.parse((storage??globalThis.localStorage).getItem(OPTICAL_PLAN_STORAGE_KEY)??'null') as Partial<ConcurrentOpticalPlan>|null;
+    if(!saved||typeof saved.cameraId!=='string'||!Array.isArray(saved.additionalIds))return undefined;
+    return plans.find(plan=>sameOpticalPlan(plan,saved as ConcurrentOpticalPlan));
+  } catch { return undefined; }
+}
+
+export function rememberOpticalPlan(plan:ConcurrentOpticalPlan,storage?:OpticalPlanStorage):void {
+  try {
+    (storage??globalThis.localStorage).setItem(OPTICAL_PLAN_STORAGE_KEY,JSON.stringify({
+      cameraId:plan.cameraId,physicalIds:plan.physicalIds??null,additionalIds:plan.additionalIds,
+    }));
+  } catch { /* Camera acquisition must work even when local storage is unavailable. */ }
+}
+
+/** One concurrent attempt at most, then only its primary rear camera. */
+export function opticalPlanAttempts(
+  plans:readonly ConcurrentOpticalPlan[],preferred?:ConcurrentOpticalPlan,
+):ConcurrentOpticalPlan[] {
+  if(!plans.length)return [];
+  const first=(preferred&&plans.find(plan=>sameOpticalPlan(plan,preferred)))||
+    plans.find(plan=>plan.requiredIds.length>1)||plans[0];
+  const rearOnly=plans.find(plan=>plan.cameraId===first.cameraId&&plan.requiredIds.length===1&&
+    plan.requiredIds[0]===first.cameraId&&!plan.physicalIds?.length&&!plan.additionalIds.length);
+  return rearOnly&&!sameOpticalPlan(first,rearOnly)?[first,rearOnly]:[first];
+}
+
 /** FLASH_MODE_TORCH and FLASH_STATE_FIRED are CaptureResult values, not requests.
  * Charge the bridge and any subsequent display delay to the age of the result. */
 export function nativeTorchConfirmed(

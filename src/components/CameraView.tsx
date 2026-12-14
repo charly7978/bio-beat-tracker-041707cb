@@ -13,6 +13,7 @@ import {
   hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive,
   stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus,
   concurrentOpticalPlans, observedCameraStreams, nativeTorchConfirmed, OPTICAL_STATUS_EVENT,
+  readPreferredOpticalPlan, rememberOpticalPlan, opticalPlanAttempts,
   type NativeLiveFrame, type NativeLiveStatus, type OpticalLiveStatus,
 } from '@/lib/device/nativeOptical';
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
@@ -513,6 +514,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           if(!ownsCamera())return;
           const plans=concurrentOpticalPlans(inventory.cameras,inventory.concurrentCameraSets??[]);
           if(!plans.length)throw new Error('No hay cámara trasera Camera2 con flash');
+          const attempts=opticalPlanAttempts(plans,readPreferredOpticalPlan(plans));
           // Measure the bridge before the capture thread and WebView compete for
           // CPU. Opening multiple streams can temporarily delay plugin replies.
           let clock:ReturnType<typeof estimateNativeMotionClock>=null;
@@ -528,17 +530,13 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           nativeTokenRef.current=token;
           nativeStateRef.current={revision:0,settling:true,streamGeneration:generation};
           nativeLockRef.current=false;
-          // Start with the largest declared group. Bound retries for optional
-          // streams, preserving a bare rear camera even after a slow HAL reply.
-          const multiDeadline=performance.now()+2500;
-          let multiAttempts=0;
+          // Try one concurrent plan; on qualification failure fall directly back
+          // to its primary rear camera. Avoid repeatedly reopening the hardware.
           let selected:{plan:typeof plans[number];status:NativeLiveStatus;active:OpticalLiveStatus['active']}|undefined;
           const failures:string[]=[];
-          for(const plan of plans){
+          for(const plan of attempts){
             if(!ownsCamera())return;
             const multi=plan.requiredIds.length>1;
-            if(multi&&(performance.now()>=multiDeadline||multiAttempts>=4))continue;
-            if(multi)multiAttempts++;
             try {
               attempted=plan.requiredIds;
               publishOptical('opening');
@@ -562,12 +560,13 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 // A single camera may report no flash metadata. Such frames can
                 // be inspected but must never be reported as verified torch.
                 const flash=nativeTorchConfirmed(status.torchEvidence,transportMs);
-                if(multi&&(!flash||primary.fps<20))continue;
+                if(multi&&(!flash||primary.fps<20||active.length!==plan.requiredIds.length))continue;
                 if(interval===0&&(!flash||active.length!==plan.requiredIds.length))continue;
                 selected={plan,status,active};
                 break;
               }
               if(!selected)throw new Error('Sin confirmación de la cámara principal y su iluminación');
+              rememberOpticalPlan(plan);
               break;
             }catch(error){
               if(!ownsCamera())return;

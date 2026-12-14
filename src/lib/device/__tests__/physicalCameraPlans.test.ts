@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {physicalCameraPlans,additionalCameraPlans,qualifiedConcurrentStreams,concurrentOpticalPlans} from '../nativeOptical';
+import {physicalCameraPlans,additionalCameraPlans,qualifiedConcurrentStreams,concurrentOpticalPlans,opticalPlanAttempts,readPreferredOpticalPlan,rememberOpticalPlan} from '../nativeOptical';
 describe('Selección de cámaras sin duplicados',()=>{
   it('prioriza cuatro lentes',()=>expect(physicalCameraPlans(['0','2','3','5']).next().value).toEqual(['0','2','3','5']));
   it('prueba todos los dispositivos y luego grupos menores',()=>expect([...additionalCameraPlans(['3','1','3'])]).toEqual([['3','1'],['3'],['1'],[]]));
@@ -44,4 +44,26 @@ it('limita aperturas independientes a conjuntos declarados y conserva la princip
  const cameras=Array.from({length:32},(_,i)=>({id:String(i),flash:i===0,facing:i===0?1:0,raw:false,manualSensor:false,fixed30:true}));
  expect(concurrentOpticalPlans(cameras,[]).map(p=>p.requiredIds)).toEqual([['0']]);
  expect(concurrentOpticalPlans(cameras,[['0','3'],['1','2']]).map(p=>p.requiredIds)).toEqual([['0','3'],['0']]);
+});
+
+describe('Intentos y preferencia de plan óptico',()=>{
+ const cameras=[{id:'rear',flash:true,facing:1,raw:false,manualSensor:false,fixed30:true},
+  {id:'front',flash:false,facing:0,raw:false,manualSensor:false,fixed30:true}];
+ const plans=concurrentOpticalPlans(cameras,[['rear','front']]);
+ const values=new Map<string,string>();
+ const storage={getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>{values.set(key,value);}};
+ it('hace un único intento concurrente y después solo reabre la trasera',()=>{
+  expect(opticalPlanAttempts(plans).map(p=>p.requiredIds)).toEqual([['rear','front'],['rear']]);
+ });
+ it('recuerda el plan aceptado y prioriza solo ese plan en la siguiente sesión',()=>{
+  rememberOpticalPlan(plans[0],storage);
+  const preferred=readPreferredOpticalPlan(plans,storage);
+  expect(preferred).toEqual(plans[0]);
+  expect(opticalPlanAttempts(plans,preferred)).toEqual([plans[0],plans[1]]);
+ });
+ it('recuerda la trasera si fue el único plan que calificó',()=>{
+  rememberOpticalPlan(plans[1],storage);
+  const preferred=readPreferredOpticalPlan(plans,storage);
+  expect(opticalPlanAttempts(plans,preferred)).toEqual([plans[1]]);
+ });
 });
