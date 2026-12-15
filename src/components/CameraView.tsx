@@ -3,6 +3,7 @@ import { createLogger } from "@/utils/logger";
 import { clamp } from "@/utils/math";
 import { Camera } from '@capacitor/camera';
 import { isNative } from "@/lib/device/platform";
+import { opticalInventorySignature, orderOpticalAttempts, recallOpticalPlan, rememberOpticalPlan } from "@/lib/device/opticalPlanMemory";
 import { startLensCoLocationScan, type LensScanResult } from "@/lib/device/lensCoLocation";
 import { toast } from "@/hooks/use-toast";
 import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/device/exposureRecovery';
@@ -528,17 +529,15 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           nativeTokenRef.current=token;
           nativeStateRef.current={revision:0,settling:true,streamGeneration:generation};
           nativeLockRef.current=false;
-          // Start with the largest declared group. Bound retries for optional
-          // streams, preserving a bare rear camera even after a slow HAL reply.
-          const multiDeadline=performance.now()+2500;
-          let multiAttempts=0;
+          // One multi-camera attempt at most, then the bare rear camera. The
+          // qualifying plan is remembered per phone so later sessions open once.
+          const planSignature=opticalInventorySignature(inventory);
+          const attempts=orderOpticalAttempts(plans,recallOpticalPlan(planSignature));
           let selected:{plan:typeof plans[number];status:NativeLiveStatus;active:OpticalLiveStatus['active']}|undefined;
           const failures:string[]=[];
-          for(const plan of plans){
+          for(const plan of attempts){
             if(!ownsCamera())return;
             const multi=plan.requiredIds.length>1;
-            if(multi&&(performance.now()>=multiDeadline||multiAttempts>=4))continue;
-            if(multi)multiAttempts++;
             try {
               attempted=plan.requiredIds;
               publishOptical('opening');
@@ -577,6 +576,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           }
           if(!selected)throw new Error('No se pudo iniciar la captura: '+failures.join('; '));
           const {plan:selectedPlan,active}=selected;
+          rememberOpticalPlan(planSignature,selectedPlan);
           let lastStatus=selected.status;
           if(!ownsCamera())return;
           // A delayed post-open reply is not a clock discontinuity. Retain
