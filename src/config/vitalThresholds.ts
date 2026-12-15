@@ -1002,4 +1002,13 @@ export const VITAL_THRESHOLDS = {
 export const CALIBRATION_CONFIG = {
   /** Vigencia de un perfil de calibración; fuera de ella no se aplica. */
   EXPIRATION_DAYS: 30,
+  /** Rango aceptado para una referencia de pulso ingresada a mano (lpm). */
+  PULSE_REFERENCE_MIN_BPM: 30,
+  PULSE_REFERENCE_MAX_BPM: 220,
+  /**
+   * Coincidencia exigida entre el pulso medido y el de referencia: la mayor de
+   * ±5 lpm o ±10 % (criterio de exactitud de frecuencia de ANSI/AAMI EC13).
+   */
+  PULSE_REFERENCE_TOLERANCE_BPM: 5,
+  PULSE_REFERENCE_TOLERANCE_FRACTION: 0.10,
 };

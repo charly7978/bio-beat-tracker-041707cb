@@ -8,7 +8,7 @@ import {
   Check,
   AlertTriangle,
 } from 'lucide-react';
-import { buildCalibrationUpdates } from '@/lib/measurement/calibrationUpdates';
+import { buildCalibrationUpdates, checkPulseReference } from '@/lib/measurement/calibrationUpdates';
 import { CalibrationManager } from '@/modules/vital-signs/CalibrationManager';
 import {
   buildBpPhysicalCalibration,
@@ -75,6 +75,7 @@ export function SettingsModal({
   const [refSys, setRefSys] = useState<string>('');
   const [refDia, setRefDia] = useState<string>('');
   const [refSpo2, setRefSpo2] = useState<string>('');
+  const [refPulse, setRefPulse] = useState<string>('');
 
   // Historial y cuenta
   const [history, setHistory] = useState<HistoricalMeasurement[]>([]);
@@ -211,6 +212,36 @@ export function SettingsModal({
         spo2Measurement.diagnostics?.opticalEnvironment) as Partial<OpticalEnvironment> | undefined,
     );
     const now = Date.now();
+
+    // El pulso va primero: si la medición no coincide con el instrumento real,
+    // tampoco sirve para anclar oxígeno ni presión.
+    const pulseVal = parseInt(refPulse, 10);
+    let pulseCheck: ReturnType<typeof checkPulseReference> = null;
+    if (pulseVal) {
+      if (pulseVal < CALIBRATION_CONFIG.PULSE_REFERENCE_MIN_BPM || pulseVal > CALIBRATION_CONFIG.PULSE_REFERENCE_MAX_BPM) {
+        toast({
+          title: 'Valores fuera de rango',
+          description: `El pulso de referencia debe situarse entre ${CALIBRATION_CONFIG.PULSE_REFERENCE_MIN_BPM} y ${CALIBRATION_CONFIG.PULSE_REFERENCE_MAX_BPM} lpm.`,
+        });
+        return;
+      }
+      pulseCheck = checkPulseReference(lastValidResults.heartRate, pulseVal);
+      if (!pulseCheck) {
+        toast({
+          title: 'Medición no calibrable',
+          description: 'No hay un pulso medido válido en esta medición. Repite la medición.',
+        });
+        return;
+      }
+      if (!pulseCheck.matches) {
+        toast({
+          title: 'El pulso no coincide',
+          description: `La app midió ${Math.round(lastValidResults.heartRate.value!)} lpm y la referencia indica ${pulseVal} lpm. Mide con ambos al mismo tiempo y repite; no se guardó ninguna calibración.`,
+          duration: 6000,
+        });
+        return;
+      }
+    }
 
     let calibratedBP = false;
     let calibratedSpo2 = false;
@@ -356,6 +387,21 @@ export function SettingsModal({
       calibratedSpo2 = true;
     }
 
+    if (pulseCheck) {
+      calib.addProfile({
+        id: `hr_${now}`,
+        type: 'HR',
+        deviceId: 'camera_ppg',
+        modelName: 'Comprobación de pulso contra instrumento',
+        coefficients: {},
+        referenceValues: { heartRate: pulseVal, differenceBpm: pulseCheck.differenceBpm },
+        createdAt: now,
+        expiresAt: now + CALIBRATION_TTL_MS,
+        method: 'pulse_reference_check',
+      });
+      setRefPulse('');
+    }
+
     if (calibratedBP || calibratedSpo2) {
       setRefSys('');
       setRefDia('');
@@ -391,13 +437,19 @@ export function SettingsModal({
         description: 'El modelo se ajustó con la referencia real y las condiciones ópticas medidas.',
         duration: 3500,
       });
+    } else if (pulseCheck) {
+      toast({
+        title: 'Pulso comprobado',
+        description: 'El pulso medido coincide con la referencia. El pulso no se corrige: se cuenta latido a latido.',
+        duration: 3500,
+      });
     } else {
       toast({
         title: 'Atención',
         description: 'Introduce al menos un valor de referencia para calibrar.',
       });
     }
-  }, [refSys, refDia, refSpo2, lastValidResults, onCalibrationUpdated]);
+  }, [refSys, refDia, refSpo2, refPulse, lastValidResults, onCalibrationUpdated]);
 
   const handleClearHistory = useCallback(async () => {
     if (!window.confirm('¿Deseas vaciar el historial local de este dispositivo?')) return;
@@ -607,7 +659,10 @@ export function SettingsModal({
                     <>
                       <div className="settings-well rounded-lg p-2.5 text-[10px] space-y-1">
                         <span className="text-zinc-500 font-semibold block uppercase">Última lectura:</span>
-                        <div className="flex justify-between text-white font-bold">
+                        <div className="flex flex-wrap justify-between gap-x-3 text-white font-bold">
+                          <span>
+                            Pulso: {lastValidResults.heartRate.status === 'VALID' && lastValidResults.heartRate.value ? `${Math.round(lastValidResults.heartRate.value)} lpm` : 'No detectado'}
+                          </span>
                           <span>
                             PA: {lastValidResults.bloodPressure.value ? `${Math.round(lastValidResults.bloodPressure.value.systolic)}/${Math.round(lastValidResults.bloodPressure.value.diastolic)} mmHg` : 'No detectada'}
                           </span>
@@ -641,16 +696,34 @@ export function SettingsModal({
                           </div>
                         </div>
 
-                        <div className="space-y-1">
-                          <label className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Ref. SpO₂ (%)</label>
-                          <input
-                            type="number"
-                            value={refSpo2}
-                            onChange={(e) => setRefSpo2(e.target.value)}
-                            className="settings-input w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
-                            placeholder="98"
-                          />
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <label htmlFor="ref-spo2" className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Ref. SpO₂ (%)</label>
+                            <input
+                              id="ref-spo2"
+                              type="number"
+                              value={refSpo2}
+                              onChange={(e) => setRefSpo2(e.target.value)}
+                              className="settings-input w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                              placeholder="98"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label htmlFor="ref-pulse" className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Ref. Pulso (lpm)</label>
+                            <input
+                              id="ref-pulse"
+                              type="number"
+                              value={refPulse}
+                              onChange={(e) => setRefPulse(e.target.value)}
+                              className="settings-input w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                              placeholder="72"
+                            />
+                          </div>
                         </div>
+                        <p className="text-[10px] text-zinc-500 leading-relaxed">
+                          Toma la lectura real al mismo tiempo que la medición. Si el pulso no coincide,
+                          no se calibra nada: así oxígeno y presión no quedan anclados a una medición dudosa.
+                        </p>
 
                         <button
                           type="button"
@@ -687,6 +760,19 @@ export function SettingsModal({
                     ) : (
                       <span className="text-slate-600 uppercase">Sin calibrar</span>
                     )}
+                  </div>
+                  <div className="flex justify-between items-center py-1 border-b border-zinc-900/50">
+                    <span>Pulso</span>
+                    {(() => {
+                      const pulse = CalibrationManager.getInstance().getPulseVerification();
+                      return pulse ? (
+                        <span className="text-emerald-400 font-bold uppercase">
+                          Comprobado ({pulse.differenceBpm >= 0 ? '+' : '−'}{Math.abs(pulse.differenceBpm).toFixed(1)} lpm)
+                        </span>
+                      ) : (
+                        <span className="text-slate-600 uppercase">Sin comprobar</span>
+                      );
+                    })()}
                   </div>
                   <div className="flex justify-between items-center py-1">
                     <span>Oxígeno en Sangre (SpO2)</span>
