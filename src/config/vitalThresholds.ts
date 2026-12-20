@@ -1002,6 +1002,8 @@ export const VITAL_THRESHOLDS = {
 export const CALIBRATION_CONFIG = {
   /** Vigencia de un perfil de calibración; fuera de ella no se aplica. */
   EXPIRATION_DAYS: 30,
+  /** Umbral de calidad para anclar PA a una referencia real, no exactitud clínica. */
+  BP_REFERENCE_MIN_SQI: 50,
   /** Rango aceptado para una referencia de pulso ingresada a mano (lpm). */
   PULSE_REFERENCE_MIN_BPM: 30,
   PULSE_REFERENCE_MAX_BPM: 220,

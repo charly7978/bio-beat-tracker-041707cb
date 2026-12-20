@@ -63,6 +63,8 @@ export interface BpMorphologyIndices {
 
 export interface BpPhysicalCalibration {
   model: 'WINDKESSEL_V1';
+  /** Índices realmente observados al tomar la referencia; ausentes en perfiles antiguos. */
+  referenceIndices?: BpMorphologyIndices;
   resistanceRef: number;
   complianceRef: number;
   mapRef: number;
@@ -266,6 +268,9 @@ export function buildBpPhysicalCalibration(input: {
   const systolic = input.referenceSystolic;
   const diastolic = input.referenceDiastolic;
   if (!Number.isFinite(systolic) || !Number.isFinite(diastolic)) return null;
+  if (!Number.isFinite(input.indices.resistanceIndex) ||
+      !Number.isFinite(input.indices.complianceIndex) ||
+      !Number.isFinite(input.indices.reflectionIndex)) return null;
   if (systolic < BP.SYSTOLIC_MIN || systolic > BP.SYSTOLIC_MAX) return null;
   if (diastolic < BP.DIASTOLIC_MIN || diastolic > BP.DIASTOLIC_MAX) return null;
   const pp = systolic - diastolic;
@@ -289,6 +294,7 @@ export function buildBpPhysicalCalibration(input: {
 
   return {
     model: 'WINDKESSEL_V1',
+    referenceIndices: { ...input.indices },
     resistanceRef,
     complianceRef,
     mapRef,
@@ -314,7 +320,9 @@ export function applyBpPhysicalCalibration(input: {
   const environment = normalizeOpticalEnvironment(input.environment);
   const calibration = input.calibration ?? null;
   const pressureQuality = pressureMorphologyQuality(environment.contactPressureScore);
-  if (!calibration) {
+  const reference = calibration?.referenceIndices;
+  if (!calibration || !reference || !Number.isFinite(reference.resistanceIndex) ||
+      !Number.isFinite(reference.complianceIndex) || !Number.isFinite(reference.reflectionIndex)) {
     return {
       resistanceIndex: clamp01Finite(input.indices.resistanceIndex),
       complianceIndex: clamp(clamp01Finite(input.indices.complianceIndex), 0.05, 1),
@@ -332,11 +340,11 @@ export function applyBpPhysicalCalibration(input: {
   return {
     resistanceIndex: clamp01Finite(
       input.indices.resistanceIndex +
-      (calibration.resistanceRef - input.indices.resistanceIndex) * weight,
+      (calibration.resistanceRef - reference.resistanceIndex) * weight,
     ),
     complianceIndex: clamp(
       input.indices.complianceIndex +
-      (calibration.complianceRef - input.indices.complianceIndex) * weight,
+      (calibration.complianceRef - reference.complianceIndex) * weight,
       0.05,
       1,
     ),

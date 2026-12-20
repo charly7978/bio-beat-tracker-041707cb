@@ -184,6 +184,10 @@ export class CalibrationManager {
         !!optical.referenceEnvironment;
     }
     return Number.isFinite(optical.resistanceRef) &&
+      !!optical.referenceIndices &&
+      Number.isFinite(optical.referenceIndices.resistanceIndex) &&
+      Number.isFinite(optical.referenceIndices.complianceIndex) &&
+      Number.isFinite(optical.referenceIndices.reflectionIndex) &&
       Number.isFinite(optical.complianceRef) &&
       Number.isFinite(optical.mapRef) &&
       Number.isFinite(optical.ppRef) &&

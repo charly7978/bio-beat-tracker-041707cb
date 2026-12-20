@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCalibrationUpdates, checkPulseReference } from '../calibrationUpdates';
+import { bpCalibrationRejection, buildCalibrationUpdates, checkPulseReference } from '../calibrationUpdates';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
 import type { MeasurementStatus, VitalMeasurement } from '@/types/measurements';
 
@@ -54,5 +54,37 @@ describe('pulse reference check', () => {
     expect(checkPulseReference(hr(72), 25)).toBeNull();
     expect(checkPulseReference(hr(72), 230)).toBeNull();
     expect(checkPulseReference(hr(72), NaN)).toBeNull();
+  });
+});
+
+describe('specific blood pressure calibration', () => {
+  function bp() {
+    const measurement = results(null, { systolic: 131.25, diastolic: 84.5 }).bloodPressure;
+    measurement.signalQuality.pressureState = 'IDEAL';
+    measurement.diagnostics.opticalEnvironment = { contactPressureScore: 0.5 };
+    return measurement;
+  }
+  it('accepts measured pressure with optimal contact without a pulse reference', () => {
+    expect(bpCalibrationRejection(bp())).toBeNull();
+    expect(bpCalibrationRejection({ ...bp(), status: 'REQUIRES_CALIBRATION' })).toBeNull();
+  });
+  it.each(['HEAVY', 'LIGHT', 'NONE', undefined] as const)('rejects non optimal contact %s', (state) => {
+    const measurement = bp();
+    measurement.signalQuality.pressureState = state;
+    expect(bpCalibrationRejection(measurement)).not.toBeNull();
+  });
+  it('rejects absent pressure evidence rather than substituting optimal pressure', () => {
+    const measurement = bp();
+    measurement.diagnostics = {};
+    expect(bpCalibrationRejection(measurement)).not.toBeNull();
+  });
+  it('rejects poor or absent signal quality and artifact statuses', () => {
+    for (const sqi of [49, NaN]) {
+      const measurement = bp();
+      measurement.signalQuality.sqi = sqi;
+      expect(bpCalibrationRejection(measurement)).not.toBeNull();
+    }
+    expect(bpCalibrationRejection({ ...bp(), status: 'MOTION_ARTIFACT' })).not.toBeNull();
+    expect(bpCalibrationRejection({ ...bp(), value: null })).not.toBeNull();
   });
 });

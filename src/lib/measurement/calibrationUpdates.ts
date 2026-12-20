@@ -1,5 +1,29 @@
 import { CALIBRATION_CONFIG } from '@/config/vitalThresholds';
 import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
+import type { OpticalEnvironment } from '@/lib/vitals/opticalCalibrationModel';
+
+/** Solo una PA con evidencia óptica de apoyo óptimo puede anclar el modelo. */
+export function bpCalibrationRejection(
+  measurement: VitalSignsResult['bloodPressure'],
+): string | null {
+  if (!['VALID', 'REQUIRES_CALIBRATION', 'CALIBRATION_EXPIRED'].includes(measurement.status) ||
+      !measurement.value || !Number.isFinite(measurement.value.systolic) ||
+      !Number.isFinite(measurement.value.diastolic)) {
+    return 'No hay una estimación de presión calibrable. Repite la medición.';
+  }
+  if (!Number.isFinite(measurement.signalQuality?.sqi) ||
+      measurement.signalQuality.sqi < CALIBRATION_CONFIG.BP_REFERENCE_MIN_SQI) {
+    return 'La calidad de señal es insuficiente para calibrar la presión.';
+  }
+  const environment = measurement.diagnostics?.opticalEnvironment as Partial<OpticalEnvironment> | undefined;
+  if (measurement.signalQuality.pressureState !== 'IDEAL' ||
+      typeof environment?.contactPressureScore !== 'number' ||
+      !Number.isFinite(environment.contactPressureScore) ||
+      environment.contactPressureScore < 0 || environment.contactPressureScore > 1) {
+    return 'El apoyo del dedo no quedó validado como óptimo. No se guardó la calibración de presión.';
+  }
+  return null;
+}
 
 /** Only update an actually measured modality; never manufacture a valid reading. */
 export function buildCalibrationUpdates(

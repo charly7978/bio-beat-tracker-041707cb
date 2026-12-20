@@ -8,7 +8,7 @@ import {
   Check,
   AlertTriangle,
 } from 'lucide-react';
-import { buildCalibrationUpdates, checkPulseReference } from '@/lib/measurement/calibrationUpdates';
+import { bpCalibrationRejection, buildCalibrationUpdates, checkPulseReference } from '@/lib/measurement/calibrationUpdates';
 import { CalibrationManager } from '@/modules/vital-signs/CalibrationManager';
 import {
   buildBpPhysicalCalibration,
@@ -191,10 +191,10 @@ export function SettingsModal({
     });
   }, [age, height, weight, gender]);
 
-  const handleCalibrateReference = useCallback(() => {
-    const sysVal = parseInt(refSys, 10);
-    const diaVal = parseInt(refDia, 10);
-    const spo2Val = parseInt(refSpo2, 10);
+  const handleCalibrateReference = useCallback((bpOnly = false) => {
+    const sysVal = refSys.trim() ? Number(refSys) : NaN;
+    const diaVal = refDia.trim() ? Number(refDia) : NaN;
+    const spo2Val = bpOnly ? NaN : parseInt(refSpo2, 10);
     const calib = CalibrationManager.getInstance();
 
     if (!lastValidResults) {
@@ -208,14 +208,14 @@ export function SettingsModal({
     const spo2Measurement = lastValidResults.spo2;
     const bpMeasurement = lastValidResults.bloodPressure;
     const environment = normalizeOpticalEnvironment(
-      (bpMeasurement.diagnostics?.opticalEnvironment ??
+      (bpOnly ? bpMeasurement.diagnostics?.opticalEnvironment : bpMeasurement.diagnostics?.opticalEnvironment ??
         spo2Measurement.diagnostics?.opticalEnvironment) as Partial<OpticalEnvironment> | undefined,
     );
     const now = Date.now();
 
     // El pulso va primero: si la medición no coincide con el instrumento real,
     // tampoco sirve para anclar oxígeno ni presión.
-    const pulseVal = parseInt(refPulse, 10);
+    const pulseVal = bpOnly ? NaN : parseInt(refPulse, 10);
     let pulseCheck: ReturnType<typeof checkPulseReference> = null;
     if (pulseVal) {
       if (pulseVal < CALIBRATION_CONFIG.PULSE_REFERENCE_MIN_BPM || pulseVal > CALIBRATION_CONFIG.PULSE_REFERENCE_MAX_BPM) {
@@ -248,25 +248,19 @@ export function SettingsModal({
     let spo2Ratio = NaN;
     let spo2Profile: ReturnType<typeof buildSpo2OpticalProfile> = null;
 
-    if (sysVal || diaVal) {
-      if (!(sysVal && diaVal) || sysVal < 70 || sysVal > 220 || diaVal < 40 || diaVal > 130) {
+    if (bpOnly || refSys.trim() || refDia.trim()) {
+      if (!Number.isFinite(sysVal) || !Number.isFinite(diaVal) || sysVal < 70 || sysVal > 220 || diaVal < 40 || diaVal > 130) {
         toast({
           title: 'Valores fuera de rango',
           description: 'Sistólica: 70-220 mmHg, Diastólica: 40-130 mmHg.',
         });
         return;
       }
-      if (bpMeasurement.value === null) {
+      const rejection = bpCalibrationRejection(bpMeasurement);
+      if (rejection) {
         toast({
           title: 'Medición no calibrable',
-          description: 'No hay una estimación de presión arterial vigente. Repite la medición.',
-        });
-        return;
-      }
-      if ((bpMeasurement.signalQuality?.sqi ?? 0) < 50) {
-        toast({
-          title: 'Señal insuficiente',
-          description: 'La calidad de señal de la medición es baja. Repite la medición antes de calibrar.',
+          description: rejection,
         });
         return;
       }
@@ -405,7 +399,7 @@ export function SettingsModal({
     if (calibratedBP || calibratedSpo2) {
       setRefSys('');
       setRefDia('');
-      setRefSpo2('');
+      if (!bpOnly) setRefSpo2('');
 
       const updates: Partial<VitalSignsResult> = {};
       if (calibratedBP) {
@@ -433,8 +427,8 @@ export function SettingsModal({
       }
 
       toast({
-        title: 'Calibración física guardada',
-        description: 'El modelo se ajustó con la referencia real y las condiciones ópticas medidas.',
+        title: bpOnly ? 'Calibración de presión guardada' : 'Calibración física guardada',
+        description: bpOnly ? 'Se guardó la referencia del tensiómetro con el apoyo del dedo medido. El pulso no se modificó; la presión sigue siendo una estimación experimental.' : 'El modelo se ajustó con la referencia real y las condiciones ópticas medidas.',
         duration: 3500,
       });
     } else if (pulseCheck) {
@@ -649,9 +643,9 @@ export function SettingsModal({
                 </div>
 
                 <p className="text-[10px] text-zinc-500 leading-relaxed">
-                  Modelo físico: inversión Beer–Lambert modificada (HbO₂/Hb) para SpO₂ y
-                  Windkessel para presión arterial. La referencia ajusta los parámetros
-                  físicos con la temperatura de color y la presión de contacto medidas.
+                  Calibración específica de presión arterial con tensiómetro, independiente
+                  del pulso. Requiere una medición con apoyo del dedo óptimo. Las estimaciones
+                  siguen siendo experimentales, incluso después de calibrar.
                 </p>
 
                 <div className="settings-panel rounded-xl p-3.5 space-y-3.5">
@@ -675,8 +669,9 @@ export function SettingsModal({
                       <div className="space-y-2.5">
                         <div className="grid grid-cols-2 gap-3">
                           <div className="space-y-1">
-                            <label className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Ref. Sistólica (mmHg)</label>
+                            <label htmlFor="ref-sys" className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Ref. Sistólica (mmHg)</label>
                             <input
+                              id="ref-sys"
                               type="number"
                               value={refSys}
                               onChange={(e) => setRefSys(e.target.value)}
@@ -685,8 +680,9 @@ export function SettingsModal({
                             />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Ref. Diastólica (mmHg)</label>
+                            <label htmlFor="ref-dia" className="text-[10px] text-zinc-500 font-bold uppercase tracking-wide">Ref. Diastólica (mmHg)</label>
                             <input
+                              id="ref-dia"
                               type="number"
                               value={refDia}
                               onChange={(e) => setRefDia(e.target.value)}
@@ -695,6 +691,17 @@ export function SettingsModal({
                             />
                           </div>
                         </div>
+
+                        <p className="text-[10px] text-zinc-500 leading-relaxed">
+                          Presión arterial: ingresá la lectura de un tensiómetro tomada en el mismo
+                          momento, sentado y con el brazo apoyado. Este ajuste es independiente del pulso.
+                          Solo se guarda con apoyo del dedo óptimo; no corrige una onda deformada por apretar.
+                          No sustituye al tensiómetro ni valida exactitud clínica.
+                        </p>
+                        <button type="button" onClick={() => handleCalibrateReference(true)}
+                          className="settings-primary w-full py-2 rounded-lg font-bold text-[11px]">
+                          CALIBRAR SOLO PRESIÓN ARTERIAL
+                        </button>
 
                         <div className="grid grid-cols-2 gap-3">
                           <div className="space-y-1">
@@ -721,13 +728,14 @@ export function SettingsModal({
                           </div>
                         </div>
                         <p className="text-[10px] text-zinc-500 leading-relaxed">
-                          Toma la lectura real al mismo tiempo que la medición. Si el pulso no coincide,
-                          no se calibra nada: así oxígeno y presión no quedan anclados a una medición dudosa.
+                          En la calibración conjunta, toma las lecturas reales al mismo tiempo.
+                          Si ingresás un pulso que no coincide, no se guarda el ajuste conjunto.
+                          El botón de solo presión no usa esa referencia de pulso.
                         </p>
 
                         <button
                           type="button"
-                          onClick={handleCalibrateReference}
+                          onClick={() => handleCalibrateReference()}
                           className="settings-primary w-full py-2 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1.5"
                         >
                           <Activity className="w-3.5 h-3.5" /> CALIBRAR DISPOSITIVO

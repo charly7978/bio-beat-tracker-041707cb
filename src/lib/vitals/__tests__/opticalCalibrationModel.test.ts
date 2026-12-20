@@ -113,13 +113,44 @@ describe('physical optical calibration', () => {
     expect(calibration!.mapRef).toBeCloseTo(80 + 40 / 3, 6);
 
     const applied = applyBpPhysicalCalibration({
-      indices: { resistanceIndex: 0.9, complianceIndex: 0.1, reflectionIndex: 0.2 },
+      indices: { resistanceIndex: 0.3, complianceIndex: 0.6, reflectionIndex: 0.2 },
       environment: NEUTRAL,
       calibration,
     });
     expect(applied.calibrationWeight).toBeCloseTo(1, 6);
     expect(applied.resistanceIndex).toBeCloseTo(calibration!.resistanceRef, 6);
     expect(applied.complianceIndex).toBeCloseTo(calibration!.complianceRef, 6);
+  });
+
+  it('preserves subsequent measured changes instead of fixing pressure to the reference', () => {
+    const indices = { resistanceIndex: 0.3, complianceIndex: 0.6, reflectionIndex: 0.2 };
+    const calibration = buildBpPhysicalCalibration({ referenceSystolic: 120,
+      referenceDiastolic: 80, indices, environment: NEUTRAL })!;
+    const baseline = applyBpPhysicalCalibration({ indices, environment: NEUTRAL, calibration });
+    const changed = applyBpPhysicalCalibration({
+      indices: { ...indices, resistanceIndex: 0.4, complianceIndex: 0.5 },
+      environment: NEUTRAL, calibration,
+    });
+    expect(changed.resistanceIndex - baseline.resistanceIndex).toBeCloseTo(0.1, 6);
+    expect(changed.complianceIndex - baseline.complianceIndex).toBeCloseTo(-0.1, 6);
+    indices.resistanceIndex = 0.9;
+    expect(calibration.referenceIndices?.resistanceIndex).toBe(0.3);
+  });
+
+  it('does not apply old profiles without measured baseline indices', () => {
+    const indices = { resistanceIndex: 0.3, complianceIndex: 0.6, reflectionIndex: 0.2 };
+    const calibration = buildBpPhysicalCalibration({ referenceSystolic: 120,
+      referenceDiastolic: 80, indices, environment: NEUTRAL })!;
+    delete calibration.referenceIndices;
+    const applied = applyBpPhysicalCalibration({ indices, environment: NEUTRAL, calibration });
+    expect(applied.calibrationWeight).toBe(0);
+    expect(applied.resistanceIndex).toBe(0.3);
+  });
+
+  it('rejects a missing morphological index instead of filling it', () => {
+    expect(buildBpPhysicalCalibration({ referenceSystolic: 120, referenceDiastolic: 80,
+      indices: { resistanceIndex: NaN, complianceIndex: 0.6, reflectionIndex: 0.2 },
+      environment: NEUTRAL })).toBeNull();
   });
 
   it('decays the physical calibration weight as pressure moves away from reference', () => {
