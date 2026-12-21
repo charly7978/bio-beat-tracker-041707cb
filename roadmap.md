@@ -1,3 +1,8 @@
+# APK local: cámaras y calibración de presión
+- [x] Compilar y verificar un APK debug con el cierre de cámaras y la calibración específica de presión (firma, integridad, 1.208 pruebas web y pruebas nativas).
+- [x] Entregar el APK con instrucciones de instalación y comprobación en Files (21 de diciembre de 2026).
+- [ ] Validar dos mediciones consecutivas y la calibración con tensiómetro en el teléfono del usuario (requiere instalación y prueba del usuario).
+
 # Fase 1: adquisición (cámara, reloj por frame, ROI)
 - [x] Cadencia real en el Worker: fps, jitter y frames perdidos desde los timestamps de muestra (hoy el Worker lee un contador que solo se alimenta en el hilo principal).
 - [x] Retune de filtros sin reinicio ante cambios pequeños de sample rate.
