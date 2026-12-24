@@ -1,3 +1,4 @@
+import { createBiquadState } from './biquadState';
 /**
  * FILTRO BESSEL-LIKE IIR 4° ORDEN — Fase lineal aproximada para preservar morfología PPG.
  *
@@ -60,14 +61,8 @@ export class BesselFilter {
     this.lpfB = [[0, 0, 0], [0, 0, 0]];
     this.lpfA = [[1, 0, 0], [1, 0, 0]];
 
-    this.hpfState = [
-      { x: [0, 0, 0], y: [0, 0, 0] },
-      { x: [0, 0, 0], y: [0, 0, 0] },
-    ];
-    this.lpfState = [
-      { x: [0, 0, 0], y: [0, 0, 0] },
-      { x: [0, 0, 0], y: [0, 0, 0] },
-    ];
+    this.hpfState = createBiquadState();
+    this.lpfState = createBiquadState();
 
     this.computeCoefficients();
   }
@@ -168,14 +163,8 @@ export class BesselFilter {
   }
 
   reset(): void {
-    this.hpfState = [
-      { x: [0, 0, 0], y: [0, 0, 0] },
-      { x: [0, 0, 0], y: [0, 0, 0] },
-    ];
-    this.lpfState = [
-      { x: [0, 0, 0], y: [0, 0, 0] },
-      { x: [0, 0, 0], y: [0, 0, 0] },
-    ];
+    this.hpfState = createBiquadState();
+    this.lpfState = createBiquadState();
   }
 
   /**

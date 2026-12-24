@@ -179,7 +179,7 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
 
   const { evidence, placementCorrection } = input;
   if (!evidence || (evidence.placement === 'NO_FINGER' && evidence.seal < COVER_MIN)) {
-    return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Cubrí el centro de la lente sin apretar.' };
+    return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Cubrí la lente sin apretar.' };
   }
 
   // La causa técnica debe resolverse antes de sugerir una recolocación.

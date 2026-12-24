@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => ({
   ].filter(Boolean),
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   build: {
@@ -24,8 +24,11 @@ export default defineConfig(({ mode }) => ({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
-            if (id.includes('react-dom') || id.includes('react-router-dom') || /[/\\]react[/\\]/.test(id)) {
+            if (id.includes('react-dom') || id.includes('react-router') || id.includes('@remix-run/router') || /[/\\]react[/\\]/.test(id)) {
               return 'vendor-react';
+            }
+            if (id.includes('@radix-ui/') || id.includes('tailwind-merge') || id.includes('@floating-ui/')) {
+              return 'vendor-ui';
             }
             if (id.includes('@supabase')) {
               return 'vendor-supabase';
