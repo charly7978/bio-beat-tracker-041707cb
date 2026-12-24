@@ -1,3 +1,7 @@
+import type { CardiacModeReading } from '../lib/finger/cardiacModeLockIn';
+
+type OptionalCardiacFields = 'sustainedMs' | 'guidance' | 'tileWeights';
+
 export type ContactState = 'NO_CONTACT' | 'UNSTABLE_CONTACT' | 'STABLE_CONTACT';
 
 export type FingerPlacementMode = 'tip' | 'pad' | 'hybrid';
@@ -101,35 +105,8 @@ export interface ProcessedSignal {
      */
     placementEvidence?: import('../lib/finger/fingerPlacementEvidence').FingerPlacementEvidence;
     /** Prueba fisiológica de contacto (Cardiac Mode Lock-In). */
-    cardiacMode?: {
-      state: 'SEEKING' | 'COVERING' | 'SETTLING' | 'LOCKING' | 'TRACKING' | 'DEGRADED' | 'RELEASED';
-      proven: boolean;
-      evidence: number;
-      pulse: number;
-      pulseScaled: number;
-      phaseCoherence: number;
-      amplitudeCoherence: number;
-      chromaCoherence: number;
-      timeCoherence: number;
-      purity: number;
-      tissueContrast: number;
-      artifactRejection: number;
-      rateHz: number;
-      amplitude: number;
-      snr: number;
-      activeTiles: number;
-      tissueFraction: number;
-      registrationQuality: number;
-      motionCoherence: number;
-      pressureCoherence: number;
-      flickerRatio: number;
-      phaseGradient: { x: number; y: number };
-      reason: string;
-      settling: boolean;
-      sustainedMs?: number;
-      guidance?: { dx: number; dy: number; cover: number; confidence: number };
-      tileWeights?: Float32Array;
-    };
+    cardiacMode?: Omit<CardiacModeReading, OptionalCardiacFields> &
+      Partial<Pick<CardiacModeReading, OptionalCardiacFields>>;
     /** Competencia entre fuentes de pulso: cuál está activa y por qué. */
     sourceRanking?: import('../modules/signal-processing/PulseSourceRanker').PulseSourceSnapshot;
     /** Cancelador adaptativo de micromovimiento: qué aprendió y cuánto resta. */

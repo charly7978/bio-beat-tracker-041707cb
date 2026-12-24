@@ -471,7 +471,7 @@ describe('visor de captura frontal', () => {
       expect(text.texts[0].text).toBe('Apoyá el dedo');
     });
 
-    it('mantiene la diana fija aunque la ROI adaptativa siga al dedo', () => {
+    it.each([0.3, 0.7])('mantiene la diana fija con ROI adaptativa y sellado %s', (seal) => {
       const state = monitoringState();
       state.props.diagnostics = {
         acquisitionStage: 'STABILIZING',
@@ -480,7 +480,7 @@ describe('visor de captura frontal', () => {
         // referencia válida para mover la diana del usuario.
         roi: { x: 720, y: 180, width: 180, height: 180 },
         placementEvidence: {
-          pressure: 'IDEAL', pressureScore: 0.5, seal: 0.7, alignment: 0.4,
+          pressure: 'IDEAL', pressureScore: 0.5, seal, alignment: 0.4,
           placement: 'EDGE', readiness: 'ALIGNING', pulsatility: 0.5,
           centroid: { x: 0.72, y: 0.18 }, offset: { x: -0.22, y: 0.32 },
           guidance: { action: 'REPOSITION' }, etiology: { cause: 'MISALIGNED' },
@@ -489,13 +489,9 @@ describe('visor de captura frontal', () => {
       const scene = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.78 });
       expect(scene.view.target).toEqual({ u: 0.5, v: 0.5 });
       expect(scene.view.ghost).toEqual({ u: 0.72, v: 0.18 });
-      // Con sellado y pulsatilidad suficientes no se persigue la diana.
-      expect(scene.view.correction).toEqual({ u: 0, v: 0 });
-      expect(scene.view.phase).toBe('SETTLING');
-      state.props.diagnostics!.placementEvidence!.seal = 0.28;
-      const partial = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.78 });
-      expect(partial.view.correction).toEqual({ u: -0.22, v: 0.32 });
-      expect(partial.view.phase).toBe('ALIGN');
+      const partial = seal === 0.3;
+      expect(scene.view.correction).toEqual(partial ? { u: -0.22, v: 0.32 } : { u: 0, v: 0 });
+      expect(scene.view.phase).toBe(partial ? 'ALIGN' : 'SETTLING');
     });
 
     it('muestra la espera de cámara antes de recibir vídeo, salvo si la fila de estado ya es visible', () => {

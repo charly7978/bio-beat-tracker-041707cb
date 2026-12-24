@@ -70,11 +70,17 @@ export function BioMindAssistant({
   const submittedObservationRef = useRef<number | null>(null);
   const pendingActionRequestRef = useRef<number | null>(null);
 
+  const preparing = useRef(false);
+  const statusPoll = useRef<Promise<void> | null>(null);
+
   const prepare = async () => {
+    if (preparing.current) return;
+    preparing.current = true;
     setPhase('working');
     setProgress(null);
     setMessage('');
     try {
+      await statusPoll.current;
       await prepareBioMind();
       setStatus(await getBioMindStatus());
       setProgress(null);
@@ -84,6 +90,8 @@ export function BioMindAssistant({
       setProgress(null);
       setMessage(error instanceof Error ? error.message : 'No se pudo preparar BioMind.');
       setPhase('error');
+    } finally {
+      preparing.current = false;
     }
   };
   // La descarga del modelo (~2.34 GB) siempre requiere una acción explícita.
@@ -91,8 +99,9 @@ export function BioMindAssistant({
     if (!supported) return;
     let activeFlag = true;
     const poll = () => {
-      void getBioMindStatus().then(next => {
-        if (!activeFlag) return;
+      if (preparing.current || statusPoll.current) return;
+      statusPoll.current = getBioMindStatus().then(next => {
+        if (!activeFlag || preparing.current) return;
         setStatus(next);
         setPhase(current => {
           if (current === 'working' || current === 'error') return current;
@@ -100,8 +109,8 @@ export function BioMindAssistant({
           return next.downloaded ? 'download' : 'consent';
         });
       }).catch(() => {
-        if (activeFlag) setPhase('error');
-      });
+        if (activeFlag && !preparing.current) setPhase('error');
+      }).finally(() => { statusPoll.current = null; });
     };
     poll();
     const timer = window.setInterval(poll, 1500);

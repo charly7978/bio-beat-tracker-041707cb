@@ -2,7 +2,7 @@ import { contactSessionExpired, heldHeartRate } from '@/lib/measurement/contactS
 import { useState, useRef, useCallback, useEffect } from 'react';
 import type { ProcessedSignal, ContactState, FingerPlacementMode } from '@/types/signal';
 import type { VitalSignsResult, RGBData } from '@/modules/vital-signs/VitalSignsProcessor';
-import type { SignalQualityMetrics } from '@/types/measurements';
+import type { useVitalSignsProcessor } from './useVitalSignsProcessor';
 import type { CameraRuntimeHints } from '@/lib/device/cameraDeviceProfile';
 import type { TimedSignalSample } from '@/lib/signal/timedSamples';
 
@@ -62,31 +62,7 @@ interface HeartBeatProcessorAPI {
 }
 
 interface VitalSignsProcessorAPI {
-  processSignal: (
-    value: number,
-    quality: number,
-    bpm: number,
-    rrData?: { intervals: number[]; lastPeakTime: number | null; timestampNow?: number },
-    perfusionIndexFromPpg?: number,
-    sqmBundle?: Partial<SignalQualityMetrics>,
-    morphologyValue?: number,
-    splitterChannels?: {
-      morphologyFiltered?: number;
-      respirationFiltered?: number;
-      arrhythmiaFiltered?: number;
-      spo2Channels?: {
-        acRed: number;
-        dcRed: number;
-        acGreen: number;
-        dcGreen: number;
-        acBlue?: number;
-        dcBlue?: number;
-      };
-    },
-    accelRespiration?: { rpm: number; quality: number },
-    morphologyBatch?: TimedSignalSample[],
-    sampleTimestampMs?: number,
-  ) => VitalSignsResult;
+  processSignal: ReturnType<typeof useVitalSignsProcessor>['processSignal'];
   resetMorphologyWindow: () => void;
   resetRespirationWindow: () => void;
   resetOpticalWindow?: () => void;
