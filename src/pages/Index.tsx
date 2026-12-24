@@ -328,7 +328,12 @@ const Index = () => {
     if (exposureStableSinceRef.current === null || timestamp < exposureStableSinceRef.current) {
       exposureStableSinceRef.current = timestamp;
     }
-    if (!exposureLockedRef.current && timestamp - exposureStableSinceRef.current >= 250) {
+    // No congelar una escena que está recortando: el bloqueo espera a que la
+    // exposición automática la saque del recorte.
+    const lockRed = lastSignal.rawRed ?? 0;
+    const lockClip = lastSignal.diagnostics?.photometry?.clippedRatio;
+    const sceneClipping = lockRed >= 250 || (typeof lockClip === 'number' && lockClip >= 0.15);
+    if (!exposureLockedRef.current && !sceneClipping && timestamp - exposureStableSinceRef.current >= 250) {
       exposureLockedRef.current = true;
       cameraRef.current?.optimizeForFinger?.(lastSignal.rawRed ?? 0);
       if (exposureHintTimerRef.current !== null) window.clearTimeout(exposureHintTimerRef.current);

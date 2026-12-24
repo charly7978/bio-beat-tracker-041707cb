@@ -5,3 +5,4 @@
 - **Resolución sub-LSB**: las teselas del lock-in usan media recortada alrededor de la mediana, no la mediana entera: en un canal de ~18 cuentas el pulso mide menos de 1 LSB.
 - **Referencia de PI**: el máximo de perfusión se aprende solo con DC quieto y PI plausible, y se olvida lentamente; sembrarlo con el transitorio de apoyo dejaba el veredicto en `HEAVY` toda la sesión.
 - **Ajuste del cancelador**: los niveles de reposo, `taps` y `fullTrustRemoved` de `MOTION_CANCELLER` salen de sesiones reales; `__tests__/deviceSessionMotion.test.ts` exige que no quite potencia cardíaca — el acelerómetro en reposo lleva el latido (balistocardiograma) y con pisos de laboratorio el RLS lo cancelaba.
+- **Relevo regional breve**: un relevo ≤ `MICRO_MOTION_CONTACT_HOLD_MS` pausa la vía cromática sin borrar su historia y `getRGBStats` publica ceros mientras dura; más largo, se borra. Borrarla en cada microdeslizamiento dejaba PI/SpO₂ en cero varios segundos.
