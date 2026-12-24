@@ -33,7 +33,7 @@ function setup(
     presentedFrames: frame, mediaTime: 0, presentationTime: time,
   } as VideoFrameCallbackMetadata);
   return {
-    loop,
+    loop, cameraRef, pixels,
     processFrame,
     onFrameStall,
     ctx,
@@ -51,6 +51,42 @@ function setup(
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
+  it('entrega Camera2 sin esperar a pantalla, sin repetir cuadros ni aceptar avisos de otra sesión', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const raf = vi.fn(() => 1);
+    vi.stubGlobal('requestAnimationFrame', raf);
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const h = setup();
+    const camera = h.cameraRef.current;
+    let notify!: () => void;
+    const detach = vi.fn();
+    camera.subscribeNativeFrames = cb => { notify = cb; return detach; };
+    camera.isNativeAcquisition = () => true;
+    const state = { revision: 5, settling: false };
+    const surface = document.createElement('canvas');
+    let pending: ReturnType<NonNullable<CameraViewHandle['takeNativeFrame']>> = null;
+    camera.takeNativeFrame = () => { const frame = pending; pending = null; return frame; };
+    try {
+      h.loop.startFrameLoop();
+      const stale = notify;
+      for (const timestamp of [100, 133.25, 133.25, 101, NaN, Infinity, 166.5]) {
+        pending = { image: h.pixels, surface, timestamp, state };
+        notify();
+      }
+      expect(h.processFrame.mock.calls.map(call => call[1])).toEqual([100, 133.25, 166.5]);
+      expect(h.processFrame).toHaveBeenLastCalledWith(h.pixels, 166.5, state);
+      expect(raf).toHaveBeenCalledTimes(1);
+      h.loop.stopFrameLoop();
+      expect(detach).toHaveBeenCalledTimes(1);
+      h.loop.startFrameLoop();
+      pending = { image: h.pixels, surface, timestamp: 200, state };
+      stale();
+      expect(h.processFrame).toHaveBeenCalledTimes(3);
+      notify();
+      expect(h.processFrame).toHaveBeenCalledTimes(4);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
   it('conserva muestras nuevas con píxeles idénticos y omite sólo la misma identidad', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const h = setup();

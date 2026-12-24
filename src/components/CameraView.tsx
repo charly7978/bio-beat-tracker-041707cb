@@ -22,10 +22,18 @@ import { estimateNativeMotionClock } from '@/lib/device/nativeMotionClock';
 
 const log = createLogger("CameraView");
 
+interface NativeCapture {
+  image: ImageData;
+  timestamp: number;
+  state: CameraCaptureState;
+  surface: HTMLCanvasElement;
+}
+
 export interface CameraViewHandle {
   getVideoElement: () => HTMLVideoElement | null;
   isNativeAcquisition?: () => boolean;
-  takeNativeFrame?: () => {image:ImageData;timestamp:number;state:CameraCaptureState}|null;
+  takeNativeFrame?: () => NativeCapture | null;
+  subscribeNativeFrames?: (notify: () => void) => () => void;
   getDiagnostics: () => Record<string, unknown>;
   getAcquisitionState: () => CameraCaptureState;
   /**
@@ -249,7 +257,8 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   const streamRef = useRef<MediaStream | null>(null);
   const nativeTokenRef=useRef<string|null>(null);
   const nativeLockRef=useRef(false);
-  const nativeFrameRef=useRef<{image:ImageData;timestamp:number;state:CameraCaptureState}|null>(null);
+  const nativeFrameRef = useRef<NativeCapture | null>(null);
+  const notifyFrameRef = useRef<(() => void) | null>(null);
   const nativeDiagnosticsRef=useRef<(Record<string,unknown> & {
     captureAt:number; reportedAt:number; torchEvidence?:NativeLiveFrame['torchEvidence'];
   })|null>(null);
@@ -279,6 +288,12 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   useImperativeHandle(ref, () => ({
     getVideoElement: () => videoRef.current,
     isNativeAcquisition:()=>nativeTokenRef.current!==null,
+    subscribeNativeFrames: notify => {
+      notifyFrameRef.current = notify;
+      return () => {
+        if (notifyFrameRef.current === notify) notifyFrameRef.current = null;
+      };
+    },
     takeNativeFrame:()=>{const frame=nativeFrameRef.current;nativeFrameRef.current=null;return frame;},
     getAcquisitionState: () => nativeTokenRef.current ? nativeStateRef.current : exposureRecoveryRef.current.getAcquisitionState(),
     getDiagnostics: () => {
@@ -640,7 +655,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                   const batches=validStatus?frame.lensSamples?.filter(batch=>activeIds.has(batch.id)):[];
                   const lensEvidence=lensPulse.ingest(batches??[],receivedNow,frame.revision,settling||!validStatus);
                   nativeStateRef.current={revision:frame.revision,settling,streamGeneration:generation,lensPulse:lensEvidence};
-                  nativeFrameRef.current={image,timestamp:Math.min(now,timestamp),state:nativeStateRef.current};
+                  nativeFrameRef.current={image,surface,timestamp:Math.min(now,timestamp),state:nativeStateRef.current};
                   surfaceCtx.putImageData(image,0,0);previewTrack.requestFrame();
                   if(lastTime>0 && timestamp>lastTime){const fps=1000/(timestamp-lastTime);effectiveFps=effectiveFps>0?effectiveFps*.85+fps*.15:fps;}
                   previous=frame.sequence;lastTime=timestamp;lastFresh=now;
@@ -652,6 +667,8 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                     reportedAt:(frame.receivedElapsedMs??frame.elapsedMs)+offset-uncertaintyMs,
                     captureAt:timestamp,fpsEffective:effectiveFps,resolution:{width:320,height:240},
                   };
+                  // El Worker puede transferir el buffer. Terminar el visor antes de avisar.
+                  notifyFrameRef.current?.();
                   if(!ready){ready=true;onStreamReadyRef.current?.(nativeStream);}
                 }
               }

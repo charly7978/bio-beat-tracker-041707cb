@@ -17,6 +17,7 @@ interface UseFrameLoopInput {
 
 export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFrameStall }: UseFrameLoopInput) {
   const FRAME_STALL_TIMEOUT_MS = 1500;
+  const unsubscribeNative = useRef<(() => void) | null>(null);
   const frameLoopRef = useRef<number | null>(null);
   const videoFrameLoopRef = useRef<number | null>(null);
   const frameStallTimerRef = useRef<number | null>(null);
@@ -93,6 +94,42 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       try { onFrameStallRef.current?.(); } catch { /* conservar bucle */ }
     };
 
+    // El visor es opcional. Un fallo gráfico no debe descartar píxeles válidos.
+    const preview = (video: HTMLVideoElement, image: ImageData, surface: HTMLCanvasElement, timestamp: number) => {
+      const now = getMonotonicNow();
+      if (now - lastPreviewAt < PREVIEW_MIN_INTERVAL_MS) return;
+      lastPreviewAt = now;
+      try {
+        publishFingerPreviewFrame(video, image, now, surface, timestamp);
+      } catch {
+        clearFingerPreviewFrame(video);
+      }
+    };
+
+    const consumeNative = (): boolean => {
+      if (!isProcessingRef.current || generation !== generationRef.current) return false;
+      const camera = cameraRef.current;
+      if (!camera?.isNativeAcquisition?.()) return false;
+      const video = camera.getVideoElement();
+      if (video) syncVideoSource(video);
+      const frame = camera.takeNativeFrame?.();
+      if (!frame || !Number.isFinite(frame.timestamp) || frame.timestamp <= lastAcceptedTimestamp) {
+        noteStall();
+        return false;
+      }
+      if (video) preview(video, frame.image, frame.surface, frame.timestamp);
+      try {
+        processFrame(frame.image, frame.timestamp, frame.state);
+      } catch {
+        noteStall();
+        return false;
+      }
+      lastAcceptedTimestamp = frame.timestamp;
+      lastAcceptedFrameAt = getMonotonicNow();
+      lastStallNotifiedAt = Number.NEGATIVE_INFINITY;
+      return true;
+    };
+
     const captureOneFrame = (
       frameTimestampMs?: number,
       metadata?: { presentedFrames?: number; mediaTime?: number },
@@ -100,24 +137,11 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
     ): boolean => {
       if (!isProcessingRef.current || generation !== generationRef.current) return false;
       const video = cameraRef.current?.getVideoElement();
-      if(cameraRef.current?.isNativeAcquisition?.()){
-        const frame=cameraRef.current.takeNativeFrame?.();
-        if(video)syncVideoSource(video);
-        if(frame&&frame.timestamp>lastAcceptedTimestamp){
-          try{
-            const previewNow=getMonotonicNow();
-            if(video&&previewNow-lastPreviewAt>=PREVIEW_MIN_INTERVAL_MS){
-              lastPreviewAt=previewNow;
-              ctx.putImageData(frame.image,0,0);
-              publishFingerPreviewFrame(video,frame.image,previewNow,canvas,frame.timestamp);
-            }
-            processFrame(frame.image,frame.timestamp,frame.state);
-            lastAcceptedTimestamp=frame.timestamp;lastAcceptedFrameAt=getMonotonicNow();
-            lastStallNotifiedAt=Number.NEGATIVE_INFINITY;
-          }catch{if(video)clearFingerPreviewFrame(video);noteStall();}
-        }else noteStall();
-        frameLoopRef.current=requestAnimationFrame(ts=>captureOneFrame(ts));
-        return !!frame;
+      if (cameraRef.current?.isNativeAcquisition?.()) {
+        // Respaldo para el primer cuadro o un cambio de cámara. La lectura es destructiva.
+        const accepted = consumeNative();
+        frameLoopRef.current = requestAnimationFrame(ts => captureOneFrame(ts));
+        return accepted;
       }
       if (!video) {
         noteStall();
@@ -155,11 +179,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         // Copia reducida para la guía antes de transferir el cuadro al DSP.
-        const previewNow = getMonotonicNow();
-        if (previewNow - lastPreviewAt >= PREVIEW_MIN_INTERVAL_MS) {
-          lastPreviewAt = previewNow;
-          publishFingerPreviewFrame(video, imageData, previewNow, canvas, timestamp);
-        }
+        preview(video, imageData, canvas, timestamp);
         const captureState = cameraRef.current?.getAcquisitionState?.();
         if (streamGeneration > 0) processFrame(imageData, timestamp, { revision: 0, settling: false, ...captureState, streamGeneration });
         else if (captureState) processFrame(imageData, timestamp, { ...captureState });
@@ -246,6 +266,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       }
     };
 
+    unsubscribeNative.current = cameraRef.current?.subscribeNativeFrames?.(consumeNative) ?? null;
     const initialTimestamp = getMonotonicNow();
     if (captureOneFrame(initialTimestamp)) lastAcceptedFrameAt = initialTimestamp;
   }, [cameraRef, canvasRef, ctxRef, processFrame]);
@@ -253,6 +274,8 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
   const stopFrameLoop = useCallback(() => {
     isProcessingRef.current = false;
     generationRef.current++;
+    unsubscribeNative.current?.();
+    unsubscribeNative.current = null;
     if (frameStallTimerRef.current !== null) {
       clearTimeout(frameStallTimerRef.current);
       frameStallTimerRef.current = null;
