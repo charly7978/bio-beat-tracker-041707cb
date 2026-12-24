@@ -31,9 +31,15 @@ const isMulti = (plan: ConcurrentOpticalPlan) => plan.requiredIds.length > 1;
 export function orderOpticalAttempts(
   plans: readonly ConcurrentOpticalPlan[],
   rememberedKey?: string | null,
+  mode: 'auto' | 'rear-only' = 'auto',
 ): ConcurrentOpticalPlan[] {
   const singles = plans.filter(plan => !isMulti(plan));
   const remembered = rememberedKey ? plans.find(plan => opticalPlanKey(plan) === rememberedKey) : undefined;
+  // En PPG de contacto, evitar abrir sensores auxiliares antes de la trasera.
+  if (mode === 'rear-only') {
+    const preferred = singles.find(plan => plan.cameraId === remembered?.cameraId);
+    return preferred ? [preferred, ...singles.filter(plan => plan !== preferred)] : singles;
+  }
   if (remembered) {
     return isMulti(remembered)
       ? [remembered, ...singles]

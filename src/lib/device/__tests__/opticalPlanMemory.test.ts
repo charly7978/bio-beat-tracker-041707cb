@@ -14,6 +14,15 @@ const plans = concurrentOpticalPlans(cameras, sets);
 const multiCount = (list: typeof plans) => list.filter(p => p.requiredIds.length > 1).length;
 
 describe('Apertura de cámaras: un solo intento con varias', () => {
+  it('en contacto abre solo traseras con flash aunque se haya guardado un grupo', () => {
+    const group = plans.find(p => p.requiredIds.length > 1)!;
+    const order = orderOpticalAttempts(plans, opticalPlanKey(group), 'rear-only');
+    expect(order[0].cameraId).toBe(group.cameraId);
+    expect(order.map(p => p.requiredIds)).toEqual([[group.cameraId], ...order.slice(1).map(p => [p.cameraId])]);
+    expect(new Set(order.map(p => p.cameraId)).size).toBe(order.length);
+    expect(order.every(p => cameras.some(c => c.id === p.cameraId && c.flash && c.facing === 1))).toBe(true);
+  });
+
   it('el inventario ofrece más de un grupo, pero se intenta uno solo', () => {
     expect(multiCount(plans)).toBeGreaterThan(1);
     const order = orderOpticalAttempts(plans);

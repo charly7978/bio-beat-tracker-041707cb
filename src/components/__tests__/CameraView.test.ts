@@ -1,3 +1,4 @@
+import * as optical from '@/lib/device/nativeOptical';
 import { act, createElement, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -289,4 +290,27 @@ describe('CameraView: controles y ciclo de adquisición', () => {
     expect(h.ref.current?.getVideoElement()?.srcObject).toBe(second.stream);
     expect(second.track.stop).not.toHaveBeenCalled();
   });
+});
+
+it('un cierre Camera2 rechazado no bloquea el siguiente inicio y se confirma la liberación', async () => {
+  vi.spyOn(optical, 'hasNativeOptical').mockReturnValue(true);
+  const cancel = vi.spyOn(optical, 'cancelNativeOptical').mockResolvedValue();
+  vi.spyOn(optical, 'readNativeOpticalInventory').mockResolvedValue({
+    cameras: [{ id: '0', flash: true, facing: 1, raw: false, manualSensor: false, fixed30: true }],
+    model: 'test', sensors: [], concurrentCameraSets: [], cameraPermission: true, fingerprintPresent: false,
+  });
+  vi.spyOn(optical, 'nativeLiveClock').mockResolvedValue({elapsedMs: 1000});
+  const open = vi.spyOn(optical, 'startNativeLive').mockImplementation(() => new Promise(() => {}));
+  const stop = vi.spyOn(optical, 'stopNativeLive').mockResolvedValue().mockRejectedValueOnce(new Error('cierre tardío'));
+  const h = await renderCamera(vi.fn());
+  expect(open).toHaveBeenCalledTimes(1);
+  for (const isMonitoring of [false, true]) {
+    act(() => h.root.render(createElement(CameraView, {ref: h.ref, isMonitoring, onStreamReady: h.ready})));
+    await act(flush);
+  }
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(cancel.mock.invocationCallOrder[1]).toBeLessThan(open.mock.invocationCallOrder[1]);
+  expect(open.mock.calls[0][0]).not.toBe(open.mock.calls[1][0]);
 });

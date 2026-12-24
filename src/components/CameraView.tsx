@@ -418,7 +418,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       if(nativeToken){
         nativeTokenRef.current=null;nativeFrameRef.current=null;nativeDiagnosticsRef.current=null;nativeLockRef.current=false;
         stream?.getTracks().forEach(track=>track.stop());
-        retiringRef.current=stopNativeLive(nativeToken);
+        // Un cierre tardío no puede dejar todos los arranques futuros rechazados.
+        // cancelNativeOptical vuelve a confirmar la liberación antes de abrir.
+        retiringRef.current=stopNativeLive(nativeToken).catch(error => {
+          log.warn('Camera2: cierre pendiente de confirmar', error);
+        });
         return retiringRef.current;
       }
       if (!stream) return retiringRef.current;
@@ -504,7 +508,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     const startCamera = async () => {
       // A previous instance can still be finishing a driver request. Open the
       // next stream only after that instance has released its hardware.
-      await retiringRef.current;
+      try {
+        await retiringRef.current;
+      } catch (error) {
+        log.warn('Cierre del visor anterior incompleto', error);
+      }
       if (!ownsCamera()) return;
       if(isNative())publishOptical('opening');
       const permitted = await requestCameraPermission();
@@ -544,10 +552,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           nativeTokenRef.current=token;
           nativeStateRef.current={revision:0,settling:true,streamGeneration:generation};
           nativeLockRef.current=false;
-          // One multi-camera attempt at most, then the bare rear camera. The
-          // qualifying plan is remembered per phone so later sessions open once.
+          // El contacto PPG usa la trasera con flash, sin arrancar cámaras auxiliares.
           const planSignature=opticalInventorySignature(inventory);
-          const attempts=orderOpticalAttempts(plans,recallOpticalPlan(planSignature,plans));
+          const attempts=orderOpticalAttempts(plans,recallOpticalPlan(planSignature,plans),'rear-only');
           let selected:{plan:typeof plans[number];status:NativeLiveStatus;active:OpticalLiveStatus['active']}|undefined;
           const failures:string[]=[];
           for(const plan of attempts){
@@ -591,7 +598,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           }
           if(!selected)throw new Error('No se pudo iniciar la captura: '+failures.join('; '));
           const {plan:selectedPlan,active}=selected;
-          rememberOpticalPlan(planSignature,selectedPlan);
+
           let lastStatus=selected.status;
           if(!ownsCamera())return;
           // A delayed post-open reply is not a clock discontinuity. Retain
@@ -606,9 +613,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           const surface=document.createElement('canvas');surface.width=320;surface.height=240;
           const surfaceCtx=surface.getContext('2d',{alpha:false});
           if(!surfaceCtx||!mountedVideo||typeof surface.captureStream!=='function')throw new Error('Previsualización Camera2 no disponible');
-          const nativeStream=surface.captureStream(0);
-          const previewTrack=nativeStream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
-          if(typeof previewTrack.requestFrame!=='function'){previewTrack.stop();throw new Error('Actualización de visor nativo no disponible');}
+          // WebView puede implementar captureStream sin requestFrame.
+          // Esta pista es solo del visor. El DSP sigue recibiendo YUV de Camera2.
+          const nativeStream=surface.captureStream(30);
           streamRef.current=nativeStream;mountedVideo.srcObject=nativeStream;void mountedVideo.play().catch(()=>undefined);
           let previous=0,lastTime=0,lastFresh=performance.now(),ready=false,settleUntil=performance.now()+250;
           let effectiveFps=0;
@@ -656,7 +663,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                   const lensEvidence=lensPulse.ingest(batches??[],receivedNow,frame.revision,settling||!validStatus);
                   nativeStateRef.current={revision:frame.revision,settling,streamGeneration:generation,lensPulse:lensEvidence};
                   nativeFrameRef.current={image,surface,timestamp:Math.min(now,timestamp),state:nativeStateRef.current};
-                  surfaceCtx.putImageData(image,0,0);previewTrack.requestFrame();
+                  surfaceCtx.putImageData(image,0,0);
                   if(lastTime>0 && timestamp>lastTime){const fps=1000/(timestamp-lastTime);effectiveFps=effectiveFps>0?effectiveFps*.85+fps*.15:fps;}
                   previous=frame.sequence;lastTime=timestamp;lastFresh=now;
                   nativeDiagnosticsRef.current={
@@ -669,7 +676,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                   };
                   // El Worker puede transferir el buffer. Terminar el visor antes de avisar.
                   notifyFrameRef.current?.();
-                  if(!ready){ready=true;onStreamReadyRef.current?.(nativeStream);}
+                  if(!ready){
+                    ready=true;
+                    rememberOpticalPlan(planSignature,selectedPlan);
+                    onStreamReadyRef.current?.(nativeStream);
+                  }
                 }
               }
               if(now-lastFresh>1500)throw new Error('Camera2 no entrega cuadros recientes');

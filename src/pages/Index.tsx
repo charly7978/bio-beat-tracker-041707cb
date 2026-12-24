@@ -510,7 +510,7 @@ const Index = () => {
       };
       toast({
         title: titles[errType] || "Cámara trasera no disponible",
-        description: descriptions[errType] || "Verifica los permisos de cámara e intenta nuevamente.",
+        description: descriptions[errType] || (isNative() && detail?.message ? String(detail.message).slice(0, 240) : "Verifica los permisos de cámara e intenta nuevamente."),
         duration: 5000,
       });
     };
