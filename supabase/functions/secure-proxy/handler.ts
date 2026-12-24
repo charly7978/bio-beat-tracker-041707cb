@@ -1,3 +1,5 @@
+import { z } from 'npm:zod@3.25.76';
+
 interface ProxyDependencies {
   authenticate: (token: string) => Promise<boolean>;
   forward: typeof fetch;
@@ -83,6 +85,16 @@ export function buildUpstreamQuery(table: string, method: string, params: URLSea
 }
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PATCH', 'PUT', 'DELETE']);
 
+// Dates are server-owned. Strict schemas reject them rather than silently
+// accepting a request that appears to have changed profile history.
+const profileInsert = z.object({
+  id: z.string().regex(UUID_RE),
+  full_name: z.string().nullable().optional(),
+}).strict();
+const profileUpdate = z.object({
+  full_name: z.string().nullable(),
+}).strict();
+
 /** Compatibility endpoint: user JWTs, never administrative credentials or shared caches. */
 export function createProxyHandler(deps: ProxyDependencies) {
   const respond = (status: number, error: string) => new Response(JSON.stringify({ error }), {
@@ -107,6 +119,19 @@ export function createProxyHandler(deps: ProxyDependencies) {
           headers: { ...deps.corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
         });
       }
+      let body: string | undefined;
+      if (['POST', 'PATCH', 'PUT'].includes(req.method)) {
+        if (match[1] === 'profiles') {
+          let input: unknown;
+          try { input = await req.json(); }
+          catch { return respond(400, 'Invalid profile body'); }
+          const parsed = (req.method === 'POST' ? profileInsert : profileUpdate).safeParse(input);
+          if (!parsed.success) return respond(400, 'Invalid profile body');
+          body = JSON.stringify(parsed.data);
+        } else {
+          body = await req.text();
+        }
+      }
       // Forward the caller's JWT so database row policies remain the authority.
       const upstream = await deps.forward(`${deps.apiUrl}/rest/v1/${match[1]}${query.search}`, {
         method: req.method,
@@ -116,7 +141,7 @@ export function createProxyHandler(deps: ProxyDependencies) {
           'Content-Type': 'application/json',
           Prefer: 'return=representation',
         },
-        body: ['POST', 'PATCH', 'PUT'].includes(req.method) ? await req.text() : undefined,
+        body,
       });
       if (!upstream.ok) {
         await upstream.text();

@@ -3,6 +3,7 @@ import { createLogger } from "@/utils/logger";
 import { clamp } from "@/utils/math";
 import { Camera } from '@capacitor/camera';
 import { isNative } from "@/lib/device/platform";
+import { opticalInventorySignature, orderOpticalAttempts, recallOpticalPlan, rememberOpticalPlan } from "@/lib/device/opticalPlanMemory";
 import { startLensCoLocationScan, type LensScanResult } from "@/lib/device/lensCoLocation";
 import { toast } from "@/hooks/use-toast";
 import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/device/exposureRecovery';
@@ -13,7 +14,6 @@ import {
   hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive,
   stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus,
   concurrentOpticalPlans, observedCameraStreams, nativeTorchConfirmed, OPTICAL_STATUS_EVENT,
-  readPreferredOpticalPlan, rememberOpticalPlan, opticalPlanAttempts,
   type NativeLiveFrame, type NativeLiveStatus, type OpticalLiveStatus,
 } from '@/lib/device/nativeOptical';
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
@@ -514,7 +514,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           if(!ownsCamera())return;
           const plans=concurrentOpticalPlans(inventory.cameras,inventory.concurrentCameraSets??[]);
           if(!plans.length)throw new Error('No hay cámara trasera Camera2 con flash');
-          const attempts=opticalPlanAttempts(plans,readPreferredOpticalPlan(plans));
           // Measure the bridge before the capture thread and WebView compete for
           // CPU. Opening multiple streams can temporarily delay plugin replies.
           let clock:ReturnType<typeof estimateNativeMotionClock>=null;
@@ -530,8 +529,10 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           nativeTokenRef.current=token;
           nativeStateRef.current={revision:0,settling:true,streamGeneration:generation};
           nativeLockRef.current=false;
-          // Try one concurrent plan; on qualification failure fall directly back
-          // to its primary rear camera. Avoid repeatedly reopening the hardware.
+          // One multi-camera attempt at most, then the bare rear camera. The
+          // qualifying plan is remembered per phone so later sessions open once.
+          const planSignature=opticalInventorySignature(inventory);
+          const attempts=orderOpticalAttempts(plans,recallOpticalPlan(planSignature,plans));
           let selected:{plan:typeof plans[number];status:NativeLiveStatus;active:OpticalLiveStatus['active']}|undefined;
           const failures:string[]=[];
           for(const plan of attempts){
@@ -566,7 +567,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 break;
               }
               if(!selected)throw new Error('Sin confirmación de la cámara principal y su iluminación');
-              rememberOpticalPlan(plan);
               break;
             }catch(error){
               if(!ownsCamera())return;
@@ -576,6 +576,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           }
           if(!selected)throw new Error('No se pudo iniciar la captura: '+failures.join('; '));
           const {plan:selectedPlan,active}=selected;
+          rememberOpticalPlan(planSignature,selectedPlan);
           let lastStatus=selected.status;
           if(!ownsCamera())return;
           // A delayed post-open reply is not a clock discontinuity. Retain

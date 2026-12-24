@@ -98,4 +98,47 @@ describe('proxy authorization and isolation', () => {
     expect(response.status).toBe(400);
     expect(forward).toHaveBeenCalledTimes(1);
   });
+
+  const profileId = '3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+  const profileWrite = (method: string, body: unknown) => new Request(
+    `https://example.test/functions/v1/secure-proxy/profiles?id=${profileId}`, {
+      method, headers: { Authorization: 'Bearer test-session', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  it.each(['POST', 'PATCH', 'PUT'])('rejects caller-supplied profile dates for %s', async (method) => {
+    for (const field of ['created_at', 'updated_at']) {
+      const { handler, forward } = setup();
+      const body = { full_name: 'Ana', ...(method === 'POST' ? { id: profileId } : {}), [field]: '2000-01-01T00:00:00Z' };
+      expect((await handler(profileWrite(method, body))).status).toBe(400);
+      expect(forward).not.toHaveBeenCalled();
+    }
+  });
+  it.each(['PATCH', 'PUT'])('allows only editable fields in profile %s', async (method) => {
+    const { handler, forward } = setup();
+    expect((await handler(profileWrite(method, { full_name: 'Ana' }))).status).toBe(200);
+    expect(JSON.parse(String(forward.mock.calls[0]?.[1]?.body))).toEqual({ full_name: 'Ana' });
+    expect(forward.mock.calls[0]?.[1]?.headers).toMatchObject({ Authorization: 'Bearer test-session' });
+    expect((await handler(profileWrite(method, { id: profileId, full_name: 'Ana' }))).status).toBe(400);
+    expect(forward).toHaveBeenCalledTimes(1);
+  });
+  it('allows profile creation without client-owned history fields', async () => {
+    const { handler, forward } = setup();
+    const body = { id: profileId, full_name: 'Ana' };
+    expect((await handler(profileWrite('POST', body))).status).toBe(200);
+    expect(JSON.parse(String(forward.mock.calls[0]?.[1]?.body))).toEqual(body);
+  });
+  it.each([null, [], [{ full_name: 'Ana' }], 'Ana', {}, { full_name: 42 }, { full_name: 'Ana', unexpected: true }])(
+    'rejects malformed and bulk profile writes: %s', async (body) => {
+      const { handler, forward } = setup();
+      expect((await handler(profileWrite('PATCH', body))).status).toBe(400);
+      expect(forward).not.toHaveBeenCalled();
+    });
+  it('rejects malformed JSON and allows clearing a name', async () => {
+    const { handler, forward } = setup();
+    const req = profileWrite('PATCH', null);
+    expect((await handler(new Request(req.url, { method: 'PATCH', headers: req.headers, body: '{' }))).status).toBe(400);
+    expect(forward).not.toHaveBeenCalled();
+    expect((await handler(profileWrite('PATCH', { full_name: null }))).status).toBe(200);
+    expect(JSON.parse(String(forward.mock.calls[0]?.[1]?.body))).toEqual({ full_name: null });
+  });
 });

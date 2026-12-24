@@ -17,6 +17,12 @@ import { AIAnalysisModal } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a93
 | `analysis` | string | `—` |
 | `onClose` | function | `—` |
 
+### AcousticContextSettings
+
+```ts
+import { AcousticContextSettings } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
 ### AcquisitionBroker
 
 ```ts
@@ -38,12 +44,6 @@ import { AcquisitionLabPanel } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85
 | `completed` | any | `—` |
 | `onStart` | function | `—` |
 | `onStop` | function | `—` |
-
-### AcquisitionReasoner
-
-```ts
-import { AcquisitionReasoner } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
-```
 
 ### AcquisitionTraceRecorder
 
@@ -108,6 +108,17 @@ import { BioMindAssistant } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a9
 | Prop | Type | Default |
 |---|---|---|
 | `signal` | any | `—` |
+| `active` | boolean | `false` |
+| `captureFrame` | function | `—` |
+| `getGuideStatus` | function | `—` |
+| `submitAcquisitionRegion` | function | `—` |
+| `actionResult` | any | `—` |
+
+### BioMindDirector
+
+```ts
+import { BioMindDirector } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
 
 ### BloodPressureProcessor
 
@@ -186,10 +197,10 @@ import { DisclaimerModal } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a93
 | `isOpen` | boolean | `—` |
 | `onAccept` | function | `—` |
 
-### DisplaySmoothing
+### DisplayHold
 
 ```ts
-import { DisplaySmoothing } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+import { DisplayHold } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
 ```
 
 ### DoubleEmaTracker
@@ -270,6 +281,24 @@ import { HeartBeatProcessor } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-
 import { IntegritySentinel } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
 ```
 
+### LensPulseConsensus
+
+```ts
+import { LensPulseConsensus } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
+### LiveAlertTracker
+
+```ts
+import { LiveAlertTracker } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
+### MeasurementCopilot
+
+```ts
+import { MeasurementCopilot } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
 ### MeasurementWindowValidator
 
 ```ts
@@ -318,6 +347,12 @@ import { NetworkErrorBoundary } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f8
 | `onRetry` | function | `—` |
 | `onSync` | function | `—` |
 
+### OpticalStatus
+
+```ts
+import { OpticalStatus } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
 ### PPGFeatureExtractor
 
 ```ts
@@ -361,12 +396,6 @@ import { PoincarePlot } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-f
 | `rrIntervals` | any | `—` |
 | `width` | number | `240` |
 | `height` | number | `240` |
-
-### Ppg3DToggle
-
-```ts
-import { Ppg3DToggle } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
-```
 
 ### PpgToEcgEstimator
 
@@ -591,6 +620,20 @@ import { TransferQualityModel } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f8
 ```ts
 import { ValidationDataset } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
 ```
+
+### VitalAlertCard
+
+```ts
+import { VitalAlertCard } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
+
+**Props:**
+
+| Prop | Type | Default |
+|---|---|---|
+| `alert` | any | `—` |
+| `advice` | string | `—` |
+| `isAnalyzing` | boolean | `—` |
 
 ### VitalDisplayFilter
 

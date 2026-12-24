@@ -7,7 +7,7 @@ import type {
   SpO2OpticalCalibration,
 } from '@/lib/vitals/opticalCalibrationModel';
 
-export type CalibrationType = 'SPO2' | 'BP' | 'DEVICE' | 'PPG_BASELINE';
+export type CalibrationType = 'SPO2' | 'BP' | 'HR' | 'DEVICE' | 'PPG_BASELINE';
 
 export type CalibrationOpticalProfile = SpO2OpticalCalibration | BpPhysicalCalibration;
 
@@ -184,10 +184,27 @@ export class CalibrationManager {
         !!optical.referenceEnvironment;
     }
     return Number.isFinite(optical.resistanceRef) &&
+      !!optical.referenceIndices &&
+      Number.isFinite(optical.referenceIndices.resistanceIndex) &&
+      Number.isFinite(optical.referenceIndices.complianceIndex) &&
+      Number.isFinite(optical.referenceIndices.reflectionIndex) &&
       Number.isFinite(optical.complianceRef) &&
       Number.isFinite(optical.mapRef) &&
       Number.isFinite(optical.ppRef) &&
       !!optical.referenceEnvironment;
+  }
+
+  /**
+   * Última comprobación vigente del pulso contra un instrumento real. Solo
+   * informa: el pulso medido nunca se corrige con ella.
+   */
+  public getPulseVerification(): { referenceBpm: number; differenceBpm: number; createdAt: number } | null {
+    const profile = this.getActiveProfile('HR');
+    const referenceBpm = profile?.referenceValues.heartRate;
+    const differenceBpm = profile?.referenceValues.differenceBpm;
+    if (!profile || typeof referenceBpm !== 'number' || typeof differenceBpm !== 'number' ||
+        !Number.isFinite(referenceBpm) || !Number.isFinite(differenceBpm)) return null;
+    return { referenceBpm, differenceBpm, createdAt: profile.createdAt };
   }
 
   /** Perfil óptico SpO2 vigente (mBLL) o null si no hay calibración física. */
