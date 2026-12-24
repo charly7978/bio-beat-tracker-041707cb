@@ -248,6 +248,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private invalidOpticalSinceMs = 0;
   private invalidOpticalEpochClosed = false;
   private colorPathSuspended = false;
+  private transferSinceMs: number | null = null;
   private lastAcceptedGlobalPulseMs: number | null = null;
   private frameCount = 0;
   private lastLogTime = 0;
@@ -670,7 +671,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         const grace = this.cameraHints.liveFingerMissGrace;
         if (this.liveFingerMissStreak >= grace && !this.cameraHints.constrained) {
           this.setNoContact(/* hardReset */ true);
-        } else {
+        } else if (this.liveFingerMissStreak >= 2 ||
+            isOpenFlashWithoutContact(this.rawRgbSnapshotFromRoi(roi))) {
+          // Un solo cuadro dudoso no degrada un contacto confirmado: el cuadro
+          // sigue sin publicar pulso, pero el estado no oscila. El flash al
+          // descubierto degrada de inmediato.
           this.contactState = 'UNSTABLE_CONTACT';
           this.fingerDetected =
             this.fingerConfidenceCount >= this.getFingerConfirmFrames() || this.fingerDetected;
@@ -718,11 +723,12 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const r = this.smoothedRed;
     const g = this.smoothedGreen;
 
-    if (r > 253 && g > 252) rejectionStatus = "SATURATED";
-    else if (
-      r < (this.cameraHints.constrained ? 8 : 15) &&
-      g < (this.cameraHints.constrained ? 6 : 10)
-    ) {
+    // El rechazo exige que el cuadro ACTUAL también esté fuera de rango: la
+    // media suavizada llega tarde y cortaba cuadros ya recuperados.
+    const darkRed = this.cameraHints.constrained ? 8 : 15;
+    const darkGreen = this.cameraHints.constrained ? 6 : 10;
+    if (r > 253 && g > 252 && roi.rawRed > 253 && roi.rawGreen > 252) rejectionStatus = "SATURATED";
+    else if (r < darkRed && g < darkGreen && roi.rawRed < darkRed && roi.rawGreen < darkGreen) {
       rejectionStatus = "UNDEREXPOSED";
     }
     else if (motionArtifact) rejectionStatus = "MOTION_ARTIFACT";
@@ -773,7 +779,10 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     if (transfer) {
       // FC/onda usan el pulso observado, pero ningún estimador cromático mezcla
       // coeficientes de una región vecina con la ventana global previa.
-      if (!this.colorPathSuspended) {
+      // Un relevo breve solo pausa la vía cromática; la historia se borra si
+      // el relevo supera la retención de microdeslizamiento.
+      this.transferSinceMs ??= timestamp;
+      if (!this.colorPathSuspended && timestamp - this.transferSinceMs > MICRO_MOTION_CONTACT_HOLD_MS) {
         this.redBuffer.reset(); this.greenBuffer.reset(); this.blueBuffer.reset();
         this.signalSplitter.reset();
         this.redAC = 0; this.greenAC = 0; this.blueAC = 0;
@@ -782,6 +791,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       }
     } else {
       this.colorPathSuspended = false;
+      this.transferSinceMs = null;
       this.redBuffer.push(measuredRed);
       this.greenBuffer.push(measuredGreen);
       this.blueBuffer.push(measuredBlue);
@@ -1793,6 +1803,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.motionCanceller.breakSegment();
     this.redBuffer.reset(); this.greenBuffer.reset(); this.blueBuffer.reset();
     this.colorPathSuspended = false;
+    this.transferSinceMs = null;
     this.bandpassFilter.reset(); this.morphBandpassFilter.reset(); this.signalSplitter.reset();
     resetPulseAgc(this.pulseAgcState);
     this.cachedPI = 0; this.cachedPeriodicity = 0; this.periodicityEma = 0;
@@ -1926,6 +1937,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.invalidOpticalSinceMs = 0;
     this.invalidOpticalEpochClosed = false;
     this.colorPathSuspended = false;
+    this.transferSinceMs = null;
     this.rawBuffer.reset();
     this.filteredBuffer.reset();
     this.filteredTimestampBuffer.reset();
@@ -2330,6 +2342,11 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   }
 
   getRGBStats() {
+    // Durante un relevo regional no se publica ninguna estadística cromática,
+    // aunque la historia global se conserve para retomar sin hueco.
+    if (this.transferSinceMs !== null) {
+      return { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0, blueAC: 0, blueDC: 0, rgRatio: 0, ratioOfRatios: 0 };
+    }
     return {
       redAC: this.redAC, redDC: this.redDC,
       greenAC: this.greenAC, greenDC: this.greenDC,

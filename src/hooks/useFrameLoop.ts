@@ -83,6 +83,9 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       return true;
     };
 
+    // La guía no necesita más de ~30 cuadros/s; el DSP recibe todos.
+    const PREVIEW_MIN_INTERVAL_MS = 30;
+    let lastPreviewAt = Number.NEGATIVE_INFINITY;
     const noteStall = () => {
       const now = getMonotonicNow();
       if (now - lastAcceptedFrameAt < FRAME_STALL_TIMEOUT_MS || now - lastStallNotifiedAt < FRAME_STALL_TIMEOUT_MS) return;
@@ -102,9 +105,11 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         if(video)syncVideoSource(video);
         if(frame&&frame.timestamp>lastAcceptedTimestamp){
           try{
-            if(video){
+            const previewNow=getMonotonicNow();
+            if(video&&previewNow-lastPreviewAt>=PREVIEW_MIN_INTERVAL_MS){
+              lastPreviewAt=previewNow;
               ctx.putImageData(frame.image,0,0);
-              publishFingerPreviewFrame(video,frame.image,getMonotonicNow(),canvas,frame.timestamp);
+              publishFingerPreviewFrame(video,frame.image,previewNow,canvas,frame.timestamp);
             }
             processFrame(frame.image,frame.timestamp,frame.state);
             lastAcceptedTimestamp=frame.timestamp;lastAcceptedFrameAt=getMonotonicNow();
@@ -150,7 +155,11 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         // Copia reducida para la guía antes de transferir el cuadro al DSP.
-        publishFingerPreviewFrame(video, imageData, getMonotonicNow(), canvas, timestamp);
+        const previewNow = getMonotonicNow();
+        if (previewNow - lastPreviewAt >= PREVIEW_MIN_INTERVAL_MS) {
+          lastPreviewAt = previewNow;
+          publishFingerPreviewFrame(video, imageData, previewNow, canvas, timestamp);
+        }
         const captureState = cameraRef.current?.getAcquisitionState?.();
         if (streamGeneration > 0) processFrame(imageData, timestamp, { revision: 0, settling: false, ...captureState, streamGeneration });
         else if (captureState) processFrame(imageData, timestamp, { ...captureState });
