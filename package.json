@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "android:studio": "npm run build && cap sync android && node scripts/android-studio.mjs",
     "build": "vite build && node scripts/build-identity.mjs",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",

@@ -49,3 +49,4 @@ __pycache__/
 
 # Generated exclusively from the current Vite dist via Capacitor sync
 /android/app/src/main/assets/public/
+/dist-android/
