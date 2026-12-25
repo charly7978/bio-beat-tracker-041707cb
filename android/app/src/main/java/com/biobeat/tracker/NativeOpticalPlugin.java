@@ -255,7 +255,7 @@ public class NativeOpticalPlugin extends Plugin {
                 call.reject("Captura Camera2 no vigente."); return;
             }
             JSObject frame = active.latestLiveFrame;
-            active.frameRequested=true;
+            active.lastReadNs=SystemClock.elapsedRealtimeNanos();
             if (frame != null && frame.optInt("sequence",0) <= call.getInt("afterSequence",0)) frame = null;
             call.resolve(new JSObject().put("frame", frame).put("elapsedMs", SystemClock.elapsedRealtimeNanos()/1e6));
         }
@@ -685,7 +685,7 @@ public class NativeOpticalPlugin extends Plugin {
         final Set<String> pendingExtra=new HashSet<>();
         int configuredExtras;
         boolean mainClosed;
-        volatile boolean frameRequested;
+        volatile long lastReadNs;
         CaptureRequest.Builder request;
         volatile boolean done;
         boolean requestedLock,opening;
@@ -723,13 +723,12 @@ public class NativeOpticalPlugin extends Plugin {
         }
 
         void publishLive(Image image, LensCapture lens) {
-            if(!frameRequested)return;
+            if(lastReadNs==0||SystemClock.elapsedRealtimeNanos()-lastReadNs>250_000_000L)return; // empaquetar cada cuadro mientras la app lee
             long sensor = image.getTimestamp(), received = SystemClock.elapsedRealtimeNanos();
             if(sensor <= 0 || !lens.hasCurrentIdentity(received)) return;
             if(liveSensorAnchor == 0) {liveSensorAnchor=sensor; liveElapsedAnchor=received;}
             long mapped=lens.realtime?sensor:liveElapsedAnchor+(sensor-liveSensorAnchor);
             if(mapped > received+20_000_000L || received-mapped > 500_000_000L) return;
-            frameRequested=false;
             byte[] packed=packYuv(image,320,240);
             if(packed==null) return;
             JSArray auxiliary=new JSArray();
