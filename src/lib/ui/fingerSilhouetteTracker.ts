@@ -83,15 +83,18 @@ export function getFingerPreviewCaptureTime(video: HTMLVideoElement, nowMs: numb
 export function publishFingerPreviewFrame(video: HTMLVideoElement, frame: ImageData, nowMs: number, canvas?: HTMLCanvasElement, captureTimestamp = nowMs): void {
   const source = video.srcObject;
   if (!source || !Number.isFinite(nowMs) || !Number.isFinite(captureTimestamp) || frame.width <= 0 || frame.height <= 0 ||
-      video.videoWidth <= 0 || video.videoHeight <= 0 ||
+      (!canvas && (video.videoWidth <= 0 || video.videoHeight <= 0)) ||
       frame.data.length !== frame.width * frame.height * 4) return;
   const old = previewFrames.get(video);
   // La imagen del visor y la máscara deben pertenecer al mismo cuadro.
   // Si se comparte el canvas de captura, no saltar la actualización de máscara.
   if (!canvas && old && old.source === source && nowMs - old.timestamp < SILHOUETTE_MIN_INTERVAL_MS) return;
-  const scale = SILHOUETTE_MAX_SIDE / Math.max(video.videoWidth, video.videoHeight);
-  const width = Math.max(16, Math.round(video.videoWidth * scale));
-  const height = Math.max(16, Math.round(video.videoHeight * scale));
+  // Camera2 entrega píxeles antes de que el reproductor tenga dimensiones.
+  const w = canvas ? frame.width : video.videoWidth;
+  const h = canvas ? frame.height : video.videoHeight;
+  const scale = SILHOUETTE_MAX_SIDE / Math.max(w, h);
+  const width = Math.max(16, Math.round(w * scale));
+  const height = Math.max(16, Math.round(h * scale));
   const data = old && old.source === source && old.width === width && old.height === height
     ? old.data : new Uint8ClampedArray(width * height * 4);
   for (let y = 0; y < height; y++) {
@@ -560,9 +563,8 @@ export class FingerSilhouetteTracker {
   update(source: HTMLVideoElement | null, nowMs: number): FingerSilhouette | null {
     if (
       !source ||
-      source.readyState < 2 ||
-      source.videoWidth <= 0 ||
-      source.videoHeight <= 0
+      (!getFingerPreviewCanvas(source, nowMs) &&
+        (source.readyState < 2 || source.videoWidth <= 0 || source.videoHeight <= 0))
     ) {
       if (this.initialized || this.silhouette.size > 0) this.reset();
       return null;

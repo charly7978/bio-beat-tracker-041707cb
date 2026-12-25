@@ -23,7 +23,7 @@ export function hasInlineMonitorControls(width: number, height: number): boolean
  * escala, las crestas y el canal de derivadas.
  */
 export function computeMonitorLayout(width: number, height: number, safeBottom = 0, focus = false, copilot = false, _vitalAlert = false): PpgLayout {
-  const wide = width >= 1024 && height >= 600;
+  const wide = width > height && width >= 1024 && height >= 600;
   const short = height < 650;
   const landscape = hasInlineMonitorControls(width, height);
   const margin = wide ? 24 : landscape ? 12 : 8;
@@ -96,7 +96,9 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
   const plotY = feedback ? feedback.y + feedback.h + 8 : toolbar.y + toolbar.h + 4;
   const plotBottom = viewControls.y - 6;
   const plotH = Math.max(60, plotBottom - plotY);
-  const plot = { x: margin, y: plotY, w: width - margin * 2, h: plotH, centerY: plotY + plotH / 2 };
+  // El cristal aprovecha el ancho del teléfono. Los controles mantienen su margen táctil.
+  const inset = width <= height ? 2 : margin;
+  const plot = { x: inset, y: plotY, w: width - inset * 2, h: plotH, centerY: plotY + plotH / 2 };
   const captureLaneH = Math.max(44, Math.min(52, Math.round(height * .055)));
   return {
     width, height, header, metrics, plot,
@@ -104,7 +106,7 @@ export function computeMonitorLayout(width: number, height: number, safeBottom =
     toolbar,
     viewControls,
     capturePreview: undefined,
-    captureLane: { x: margin, y: plotY + 6, w: plot.w, h: captureLaneH },
+    captureLane: { x: plot.x, y: plotY + 6, w: plot.w, h: captureLaneH },
     feedback,
     trend: { x: margin, y: plotBottom, w: plot.w, h: 0 },
     footer,

@@ -567,14 +567,15 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
   const gap = stacked ? 10 : 5;
   const xInset = 0;
   const cardW = stacked ? metrics.w : (metrics.w - xInset * 2 - gap * 3) / 4;
-  const cardH = stacked ? (metrics.h - gap * 3) / 4 : metrics.h - 8;
+  const cardInset = metrics.h < 54 ? 1 : 4;
+  const cardH = stacked ? (metrics.h - gap * 3) / 4 : metrics.h - cardInset * 2;
   readings.forEach((r, i) => {
     const x = metrics.x + xInset + (stacked ? 0 : i * (cardW + gap));
-    const y = metrics.y + (stacked ? i * (cardH + gap) : 4);
+    const y = metrics.y + (stacked ? i * (cardH + gap) : cardInset);
     const pad = stacked ? 14 : 5;
     const live = !r.value.startsWith('—');
     const geoKey = `${Math.round(x)}|${Math.round(y)}|${Math.round(cardW)}|${Math.round(cardH)}`;
-    const glass = cachedGradient(state, `mg|${i}|${i === 0 ? 'a' : 'b'}|${geoKey}`, () => {
+    const glass = cachedGradient(state, `mg|${i}|${i === 0 ? 'a' : 'b'}|${live}|${geoKey}`, () => {
       const g = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
       g.addColorStop(0, live && i === 0 ? 'rgba(17, 39, 33, 0.82)' : i === 0 ? 'rgba(28, 58, 70, 0.72)' : 'rgba(22, 38, 46, 0.66)');
       g.addColorStop(1, 'rgba(6, 12, 15, 0.7)');
@@ -622,11 +623,11 @@ export function drawMetricsBar(ctx: CanvasRenderingContext2D, state: PpgRenderSt
     const valueSize = stacked ? Math.min(i === 2 ? 29 : 36, cardH * .44) : Math.min(i === 2 ? 23 : 29, cardH * .42);
     fitLabel(ctx, r.value, maxWidth, valueSize, '600');
     ctx.fillStyle = r.value.startsWith('—') ? '#6d857c' : r.color;
-    ctx.fillText(r.value, center, y + cardH * .72);
+    ctx.fillText(r.value, center, y + cardH * .68);
 
     ctx.font = `10px ${FONT_MONO}`;
     ctx.fillStyle = '#a9c2b6';
-    ctx.fillText(r.unit, center, y + cardH - 6);
+    ctx.fillText(r.unit, center, y + cardH - 4);
   });
   ctx.restore();
 }

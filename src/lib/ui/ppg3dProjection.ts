@@ -105,7 +105,7 @@ const C = {
   arr: '239, 92, 72',
   cyan: '125, 215, 240', // cian de canal secundario (SpO₂/tiempo)
   horizon: '140, 205, 225',
-  gridMinor: '155, 185, 198', // retícula fría de monitor clínico
+  gridMinor: '118, 198, 219', // retícula fría de monitor clínico
 };
 
 export function makeProjector(state: PpgRenderState): Projector {
@@ -156,7 +156,7 @@ export function makeProjector(state: PpgRenderState): Projector {
  * grilla se pintan DESPUÉS del pozo, de modo que la yema quede SIEMPRE detrás del
  * papel milimetrado del monitor (ilusión de transmitancia, no de apilamiento).
  */
-export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRenderState): void {
+export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRenderState, deployment = 1): void {
   const { plot } = state.layout;
   ctx.save();
   ctx.beginPath();
@@ -164,10 +164,10 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   ctx.clip();
   const floor = cachedGradient(state, `f3|${Math.round(plot.y)}|${Math.round(plot.h)}`, () => {
     const g = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-    g.addColorStop(0, '#0a1216');
-    g.addColorStop(.46, '#0f1a20');
-    g.addColorStop(.69, '#0c1418');
-    g.addColorStop(1, '#030609');
+    g.addColorStop(0, '#061021');
+    g.addColorStop(.46, '#0a2332');
+    g.addColorStop(.69, '#061724');
+    g.addColorStop(1, '#02070e');
     return g;
   });
   ctx.fillStyle = floor;
@@ -195,7 +195,87 @@ export function drawGrid3DBackdrop(ctx: CanvasRenderingContext2D, state: PpgRend
   });
   ctx.fillStyle = side;
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
-  ctx.strokeStyle = '#33454f';
+  // Luz del fondo y carriles del plano óptico. Todo queda debajo del vídeo.
+  const cx = proj.vpX;
+  const back = proj.floorPoint(0, proj.zFar).y;
+  const key = [plot.x, plot.y, plot.w, plot.h].join('|');
+  const glow = cachedGradient(state, 'depth|' + key, () => {
+    const radius = Math.min(plot.w * .68, plot.h * .94);
+    const g = ctx.createRadialGradient(cx, back, 0, cx, back, radius);
+    g.addColorStop(0, 'rgba(70,217,245,.27)');
+    g.addColorStop(.45, 'rgba(21,137,200,.12)');
+    g.addColorStop(1, 'rgba(6,65,114,0)');
+    return g;
+  });
+  ctx.fillStyle = glow;
+  ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  const rim = cachedGradient(state, 'rim|' + key, () => {
+    const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
+    g.addColorStop(0, 'rgba(65,190,226,0)');
+    g.addColorStop(.32, 'rgba(65,190,226,.25)');
+    g.addColorStop(.5, 'rgba(170,245,255,.82)');
+    g.addColorStop(.68, 'rgba(65,190,226,.25)');
+    g.addColorStop(1, 'rgba(65,190,226,0)');
+    return g;
+  });
+  ctx.fillStyle = rim;
+  ctx.fillRect(plot.x, back, plot.w, 1);
+  ctx.globalAlpha = .09;
+  ctx.fillRect(plot.x, back - 3, plot.w, 7);
+  ctx.globalAlpha = 1;
+  for (const sign of [-1, 1]) {
+    const rail = plot.w * .495 * sign;
+    const near = proj.floorPoint(rail, proj.zNear);
+    const far = proj.floorPoint(rail, proj.zFar);
+    // Costados de vidrio en perspectiva, sin alterar la escala de tiempo.
+    const wall = cachedGradient(state, 'wall|' + sign + '|' + key, () => {
+      const g = ctx.createLinearGradient(near.x, 0, far.x, 0);
+      g.addColorStop(0, 'rgba(22,83,111,.14)');
+      g.addColorStop(.82, 'rgba(74,184,218,.13)');
+      g.addColorStop(1, 'rgba(120,220,255,.02)');
+      return g;
+    });
+    ctx.fillStyle = wall;
+    ctx.beginPath();
+    ctx.moveTo(near.x, near.y);
+    ctx.lineTo(far.x, far.y);
+    ctx.lineTo(near.x, plot.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(110,202,237,.16)';
+    ctx.lineWidth = .8;
+    ctx.beginPath();
+    for (const depth of [.82, .63, .48, .36, .27]) {
+      const x = cx + rail * depth;
+      const y = proj.horizonY + proj.floorSpanY * depth;
+      const top = plot.y + (back - plot.y) * (1 - depth);
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, top);
+      ctx.lineTo(x + sign * 7, top - 2);
+    }
+    ctx.stroke();
+    const railLight = cachedGradient(state, 'rail|' + key, () => {
+      const g = ctx.createLinearGradient(0, back, 0, near.y);
+      g.addColorStop(0, 'rgba(121,238,255,.16)');
+      g.addColorStop(.6, 'rgba(70,190,228,.48)');
+      g.addColorStop(1, 'rgba(82,225,224,.8)');
+      return g;
+    });
+    ctx.beginPath();
+    ctx.moveTo(far.x, far.y);
+    ctx.lineTo(far.x + (near.x - far.x) * deployment, back + (near.y - back) * deployment);
+    ctx.strokeStyle = railLight;
+    ctx.globalAlpha = .12;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.fillStyle = rim;
+  ctx.fillRect(plot.x, plot.y + 1, plot.w, 1);
+  ctx.fillRect(plot.x, plot.y + plot.h - 2, plot.w, 1);
+  ctx.strokeStyle = '#284853';
   ctx.strokeRect(plot.x + .5, plot.y + .5, plot.w - 1, plot.h - 1);
   ctx.restore();
 }
@@ -1403,8 +1483,8 @@ function drawFloorWarpedVideoToFinger(
   size: number,
   texture: HTMLCanvasElement | null,
 ): void {
-  if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
   const shared = getFingerPreviewCanvas(source, getMonotonicNow());
+  if (!shared && (source.readyState < 2 || source.videoWidth <= 0 || source.videoHeight <= 0)) return;
   const image = shared && texture && texture.width === shared.width && texture.height === shared.height ? texture : shared;
   const frame = image ? { image, width: image.width, height: image.height } : snapshotVideoFrame(source);
 
@@ -1604,8 +1684,8 @@ export function buildPreviewWellScene(
   anim?: PreviewWellAnim,
 ) {
   const p = state.props;
-  const hasVideo = p.isMonitoring && !!source && source.readyState >= 2
-    && source.videoWidth > 0 && source.videoHeight > 0;
+  const hasVideo = p.isMonitoring && !!source && (!!getFingerPreviewCanvas(source, getMonotonicNow())
+    || (source.readyState >= 2 && source.videoWidth > 0 && source.videoHeight > 0));
   const evidence = p.isMonitoring && hasVideo ? p.diagnostics?.placementEvidence : undefined;
   const alpha = clamp(anim?.alpha ?? (p.isMonitoring ? 1 : 0), 0, 1);
   const photo = p.diagnostics?.previewOptics;
@@ -1648,8 +1728,7 @@ export function buildPreviewWellScene(
   const expansion = clamp(anim?.expansion ?? 0.16, 0.14, 1);
   const morph = clamp(anim?.morph ?? 0, 0, 1);
   const silhouette = anim?.silhouette ?? null;
-  // El contorno real sustituye al perfil genérico de forma continua: `morph`
-  // mezcla ambos, así el dedo se transforma sin saltos al aparecer.
+  // Con evidencia suficiente se usa el perfil medido sin deformarlo.
   const profile =
     morph > 0 && silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.transitionHeld)
       ? silhouetteFingerProfile(silhouette)

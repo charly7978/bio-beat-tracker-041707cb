@@ -171,6 +171,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const previewSourceRef = useRef<MediaProvider | null>(null);
   const silhouetteTrackerRef = useRef<FingerSilhouetteTracker | null>(null);
   const previewAnimRef = useRef({ alpha: 0, expansion: 0.14, morph: 0, init: false });
+  const railStartRef = useRef<number | null>(null);
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({ readyAt: -Infinity, beatAt: -Infinity });
   const pulseFeedbackRef = useRef<PulseFeedbackTracker | null>(null);
@@ -297,13 +298,15 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     },
     capturePreviewFrame: () => {
       const video = propsRef.current.getPreviewVideo?.() ?? null;
-      if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
-        return null;
-      }
+      if (!video) return null;
+      const shared = getFingerPreviewCanvas(video, getMonotonicNow());
+      if (!shared && (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0)) return null;
+      const width = shared?.width ?? video.videoWidth;
+      const height = shared?.height ?? video.videoHeight;
       const maxSide = 640;
-      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
-      const w = Math.max(1, Math.round(video.videoWidth * scale));
-      const h = Math.max(1, Math.round(video.videoHeight * scale));
+      const scale = Math.min(1, maxSide / Math.max(width, height));
+      const w = Math.max(1, Math.round(width * scale));
+      const h = Math.max(1, Math.round(height * scale));
       let canvas = captureCanvasRef.current;
       if (!canvas) {
         canvas = document.createElement('canvas');
@@ -316,7 +319,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
-      ctx.drawImage(video, 0, 0, w, h);
+      ctx.drawImage(shared ?? video, 0, 0, w, h);
       try {
         return canvas.toDataURL('image/png');
       } catch {
@@ -783,14 +786,18 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // 1) Sólo el fondo opaco del escenario 3D. La GRILLA se pinta DESPUÉS del
       //    pozo: la imagen del dedo llega desde el dorso del teléfono y queda
       //    detrás del papel milimetrado del monitor (ilusión de transmitancia).
-      drawGrid3DBackdrop(ctx, renderState);
+      // Una sola apertura por sesión. No reiniciar al perder contacto o vídeo.
+      if (!p.isMonitoring) railStartRef.current = null;
+      else railStartRef.current ??= rafTimestamp;
+      const progress = reducedMotionRef.current || railStartRef.current === null ? 1
+        : Math.max(0, Math.min(1, (rafTimestamp - railStartRef.current) / 520));
+      drawGrid3DBackdrop(ctx, renderState, 1 - (1 - progress) ** 3);
 
       // La ventana usa exclusivamente el vídeo de la cámara de medición.
       const cameraVideo = p.getPreviewVideo?.() ?? null;
       const previewNow = getMonotonicNow();
       const source = cameraVideo?.srcObject ?? null;
-      const video = source && cameraVideo && cameraVideo.readyState >= 2 &&
-        cameraVideo.videoWidth > 0 && cameraVideo.videoHeight > 0 &&
+      const video = source && cameraVideo &&
         getFingerPreviewCanvas(cameraVideo, previewNow) ? cameraVideo : null;
       const hasVideo = video !== null;
 
@@ -842,7 +849,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       anim.alpha = reducedMotionRef.current || !anim.init ? (p.isMonitoring ? 1 : 0)
         : anim.alpha + ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 160));
       anim.init = true;
-      const stage = 0;
+      // Más campo óptico en vertical, sin responder al pulso ni al contacto.
+      const stage = fullLayout.width <= fullLayout.height && p.isMonitoring ? 0.32 : 0;
       const wellAnim = {
         alpha: anim.alpha,
         expansion: anim.expansion,

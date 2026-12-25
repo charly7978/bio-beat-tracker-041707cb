@@ -250,3 +250,23 @@ describe('transición visual con evidencia', () => {
     expect(empty.transitionHeld).toBe(false);
   });
 });
+
+it('Camera2 conserva el cuadro real cuando WebView pierde dimensiones y lo retira al cambiar de fuente', () => {
+  const video = document.createElement('video');
+  video.srcObject = {} as MediaStream;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 48;
+  const data = new Uint8ClampedArray(64 * 48 * 4);
+  const mask = ellipseMask(64, 48, 32, 24, 18, 14);
+  mask.forEach((v, i) => data.set(v ? [200,50,20,255] : [128,128,128,255], i * 4));
+  const tracker = new FingerSilhouetteTracker();
+  publishFingerPreviewFrame(video, { data, width:64, height:48 } as ImageData, 1000, canvas, 993);
+  expect(getFingerPreviewCanvas(video, 1010)).toBe(canvas);
+  expect(getFingerPreviewCaptureTime(video, 1010)).toBe(993);
+  expect(tracker.update(video, 1010)?.exact).toBe(true);
+  expect(getFingerPreviewCanvas(video, 1600)).toBeNull();
+  video.srcObject = {} as MediaStream;
+  expect(getFingerPreviewCanvas(video, 1011)).toBeNull();
+  expect(tracker.update(video, 1011)).toBeNull();
+});

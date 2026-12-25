@@ -408,7 +408,7 @@ describe('visor de captura frontal', () => {
         resolve(process.cwd(), 'src/components/PPGSignalMeter.tsx'),
         'utf8',
       );
-      const backdrop = source.indexOf('drawGrid3DBackdrop(ctx, renderState)');
+      const backdrop = source.indexOf('drawGrid3DBackdrop(ctx, renderState');
       const well = source.indexOf('drawPreviewWell3D(ctx');
       const grid = source.indexOf('drawGrid3DLines(ctx, renderState)');
       const wave = source.indexOf('drawSignal(ctx, renderState)');

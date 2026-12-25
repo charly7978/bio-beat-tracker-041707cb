@@ -281,19 +281,23 @@
   padding-inline: 10px;
   border: 1px solid #2b4147;
   border-radius: 9px;
-  background: #112025;
+  background: linear-gradient(110deg, rgba(29, 70, 83, .82), rgba(9, 29, 41, .9) 68%, rgba(18, 52, 65, .87));
+  border-color: #345865;
+  box-shadow: inset 0 1px 0 #c3faff20, inset 3px 0 0 #70d5e2, 0 4px 10px #01091440;
   color: #e5f0ef;
   pointer-events: none;
   --feedback-icon: #b3cacd;
   --feedback-surface: #1c3138;
 }
 .monitor-feedback[data-tone="active"] {
-  background: #11251f;
+  background: linear-gradient(110deg,#194338ed,#0b201deb);
+  box-shadow: inset 3px 0 #7ee0b4, inset 0 1px #ceffe922;
   border-color: #365a49;
   --feedback-icon: #b6edcf;
   --feedback-surface: #1d392d;
 }
 .monitor-feedback[data-tone="attention"] {
+  box-shadow: inset 3px 0 #f1ba73, inset 0 1px #fff1ce22;
   background: #272219;
   border-color: #695136;
   --feedback-icon: #ffe0a8;
@@ -547,4 +551,15 @@ body:has(.instrument-dialog-backdrop) .app-top-action { opacity: 0; pointer-even
 @media (max-width: 390px) {
   .monitor-feedback { padding-inline: 8px; gap: 8px; }
   .monitor-feedback-icon { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .monitor-feedback {
+    animation: guide-arrival 280ms cubic-bezier(.2,.75,.2,1) both;
+    transition: border-color 180ms ease, color 180ms ease;
+  }
+}
+@keyframes guide-arrival {
+  from { opacity: .55; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
