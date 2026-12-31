@@ -27,6 +27,7 @@
  */
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { createLogger } from '@/utils/logger';
+import { mean } from '@/utils/stats';
 
 const log = createLogger('lensCoLocation');
 
@@ -88,7 +89,6 @@ export function classifyLuminousFlow(
   }
 
   const settled = samples.slice(Math.floor(samples.length * SETTLED_FRACTION));
-  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
   const redMean = mean(settled.map(s => s.red));
   const greenMean = mean(settled.map(s => s.green));
   const blueMean = mean(settled.map(s => s.blue));

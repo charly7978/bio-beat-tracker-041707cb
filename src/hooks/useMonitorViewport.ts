@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject, PointerEvent, KeyboardEvent } from 'react';
 import { CircularBuffer } from '@/utils/CircularBuffer';
 import type { AmplitudeStats, PpgLayout, PpgRenderState } from '@/lib/ui/ppgCanvasRenderer';
@@ -96,6 +96,10 @@ export function useMonitorViewport(buffer: MutableRefObject<CircularBuffer | nul
     if (e.key === 'Escape') returnLive();
     if (e.key === 'Enter') { e.preventDefault(); if (view.current.inspection) returnLive(); else inspect(); }
   };
-  return { windowMs, inspecting, focus, annotations, toggleAnnotations, view, changeWindow, inspect, returnLive, pan, toggleFocus,
-    canvasHandlers: { onPointerDown: pointerDown, onPointerMove: pointerMove, onPointerUp: pointerUp, onPointerCancel: cancelPointer, onLostPointerCapture: cancelPointer, onKeyDown: keyDown } };
+  // Los manejadores solo leen refs y callbacks estables: el objeto se conserva
+  // entre renders para que los controles memorizados no se rehagan sin cambios.
+  return useMemo(() => ({ windowMs, inspecting, focus, annotations, toggleAnnotations, view, changeWindow, inspect, returnLive, pan, toggleFocus,
+    canvasHandlers: { onPointerDown: pointerDown, onPointerMove: pointerMove, onPointerUp: pointerUp, onPointerCancel: cancelPointer, onLostPointerCapture: cancelPointer, onKeyDown: keyDown } }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [windowMs, inspecting, focus, annotations, toggleAnnotations, changeWindow, inspect, returnLive, pan, toggleFocus]);
 }

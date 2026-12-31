@@ -16,6 +16,18 @@ function makeSamples(rateHz: number, seconds = 4, jitterMs = 0) {
 }
 
 describe('resampleTimedSignal', () => {
+  it('reutiliza el reloj sin alterar ningún canal ni mezclar muestras incompletas', () => {
+    const signal = makeSamples(10, 6, 3);
+    const band = signal.map((s, i) => ({ ...s, value: Math.cos(i / 7) }));
+    const pair = signal.map((s, i) => ({ ...s, pairedValue: band[i].value }));
+    const options = { targetRateHz: 8, minRateHz: 4 };
+    const result = resampleTimedSignal(pair, options);
+    expect(result).not.toBeNull();
+    expect(result?.samples).toEqual(resampleTimedSignal(signal, options)?.samples);
+    expect(result?.pairedSamples).toEqual(resampleTimedSignal(band, options)?.samples);
+    pair[12].pairedValue = NaN;
+    expect(resampleTimedSignal(pair, options)).toBeNull();
+  });
   it('conserva una señal nominal de 30 Hz y devuelve frecuencia medida', () => {
     const result = resampleTimedSignal(makeSamples(30));
     expect(result).not.toBeNull();

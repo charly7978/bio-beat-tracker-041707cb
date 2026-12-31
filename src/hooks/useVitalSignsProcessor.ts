@@ -30,6 +30,8 @@ export const useVitalSignsProcessor = () => {
   }, []);
   
   const startCalibration = useCallback(() => {
+    // Una sesión nueva nunca cae en la última ventana de otra medición.
+    lastValidRef.current = null;
     processorRef.current?.startCalibration();
   }, []);
   
@@ -111,12 +113,16 @@ export const useVitalSignsProcessor = () => {
     processorRef.current?.resetMorphologyWindow();
   }, []);
 
+  const resetOpticalWindow = useCallback(() => {
+    processorRef.current?.resetOpticalWindow();
+  }, []);
+
   const resetRespirationWindow = useCallback(() => {
     processorRef.current?.resetRespirationWindow();
   }, []);
 
   const reset = useCallback(() => {
-    if (!processorRef.current) return lastValidRef.current || lastValidResults;
+    if (!processorRef.current) return lastValidRef.current;
     const savedResults = processorRef.current.reset();
     const resultToReturn = savedResults ?? lastValidRef.current;
     if (resultToReturn) {
@@ -124,7 +130,7 @@ export const useVitalSignsProcessor = () => {
       lastValidRef.current = resultToReturn;
     }
     return resultToReturn;
-  }, [lastValidResults]);
+  }, []);
   
   // calibrateBP eliminado — BP se calcula exclusivamente desde morfología PPG
 
@@ -138,6 +144,7 @@ export const useVitalSignsProcessor = () => {
     processSignal,
     resetMorphologyWindow,
     resetRespirationWindow,
+    resetOpticalWindow,
     setPlacementMode,
     setRGBData,
     setOpticalEnvironment,

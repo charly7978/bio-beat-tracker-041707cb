@@ -10,6 +10,8 @@ let ecgEstimator: PpgToEcgEstimator | null = null;
 let acquisitionBroker: AcquisitionBroker | null = null;
 let labOptions: AcquisitionLabOptions | null = null;
 let labFrameId = 0;
+let activeRunId: number | null = null;
+let lensEvidence: CameraCaptureState["lensPulse"];
 
 function recordLabEvent(event: AcquisitionLabEvent): void {
   if (!labOptions) return;
@@ -18,7 +20,7 @@ function recordLabEvent(event: AcquisitionLabEvent): void {
 
 // Escuchar mensajes del hilo principal
 self.onmessage = async (event: MessageEvent) => {
-  const { type, data } = event.data;
+  const { type, data, runId } = event.data;
 
   try {
     switch (type) {
@@ -32,6 +34,7 @@ self.onmessage = async (event: MessageEvent) => {
           ecgEstimator = null;
         }
         const onSignalReady = (signal: ProcessedSignal) => {
+          if(signal.diagnostics && signal.fingerDetected && lensEvidence) signal.diagnostics.lensPulse=lensEvidence;
           try {
             signal.ecgEstimate = ecgEstimator?.ingest(signal) ?? {
               modelId: 'ppg-to-ecg', status: 'INSUFFICIENT', samples: [], latencyMs: 0, reason: 'MODEL_ERROR',
@@ -45,6 +48,7 @@ self.onmessage = async (event: MessageEvent) => {
           // Serializar el resultado junto con las estadísticas necesarias
           self.postMessage({
             type: 'signalReady',
+            runId: activeRunId,
             data: {
               signal,
               rgbStats: processor ? processor.getRGBStats() : null,
@@ -61,7 +65,11 @@ self.onmessage = async (event: MessageEvent) => {
         };
 
         processor = new PPGSignalProcessor(onSignalReady, onError);
-        acquisitionBroker = new AcquisitionBroker(processor, recordLabEvent);
+        acquisitionBroker = new AcquisitionBroker(
+          processor,
+          recordLabEvent,
+          (result) => self.postMessage({ type: 'bioMindActionResult', data: result }),
+        );
         if (data?.backpressureConfig) {
           processor.setBackpressureConfig(data.backpressureConfig);
         }
@@ -70,7 +78,10 @@ self.onmessage = async (event: MessageEvent) => {
       }
 
       case 'start':
-        if (processor) {
+        if (processor && Number.isSafeInteger(runId)) {
+          activeRunId = runId;
+          lensEvidence=undefined;
+          processor.setCameraRuntimeHints(undefined);
           ecgEstimator?.reset();
           labOptions = data?.acquisitionLab ?? null;
           labFrameId = 0;
@@ -82,24 +93,27 @@ self.onmessage = async (event: MessageEvent) => {
         break;
 
       case 'stop':
-        if (processor) {
+        if (processor && runId === activeRunId) {
           ecgEstimator?.reset();
           acquisitionBroker?.stop();
           processor.setAcquisitionTraceEnabled(false);
           processor.stop();
           const token = labOptions?.token;
           labOptions = null;
-          self.postMessage({ type: 'stopped', data: { acquisitionLabToken: token } });
+          activeRunId = null;
+          lensEvidence=undefined;
+          self.postMessage({ type: 'stopped', runId, data: { acquisitionLabToken: token } });
         }
         break;
 
       case 'processFrame': {
-        if (!processor || !processor.isProcessing) {
-          self.postMessage({ type: 'frameProcessed' });
+        if (!processor || !processor.isProcessing || runId !== activeRunId) {
+          self.postMessage({ type: 'frameProcessed', runId });
           return;
         }
         const { imageData, timestamp, captureState } = data as { imageData: ImageData; timestamp?: number; captureState?: CameraCaptureState };
         try {
+          lensEvidence=captureState?.settling?undefined:captureState?.lensPulse;
           processor.processFrame(imageData, timestamp, captureState);
         } finally {
           // ACK único por frame: signalReady es dato, frameProcessed es control
@@ -108,14 +122,14 @@ self.onmessage = async (event: MessageEvent) => {
             token: labOptions.token,
             event: { type: 'frame', frameId: ++labFrameId, captureTimestamp: timestamp } satisfies AcquisitionLabEvent,
           } : undefined;
-          self.postMessage({ type: 'frameProcessed', data });
+          self.postMessage({ type: 'frameProcessed', runId, data });
         }
         acquisitionBroker?.afterFrame(labOptions !== null);
         break;
       }
 
       case 'motion': {
-        if (!processor) return;
+        if (!processor || !processor.isProcessing || runId !== activeRunId) return;
         // Mantener el reloj de la página: también es el de processFrame(timestamp).
         processor.ingestMotionSample(data as MotionObservation);
         break;
@@ -137,12 +151,19 @@ self.onmessage = async (event: MessageEvent) => {
         }
         break;
 
+      case 'bioMindRegion': {
+        const request = data as { requestId: number; region: number; observedAtMs: number };
+        acquisitionBroker?.submitBioMindRegion(request.requestId, request.region, request.observedAtMs);
+        break;
+      }
+
       default:
         // Tipo de mensaje no reconocido - ignorado silenciosamente
     }
   } catch (error) {
     self.postMessage({
       type: 'error',
+      runId,
       data: {
         code: 'WORKER_INTERNAL_ERROR',
         message: error instanceof Error ? error.message : String(error)

@@ -160,3 +160,23 @@ describe('monitor layout', () => {
     expect(right.card.x + right.card.w).toBeLessThanOrEqual(lane.x + lane.w);
   });
 });
+
+
+describe('copiloto en su banda reservada', () => {
+  it.each([[320, 568], [390, 844], [844, 390], [1280, 800]])('no pisa controles ni onda en %s×%s', (w, h) => {
+    for (const focus of [false, true]) {
+      const layout = computeMonitorLayout(w, h, 24, focus, true);
+      const feedback = layout.feedback!;
+      expect(feedback).toBeDefined();
+      expect(feedback.y + feedback.h).toBeLessThanOrEqual(layout.plot.y);
+      expect(feedback.x + feedback.w).toBeLessThanOrEqual(w);
+      // En escritorio las métricas viven en otra columna. El contrato es
+      // no intersección en 2D, no necesariamente apilamiento vertical.
+      const metrics = layout.metrics;
+      const overlapX = feedback.x < metrics.x + metrics.w && metrics.x < feedback.x + feedback.w;
+      const overlapY = feedback.y < metrics.y + metrics.h && metrics.y < feedback.y + feedback.h;
+      expect(overlapX && overlapY).toBe(false);
+      expect(layout.plot.y + layout.plot.h).toBeLessThanOrEqual(monitorActionsTop(h, 24));
+    }
+  });
+});

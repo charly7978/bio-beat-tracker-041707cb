@@ -176,7 +176,7 @@ describe('contrato de pintado de la guía', () => {
     expect(ctx.calls.some((c) => c.op === 'S' && c.dash?.length === 2)).toBe(false);
   });
 
-  it('ALIGN: el fantasma se pinta en la posición MEDIDA y el haz sigue la dirección calibrada', () => {
+  it('ALIGN: el marcador se pinta en la posición MEDIDA y el haz sigue la dirección calibrada', () => {
     const centroid = { x: 0.82, y: 0.68 };
     const evidenceValue = evidence({
       placement: 'EDGE',
@@ -208,31 +208,18 @@ describe('contrato de pintado de la guía', () => {
       'monospace',
     );
 
-    // El fantasma usa el patrón [5,5]. Los puntos de sus trazos deben
-    // caer dentro del radio de la huella centrada en el centroide MEDIDO: eso
-    // demuestra el registro sin depender del orden interno de las crestas.
-    const dashed = ctx.calls
-      .filter((c) => c.op === 'S' && c.dash?.[0] === 5 && c.dash[1] === 5)
-      .flatMap((c) => c.path ?? []);
-    expect(dashed.length).toBeGreaterThan(20);
-    expect(ctx.calls.find((c) => c.op === 'S' && c.dash?.[0] === 3 && c.dash[1] === 7)?.path).toHaveLength(2);
-
+    // El centroide medido es un marcador, no una segunda huella dibujada.
+    // Comprobar su posición exacta y que la flecha conserva la corrección.
     const centre = projectWellUV(geo, view.ghost.u, view.ghost.v);
-    const rimU = projectWellUV(
-      geo,
-      view.ghost.u + VITAL_THRESHOLDS.PLACEMENT.OVERLAY.RIDGE_U * view.ghostScale,
-      view.ghost.v,
-    );
-    const rimV = projectWellUV(
-      geo,
-      view.ghost.u,
-      view.ghost.v + VITAL_THRESHOLDS.PLACEMENT.OVERLAY.RIDGE_V * view.ghostScale,
-    );
-    const radius =
-      Math.max(Math.abs(rimU.x - centre.x), Math.abs(rimV.y - centre.y)) * 1.35 + 2;
-    for (const [x, y] of dashed) {
-      expect(Math.hypot(x - centre.x, y - centre.y)).toBeLessThan(radius);
-    }
+    const marker = ctx.calls.find(c => c.op === 'A' && c.args[2] === 4);
+    expect(marker).toBeDefined();
+    expect(marker!.args[0]).toBeCloseTo(centre.x, 6);
+    expect(marker!.args[1]).toBeCloseTo(centre.y, 6);
+    expect(ctx.calls.some(c => c.op === 'S' && c.dash?.[0] === 5 && c.dash[1] === 5)).toBe(false);
+    const beam = ctx.calls.find(c => c.op === 'S' && c.dash?.[0] === 3 && c.dash[1] === 7)?.path;
+    expect(beam).toHaveLength(2);
+    expect(beam![1][0]).toBeLessThan(beam![0][0]);
+    expect(beam![1][1]).toBeLessThan(beam![0][1]);
     // Y el fantasma está claramente fuera del centro: si estuviera centrado, la
     // prueba no distinguiría "registrado" de "dibujado en el centro".
     expect(Math.hypot(view.ghost.u - 0.5, view.ghost.v - 0.5)).toBeGreaterThan(0.1);

@@ -174,4 +174,21 @@ describe('BioMindDirector', () => {
     expect(calls).toBe(0);
     expect(director.state().phase).toBe('idle');
   });
+
+  it('no rejuvenece una respuesta lenta: conserva el tiempo de captura', async () => {
+    let now = 1000;
+    let complete: ((text: string) => void) | undefined;
+    const pending = new Promise<string>((resolve) => { complete = resolve; });
+    const director = new BioMindDirector(makeDeps({
+      now: () => now,
+      analyzeFrame: () => pending,
+    }));
+
+    director.tick(true);
+    now = 16_001;
+    complete?.(VALID);
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+
+    expect(director.current()).toBeNull();
+  });
 });

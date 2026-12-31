@@ -40,6 +40,20 @@ describe('measurementSessionLatch', () => {
     expect(isMeasurementPipelineLive(latch, true, 8, stale)).toBe(false);
   });
 
+  it('tras vencer el último pico exige una racha nueva y permite recuperarse sin levantar el dedo', () => {
+    let latch = createMeasurementSessionLatch();
+    for (const t of [1000, 1800]) latch = updateMeasurementSessionLatch(latch, true, 75, 80, t, true);
+    const now = latch.lastPeakMs + SESSION_LATCH.MAX_PEAK_GAP_MS + 1;
+    latch = updateMeasurementSessionLatch(latch, true, 0, 0, now, false);
+    expect(latch.established).toBe(false);
+    expect(latch.lastBpm).toBe(0);
+    latch = updateMeasurementSessionLatch(latch, true, 75, 80, now + 100, true);
+    expect(latch.goodStreak).toBe(1);
+    expect(isMeasurementPipelineLive(latch, true, 80, now + 100)).toBe(false);
+    latch = updateMeasurementSessionLatch(latch, true, 75, 80, now + 900, true);
+    expect(isMeasurementPipelineLive(latch, true, 80, now + 900)).toBe(true);
+  });
+
   it('gracia de contacto breve con picos recientes', () => {
     let latch = createMeasurementSessionLatch();
     for (let i = 0; i < SESSION_LATCH.ESTABLISH_STREAK; i++) {

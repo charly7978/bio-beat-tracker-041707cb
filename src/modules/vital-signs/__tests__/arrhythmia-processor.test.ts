@@ -70,6 +70,22 @@ describe('ArrhythmiaProcessor', () => {
     });
   });
 
+  it('un pico repetido se analiza una vez y su vencimiento no acredita normalidad', () => {
+    const proc = calibratedProc();
+    const detect = vi.spyOn(proc as unknown as { detectArrhythmia(t: number): boolean }, 'detectArrhythmia');
+    const lastPeakTime = performance.now();
+    const intervals = [490, 810, 380, 920, 410, 780, 340, 960, 450, 850];
+    for (let dt = 0; dt <= 2400; dt += 100) {
+      const r = proc.processRRData({ intervals, lastPeakTime, timestampNow: lastPeakTime + dt });
+      expect(r.assessed).toBe(true);
+    }
+    expect(detect).toHaveBeenCalledTimes(1);
+    const expired = proc.processRRData({ intervals, lastPeakTime, timestampNow: lastPeakTime + 2501 });
+    expect(expired.assessed).toBe(false);
+    expect(expired.arrhythmiaStatus).toBe('RITMO NO EVALUABLE');
+    expect(proc.processRRData().assessed).toBe(false);
+  });
+
   describe('normal sinus rhythm — no false positive', () => {
     it('RR estables (~10ms var) → RITMO NORMAL, score bajo', () => {
       const proc = calibratedProc();
@@ -223,6 +239,8 @@ describe('ArrhythmiaProcessor', () => {
       const r0 = feed(proc, [800, 802, 798, 801, 803, 797, 800, 804, 796, 799]);
       expect(r0.arrhythmiaConfidence).toBe('none');
 
+      // La ventana distinta corresponde al siguiente pico.
+      vi.advanceTimersByTime(850);
       // Con score ≥ 0.45 (AF pattern)
       const r1 = feed(proc, [490, 810, 380, 920, 410, 780, 340, 960, 450, 850]);
       expect(['moderate', 'severe']).toContain(r1.arrhythmiaConfidence);

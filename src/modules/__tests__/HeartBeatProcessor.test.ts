@@ -226,6 +226,34 @@ describe('HeartBeatProcessor', () => {
     expect(hbp.processSignal(1, lastPeak + 4250).bpm).toBe(0);
   });
 
+  it('un pico tras perder el pulso con cámara continua abre una serie RR nueva', () => {
+    const { filtered, times } = makeSignal(72, 30, 8, 0, 500);
+    hbp.setFingerContactConfirmed(true);
+    for (let i = 0; i < 180; i++) hbp.processSignal(filtered[i], times[i]);
+    expect(hbp.getRRIntervals().length).toBeGreaterThan(2);
+    const lastPeak = hbp.getLastPeakTime();
+    hbp.setPpgQualityMetrics(80, 0.005, 1);
+    for (let i = 180; i < 360; i++) hbp.processSignal(filtered[i], times[i]);
+    expect(hbp.getLastPeakTime()).toBe(lastPeak);
+
+    hbp.setPpgQualityMetrics(80, 0.005, 0);
+    let peaks = 0;
+    for (let i = 360; i < times.length; i++) {
+      const result = hbp.processSignal(filtered[i], times[i]);
+      if (!result.isPeak) continue;
+      peaks++;
+      if (peaks === 1) {
+        expect(result.bpm).toBe(0);
+        expect(result.rrData?.intervals).toHaveLength(0);
+      } else if (peaks === 3) {
+        expect(result.rrData?.intervals).toHaveLength(2);
+        expect(result.bpm).toBeGreaterThan(0);
+        break;
+      }
+    }
+    expect(peaks).toBe(3);
+  });
+
   it('resets peak tracking correctly', () => {
     const { filtered, times } = makeSignal(72, 30, 8, 0, 200);
     hbp.setFingerContactConfirmed(true);

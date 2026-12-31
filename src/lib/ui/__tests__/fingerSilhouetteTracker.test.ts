@@ -5,6 +5,11 @@ import {
   createSilhouetteScratch,
   tissueMaskFromFrame,
   SILHOUETTE_MAX_SIDE,
+  FingerSilhouetteTracker,
+  publishFingerPreviewFrame,
+  clearFingerPreviewFrame,
+  getFingerPreviewCanvas,
+  getFingerPreviewCaptureTime,
 } from '../fingerSilhouetteTracker';
 
 function ellipseMask(
@@ -154,5 +159,94 @@ describe('SILHOUETTE_MAX_SIDE — contrato público', () => {
   it('expone el lado mayor de trabajo', () => {
     expect(SILHOUETTE_MAX_SIDE).toBeGreaterThanOrEqual(64);
     expect(SILHOUETTE_MAX_SIDE).toBeLessThanOrEqual(128);
+  });
+});
+
+describe('captura compartida para la previsualización', () => {
+  it('no necesita otro canvas y rechaza cuadros caducados o de otra cámara', () => {
+    const video = document.createElement('video');
+    Object.defineProperties(video, {
+      srcObject: { value: {}, writable: true },
+      readyState: { value: 2 },
+      videoWidth: { value: W },
+      videoHeight: { value: H },
+    });
+    const data = new Uint8ClampedArray(W * H * 4);
+    const mask = ellipseMask(W, H, W / 2, H / 2, 20, 14);
+    for (let i = 0; i < mask.length; i++) {
+      data.set(mask[i] ? [200, 50, 20, 255] : [128, 128, 128, 255], i * 4);
+    }
+    const frame = { data, width: W, height: H } as ImageData;
+    const tracker = new FingerSilhouetteTracker();
+    expect(tracker.update(video, 1000)).toBeNull();
+    publishFingerPreviewFrame(video, frame, 1000);
+    data.fill(0); // El buffer del DSP puede transferirse o reutilizarse.
+    const silhouette = tracker.update(video, 1001);
+    expect(silhouette?.exact).toBe(true);
+    const revision = silhouette?.revision;
+    expect(tracker.update(video, 1010)?.revision).toBe(revision);
+    publishFingerPreviewFrame(video, frame, 1033.4);
+    expect(tracker.update(video, 1034)?.revision).toBeGreaterThan(revision ?? 0);
+    expect(tracker.update(video, 1600)).toBeNull();
+    publishFingerPreviewFrame(video, frame, 1700);
+    Object.defineProperty(video, 'srcObject', { value: {} });
+    expect(tracker.update(video, 1701)).toBeNull();
+    clearFingerPreviewFrame(video);
+    expect(tracker.update(video, 1702)).toBeNull();
+  });
+});
+
+
+describe('contorno anclado a la evidencia', () => {
+  it('no desplaza el borde por cuantización de una celda; responde a un desplazamiento real', () => {
+    const video = document.createElement('video');
+    Object.defineProperties(video, { srcObject: { value: {} }, readyState: { value: 2 }, videoWidth: { value: W }, videoHeight: { value: H } });
+    const tracker = new FingerSilhouetteTracker({ minIntervalMs: 16 });
+    const canvas = document.createElement('canvas');
+    function observe(x: number, at: number) {
+      const mask = ellipseMask(W, H, x, H / 2, 20, 14);
+      const data = new Uint8ClampedArray(W * H * 4);
+      for (let i = 0; i < mask.length; i++) data.set(mask[i] ? [200, 50, 20, 255] : [128, 128, 128, 255], i * 4);
+      publishFingerPreviewFrame(video, { data, width: W, height: H } as ImageData, at, canvas);
+      return tracker.update(video, at);
+    }
+    const first = observe(40, 1000)!;
+    expect(getFingerPreviewCanvas(video, 1001)).toBe(canvas);
+    expect(getFingerPreviewCaptureTime(video, 1001)).toBe(1000);
+    expect(getFingerPreviewCaptureTime(video, 1600)).toBeNull();
+    expect(getFingerPreviewCanvas(video, 1600)).toBeNull();
+    expect(first.exact).toBe(true);
+    const before = first.left.slice();
+    const rev = first.revision;
+    expect(observe(41, 1034)?.revision).toBe(rev);
+    expect(observe(40, 1068)?.left).toEqual(before);
+    expect(observe(47, 1102)?.revision).toBeGreaterThan(rev);
+    expect(observe(47, 1136)?.left[Math.floor(H / 2)]).toBeGreaterThan(before[Math.floor(H / 2)]);
+  });
+});
+
+
+describe('transición visual con evidencia', () => {
+  it('mantiene brevemente el borde si la lente queda cubierta, sin declararlo exacto', () => {
+    const video = document.createElement('video');
+    Object.defineProperties(video, { srcObject: { value: {} }, readyState: { value: 2 }, videoWidth: { value: W }, videoHeight: { value: H } });
+    const tracker = new FingerSilhouetteTracker();
+    const canvas = document.createElement('canvas');
+    function observe(mask: Uint8Array, at: number) {
+      const data = new Uint8ClampedArray(W * H * 4);
+      for (let i = 0; i < mask.length; i++) data.set(mask[i] ? [200, 50, 20, 255] : [128, 128, 128, 255], i * 4);
+      publishFingerPreviewFrame(video, { data, width: W, height: H } as ImageData, at, canvas);
+      return tracker.update(video, at)!;
+    }
+    expect(observe(ellipseMask(W, H, W/2, H/2, 20, 14), 1000).exact).toBe(true);
+    const full = new Uint8Array(W * H).fill(1);
+    const held = observe(full, 1034);
+    expect(held.exact).toBe(false);
+    expect(held.transitionHeld).toBe(true);
+    expect(observe(full, 1200).transitionHeld).toBe(false);
+    expect(observe(ellipseMask(W, H, W/2, H/2, 20, 14), 1234).exact).toBe(true);
+    const empty = observe(new Uint8Array(W * H), 1268);
+    expect(empty.exact).toBe(false);
+    expect(empty.transitionHeld).toBe(false);
   });
 });

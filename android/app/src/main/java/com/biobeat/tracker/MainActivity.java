@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(android.os.Bundle savedInstanceState) {
         registerPlugin(BioMindPlugin.class);
+        registerPlugin(NativeOpticalPlugin.class);
         super.onCreate(savedInstanceState);
 
         getBridge().getWebView().setWebChromeClient(new WebChromeClient() {
@@ -19,7 +20,7 @@ public class MainActivity extends BridgeActivity {
                 String[] requestedResources = request.getResources();
                 for (String resource : requestedResources) {
                     if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
-                        request.grant(request.getResources());
+                        request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
                         return;
                     }
                 }

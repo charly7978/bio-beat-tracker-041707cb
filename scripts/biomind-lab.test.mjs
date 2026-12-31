@@ -33,6 +33,7 @@ function fixture() {
       { type: 'application', atMs: 420, requestId: 4, probe, applied: true },
       { type: 'observation', atMs: 510, requestId: 5,
         snapshot: { ...success, timestamp: 500, anchor: regionCenter, verified: true, verifiedRegion: 0 } },
+      // Evento de una exportación anterior al retiro del razonador local: se acepta y se ignora.
       { type: 'outcome', atMs: 520, requestId: 4, probe, outcome: 'verified' },
     ],
   };
@@ -55,21 +56,19 @@ async function files(t, trace = fixture()) {
   return { attempt, baseline, labels };
 }
 
-test('replays real compact policy on versioned exports and reports only observed outcomes', async t => {
+test('reports recorded proposals and only observed outcomes on versioned exports', async t => {
   const { attempt, baseline, labels } = await files(t);
   const { stdout } = await runNode(process.execPath, [cli, attempt, baseline, '--labels', labels]);
   const report = JSON.parse(stdout);
   assert.equal(report.referencePpg, 'unavailable_in_acquisition_export');
   assert.equal(report.outcomeAttribution, 'observational_only');
   assert.equal(report.attempts[0].firstVerifiedAtMs, 500);
-  assert.equal(report.attempts[0].replayMatchedApplied, 1);
-  assert.deepEqual(report.attempts[0].capture.probeOutcomes, { verified: 1, not_recovered: 0, inconclusive: 0 });
-  assert.deepEqual(report.attempts[0].capture.probeRollbacks, { restored: 0, skipped: 0 });
+  assert.equal(report.attempts[0].matchedApplied, 1);
   assert.equal(report.attempts[1].observations, 0);
   assert.equal(report.recordedVariantSummary.biomind.cameraReadyToFirstSignalMs.p50, 580);
   assert.equal(report.recordedVariantSummary.baseline.cameraReadyToFirstSignalMs.p95, null);
-  assert.equal(report.policiesOnRecordedObservations.compact.supportedProposals, 1);
-  assert.equal(report.policiesOnRecordedObservations.compact.manualLabels.agreements, 2);
+  assert.equal(report.policiesOnRecordedObservations.recorded.supportedProposals, 1);
+  assert.equal(report.policiesOnRecordedObservations.recorded.manualLabels.agreements, 2);
   assert.equal(report.policiesOnRecordedObservations.noActionControl.manualLabels.agreements, 1);
   assert.equal(report.localShadow, null);
 });
@@ -103,6 +102,7 @@ test('permits one local tool inspection and evaluates the same cases against bot
   assert.equal(requests[0].body.messages[1].content.includes('export-1-attempt-1'), false);
   assert.equal(shadow.inspections, 1);
   assert.equal(shadow.sameObservations.localModel.manualLabels.agreements, 2);
+  assert.equal(shadow.sameObservations.recorded.manualLabels.agreements, 2);
   assert.equal(shadow.sameObservations.noActionControl.manualLabels.agreements, 1);
 });
 

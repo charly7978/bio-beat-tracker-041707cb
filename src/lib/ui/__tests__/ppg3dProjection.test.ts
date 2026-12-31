@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   computeFloorPreviewGeometry,
+  computeWellVideoStrips,
   computeCapturePreviewLayout,
   mapCapturePreviewRoi,
   buildPreviewWellScene,
@@ -302,7 +303,7 @@ describe('visor de captura frontal', () => {
       const { ctx, draws } = recordingContext();
       drawPreviewWell3D(ctx, monitoringState(), source(), undefined, { alpha: 1, expansion: 1 });
       expect(draws.length).toBeGreaterThan(0);
-      expect(draws.length).toBeLessThanOrEqual(14);
+      expect(draws.length).toBeLessThanOrEqual(48);
       for (const d of draws) {
         expect(d.sx).toBe(0);
         // En navegador se usa una copia acotada; jsdom no implementa canvas y
@@ -436,7 +437,7 @@ describe('visor de captura frontal', () => {
       expect(maxWidth(small.draws)).toBeLessThan(maxWidth(big.draws) * 0.5);
     });
 
-    it('usa coordenadas de destino enteras en drawImage con solape de 1 px (MDN)', () => {
+    it('usa coordenadas enteras y bandas disjuntas sin sobreexposición en costuras', () => {
       const { ctx, draws } = recordingContext();
       drawPreviewWell3D(ctx, monitoringState(), source(), undefined, { alpha: 1, expansion: 1 });
       expect(draws.length).toBeGreaterThan(0);
@@ -447,6 +448,7 @@ describe('visor de captura frontal', () => {
         expect(Number.isInteger(d.dh)).toBe(true);
         expect(d.dh).toBeGreaterThanOrEqual(1);
       }
+      for (let i = 1; i < draws.length; i++) expect(draws[i].dy).toBe(draws[i - 1].dy + draws[i - 1].dh);
     });
 
     it('al abrir con GUIDE_FLOOR (sin contacto aún), la ventana permite leer la instrucción y muestra el encuadre completo', () => {
@@ -465,11 +467,13 @@ describe('visor de captura frontal', () => {
       expect(scene.geo.quad.nearRight.x - scene.geo.quad.nearLeft.x).toBeGreaterThan(160);
       const text = recordingContext();
       drawPreviewWellText(text.ctx, scene);
-      expect(text.texts.length).toBeGreaterThanOrEqual(2);
-      expect(text.texts[0].text).toBe('Apoyá el dedo');
+      expect(text.texts.map(t => t.text)).toEqual(['Apoyá el dedo', 'Al centro, sin apretar.']);
     });
 
-    it('mantiene la diana fija aunque la ROI adaptativa siga al dedo', () => {
+    it.each([
+      { pulsatility: 0.5, phase: 'SETTLING', correction: { u: 0, v: 0 } },
+      { pulsatility: 0.1, phase: 'ALIGN', correction: { u: -0.22, v: 0.32 } },
+    ])('mantiene la diana fija y respeta la pulsatilidad del contacto ($phase)', ({ pulsatility, phase, correction }) => {
       const state = monitoringState();
       state.props.diagnostics = {
         acquisitionStage: 'STABILIZING',
@@ -479,7 +483,7 @@ describe('visor de captura frontal', () => {
         roi: { x: 720, y: 180, width: 180, height: 180 },
         placementEvidence: {
           pressure: 'IDEAL', pressureScore: 0.5, seal: 0.7, alignment: 0.4,
-          placement: 'EDGE', readiness: 'ALIGNING', pulsatility: 0.5,
+          placement: 'EDGE', readiness: 'ALIGNING', pulsatility,
           centroid: { x: 0.72, y: 0.18 }, offset: { x: -0.22, y: 0.32 },
           guidance: { action: 'REPOSITION' }, etiology: { cause: 'MISALIGNED' },
         },
@@ -487,8 +491,8 @@ describe('visor de captura frontal', () => {
       const scene = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.78 });
       expect(scene.view.target).toEqual({ u: 0.5, v: 0.5 });
       expect(scene.view.ghost).toEqual({ u: 0.72, v: 0.18 });
-      expect(scene.view.correction).toEqual({ u: -0.22, v: 0.32 });
-      expect(scene.view.phase).toBe('ALIGN');
+      expect(scene.view.correction).toEqual(correction);
+      expect(scene.view.phase).toBe(phase);
     });
 
     it('muestra la espera de cámara antes de recibir vídeo, salvo si la fila de estado ya es visible', () => {
@@ -744,6 +748,9 @@ describe('visor de captura frontal', () => {
       });
       expect(fallback.profile.vTop).toBeCloseTo(0, 6);
       expect(fallback.profile.vBottom).toBeCloseTo(1, 6);
+      const partial = buildPreviewWellScene(state, null, { alpha: 1, expansion: 1, morph: 0.4, silhouette: s });
+      expect(partial.profile.vTop).toBeCloseTo(0.25, 6);
+      expect(partial.profile.vBottom).toBeCloseTo(0.75, 6);
     });
 
     it('silhouetteCentroid devuelve el centro del tejido ponderado por anchura', () => {
@@ -933,5 +940,23 @@ describe('visor de captura frontal', () => {
       expect(renderPulse(0)).toHaveLength(0);
       expect(renderPulse(1)).toHaveLength(1);
     });
+  });
+});
+
+
+describe('teselación registrada con perspectiva', () => {
+  it.each([0.16, 0.78, 1])('cada banda usa su centro real a escala %s', expansion => {
+    const geo = computeFloorPreviewGeometry(makeState(), expansion);
+    const strips = computeWellVideoStrips(geo);
+    expect(strips.length).toBeGreaterThan(0);
+    expect(strips.length).toBeLessThanOrEqual(48);
+    expect(strips[0].v0).toBeCloseTo(0, 6);
+    expect(strips.at(-1)!.v1).toBeCloseTo(1, 6);
+    for (const [i, strip] of strips.entries()) {
+      const scale = (strip.y + strip.h * 0.5 - geo.proj.horizonY) / geo.proj.floorSpanY;
+      expect(Math.abs(strip.x + strip.w * 0.5 - geo.proj.vpX)).toBeLessThanOrEqual(1);
+      expect(Math.abs(strip.w - 2 * geo.quad.halfW * scale)).toBeLessThanOrEqual(2);
+      if (i > 0) { expect(strip.y).toBe(strips[i-1].y + strips[i-1].h); expect(strip.v0).toBeCloseTo(strips[i-1].v1, 10); }
+    }
   });
 });

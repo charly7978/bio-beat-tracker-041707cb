@@ -2,10 +2,11 @@ import { ArrhythmiaProcessor } from './arrhythmia-processor';
 import { BloodPressureProcessor } from './BloodPressureProcessor';
 import { SpO2Calculator, type RGBData } from './SpO2Calculator';
 export type { RGBData };
-import { DisplaySmoothing } from './DisplaySmoothing';
+import { DisplayHold } from './DisplayHold';
 
 import { createLogger } from '../../utils/logger';
-import { isPhysiologicalRR, getMonotonicNow } from '../../utils/physio';
+import { isPhysiologicalRR } from '../../utils/physio';
+import { getMonotonicNow } from '../../utils/time';
 import { VitalMeasurement, MeasurementStatus, SignalQualityMetrics } from '../../types/measurements';
 import { CalibrationManager } from './CalibrationManager';
 import { SignalQualityIndex } from '../signal-quality/SignalQualityIndex';
@@ -48,8 +49,6 @@ interface RRData {
   lastPeakTime: number | null;
   timestampNow?: number;
 }
-
-// getMonotonicNow importado desde utils/physio.ts
 
 /**
  * PROCESADOR DE SIGNOS VITALES - SIN CLAMPS
@@ -97,7 +96,6 @@ export class VitalSignsProcessor {
   private readonly RESPIRATION_BUFFER = 320;
   private respirationHistory: RingF32 = new RingF32(this.RESPIRATION_BUFFER);
   private signalTimedSamples: TimedSignalSample[] = [];
-  private respirationTimedSamples: TimedSignalSample[] = [];
   private respirationSampleRateHz = 0;
   /** Frecuencia objetivo de las series respiratorias; la tasa real puede ser menor. */
   private readonly VITAL_SIGNAL_ESTIMATE_HZ = 10;
@@ -121,6 +119,7 @@ export class VitalSignsProcessor {
   // Contador de pulsos válidos
   private validPulseCount: number = 0;
   private lastBPM: number = 0;
+  private rhythmAssessed = false;
   /** Últimos intervalos RR (ms) recibidos — alimentan la modalidad RIFV de respiración. */
   private lastRrIntervals: number[] = [];
   /** Respiración del acelerómetro (IMU) — 4ª modalidad (ACC) de la Smart Fusion. */
@@ -136,13 +135,13 @@ export class VitalSignsProcessor {
 
   // Módulos extraídos para reducir tamaño del procesador
   private readonly spo2Calculator: SpO2Calculator;
-  private readonly displaySmoothing: DisplaySmoothing;
+  private readonly displayHold: DisplayHold;
 
   constructor() {
     this.arrhythmiaProcessor = new ArrhythmiaProcessor();
     this.bloodPressureProcessor = new BloodPressureProcessor();
     this.spo2Calculator = new SpO2Calculator();
-    this.displaySmoothing = new DisplaySmoothing();
+    this.displayHold = new DisplayHold();
     this.arrhythmiaProcessor.setArrhythmiaDetectionCallback((detected) => {
       log.info(`Estado arritmia → ${detected ? 'ARRITMIA' : 'NORMAL'}`);
     });
@@ -152,14 +151,13 @@ export class VitalSignsProcessor {
   private syncAnthropometric(): void {
     const cal = CalibrationManager.getInstance();
     const anthrop = cal.getAnthropometric();
-    if (anthrop) {
-      this.bloodPressureProcessor.setAnthropometric(anthrop);
-    }
+    this.bloodPressureProcessor.setAnthropometric(anthrop ?? null);
   }
 
   /** Calentamiento in-sesión (muestras internas), no crea perfiles en `CalibrationManager`. */
   startCalibration(): void {
     this.isCalibrating = true;
+    this.arrhythmiaProcessor.reset();
     this.calibrationSamples = 0;
     this.validPulseCount = 0;
     this.lastSqmBundle = null;
@@ -175,17 +173,14 @@ export class VitalSignsProcessor {
     };
     this.resetRespirationWindow();
     this.resetMorphologyWindow();
-    this.lastRrIntervals = [];
-    this.lastAccelRespiration = null;
+    this.lastBPM = 0;
+    this.rhythmAssessed = false;
     this.stableFramesCount = 0;
     this.lastCoherentSpO2 = 0;
     this.spo2IncoherentStreak = 0;
     this.lastPpgPerfusionIndex = 0;
-    this.bpSysWeightedSum = 0;
-    this.bpDiaWeightedSum = 0;
-    this.bpTotalWeight = 0;
     this.spo2Calculator.reset();
-    this.displaySmoothing.reset();
+    this.displayHold.reset();
   }
 
   forceCalibrationCompletion(): void {
@@ -194,7 +189,19 @@ export class VitalSignsProcessor {
   }
 
   setRGBData(data: RGBData): void {
-    this.rgbData = data;
+    this.rgbData = [data.redAC,data.redDC,data.greenAC,data.greenDC].every(Number.isFinite) && data.redDC > 0 && data.greenDC > 0
+      ? data : { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
+  }
+
+  /** A new optical regime invalidates spectral history, not saved results. */
+  resetOpticalWindow(): void {
+    this.rgbData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
+    this.spo2Calculator.reset();
+    this.displayHold.resetSpO2();
+    this.lastPpgPerfusionIndex = 0;
+    this.lastCoherentSpO2 = 0;
+    this.spo2IncoherentStreak = 0;
+    this.measurements.spo2 = 0;
   }
 
   /**
@@ -276,16 +283,10 @@ export class VitalSignsProcessor {
     })();
     this.updateRespirationWindow(signalValue, respirationSample, sampleTimestampMs);
 
-    // Guarda los RR para la modalidad RIFV de respiración (getFormattedResult no
-    // recibe rrData en su firma).
-    if (rrData?.intervals && rrData.intervals.length > 0) {
-      this.lastRrIntervals = rrData.intervals;
-    }
-
     // Canal 2 (SpO2 AC/DC): si disponible, actualiza rgbData con los canales limpios del splitter
     if (splitterChannels?.spo2Channels) {
       const { acRed, dcRed, acGreen, dcGreen, acBlue, dcBlue } = splitterChannels.spo2Channels;
-      if (dcRed > 0 && dcGreen > 0) {
+      if ([acRed,dcRed,acGreen,dcGreen].every(Number.isFinite) && dcRed > 0 && dcGreen > 0) {
         // RGBData usa redAC/redDC/greenAC/greenDC (no acRed/dcRed). El canal AZUL
         // del splitter (banda 0.5–3.5 Hz limpia + DEMA-DC) es usado por SpO2Calculator
         // para la PI azul y como referencia espectral — fuente única vs. el rgbData
@@ -301,6 +302,8 @@ export class VitalSignsProcessor {
           blueAC: hasBlue ? acBlue : undefined,
           blueDC: hasBlue ? dcBlue : undefined,
         };
+      } else {
+        this.rgbData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
       }
     }
     // Control de calibración
@@ -321,9 +324,11 @@ export class VitalSignsProcessor {
       : null;
 
     // Validar pulso real (BP y arritmias; SpO2 usa ratio RGB y no depende de RR)
-    this.validateRealPulse(rrData);
-
-    this.calculateVitalSigns(effectiveSqi, currentBPM, rrData, sampleTimestampMs);
+    this.lastRrIntervals = this.validIntervals(rrData);
+    this.validPulseCount = this.lastRrIntervals.length;
+    this.rhythmAssessed = false;
+    this.lastBPM = Number.isFinite(currentBPM) && currentBPM > 0 ? currentBPM : 0;
+    this.calculateVitalSigns(effectiveSqi, rrData, sampleTimestampMs);
 
     return this.getFormattedResult();
   }
@@ -434,12 +439,10 @@ export class VitalSignsProcessor {
     const previous = this.signalTimedSamples[this.signalTimedSamples.length - 1];
     if (previous && timestampMs <= previous.timestampMs) return;
 
-    this.signalTimedSamples.push({ value: signalSample, timestampMs });
-    this.respirationTimedSamples.push({ value: respirationSample, timestampMs });
+    this.signalTimedSamples.push({ value: signalSample, pairedValue: respirationSample, timestampMs });
 
     if (this.signalTimedSamples.length > this.RESPIRATION_BUFFER) {
       this.signalTimedSamples.splice(0, this.signalTimedSamples.length - this.RESPIRATION_BUFFER);
-      this.respirationTimedSamples.splice(0, this.respirationTimedSamples.length - this.RESPIRATION_BUFFER);
     }
 
     const options = {
@@ -450,23 +453,19 @@ export class VitalSignsProcessor {
       maxJitterRatio: 0.5,
     };
     const uniformSignal = resampleTimedSignal(this.signalTimedSamples, options);
-    const uniformRespiration = resampleTimedSignal(this.respirationTimedSamples, options);
 
     this.signalHistory.reset();
     this.respirationHistory.reset();
-    if (!uniformSignal || !uniformRespiration) {
+    if (!uniformSignal?.pairedSamples) {
       this.respirationSampleRateHz = 0;
       return;
     }
 
-    this.respirationSampleRateHz = Math.min(
-      uniformSignal.sampleRateHz,
-      uniformRespiration.sampleRateHz,
-    );
+    this.respirationSampleRateHz = uniformSignal.sampleRateHz;
     for (const value of uniformSignal.samples.slice(-this.HISTORY_SIZE)) {
       this.signalHistory.push(value);
     }
-    for (const value of uniformRespiration.samples.slice(-this.RESPIRATION_BUFFER)) {
+    for (const value of uniformSignal.pairedSamples.slice(-this.RESPIRATION_BUFFER)) {
       this.respirationHistory.push(value);
     }
   }
@@ -474,7 +473,6 @@ export class VitalSignsProcessor {
   /** Borra las ventanas lentas para no mezclar sesiones o huecos temporales. */
   resetRespirationWindow(): void {
     this.signalTimedSamples = [];
-    this.respirationTimedSamples = [];
     this.signalHistory.reset();
     this.respirationHistory.reset();
     this.respirationSampleRateHz = 0;
@@ -483,37 +481,14 @@ export class VitalSignsProcessor {
     this.lastSqmBundle = null;
   }
 
-  private validateRealPulse(rrData?: RRData): boolean {
-    if (!rrData || !rrData.intervals || rrData.intervals.length < 2) {
-      this.validPulseCount = 0;
-      return false;
-    }
-
-    // Ventana humana conservadora: evita ruido no fisiológico sin forzar rangos clínicos “bonitos”
-    const validIntervals = rrData.intervals.filter(isPhysiologicalRR);
-
-    if (validIntervals.length < 2) {
-      this.validPulseCount = 0;
-      return false;
-    }
-
-    if (rrData.lastPeakTime) {
-      const now = typeof rrData.timestampNow === 'number' && Number.isFinite(rrData.timestampNow)
-        ? rrData.timestampNow
-        : getMonotonicNow();
-      const timeSinceLastPeak = now - rrData.lastPeakTime;
-      if (timeSinceLastPeak > 4000) {
-        this.validPulseCount = 0;
-        return false;
-      }
-    }
-
-    this.validPulseCount = validIntervals.length;
-    return true;
+  // Una sola ventana con vigencia común para PA, respiración y ritmo.
+  private validIntervals(rrData?: RRData): number[] {
+    if (!rrData || rrData.intervals.length < 2 || !rrData.lastPeakTime || rrData.lastPeakTime <= 0) return [];
+    const age = (rrData.timestampNow ?? getMonotonicNow()) - rrData.lastPeakTime;
+    if (!Number.isFinite(age) || age < 0 || age > 4000) return [];
+    const valid = rrData.intervals.filter(isPhysiologicalRR);
+    return valid.length >= 2 ? valid : [];
   }
-
-  // El método calculateSignalQuality ha sido eliminado para usar el SQI unificado de PPGSignalProcessor.
-
 
   private getMeasurementConfidence(): 'HIGH' | 'MEDIUM' | 'LOW' | 'INVALID' {
     const sq = this.measurements.signalQuality;
@@ -536,6 +511,8 @@ export class VitalSignsProcessor {
   /** SpO2 ratio-of-ratios: no requiere ventana RR, solo RGB + perfusión mínima */
   private getSpo2Confidence(): 'LOW' | 'INVALID' {
     const sq = this.measurements.signalQuality;
+    if (![this.rgbData.redAC, this.rgbData.redDC, this.rgbData.greenAC, this.rgbData.greenDC].every(Number.isFinite) ||
+        this.rgbData.redDC < VITAL_THRESHOLDS.SPO2.MIN_RED_DC || this.rgbData.greenDC < VITAL_THRESHOLDS.SPO2.MIN_GREEN_DC) return 'INVALID';
     const piRgb = this.rgbData.greenDC > 0 ? this.rgbData.greenAC / this.rgbData.greenDC : 0;
     const pi = Math.max(piRgb, this.lastPpgPerfusionIndex);
     if (SignalQualityIndex.isAdequateForLiveVitals(sq, pi)) return 'LOW';
@@ -616,15 +593,15 @@ export class VitalSignsProcessor {
     const hrMinSqi = VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR;
     const hrOk = this.lastBPM > 0 && sqi >= hrMinSqi;
     const bpUiReady =
-      vitalUiGate || (this.validPulseCount >= 2 && sqi >= 12);
+      this.validPulseCount >= 2 && (vitalUiGate || sqi >= 12);
 
-    const spo2Shown = this.displaySmoothing.updateSpO2Hold(
+    const spo2Shown = this.displayHold.updateSpO2Hold(
       this.measurements.spo2,
       spo2UiReady && this.measurements.spo2 >= 70 && this.measurements.spo2 <= 100,
     );
     const spo2HasDisplay = spo2Shown >= 70 && spo2Shown <= 100;
 
-    const spo2Status: MeasurementStatus = !spo2UiReady && !spo2HasDisplay
+    const spo2Status: MeasurementStatus = !spo2UiReady
       ? "LOW_SIGNAL_QUALITY"
       : !spo2HasDisplay
         ? "NO_VALID_SIGNAL"
@@ -634,7 +611,7 @@ export class VitalSignsProcessor {
             ? "VALID"
             : "REQUIRES_CALIBRATION";
 
-    const bpShown = this.displaySmoothing.updateBPHold(
+    const bpShown = this.displayHold.updateBPHold(
       this.measurements.systolicPressure,
       this.measurements.diastolicPressure,
       bpUiReady && this.measurements.systolicPressure > 0 && this.measurements.diastolicPressure > 0,
@@ -794,8 +771,8 @@ export class VitalSignsProcessor {
         },
         unit: "events",
         timestamp: now,
-        confidence: vitalUiGate ? 0.85 : 0.2,
-        status: vitalUiGate ? "VALID" : "LOW_SIGNAL_QUALITY",
+        confidence: vitalUiGate && this.rhythmAssessed ? 0.85 : 0,
+        status: !vitalUiGate ? "LOW_SIGNAL_QUALITY" : this.rhythmAssessed ? "VALID" : "INSUFFICIENT_WINDOW",
         reason: "RR interval variability analysis (RMSSD/Shannon)",
         signalQuality: { ...commonSQM },
         diagnostics: { rmssd: this.measurements.lastArrhythmiaData?.rmssd },
@@ -822,8 +799,7 @@ export class VitalSignsProcessor {
    */
   private calculateVitalSigns(
     signalQuality: number,
-    currentBPM: number,
-    rrData?: RRData,
+    rrData: RRData | undefined,
     sampleTimestampMs?: number,
   ): void {
     const minQualityForCalculation = 5; // Bajado de 12 para permitir visualización temprana
@@ -878,11 +854,10 @@ export class VitalSignsProcessor {
       }
     }
 
-    this.lastBPM = currentBPM > 0 ? currentBPM : 0;
     const hr = this.lastBPM;
 
     // === BP y Arritmias — requieren rrData válido ===
-    const validRR = rrData?.intervals?.filter(isPhysiologicalRR) || [];
+    const validRR = this.lastRrIntervals;
 
     // === BP ===
     if (validRR.length >= 2) {
@@ -935,18 +910,18 @@ export class VitalSignsProcessor {
 
     // Arrhythmia — solo con RR robustos y SQI suficiente
     const arrCfg = VITAL_THRESHOLDS.ARRHYTHMIA;
-    const arrhythmiaRR = validRR.slice(-arrCfg.RR_WINDOW_SIZE);
     const detectorAgree = this.lastSqmBundle?.detectorAgreement ?? 0;
     const arrhythmiaInput = (
-      arrhythmiaRR.length >= arrCfg.MIN_INTERVALS &&
+      validRR.length >= arrCfg.MIN_INTERVALS &&
       this.measurements.signalQuality >= arrCfg.MIN_SQI &&
       detectorAgree >= VITAL_THRESHOLDS.QUALITY.MIN_DETECTOR_AGREEMENT_ARRHYTHMIA &&
       hr >= VITAL_THRESHOLDS.HR.MIN &&
       hr <= VITAL_THRESHOLDS.HR.MAX &&
       this.validPulseCount >= 3
-    ) ? { ...rrData!, intervals: arrhythmiaRR } : undefined;
+    ) ? { ...rrData!, intervals: validRR.slice(-arrCfg.RR_WINDOW_SIZE) } : undefined;
 
     const arrhythmiaResult = this.arrhythmiaProcessor.processRRData(arrhythmiaInput);
+    this.rhythmAssessed = arrhythmiaResult.assessed;
     this.measurements.arrhythmiaStatus = arrhythmiaResult.arrhythmiaStatus;
     this.measurements.lastArrhythmiaData = arrhythmiaResult.lastArrhythmiaData;
     this.measurements.arrhythmiaCount = arrhythmiaResult.arrhythmiaCount;
@@ -989,8 +964,8 @@ export class VitalSignsProcessor {
     }
     this.resetRespirationWindow();
     this.resetMorphologyWindow();
-    this.lastRrIntervals = [];
-    this.lastAccelRespiration = null;
+    this.lastBPM = 0;
+    this.rhythmAssessed = false;
     this.lastSqmBundle = null;
     this.validPulseCount = 0;
     this.arrhythmiaProcessor.reset();
@@ -999,17 +974,14 @@ export class VitalSignsProcessor {
     this.measurements.lastArrhythmiaData = null;
     this.spo2Calculator.reset();
     this.lastPpgPerfusionIndex = 0;
-    this.bpSysWeightedSum = 0;
-    this.bpDiaWeightedSum = 0;
-    this.bpTotalWeight = 0;
     return result;
   }
 
   fullReset(): void {
     this.resetRespirationWindow();
     this.resetMorphologyWindow();
-    this.lastRrIntervals = [];
-    this.lastAccelRespiration = null;
+    this.lastBPM = 0;
+    this.rhythmAssessed = false;
     this.validPulseCount = 0;
     this.spo2Calculator.reset();
     this.frameCount = 0;
@@ -1033,14 +1005,10 @@ export class VitalSignsProcessor {
     this.lastBpCalibrationWeight = 0;
     this.lastBpPressureQuality = 1;
     this.lastPpgPerfusionIndex = 0;
-    this.displaySmoothing.reset();
+    this.displayHold.reset();
     this.isCalibrating = false;
     this.calibrationSamples = 0;
     this.arrhythmiaProcessor.reset();
-    this.bloodPressureProcessor.reset();
-    this.bpSysWeightedSum = 0;
-    this.bpDiaWeightedSum = 0;
-    this.bpTotalWeight = 0;
   }
 }
 

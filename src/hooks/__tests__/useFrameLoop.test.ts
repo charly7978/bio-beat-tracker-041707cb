@@ -2,6 +2,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useFrameLoop } from '../useFrameLoop';
+import { getFingerPreviewCanvas, getFingerPreviewCaptureTime } from '@/lib/ui/fingerSilhouetteTracker';
 import type { CameraViewHandle } from '@/components/CameraView';
 
 function setup(
@@ -20,7 +21,7 @@ function setup(
     cancelVideoFrameCallback: vi.fn(),
   };
   const pixels = { data: new Uint8ClampedArray(48 * 48 * 4), width: 48, height: 48 } as ImageData;
-  const ctx = { drawImage: vi.fn(), getImageData: () => pixels };
+  const ctx = { drawImage: vi.fn(), putImageData: vi.fn(), getImageData: () => pixels };
   const processFrame = vi.fn();
   const cameraRef = { current: { getVideoElement: () => video, getAcquisitionState: () => captureState } as unknown as CameraViewHandle };
   const canvasRef = { current: { width: 48, height: 48 } as HTMLCanvasElement };
@@ -33,7 +34,7 @@ function setup(
     presentedFrames: frame, mediaTime: 0, presentationTime: time,
   } as VideoFrameCallbackMetadata);
   return {
-    loop,
+    loop, cameraRef, pixels,
     processFrame,
     onFrameStall,
     ctx,
@@ -51,6 +52,32 @@ function setup(
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
+  it('comparte una sola presentación Camera2 con la guía y entrega al DSP los píxeles y el reloj originales', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let tick!: FrameRequestCallback;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { tick = cb; return 1; });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const h = setup();
+    const video = h.cameraRef.current.getVideoElement()!;
+    Object.assign(video, { videoHeight: 48 });
+    const surface = document.createElement('canvas');
+    const present = vi.fn(() => surface);
+    const state = { revision: 1, settling: true };
+    const frame = { image: h.pixels, timestamp: 1234, state, present };
+    h.cameraRef.current.isNativeAcquisition = () => true;
+    h.cameraRef.current.takeNativeFrame = () => frame;
+    try {
+      h.loop.startFrameLoop();
+      tick(1267); // Una segunda entrega con la misma marca no es una muestra nueva.
+      expect(present).toHaveBeenCalledTimes(1);
+      expect(h.ctx.putImageData).not.toHaveBeenCalled();
+      expect(getFingerPreviewCanvas(video, performance.now())).toBe(surface);
+      expect(getFingerPreviewCaptureTime(video, performance.now())).toBe(1234);
+      expect(h.processFrame).toHaveBeenCalledTimes(1);
+      expect(h.processFrame).toHaveBeenCalledWith(h.pixels, 1234, state);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
   it('conserva muestras nuevas con píxeles idénticos y omite sólo la misma identidad', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const h = setup();
@@ -118,6 +145,32 @@ describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
     } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
   });
 
+  it('sigue el vídeo sin rVFC, retoma el reloj del sensor y reabre sólo si deja de avanzar', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.useFakeTimers();
+    const h = setup();
+    const recover = vi.fn();
+    h.cameraRef.current.recoverStalledStream = recover;
+    try {
+      h.loop.startFrameLoop();
+      for (let i = 1; i <= 30; i++) {
+        h.advanceVideo(i);
+        vi.advanceTimersByTime(i === 1 ? 180 : 32);
+      }
+      expect(h.processFrame).toHaveBeenCalledTimes(30);
+      h.fire(1, 30, performance.now());
+      expect(h.processFrame).toHaveBeenCalledTimes(30);
+      vi.advanceTimersByTime(33);
+      h.fire(31, 31, performance.now());
+      expect(h.processFrame).toHaveBeenCalledTimes(31);
+      vi.advanceTimersByTime(2000);
+      expect(recover).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1200);
+      expect(recover).toHaveBeenCalledTimes(1);
+      expect(h.processFrame).toHaveBeenCalledTimes(31);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
   it('descarta el frame viejo al cambiar de stream y retoma con identidad nueva', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const h = setup();
@@ -134,6 +187,7 @@ describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
 
       h.fire(3, 2, 10_066);
       expect(h.processFrame).toHaveBeenCalledTimes(2);
+      expect(h.processFrame.mock.calls[1][2]).toEqual({ revision: 0, settling: false, streamGeneration: 1 });
     } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
   });
 

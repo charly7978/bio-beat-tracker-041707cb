@@ -102,3 +102,18 @@ describe('PulseSourceRanker', () => {
     expect(ranker.greenWeight).toBe(OPTICAL_ANALYSIS_DEFAULTS.greenWeight);
   });
 });
+
+it.each([15, 30, 60, 120])('conserva una ventana completa y sigue el canal aprovechable a %i Hz', hz => {
+  const ranker = new PulseSourceRanker(hz);
+  let selectedAt = 0;
+  for (let i = 0; i < hz * 10; i++) {
+    const t = i * 1000 / hz;
+    const wave = 0.004 * Math.sin(2 * Math.PI * 1.2 * t / 1000);
+    ranker.observe(wave, wave, 1000 + t, { ...CLEAN, redClip: .95 });
+    if (!selectedAt && ranker.active === 'GREEN') selectedAt = t;
+  }
+  expect(ranker.active).toBe('GREEN');
+  expect(selectedAt).toBeGreaterThanOrEqual(6500);
+  expect(selectedAt).toBeLessThan(7300);
+  expect(ranker.greenWeight).toBe(1);
+});

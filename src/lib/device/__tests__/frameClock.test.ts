@@ -100,3 +100,15 @@ describe('identidad de cuadros de vídeo', () => {
     }
   });
 });
+
+
+describe('identidad exigida fuera del callback de cámara', () => {
+  it('rechaza ticks sin identidad sin olvidar el último cuadro aceptado', () => {
+    const state = createVideoFrameIdentityState();
+    expect(acceptVideoFrame(state, { presentedFrames: 7 }, false)).toBe(true);
+    expect(acceptVideoFrame(state, { mediaTime: 0 }, false)).toBe(false);
+    expect(acceptVideoFrame(state, { presentedFrames: 7 }, false)).toBe(false);
+    expect(acceptVideoFrame(state, { presentedFrames: 8 }, false)).toBe(true);
+    expect(acceptVideoFrame(state, { mediaTime: 0 }, true)).toBe(true);
+  });
+});

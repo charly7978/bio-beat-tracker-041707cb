@@ -1,10 +1,77 @@
-import { CAMERA_EXPOSURE_RECOVERY_DEFAULTS as C } from '@/config/signalProcessing';
+import { CAMERA_EXPOSURE_RECOVERY_DEFAULTS as C, CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { isFreshCapture } from './frameClock';
+import { contactSessionExpired } from '@/lib/measurement/contactSessionPolicy';
+import type { ProcessedSignal } from '@/types/signal';
 
 export interface FingerExposurePhotometry {
   sealRatio: number;
   tissueRed: number;
   clippedRatio: number;
+}
+
+/** Cada stream comienza en automático. Medir la permanencia sobre cuadros
+ * consecutivos del sensor, incluso los que no generan un render de React. */
+export class FingerExposureDwell {
+  private lastMs = 0;
+  private epoch: number | undefined;
+  private sinceMs: number | null = null;
+  private candidate: 'lock' | 'uncovered' | 'bright' | 'dark' | null = null;
+  private releases = 0;
+  locked = false;
+
+  observe(signal: ProcessedSignal, nowMs: number, ready = false): 'lock' | 'resume' | null {
+    const { timestamp, diagnostics, contactState, rawRed } = signal;
+    if (!Number.isFinite(timestamp) || timestamp <= this.lastMs) return null;
+    if (!isFreshCapture(timestamp, nowMs)) {
+      this.sinceMs = null;
+      return null;
+    }
+    const gap = timestamp - this.lastMs;
+    this.lastMs = timestamp;
+    const epoch = diagnostics?.continuity?.epoch;
+    if (gap > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs || (!this.locked && this.epoch !== epoch)) {
+      this.sinceMs = null;
+    }
+    this.epoch = epoch;
+    const p = diagnostics?.photometry;
+    const uncovered = contactState === 'NO_CONTACT' && p && p.sealRatio < VITAL_THRESHOLDS.PRESSURE.COVER_MIN;
+    const settled = !signal.motionArtifact && diagnostics?.continuity?.reason !== 'CAMERA_SETTLING';
+    const verified = ready || (diagnostics?.cardiacMode?.proven && diagnostics.continuity?.valid);
+    const covered = p && validPhotometry(p) && p.sealRatio >= VITAL_THRESHOLDS.PRESSURE.COVER_GOOD;
+    const bright = covered && (isClippedFinger(p) || diagnostics?.status === 'SATURATED');
+    const dark = covered && diagnostics?.status === 'UNDEREXPOSED';
+    // Distinguir ausencia, exceso y falta de luz: sus tiempos no se suman.
+    // Una región todavía pulsátil tiene prioridad sobre el recorte periférico.
+    let next: typeof this.candidate = null;
+    if (uncovered && (this.locked || this.releases)) next = 'uncovered';
+    else if (this.locked && settled && !verified) {
+      if (bright) next = 'bright';
+      else if (dark) next = 'dark';
+    } else if (!this.locked && settled && contactState === 'STABLE_CONTACT' &&
+        signal.fingerDetected && diagnostics?.continuity?.valid && !diagnostics.continuity.transferActive &&
+        typeof rawRed === 'number' && Number.isFinite(rawRed) && rawRed > 0 &&
+        (!bright || verified) && !dark && (!this.releases || ready) && this.releases < C.maxLockRecoveries) {
+      next = 'lock';
+    }
+    if (next !== this.candidate) this.sinceMs = null;
+    this.candidate = next;
+    if (!next) return null;
+    this.sinceMs ??= timestamp;
+    if (next === 'uncovered') {
+      if (!contactSessionExpired(this.sinceMs, timestamp)) return null;
+      this.releases = 0;
+    } else {
+      const dwell = next === 'lock' ? (this.releases ? C.cooldownMs : C.stableLockDwellMs) : C.clippingDwellMs;
+      if (timestamp - this.sinceMs < dwell) return null;
+      if (next !== 'lock') this.releases++;
+    }
+    this.sinceMs = null;
+    this.candidate = null;
+    const wasLocked = this.locked;
+    this.locked = next === 'lock';
+    return this.locked ? 'lock' : wasLocked ? 'resume' : null;
+  }
 }
 
 interface ExposureCapabilities {
@@ -22,8 +89,13 @@ function isAutomatic(mode: string | undefined): boolean {
   return mode === 'continuous' || mode === 'single-shot';
 }
 
+function isClippedFinger(p: FingerExposurePhotometry): boolean {
+  return p.sealRatio >= VITAL_THRESHOLDS.PRESSURE.COVER_GOOD &&
+    p.tissueRed >= C.clippedTissueRedMin && p.clippedRatio >= C.clippedFraction;
+}
+
 function validPhotometry(p: FingerExposurePhotometry): boolean {
-  return [p.sealRatio, p.tissueRed, p.clippedRatio].every(Number.isFinite) &&
+  return Number.isFinite(p.sealRatio) && Number.isFinite(p.tissueRed) && Number.isFinite(p.clippedRatio) &&
     p.sealRatio >= 0 && p.sealRatio <= 1 && p.clippedRatio >= 0 && p.clippedRatio <= 1 &&
     p.tissueRed >= 0 && p.tissueRed <= 255;
 }
@@ -192,9 +264,7 @@ export class FingerExposureRecovery {
     // que la media del tejido llegara al nivel de saturación era contradictorio:
     // con 65 % recortado y el resto en ~239 la media queda en ~248 y la
     // recuperación nunca arrancaba (50 s saturado en una sesión real).
-    const clippedFinger = p.sealRatio >= VITAL_THRESHOLDS.PRESSURE.COVER_GOOD &&
-      p.tissueRed >= C.clippedTissueRedMin && p.clippedRatio >= C.clippedFraction;
-    if (!clippedFinger) {
+    if (!isClippedFinger(p)) {
       this.clippingSinceMs = null;
       this.previousImage = null;
       this.noProgress = 0;

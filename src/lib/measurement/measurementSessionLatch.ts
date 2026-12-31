@@ -40,35 +40,22 @@ export function updateMeasurementSessionLatch(
   nowMs: number,
   isPeak: boolean,
 ): MeasurementSessionLatch {
-  const peakStale =
-    latch.lastPeakMs > 0 && nowMs - latch.lastPeakMs > SESSION_LATCH.MAX_PEAK_GAP_MS;
-
-  if (!hasUsableContact) {
-    return {
-      ...latch,
-      goodStreak: 0,
-      established:
-        latch.established &&
-        !peakStale &&
-        nowMs - latch.lastContactMs < SESSION_LATCH.CONTACT_GRACE_MS,
-    };
+  // Un pico vencido no puede seguir acreditando la racha ni impedir que
+  // el primer pico nuevo empiece otra, aun sin despegar el dedo.
+  if (latch.lastPeakMs > 0 && nowMs - latch.lastPeakMs >= SESSION_LATCH.MAX_PEAK_GAP_MS) {
+    latch = createMeasurementSessionLatch();
   }
 
-  if (peakStale) {
-    return {
-      established: latch.established && latch.goodStreak >= SESSION_LATCH.ESTABLISH_STREAK,
-      goodStreak: latch.goodStreak,
-      lastBpm: latch.lastBpm,
-      lastContactMs: nowMs,
-      lastPeakMs: latch.lastPeakMs,
-    };
+  if (!hasUsableContact) {
+    const established = latch.established && nowMs - latch.lastContactMs < SESSION_LATCH.CONTACT_GRACE_MS;
+    if (!latch.goodStreak && established === latch.established) return latch;
+    return { ...latch, goodStreak: 0, established };
   }
 
   const nextBpm = bpm > 0 ? bpm : latch.lastBpm;
   const lastPeakMs = isPeak ? nowMs : latch.lastPeakMs;
-  const peakBpm = bpm > 0 ? bpm : latch.lastBpm;
 
-  if (isPeak && peakBpm >= SESSION_LATCH.MIN_BPM && rawSqi >= SESSION_LATCH.MIN_SQI) {
+  if (isPeak && nextBpm >= SESSION_LATCH.MIN_BPM && rawSqi >= SESSION_LATCH.MIN_SQI) {
     const goodStreak = latch.goodStreak + 1;
     return {
       established: latch.established || goodStreak >= SESSION_LATCH.ESTABLISH_STREAK,

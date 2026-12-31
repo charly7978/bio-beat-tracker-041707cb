@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useCallback, useState, useLayoutEffect, useIm
 import { CircularBuffer } from '../utils/CircularBuffer';
 import { isNative } from '@/lib/device/platform';
 import { calculateHRV, isPhysiologicalRR } from '../utils/physio';
+import { getMonotonicNow } from '../utils/time';
 import {
   TARGET_FPS,
   BUFFER_SIZE,
@@ -26,13 +27,11 @@ import {
   drawGrid3DLines,
   drawPreviewWell3D,
   drawPreviewWellText,
-  previewAdaptiveExpansion,
-  silhouetteCentroid,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
-import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
-import { deriveWellPlacementStatus, type WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
-import { PreviewStage, PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
+import { FingerSilhouetteTracker, getFingerPreviewCanvas, getFingerPreviewCaptureTime } from '@/lib/ui/fingerSilhouetteTracker';
+import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
+import { PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
 import { ActionButtons } from './ActionButtons';
@@ -49,9 +48,15 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import { Camera, Info } from 'lucide-react';
 import { EcgModelInfo } from './EcgModelInfo';
+import type { CopilotSnapshot, CopilotCondition } from '@/lib/measurement/measurementCopilot';
+import { MEASUREMENT_COPILOT } from '@/config/signalProcessing';
+
+const COPILOT_LABELS: Record<CopilotCondition, string> = {
+  NO_FINGER: 'Sin contacto', SETTLING: 'Pulso sin confirmar', TOO_LIGHT: 'Contacto parcial',
+  TOO_HEAVY: 'Compresión del pulso', MOVING: 'Movimiento detectado', GLARE: 'Recorte óptico', CLEAN: 'Pulso confirmado',
+};
 
 export interface PPGSignalMeterProps {
-  value: number;
   quality: number;
   isFingerDetected: boolean;
   onStartMeasurement: () => void;
@@ -73,6 +78,9 @@ export interface PPGSignalMeterProps {
   respirationStatus?: string;
   rrIntervals?: number[];
   elapsedTime?: number;
+  /** Inferencia observada; nunca interviene en el dibujo o los estimadores. */
+  copilot?: CopilotSnapshot | null;
+  copilotFresh?: boolean;
   perfusionIndex?: number;
   pressure?: { systolic: number; diastolic: number; confidence?: string; featureQuality?: number };
   bpStatus?: string | undefined;
@@ -124,7 +132,6 @@ function getSafeAreaBottom(): number {
 }
 
 const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProps>(({
-  value,
   quality,
   isFingerDetected,
   onStartMeasurement,
@@ -142,6 +149,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   respirationStatus,
   rrIntervals = [],
   elapsedTime = 0,
+  copilot = null, copilotFresh = false,
   perfusionIndex = 0,
   pressure,
   bpStatus,
@@ -168,16 +176,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const previewAnimRef = useRef({ alpha: 0, expansion: 0.14, morph: 0, init: false });
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({ readyAt: -Infinity, beatAt: -Infinity });
-  const previewStageRef = useRef<PreviewStage | null>(null);
   const pulseFeedbackRef = useRef<PulseFeedbackTracker | null>(null);
   const pulseFrameRef = useRef(createPulseFeedbackFrame());
   const previewPlacementRef = useRef<LivePreviewPlacement | null>(null);
   const previewStatusRef = useRef<WellPlacementStatus>();
+  const previewStatusEmitAtRef = useRef(0);
   const [previewStatus, setPreviewStatus] = useState<WellPlacementStatus>();
   const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const propsRef = useRef({
-    value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
+    quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
     arrhythmiaCount, preserveResults, isPeak, bpm, spo2, respirationRate, respirationStatus, rrIntervals,
     rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
     contactState, acquisitionStatus, diagnostics, getPreviewVideo,
@@ -282,7 +290,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const suppliedAtMs = placement.updatedAtMs;
       const updatedAtMs = typeof suppliedAtMs === 'number' && Number.isFinite(suppliedAtMs)
         ? suppliedAtMs
-        : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        : getMonotonicNow();
       const previous = previewPlacementRef.current;
       // Una recuperación de Worker/cámara puede dejar mensajes viejos en
       // tránsito. La guía nunca debe retroceder a una posición anterior.
@@ -331,7 +339,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       previewAnimRef.current.morph = 0;
       previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
       pulseFeedbackRef.current?.reset();
-      previewStageRef.current?.reset();
+
       previewPlacementRef.current = null;
       previewStatusRef.current = undefined;
       setPreviewStatus(undefined);
@@ -350,27 +358,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
   useEffect(() => {
     propsRef.current = {
-      value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
+      quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
       arrhythmiaCount, preserveResults, isPeak, bpm, spo2, respirationRate, respirationStatus, rrIntervals,
       rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
       contactState, acquisitionStatus, diagnostics, getPreviewVideo,
     };
     // Cualquier prop nueva puede cambiar píxeles: despierta el raster dormido.
     idleSettleRef.current = 0;
-
-    if (rrIntervals && rrIntervals.length >= 2) {
-      const last = rrIntervals[rrIntervals.length - 1];
-      if (isPhysiologicalRR(last)) {
-        ibiDisplayRef.current = Math.round(last);
-      }
-      const hrv = calculateHRV(rrIntervals);
-      hrvDisplayRef.current = {
-        sdnn: Math.round(hrv.sdnn),
-        rmssd: Math.round(hrv.rmssd),
-        pnn50: Math.round(hrv.pnn50 * 100),
-        cv: Number(hrv.cv.toFixed(3)),
-      };
-    }
 
     const nowMs = Date.now();
 
@@ -424,11 +418,26 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       displayDiaRef.current = 0;
     }
   }, [
-    value, quality, isFingerDetected, arrhythmiaStatus, preserveResults,
+    quality, isFingerDetected, arrhythmiaStatus, preserveResults,
     isPeak, bpm, spo2, respirationRate, respirationStatus, rrIntervals, rawArrhythmiaData, elapsedTime,
     perfusionIndex, pressure, bpStatus, arrhythmiaCount, isMonitoring,
     contactState, acquisitionStatus, diagnostics, getPreviewVideo,
   ]);
+
+  // IBI/HRV dependen solo de los intervalos RR: se recalculan con cada latido
+  // nuevo, no con cada actualización de pantalla.
+  useEffect(() => {
+    if (!rrIntervals || rrIntervals.length < 2) return;
+    const last = rrIntervals[rrIntervals.length - 1];
+    if (isPhysiologicalRR(last)) ibiDisplayRef.current = Math.round(last);
+    const hrv = calculateHRV(rrIntervals);
+    hrvDisplayRef.current = {
+      sdnn: Math.round(hrv.sdnn),
+      rmssd: Math.round(hrv.rmssd),
+      pnn50: Math.round(hrv.pnn50 * 100),
+      cv: Number(hrv.cv.toFixed(3)),
+    };
+  }, [rrIntervals]);
 
   useEffect(() => {
     if (isPeak && isFingerDetected) {
@@ -496,6 +505,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     idleSettleRef.current = 0;
   }, [viewport.windowMs, viewport.inspecting, viewport.annotations, viewport.focus, hybrid, analysisMode]);
 
+  const layoutHasCopilot = isMonitoring && !!copilot;
   const recomputeLayout = useCallback(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -520,11 +530,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     mainCtxRef.current = ctx;
     if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    layoutRef.current = computeMonitorLayout(cssW, cssH, getSafeAreaBottom(), viewportRef.current.focus);
+    layoutRef.current = computeMonitorLayout(cssW, cssH, getSafeAreaBottom(), viewportRef.current.focus, layoutHasCopilot);
     setLayoutUi(layoutRef.current);
     // Un nuevo layout cambia el encuadre pintado: fuerza un frame de dibujo.
     idleSettleRef.current = 0;
-  }, [viewportRef]);
+  }, [viewportRef, layoutHasCopilot]);
 
   useLayoutEffect(() => {
     recomputeLayout();
@@ -561,8 +571,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
     // En Android, 30 fps de renderizado bastan para una captura PPG de ~30 Hz
     // y liberan tiempo de CPU para cámara y Worker. Escritorio conserva 60 fps.
-    const targetFps = isNative() || window.matchMedia('(pointer: coarse)').matches ? 30 : TARGET_FPS;
-    const frameTime = 1000 / targetFps;
+    const mobile = isNative() || window.matchMedia('(pointer: coarse)').matches;
+    let frameTime = 1000 / TARGET_FPS;
+    let renderCost = 0;
+    let overBudget = 0;
+    let underBudget = 0;
     let lastRenderTime = 0;
     let wasVisible = !document.hidden;
     const initialClockOffset = Date.now() - performance.now();
@@ -598,7 +611,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         animationRef.current = requestAnimationFrame(render);
         return;
       }
-      lastRenderTime = rafTimestamp;
+      // Preserve fractional cadence: do not drift into every third v-sync.
+      const elapsed = rafTimestamp - lastRenderTime;
+      lastRenderTime = elapsed > frameTime * 4 ? rafTimestamp : rafTimestamp - Math.max(0, elapsed - frameTime) % frameTime;
+      const renderStarted = performance.now();
       const now = rafTimestamp + (clockOffsetRef.current ?? initialClockOffset);
 
       const p = propsRef.current;
@@ -664,29 +680,29 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const previewPlacementAge = previewPlacement && Number.isFinite(previewPlacement.updatedAtMs)
         // `updatedAtMs` y `rafTimestamp` viven en performance.now(); `now`
         // abajo está convertido a reloj de pared para las marcas del canvas.
-        ? Math.max(0, rafTimestamp - (previewPlacement.updatedAtMs as number))
+        ? Math.max(0, getMonotonicNow() - (previewPlacement.updatedAtMs as number))
         : Number.POSITIVE_INFINITY;
-      // Se tolera un microcorte, pero no se conserva evidencia vieja durante
-      // una caída real del pipeline. Al vencer el TTL la guía vuelve a buscar
-      // señal hasta recibir una observación nueva del mismo stream.
-      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 450
+      // Se tolera un microcorte o bloqueo ISP sin colapsar la ventana; sólo al
+      // vencer 1100 ms sin observaciones la guía vuelve a buscar señal.
+      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 250
         ? previewPlacement
         : null;
       const liveDiagnostics: PpgRenderProps['diagnostics'] = livePlacement
         ? {
             ...p.diagnostics,
-            placementEvidence: livePlacement.placementEvidence ?? p.diagnostics?.placementEvidence,
-            opticalSignalVerified: livePlacement.opticalSignalVerified === true,
+            placementEvidence: livePlacement.placementEvidence,
+            opticalSignalVerified: livePlacement.opticalSignalVerified === true && previewPlacementAge <= 250,
             placementCorrection: livePlacement.placementCorrection,
             acquisitionStage: livePlacement.acquisitionStage ?? p.diagnostics?.acquisitionStage,
-            acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
-            previewOptics: livePlacement.previewOptics ?? p.diagnostics?.previewOptics,
+            acquisitionProgress: livePlacement.acquisitionProgress,
+            previewOptics: livePlacement.previewOptics,
           }
-        : previewPlacement && p.isMonitoring && previewPlacementAge > 450
+        : previewPlacement && p.isMonitoring && previewPlacementAge > 250
           ? {
               ...p.diagnostics,
               placementEvidence: undefined,
               placementCorrection: undefined,
+              previewOptics: undefined,
               opticalSignalVerified: false,
               acquisitionStage: 'SEARCHING',
               acquisitionProgress: 0,
@@ -698,7 +714,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const renderState: PpgRenderState = {
         layout: layoutRef.current,
         props: {
-          value: p.value, quality: p.quality, isFingerDetected: liveFingerOn,
+          quality: p.quality, isFingerDetected: liveFingerOn,
           isMonitoring: p.isMonitoring, isPeak: p.isPeak ?? false, preserveResults: p.preserveResults,
           bpm: p.bpm, spo2: p.spo2 ?? 0, respirationRate: fingerOn || preserve ? p.respirationRate : 0, respirationStatus: p.respirationStatus, rrIntervals: p.rrIntervals ?? [],
           elapsedTime: p.elapsedTime ?? 0, perfusionIndex: p.perfusionIndex ?? 0,
@@ -759,7 +775,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       }
       // El fondo con gradientes es invariable entre frames; rasterizarlo una vez
       // evita recrear gradientes y volver a cubrir toda la pantalla en cada RAF.
-      ctx.clearRect(0, 0, width, height);
+      // Background is opaque and covers the entire canvas; clearing first is redundant.
       ctx.drawImage(background, 0, 0, width, height);
       drawHeader(ctx, renderState);
       const fullLayout = renderState.layout;
@@ -774,120 +790,71 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
       // La ventana usa exclusivamente el vídeo de la cámara de medición.
       const cameraVideo = p.getPreviewVideo?.() ?? null;
+      const previewNow = getMonotonicNow();
       const source = cameraVideo?.srcObject ?? null;
       const video = source && cameraVideo && cameraVideo.readyState >= 2 &&
-        cameraVideo.videoWidth > 0 && cameraVideo.videoHeight > 0 ? cameraVideo : null;
+        cameraVideo.videoWidth > 0 && cameraVideo.videoHeight > 0 &&
+        getFingerPreviewCanvas(cameraVideo, previewNow) ? cameraVideo : null;
       const hasVideo = video !== null;
-      const ev = liveDiagnostics?.placementEvidence;
-      const hasContact = p.isMonitoring && hasVideo && liveContactState !== 'NO_CONTACT' &&
-        ((ev?.seal ?? 0) > 0.05 || liveFingerOn);
 
-      silhouetteTrackerRef.current ??= new FingerSilhouetteTracker();
+      silhouetteTrackerRef.current ??= new FingerSilhouetteTracker({ minIntervalMs: 16 });
       const tracker = silhouetteTrackerRef.current;
       if (source !== previewSourceRef.current) {
         tracker.reset();
+        // La evidencia de la lente anterior no puede dibujarse sobre la nueva.
+        previewPlacementRef.current = null;
+        renderState.props.diagnostics = { ...renderState.props.diagnostics,
+          placementEvidence: undefined, placementCorrection: undefined, previewOptics: undefined,
+          opticalSignalVerified: false, acquisitionProgress: 0, acquisitionStage: 'SEARCHING' };
         previewSourceRef.current = source;
         previewSignalRef.current.readyAt = -Infinity;
         previewSignalRef.current.beatAt = -Infinity;
         pulseFeedbackRef.current?.reset();
-        previewStageRef.current?.reset();
+
       }
       // Recoge el borde durante la aproximación. Al sellarse la lente, el borde
       // puede desaparecer del encuadre y el tracker conserva el último perfil
       // fiable de este mismo stream para la salida visual.
-      const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, rafTimestamp) : null;
-      const targetMorph = hasContact && silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.retained) ? 1 : 0;
+      const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, previewNow) : null;
+      const targetMorph = silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.transitionHeld) ? 1 : 0;
       const preview = previewSignalRef.current;
-      const ready = p.isMonitoring && hasVideo && liveDiagnostics?.opticalSignalVerified === true
-        && rafTimestamp - preview.readyAt < 500;
+      const captureTimestamp = video ? getFingerPreviewCaptureTime(video, previewNow) : null;
+      const captureAge = captureTimestamp === null ? Infinity : previewNow - captureTimestamp;
+      const ready = p.isMonitoring && hasVideo && captureAge >= -16 && captureAge <= 150 &&
+        renderState.props.diagnostics?.opticalSignalVerified === true
+        && previewNow - preview.readyAt >= 0 && previewNow - preview.readyAt <= 250;
       if (!ready && renderState.props.diagnostics?.opticalSignalVerified) {
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
       }
 
-      // Fantasma y haz de corrección anclados al contorno MEDIDO del vídeo:
-      // la evidencia del worker llega con doble suavizado y cola asíncrona, así
-      // que el marcador quedaba desfasado del dedo visible durante el gesto.
-      // Con la misma fuente y la misma cadencia, guía y contorno nunca se
-      // separan; sin silueta fiable se conserva la evidencia del procesador.
-      const fingerAnchor = silhouetteCentroid(silhouette);
-      const guideDiagnostics = fingerAnchor && renderState.props.diagnostics?.placementEvidence
-        ? {
-            ...renderState.props.diagnostics,
-            placementEvidence: {
-              ...renderState.props.diagnostics.placementEvidence,
-              centroid: { x: fingerAnchor.u, y: fingerAnchor.v },
-            },
-            placementCorrection: { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v },
-          }
-        : renderState.props.diagnostics;
-      renderState.props.diagnostics = guideDiagnostics;
+      // El contorno es sólo presentación. La corrección y los cuadrantes provienen
+      // del mismo cuadro procesado por el worker, nunca del frame siguiente.
 
       // Destello y onda salen del mismo seguidor de ritmo; sin señal verificada no hay ninguno.
       const pulse = (pulseFeedbackRef.current ??= new PulseFeedbackTracker())
         .sample(rafTimestamp, pulseFrameRef.current);
       const beatPulse = ready ? pulse.envelope : 0;
-      // La ventana abierta al iniciar cámara (GUIDE_FLOOR) permite ver el encuadre
-      // completo y la diana desde el primer instante; luego crece con cobertura/calidad.
-      const baseExpansion = previewAdaptiveExpansion(
-        hasContact, silhouette, signalStrengthNow, p.quality ?? 0, ready,
-      );
-      const targetExpansion =
-        p.isMonitoring && hasVideo
-          ? Math.max(VITAL_THRESHOLDS.PLACEMENT.OVERLAY.GUIDE_FLOOR, baseExpansion)
-          : baseExpansion;
-
+      // Proyección fija durante la sesión: SQI, pulso, exposición y cambios de
+      // fase nunca mueven la referencia geométrica. Sólo responde el contorno.
       const anim = previewAnimRef.current;
-      const dt = previewAnimAtRef.current === null
-        ? 16
+      const dt = previewAnimAtRef.current === null ? 16
         : Math.min(64, Math.max(1, rafTimestamp - previewAnimAtRef.current));
       previewAnimAtRef.current = rafTimestamp;
-
-      if (reducedMotionRef.current) {
-        anim.alpha = p.isMonitoring ? 1 : 0;
-        anim.expansion = targetExpansion;
-        anim.morph = targetMorph;
-      } else {
-        if (!anim.init) {
-          anim.alpha = p.isMonitoring ? 1 : 0;
-          anim.expansion = targetExpansion;
-          anim.morph = targetMorph;
-          anim.init = true;
-        }
-        // La guía debe seguir al dedo en el mismo gesto que actualiza la
-        // evidencia. Estas constantes sólo afectan presentación; la señal y
-        // sus gates continúan gobernados por el pipeline de medición.
-        anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 160));
-        anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 100));
-        anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 120));
-      }
-
-      // La fase se deriva de la evidencia VIGENTE, no del estado React del
-      // cuadro anterior. React queda para el texto accesible; la coordinación
-      // visual de la guía no puede esperar a un render asíncrono.
-      const liveStatus = deriveWellPlacementStatus({
-        evidence: renderState.props.diagnostics?.placementEvidence,
-        opticalSignalVerified: renderState.props.diagnostics?.opticalSignalVerified,
-        placementCorrection: renderState.props.diagnostics?.placementCorrection
-          ?? (renderState.props.diagnostics?.placementEvidence?.offset
-            ? {
-                u: renderState.props.diagnostics.placementEvidence.offset.x,
-                v: renderState.props.diagnostics.placementEvidence.offset.y,
-              }
-            : undefined),
-        isMonitoring: p.isMonitoring,
-        hasVideo,
-      });
-      // Ampliada mientras se apoya o corrige el dedo; se repliega cuando la
-      // señal ya se está capturando. La histéresis sigue perteneciendo a
-      // PreviewStage, pero su entrada ya no tiene un frame de retraso.
-      const placing = p.isMonitoring && hasVideo && (liveStatus.phase === 'SEARCH' || liveStatus.phase === 'ALIGN');
-      const stage = (previewStageRef.current ??= new PreviewStage())
-        .update(placing, dt, reducedMotionRef.current);
+      anim.expansion = p.isMonitoring ? VITAL_THRESHOLDS.PLACEMENT.OVERLAY.GUIDE_FLOOR : 0.14;
+      anim.morph = targetMorph;
+      anim.alpha = reducedMotionRef.current || !anim.init ? (p.isMonitoring ? 1 : 0)
+        : anim.alpha + ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 160));
+      anim.init = true;
+      const stage = 0;
       const wellAnim = {
         alpha: anim.alpha,
         expansion: anim.expansion,
         morph: anim.morph,
         silhouette,
+        placementRegistration: {
+          captureTimestamp,
+          evidenceTimestamp: previewPlacementRef.current?.updatedAtMs ?? null,
+        },
         beatPulse,
         stage,
         ripple: ready ? pulse.ripple : 0,
@@ -895,9 +862,13 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       };
       const wellScene = buildPreviewWellScene(renderState, video, wellAnim);
       const { phase, instruction, detail } = wellScene.view;
-      if (phase !== previewStatusRef.current?.phase || detail !== previewStatusRef.current?.detail) {
+      const prevStatus = previewStatusRef.current;
+      const phaseOrTitleChanged = phase !== prevStatus?.phase || instruction !== prevStatus?.instruction;
+      const detailChanged = detail !== prevStatus?.detail;
+      if (phaseOrTitleChanged || (detailChanged && (phase === 'ALIGN' || rafTimestamp - previewStatusEmitAtRef.current >= 150))) {
         const status = { phase, instruction, detail };
         previewStatusRef.current = status;
+        previewStatusEmitAtRef.current = rafTimestamp;
         setPreviewStatus(status);
       }
       // Presencia real del pozo → contraste adaptativo de la onda. Sin vídeo no
@@ -963,6 +934,16 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       beatHistoryRef.current = renderState.beatHistory;
       amplitudeStatsRef.current = renderState.amplitudeStats;
 
+      // Lower only presentation cadence if the measured drawing cost is high.
+      // Recovery has hysteresis; optical samples retain their own clock.
+      const cost = performance.now() - renderStarted;
+      renderCost = renderCost ? renderCost * 0.9 + cost * 0.1 : cost;
+      if (mobile) {
+        overBudget = renderCost > 10 ? overBudget + 1 : 0;
+        underBudget = renderCost < 6 ? underBudget + 1 : 0;
+        if (overBudget >= 8) { frameTime = 1000 / 30; overBudget = 0; underBudget = 0; }
+        else if (underBudget >= 90) { frameTime = 1000 / TARGET_FPS; underBudget = 0; }
+      }
       animationRef.current = requestAnimationFrame(render);
     };
 
@@ -1005,7 +986,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     previewAnimRef.current.morph = 0;
     previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
     pulseFeedbackRef.current?.reset();
-    previewStageRef.current?.reset();
+
     previewPlacementRef.current = null;
     previewStatusRef.current = undefined;
     setPreviewStatus(undefined);
@@ -1039,6 +1020,9 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     : !isMonitoring ? (preserveResults ? 'Podés inspeccionar la onda' : '')
     : previewStatus?.detail ?? '';
   const feedback = layoutUi.feedback;
+  const usefulSeconds = Math.min(MEASUREMENT_COPILOT.usefulTargetS, (copilot?.usefulMs ?? 0) / 1000);
+  const remainingSeconds = Math.ceil(MEASUREMENT_COPILOT.usefulTargetS - usefulSeconds);
+  const showCopilot = isMonitoring && !!copilot;
   const { morphology } = splitMorphologyPlot(layoutUi.plot, hybrid && hasSamples, layoutUi.contentBottom);
   const progress = diagnostics?.acquisitionProgress;
   const showProgress = isMonitoring && previewStatus?.phase === 'SETTLING' && stage === 'STABILIZING'
@@ -1070,14 +1054,23 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       >
         <div className="monitor-feedback-main">
           {feedback && <span className="monitor-feedback-icon"><Camera size={17} aria-hidden="true" /></span>}
-          <PressureCoach instruction={sessionLabel} detail={sessionHint} />
+          {showCopilot ? <div className="monitor-feedback-copy monitor-copilot-copy">
+            <strong title={COPILOT_LABELS[copilot.condition]}>Copiloto · {copilotFresh ? COPILOT_LABELS[copilot.condition] : 'Sin cuadros recientes'}</strong>
+            <span>{Math.floor(usefulSeconds)}/60 s útiles · {copilotFresh
+              ? `Limpia ${Math.round(copilot.confidence * 100)}% · SQI ${Math.round(copilot.features.sqi * 100)}`
+              : 'Conteo pausado'}</span>
+          </div> : <PressureCoach instruction={sessionLabel} detail={sessionHint} /> }
         </div>
-        {feedback && showProgress && !viewport.inspecting && <div className="monitor-feedback-progress">
+        {!showCopilot && feedback && showProgress && !viewport.inspecting && <div className="monitor-feedback-progress">
           <progress aria-label="Estabilización de la señal" max={100} value={acquisitionPercent} />
         </div>}
-        {feedback && ready && showPulse && !viewport.inspecting && <span className="monitor-feedback-beat">
+        {!showCopilot && feedback && ready && showPulse && !viewport.inspecting && <span className="monitor-feedback-beat">
           <PulseIndicator showPulse={showPulse} />
         </span>}
+        {showCopilot && <div className="monitor-copilot-time" role="timer" aria-label={`Faltan ${remainingSeconds} segundos de señal buena`}>
+          <strong>Faltan {remainingSeconds} s</strong>
+          <progress aria-label="Segundos de señal buena" max={MEASUREMENT_COPILOT.usefulTargetS} value={usefulSeconds} />
+        </div>}
       </div>
       <ActionButtons
         isMonitoring={isMonitoring}
@@ -1090,4 +1083,4 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   );
 });
 
-export default PPGSignalMeter;
+export default React.memo(PPGSignalMeter);

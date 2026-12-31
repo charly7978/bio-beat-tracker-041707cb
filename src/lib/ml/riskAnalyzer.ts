@@ -1,4 +1,5 @@
 import type { VitalSignsResult } from '../../modules/vital-signs/VitalSignsProcessor';
+import { clamp01 } from '../../utils/math';
 import { extractPhysiologicalEvidence, type PhysiologicalEvidence } from './physiologicalEvidence';
 
 type RiskDomain = 'cardiovascular' | 'respiratory' | 'arrhythmia' | 'hypertension' | 'hypoxia';
@@ -30,8 +31,6 @@ const WEIGHTS: Record<RiskDomain, number> = {
   hypertension: 0.20,
   hypoxia: 0.15,
 };
-
-const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Fusionar solamente categorías disponibles; nunca equiparar desconocido a cero. */
 function weightedAvailable(parts: Array<{ value: number | null; weight: number }>): number | null {

@@ -3,22 +3,14 @@
  * o el usuario aún no está autenticado. Sin dependencias externas.
  */
 
+import { openIdbStore } from '@/utils/indexedDb';
+
 const DB_NAME = 'perf-telemetry';
 const STORE = 'snapshots';
 const VERSION = 1;
 
 function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE)) {
-        db.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+  return openIdbStore(DB_NAME, STORE, VERSION);
 }
 
 export async function bufferSnapshot(payload: Record<string, unknown>): Promise<void> {

@@ -1,6 +1,8 @@
 import { clamp } from '../../utils/math';
 import { createLogger } from '../../utils/logger';
-import { getMonotonicNow, computeRrHrv } from '../../utils/physio';
+import { computeRrHrv } from '../../utils/physio';
+import { getMonotonicNow } from '../../utils/time';
+import { median } from '../../utils/stats';
 import { VITAL_THRESHOLDS } from '../../config/vitalThresholds';
 
 const log = createLogger('ArrhythmiaProcessor');
@@ -30,6 +32,7 @@ export interface ArrhythmiaMetrics {
 export type ArrhythmiaConfidence = 'none' | 'mild' | 'moderate' | 'severe';
 
 export interface ArrhythmiaResult {
+  assessed: boolean;
   arrhythmiaStatus: string;
   arrhythmiaCount: number;
   arrhythmiaConfidence: ArrhythmiaConfidence;
@@ -69,6 +72,7 @@ export class ArrhythmiaProcessor {
   // State
   private rrIntervals: number[] = [];
   private lastPeakTime: number | null = null;
+  private assessed = false;
   private isLearningPhase = true;
   private arrhythmiaDetected = false;
   private arrhythmiaCount = 0;
@@ -110,50 +114,46 @@ export class ArrhythmiaProcessor {
     const inWarmup = !inQuiet && sinceStart < this.LEARNING_PERIOD_MS; // 8–18 s: aprende
     this.isLearningPhase = sinceStart < this.LEARNING_PERIOD_MS;
 
-    if (rrData?.intervals && rrData.intervals.length > 0) {
+    // Un pico identifica una ventana. Los ciclos DSP entre picos no son
+    // observaciones independientes y no suman tiempo de confirmación.
+    const peak = rrData?.lastPeakTime;
+    const fresh = peak != null && Number.isFinite(peak) && peak > 0 &&
+      now >= peak && now - peak <= 2500 && (this.lastPeakTime === null || peak >= this.lastPeakTime);
+    const available = fresh && !!rrData?.intervals.length;
+    if (available && peak !== this.lastPeakTime) {
+      if (this.lastPeakTime !== null && peak - this.lastPeakTime > 2500) {
+        this.clearConfirmation();
+      }
+      this.lastPeakTime = peak;
+      this.assessed = false;
       this.rrIntervals = rrData.intervals
         .filter(i => i >= this.MIN_VALID_RR_MS && i <= this.MAX_VALID_RR_MS)
         .slice(-Math.max(this.RR_WINDOW_SIZE, 14));
-      this.lastPeakTime = rrData.lastPeakTime;
-
-      const elapsed = this.lastPeakTime ? now - this.lastPeakTime : Number.MAX_SAFE_INTEGER;
-      const hasFreshRhythm = elapsed <= 2500;
-
-      if (inQuiet) {
-        // Fase QUIET (0–8 s): NO se hace nada con las arritmias (arranque inestable).
-      } else if (inWarmup) {
-        // Fase WARM-UP (8–18 s): el sistema ya está estable → se aprende el patrón
-        // rítmico normal del usuario (spread de RR) SIN detectar.
-        if (hasFreshRhythm) this.collectWarmupSpread();
-      } else {
-        // Fase DETECT (≥18 s): al entrar, se fija el deadband personalizado.
+      if (inWarmup) this.collectWarmupSpread();
+      else if (!inQuiet) {
         if (!this.baselineLearned) this.learnRhythmBaseline();
-        if (hasFreshRhythm && this.rrIntervals.length >= this.RR_WINDOW_SIZE) {
-          this.detectArrhythmia(now);
-        } else if (!hasFreshRhythm) {
-          this.arrhythmiaDetected = false;
-          this.confirmAccumMs = 0;
-        }
+        this.assessed = this.detectArrhythmia(peak);
+        if (!this.assessed) this.clearConfirmation();
       }
-    } else {
-      this.lastPeakTime = null;
     }
-
+    const assessed = available && this.assessed;
     const status = inQuiet
       ? 'CALIBRANDO...'
       : inWarmup
         ? 'APRENDIENDO RITMO...'
+        : !assessed ? 'RITMO NO EVALUABLE'
         : this.arrhythmiaDetected
           ? `ARRITMIA DETECTADA${this.lastDetectionKind ? ' · ' + this.lastDetectionKind : ''}`
           : 'RITMO NORMAL';
 
     return {
+      assessed,
       arrhythmiaStatus: status,
       arrhythmiaCount: this.arrhythmiaCount,
-      arrhythmiaConfidence: this.computeConfidence(),
-      arrhythmiaScore: this.lastScore,
-      lastArrhythmiaData: this.arrhythmiaDetected
-        ? { timestamp: now, rmssd: this.metrics.rmssd, rrVariation: this.metrics.rrVariation, metrics: { ...this.metrics } }
+      arrhythmiaConfidence: assessed ? this.computeConfidence() : 'none',
+      arrhythmiaScore: assessed ? this.lastScore : 0,
+      lastArrhythmiaData: assessed && this.arrhythmiaDetected
+        ? { timestamp: this.lastEvalTime, rmssd: this.metrics.rmssd, rrVariation: this.metrics.rrVariation, metrics: { ...this.metrics } }
         : null,
     };
   }
@@ -165,42 +165,18 @@ export class ArrhythmiaProcessor {
   /**
    * Core detection: compute all features, run weighted scoring, update state.
    */
-  private detectArrhythmia(now: number): void {
-    if (this.rrIntervals.length < this.RR_WINDOW_SIZE) {
-      this.arrhythmiaDetected = false;
-      return;
-    }
-
-    const recent = this.rrIntervals.slice(-this.RR_WINDOW_SIZE);
-    const validRaw = recent.filter(r => r >= this.MIN_VALID_RR_MS && r <= this.MAX_VALID_RR_MS);
-    if (validRaw.length < this.A.MIN_INTERVALS) {
-      this.arrhythmiaDetected = false;
-      return;
-    }
-
-    const sorted = [...validRaw].sort((a, b) => a - b);
-    const n2 = sorted.length;
-    const median = n2 % 2 === 0
-      ? (sorted[n2 / 2 - 1] + sorted[n2 / 2]) / 2
-      : sorted[Math.floor(n2 / 2)] ?? 0;
-    if (median <= 0) {
-      this.arrhythmiaDetected = false;
-      return;
-    }
-
-    // --- Reject noise / micro-movement patterns before computing features ---
-    // Noise produces intervals too short and too erratic for real cardiac activity.
-    if (this.rejectNoisePattern(validRaw, median)) {
-      this.arrhythmiaDetected = false;
-      return;
-    }
+  private detectArrhythmia(now: number): boolean {
+    const validRaw = this.rrIntervals.slice(-this.RR_WINDOW_SIZE);
+    if (validRaw.length < this.RR_WINDOW_SIZE || validRaw.length < this.A.MIN_INTERVALS) return false;
+    const rrMedian = median(validRaw);
+    if (rrMedian <= 0 || this.rejectNoisePattern(validRaw, rrMedian)) return false;
 
     // --- DEADBAND anti-jitter personalizado (aprendido en el warm-up) ---
     // Colapsa a la mediana todo RR cuya desviación sea menor que el piso → el
     // jitter normal de cámara (que satura pNN31/pNN325 → causa raíz de FP)
     // desaparece; las desviaciones grandes (arritmia real >100 ms) sobreviven.
     // Las features se computan sobre esta señal "limpia".
-    const valid = this.applyDeadband(validRaw, median);
+    const valid = this.applyDeadband(validRaw, rrMedian);
 
     const n = valid.length;
 
@@ -249,22 +225,22 @@ export class ArrhythmiaProcessor {
     const sampleEntropy = n >= 6 ? this.computeSampleEntropy(valid, 2, std * 0.2) : 0;
 
     // --- 6. Outlier count ---
-    const outlierCount = valid.filter(r => Math.abs(r - median) / Math.max(1, median) > this.A.OUTLIER_RATIO).length;
+    const outlierCount = valid.filter(r => Math.abs(r - rrMedian) / Math.max(1, rrMedian) > this.A.OUTLIER_RATIO).length;
 
     // --- 7. Abrupt diff count ---
     let abruptDiffCount = 0;
     for (let i = 1; i < n; i++) {
       const d = Math.abs(valid[i] - valid[i - 1]);
-      if (d > Math.max(100, median * this.A.ABRUPT_RR_FRAC)) {
+      if (d > Math.max(100, rrMedian * this.A.ABRUPT_RR_FRAC)) {
         abruptDiffCount++;
       }
     }
 
     // --- 8. RR variation (last vs median) ---
-    const rrVariation = Math.abs(valid[n - 1] - median) / Math.max(1, median);
+    const rrVariation = Math.abs(valid[n - 1] - rrMedian) / Math.max(1, rrMedian);
 
     // --- 9. Latidos prematuros (PVC/PAC): acoplamiento corto + pausa compensatoria ---
-    const prematureBeatCount = this.countPrematureBeats(valid, median);
+    const prematureBeatCount = this.countPrematureBeats(valid, rrMedian);
 
     this.metrics = {
       rmssd, cv, pnn50, pnn31, pnn325, tpr,
@@ -325,6 +301,14 @@ export class ArrhythmiaProcessor {
     }
 
     this.arrhythmiaDetected = confirmed;
+    return true;
+  }
+
+  private clearConfirmation(): void {
+    this.assessed = false;
+    this.arrhythmiaDetected = false;
+    this.confirmAccumMs = 0;
+    this.lastEvalTime = 0;
   }
 
   /**
@@ -474,14 +458,12 @@ export class ArrhythmiaProcessor {
    * arritmia sinusal respiratoria fisiológica). Acotado para no crecer sin límite.
    */
   private collectWarmupSpread(): void {
-    const valid = this.rrIntervals.filter(
-      r => r >= this.MIN_VALID_RR_MS && r <= this.MAX_VALID_RR_MS,
-    );
+    const valid = this.rrIntervals;
     if (valid.length < 4) return;
     const sorted = [...valid].sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
-    if (median <= 0) return;
-    for (const r of valid) this.warmupSpread.push(Math.abs(r - median));
+    const windowMedian = sorted[Math.floor(sorted.length / 2)] ?? 0;
+    if (windowMedian <= 0) return;
+    for (const r of valid) this.warmupSpread.push(Math.abs(r - windowMedian));
     if (this.warmupSpread.length > 400) {
       this.warmupSpread = this.warmupSpread.slice(-400);
     }
@@ -575,6 +557,7 @@ export class ArrhythmiaProcessor {
   public reset(): void {
     this.rrIntervals = [];
     this.lastPeakTime = null;
+    this.assessed = false;
     this.isLearningPhase = true;
     this.arrhythmiaDetected = false;
     this.arrhythmiaCount = 0;

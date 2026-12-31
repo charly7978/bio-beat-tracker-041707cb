@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Focus, Minus, Plus, ScanLine, ArrowLeft, ArrowRight, Radio, Minimize2, Tags } from 'lucide-react';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { useMonitorViewport } from '@/hooks/useMonitorViewport';
@@ -14,7 +15,7 @@ const ANALYSIS_NEXT = {
   ecg: 'Mostrar derivadas ópticas VPG y APG',
 } as const;
 
-export function MonitorControls({ viewport: v, layout, quality, signalVerified, isMonitoring, hasSamples, hybrid, onToggleHybrid, analysisMode, onToggleAnalysisMode }: Props) {
+function MonitorControlsImpl({ viewport: v, layout, quality, signalVerified, isMonitoring, hasSamples, hybrid, onToggleHybrid, analysisMode, onToggleAnalysisMode }: Props) {
   const wide = layout.width >= 1024 && layout.height >= 600;
   const inline = hasInlineMonitorControls(layout.width, layout.height);
   const hybridAvailable = splitMorphologyPlot(layout.plot, true, layout.contentBottom).morphology.h > 0;
@@ -64,3 +65,5 @@ export function MonitorControls({ viewport: v, layout, quality, signalVerified, 
     <p id="monitor-gestures" className="sr-only">Pellizca para cambiar el tiempo visible. Toca para inspeccionar. En inspección, arrastra o usa flechas para explorar; pulsa Escape para volver en vivo. También puedes usar los botones de zoom.</p>
   </>;
 }
+
+export const MonitorControls = memo(MonitorControlsImpl);

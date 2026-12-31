@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FingerExposureRecovery, type FingerExposurePhotometry } from '../exposureRecovery';
+import type { ProcessedSignal } from '@/types/signal';
+import { FingerExposureDwell, FingerExposureRecovery, type FingerExposurePhotometry } from '../exposureRecovery';
 
 const CLIPPED: FingerExposurePhotometry = { sealRatio: 0.8, tissueRed: 255, clippedRatio: 0.95 };
 
@@ -228,4 +229,56 @@ describe('recuperación universal de exposición antes del lock', () => {
     expect(locked).toBe(false);
     expect(control.getAcquisitionState().settling).toBe(false);
   });
+});
+
+
+it('exige contacto continuo por stream antes de fijar el ISP y no lo libera por un microcorte', () => {
+  const dwell = new FingerExposureDwell();
+  function frame(time: number, epoch = 1, motion = false, covered = true, age = 0) {
+    return dwell.observe({
+      timestamp: time, rawRed: 140, motionArtifact: motion, fingerDetected: covered,
+      contactState: covered ? 'STABLE_CONTACT' : 'NO_CONTACT',
+      diagnostics: { continuity: { valid: true, epoch }, photometry: { sealRatio: covered ? 1 : 0 } },
+    } as ProcessedSignal, time + age);
+  }
+  expect(frame(100)).toBeNull();
+  expect(frame(300)).toBeNull();
+  expect(frame(320, 1, true)).toBeNull();
+  expect(frame(350)).toBeNull();
+  expect(frame(600, 2)).toBeNull();
+  expect(frame(850, 2, false, true, 300)).toBeNull();
+  expect(frame(1250, 2)).toBeNull();
+  expect(frame(1550, 2)).toBeNull();
+  expect(frame(1800, 2)).toBe('lock');
+  expect(frame(2050, 2)).toBeNull();
+  expect(frame(2100, 3, false, false)).toBeNull();
+  expect(frame(2200, 3)).toBeNull();
+  expect(dwell.locked).toBe(true);
+  for (let t = 2300; t < 4800; t += 100) expect(frame(t, 3, false, false)).toBeNull();
+  expect(frame(4800, 3, false, false)).toBe('resume');
+  expect(dwell.locked).toBe(false);
+});
+
+
+it.each(['SATURATED', 'UNDEREXPOSED'] as const)('recupera %s con dedo apoyado y sólo vuelve a fijar tras verificar pulso', status => {
+  const control = new FingerExposureDwell();
+  function at(timestamp: number, failed = false, ready = false, motionArtifact = false) {
+    return control.observe({
+      timestamp, rawRed: failed ? 250 : 140, fingerDetected: true, contactState: 'STABLE_CONTACT', motionArtifact,
+      diagnostics: {
+        continuity: { valid: !failed, epoch: 1 },
+        status: failed ? status : 'VALID',
+        photometry: failed && status === 'SATURATED' ? CLIPPED : { sealRatio: .85, tissueRed: 140, clippedRatio: 0 },
+      },
+    } as ProcessedSignal, timestamp, ready);
+  }
+  at(100);
+  expect(at(350)).toBe('lock');
+  for (let t = 400; t < 900; t += 100) expect(at(t, true)).toBeNull();
+  expect(at(900, true, false, true)).toBeNull();
+  for (let t = 1000; t < 1600; t += 100) expect(at(t, true)).toBeNull();
+  expect(at(1600, true)).toBe('resume');
+  for (let t = 1700; t < 2600; t += 100) expect(at(t)).toBeNull();
+  for (let t = 2600; t < 4100; t += 100) expect(at(t, false, true)).toBeNull();
+  expect(at(4100, false, true)).toBe('lock');
 });

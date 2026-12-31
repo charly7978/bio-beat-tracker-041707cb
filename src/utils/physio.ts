@@ -7,12 +7,6 @@ import { VITAL_THRESHOLDS } from '../config/vitalThresholds';
 export const RR_MIN_MS = VITAL_THRESHOLDS.HR.PHYSIOLOGICAL_RR_MIN_MS;
 export const RR_MAX_MS = VITAL_THRESHOLDS.HR.PHYSIOLOGICAL_RR_MAX_MS;
 
-/** Timestamp monotónico de alta resolución (sin riesgo de saltos de reloj). */
-export const getMonotonicNow = (): number =>
-  typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now();
-
 export function isPhysiologicalRR(ms: number): boolean {
   return ms >= RR_MIN_MS && ms <= RR_MAX_MS;
 }

@@ -15,6 +15,7 @@
  */
 import { BandpassFilter } from './BandpassFilter';
 import {
+  CAPTURE_TIMING_DEFAULTS,
   DSP_CONSTANTS,
   OPTICAL_ANALYSIS_DEFAULTS,
   PULSE_SOURCE_RANKING,
@@ -52,7 +53,8 @@ const RED = 0;
 const GREEN = 1;
 const RG = 2;
 const SOURCES = PULSE_SOURCE_IDS.length;
-const CAPACITY = 256;
+// Mantener los cuatro segundos completos incluso en sensores de 120 Hz.
+const CAPACITY = 1 + Math.ceil(CAPTURE_TIMING_DEFAULTS.maxSampleRateHz * PULSE_SOURCE_RANKING.windowMs / 1000);
 const DEFAULT_WEIGHT = OPTICAL_ANALYSIS_DEFAULTS.greenWeight;
 const TARGET_WEIGHT = [0, 1, DEFAULT_WEIGHT] as const;
 
@@ -71,7 +73,7 @@ export class PulseSourceRanker {
   private filled = 0;
   private lastTimestamp = 0;
   private segmentStart = 0;
-  private sinceRefresh = 0;
+  private nextRefreshMs = 0;
 
   private readonly sqi = new Float32Array(SOURCES);
   private readonly perfusion = new Float32Array(SOURCES);
@@ -108,12 +110,16 @@ export class PulseSourceRanker {
     if (!Number.isFinite(redPulse) || !Number.isFinite(greenPulse) || !Number.isFinite(timestamp)) {
       return this.weight;
     }
-    let dt = this.lastTimestamp > 0 ? timestamp - this.lastTimestamp : 0;
-    if (dt < 0 || dt > PULSE_SOURCE_RANKING.segmentGapMs) {
+    if (this.filled && timestamp <= this.lastTimestamp) return this.weight;
+    let dt = this.filled ? timestamp - this.lastTimestamp : 0;
+    if (dt > PULSE_SOURCE_RANKING.segmentGapMs) {
       this.breakSegment();
       dt = 0;
     }
-    if (this.filled === 0) this.segmentStart = timestamp;
+    if (this.filled === 0) {
+      this.segmentStart = timestamp;
+      this.nextRefreshMs = timestamp + PULSE_SOURCE_RANKING.settleMs + PULSE_SOURCE_RANKING.minWindowMs;
+    }
     this.lastTimestamp = timestamp;
 
     const h = this.head;
@@ -124,14 +130,16 @@ export class PulseSourceRanker {
     this.head = (h + 1) % CAPACITY;
     if (this.filled < CAPACITY) this.filled++;
 
-    if (++this.sinceRefresh >= PULSE_SOURCE_RANKING.refreshEveryFrames) {
-      this.sinceRefresh = 0;
+    // El movimiento entre dos evaluaciones también interrumpe la permanencia.
+    if (context.frozen || dt > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs) this.challengerIdx = -1;
+    if (timestamp >= this.nextRefreshMs) {
+      this.nextRefreshMs = timestamp + PULSE_SOURCE_RANKING.refreshMs;
       this.refresh(timestamp, context);
     }
 
     // Fundido hacia la fuente activa: la salida nunca cambia de mezcla de golpe.
     const target = TARGET_WEIGHT[this.activeIdx];
-    if (this.weight !== target) {
+    if (!context.frozen && this.weight !== target) {
       const step = Math.min(dt, PULSE_SOURCE_RANKING.maxStepMs) / PULSE_SOURCE_RANKING.crossfadeMs;
       const delta = target - this.weight;
       this.weight = Math.abs(delta) <= step ? target : this.weight + Math.sign(delta) * step;
@@ -145,7 +153,7 @@ export class PulseSourceRanker {
     this.filled = 0;
     this.lastTimestamp = 0;
     this.segmentStart = 0;
-    this.sinceRefresh = 0;
+    this.nextRefreshMs = 0;
     this.challengerIdx = -1;
     this.scored = false;
     this.marginValue = 0;

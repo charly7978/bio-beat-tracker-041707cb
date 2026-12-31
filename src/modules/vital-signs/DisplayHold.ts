@@ -2,13 +2,13 @@
  * Lógica de display hold para signos vitales; no aplica suavizado numérico.
  *
  * Extraído de VitalSignsProcessor para reducir su tamaño y permitir testeo
- * unitario del suavizado independientemente del pipeline completo.
+ * unitario del hold independientemente del pipeline completo.
  *
  * - Display hold: mantiene el último valor válido cuando el gate baja
  *   temporalmente, evitando parpadeo en la UI.
  */
 
-export class DisplaySmoothing {
+export class DisplayHold {
   // Estado del display hold
   private holdSpO2 = 0;
   private holdSystolic = 0;
@@ -67,6 +67,10 @@ export class DisplaySmoothing {
       systolic: gateActive && sysValue > 0 ? sysValue : (holdActive && this.holdSystolic > 0 ? this.holdSystolic : 0),
       diastolic: gateActive && diaValue > 0 ? diaValue : (holdActive && this.holdDiastolic > 0 ? this.holdDiastolic : 0),
     };
+  }
+
+  resetSpO2(): void {
+    this.holdSpO2 = 0;
   }
 
   reset(): void {

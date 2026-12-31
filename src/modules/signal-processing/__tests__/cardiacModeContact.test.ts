@@ -161,4 +161,16 @@ describe('Campo de coherencia de pulso en el procesador', () => {
     const out = drive([200, 80, 60], 0.02, (i) => (Math.floor(i / 70) % 2 === 0 ? 1 : 0.92), 18);
     expect(out.map((s) => s.contactState)).toContain('STABLE_CONTACT');
   });
+
+  it('converge al pulso espacial escalado solo tras evidencia TRACKING sostenida', () => {
+    const out = drive([150, 120, 110], 0.02, () => 1, 30);
+    const tracked = out.filter((sample) =>
+      sample.diagnostics?.cardiacMode?.state === 'TRACKING' &&
+      (sample.diagnostics.cardiacMode.sustainedMs ?? 0) > 5000);
+
+    expect(tracked.length).toBeGreaterThan(0);
+    for (const sample of tracked.slice(-30)) {
+      expect(sample.rawValue).toBeCloseTo(sample.diagnostics?.cardiacMode?.pulseScaled ?? 0, 1);
+    }
+  });
 });

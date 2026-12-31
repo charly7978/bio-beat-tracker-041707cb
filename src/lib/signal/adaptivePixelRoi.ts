@@ -64,6 +64,8 @@ export interface AdaptivePixelRoiFrame {
   roiH: number;
   centroidX: number;
   centroidY: number;
+  placementCentroidX: number;
+  placementCentroidY: number;
   trackedX: number;
   trackedY: number;
   centroidMotion: number;
@@ -630,8 +632,9 @@ export class AdaptivePixelRoi {
         if (isTissue) {
           qCounts[qIdx]++;
           fullTissueCount++;
-          fullSumX += x;
-          fullSumY += y;
+          // Centre of each sampling cell, including partial edge cells.
+          fullSumX += x + Math.min(fullStep, width - x) * 0.5;
+          fullSumY += y + Math.min(fullStep, height - y) * 0.5;
         }
         if (acquisitionQuadrants) {
           const quadrant = acquisitionQuadrants[qIdx];
@@ -700,6 +703,9 @@ export class AdaptivePixelRoi {
       roiX, roiY, roiW, roiH,
       centroidX: effectiveCentroidX,
       centroidY: effectiveCentroidY,
+      // Placement and adaptive extraction have different coordinate semantics.
+      placementCentroidX: fullTissueCount >= 4 ? fullSumX / fullTissueCount / width : effectiveCentroidX,
+      placementCentroidY: fullTissueCount >= 4 ? fullSumY / fullTissueCount / height : effectiveCentroidY,
       trackedX: this.trackedX, trackedY: this.trackedY,
       centroidMotion: clamp(shiftPx / Math.max(1, scanSide * 0.15), 0, 1),
       maskCorrelation: correlation, displacementPenalty: this.penaltyEma,
@@ -745,7 +751,7 @@ export class AdaptivePixelRoi {
         if (this.effectiveMask[gy * this.gridW + gx]) visible++;
     if (visible < 24) return unchanged;
 
-    let first = -Infinity, second = -Infinity, zero = -Infinity;
+    let first = -Infinity, second = -Infinity, zero = -Infinity, zeroCorrelation = 0;
     let bestDx = 0, bestDy = 0, bestCorrelation = 0;
     for (const dy of MOTION_GRID_OFFSETS) {
       for (const dx of MOTION_GRID_OFFSETS) {
@@ -775,9 +781,10 @@ export class AdaptivePixelRoi {
         const score = corr*(0.7 + 0.3*n/visible) - 0.015*(Math.abs(dx) + Math.abs(dy));
         if (dx === 0 && dy === 0) {
           zero = score;
+          zeroCorrelation = corr;
           // Camino rápido: 1 evaluación en reposo, no 25. Conserva sensibilidad
           // al micromovimiento cuando la coincidencia fija deja de ser excelente.
-          if (corr > 0.985 && n / visible > 0.97) return unchanged;
+          if (corr > 0.985 && n / visible > 0.97) return { ...unchanged, correlation: corr };
         }
         if (score > first) {
           second = first; first = score;
@@ -786,7 +793,7 @@ export class AdaptivePixelRoi {
       }
     }
     if ((!bestDx && !bestDy) || bestCorrelation < 0.88 ||
-        first - zero < 0.065 || first - second < 0.025) return unchanged;
+        first - zero < 0.065 || first - second < 0.025) return { ...unchanged, correlation: Math.max(0, zeroCorrelation) };
     return { dx: bestDx, dy: bestDy, correlation: bestCorrelation };
   }
 

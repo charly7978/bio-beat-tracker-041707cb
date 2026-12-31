@@ -1,11 +1,28 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { VitalSignsProcessor } from '../VitalSignsProcessor';
-import { DisplaySmoothing } from '../DisplaySmoothing';
+import { DisplayHold } from '../DisplayHold';
 import { SpO2Calculator } from '../SpO2Calculator';
 import { BloodPressureProcessor } from '../BloodPressureProcessor';
 
 describe('VitalSignsProcessor', () => {
   afterEach(() => vi.restoreAllMocks());
+  it('una ventana RR vencida no alimenta PA ni se declara ritmo válido por SQI alto', () => {
+    const estimate = vi.spyOn(BloodPressureProcessor.prototype, 'estimate');
+    const processor = new VitalSignsProcessor();
+    for (const lastPeakTime of [1000, 6001, null]) {
+      const result = processor.processSignal(1, 90, 72, {
+        intervals: [800, 830, 805], lastPeakTime, timestampNow: 6000,
+      }, 0.005);
+      expect(result.arrhythmia.status).not.toBe('VALID');
+      expect(result.bloodPressure.status).not.toBe('VALID');
+    }
+    expect(estimate).not.toHaveBeenCalled();
+    processor.processSignal(1, 90, 72, {
+      intervals: [800, 830, 805], lastPeakTime: 5900, timestampNow: 6000,
+    }, 0.005);
+    expect(estimate).toHaveBeenCalledTimes(1);
+  });
+
   it('does not mix a previous blue observation with a new red and green frame', () => {
     const calculate = vi.spyOn(SpO2Calculator.prototype, 'calculate').mockReturnValue(0);
     const processor = new VitalSignsProcessor();
@@ -21,6 +38,23 @@ describe('VitalSignsProcessor', () => {
       12_345,
       expect.any(Object),
     );
+  });
+  it('clears spectral evidence at a segment boundary and does not revalidate old oxygen from a good HR', () => {
+    const calculate = vi.spyOn(SpO2Calculator.prototype, 'calculate').mockReturnValue(97.25);
+    const processor = new VitalSignsProcessor();
+    processor.setRGBData({ redAC: 1, redDC: 100, greenAC: 1, greenDC: 80 });
+    expect(processor.processSignal(1, 80, 72, undefined, 0.005).spo2.value).toBe(97.25);
+    processor.resetOpticalWindow();
+    calculate.mockReturnValue(0);
+    const next = processor.processSignal(1, 80, 72, undefined, 0.005);
+    expect(next.spo2.value).toBeNull();
+    expect(next.spo2.status).not.toBe('VALID');
+    expect(calculate).toHaveBeenLastCalledWith({ redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 }, expect.any(Number), undefined, expect.any(Object));
+    processor.setRGBData({ redAC: 1, redDC: 100, greenAC: 1, greenDC: 80 });
+    processor.processSignal(1, 80, 72, undefined, 0.005, undefined, 1, {
+      spo2Channels: { acRed: 0, dcRed: 0, acGreen: 0, dcGreen: 0 },
+    });
+    expect(calculate).toHaveBeenLastCalledWith({ redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 }, expect.any(Number), undefined, expect.any(Object));
   });
   it('preserves an observed zero from the morphology channel for older callers', () => {
     const processor = new VitalSignsProcessor();
@@ -60,7 +94,7 @@ describe('VitalSignsProcessor', () => {
   });
 
   it('display hold preserves accepted values without an EMA', () => {
-    const hold = new DisplaySmoothing();
+    const hold = new DisplayHold();
     expect(hold.updateSpO2Hold(97.25, true)).toBe(97.25);
     expect(hold.updateSpO2Hold(93.75, true)).toBe(93.75);
     expect(hold.updateBPHold(120.4, 76.6, true)).toEqual({ systolic: 120.4, diastolic: 76.6 });

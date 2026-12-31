@@ -95,6 +95,20 @@ afterEach(async () => {
 });
 
 describe('CameraView: controles y ciclo de adquisición', () => {
+  it('libera la pista si se interrumpe antes del primer cuadro sin dejar el arranque pendiente', async () => {
+    vi.mocked(HTMLVideoElement.prototype.play).mockRejectedValue(new Error('play rejected'));
+    vi.spyOn(HTMLVideoElement.prototype, 'readyState', 'get').mockReturnValue(0);
+    const c = camera();
+    const failed = vi.fn();
+    window.addEventListener('camera-error', failed);
+    try {
+      const h = await renderCamera(vi.fn().mockResolvedValue(c.stream));
+      expect(h.ready).not.toHaveBeenCalled();
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(c.track.stop).toHaveBeenCalledTimes(1);
+    } finally { window.removeEventListener('camera-error', failed); }
+  });
+
   it('un control opcional rechazado no bloquea AE/AWB y no impone ISO/EV iniciales', async () => {
     const c = camera({ reject: entry => 'frameRate' in entry });
     const h = await renderCamera(vi.fn().mockResolvedValue(c.stream));
@@ -271,6 +285,23 @@ describe('CameraView: controles y ciclo de adquisición', () => {
     expect(current.track.stop).not.toHaveBeenCalled();
     expect(h.ref.current?.getVideoElement()?.srcObject).toBe(current.stream);
     expect(h.ready).toHaveBeenCalledOnce();
+  });
+
+  it('un bloqueo del mismo stream dispara una sola reapertura y descarta avisos tardíos', async () => {
+    const first = camera();
+    const second = camera();
+    const media = vi.fn().mockResolvedValueOnce(first.stream).mockResolvedValueOnce(second.stream);
+    const h = await renderCamera(media);
+    act(() => {
+      h.ref.current?.recoverStalledStream?.(first.stream);
+      h.ref.current?.recoverStalledStream?.(first.stream);
+    });
+    await act(flush);
+    act(() => h.ref.current?.recoverStalledStream?.(first.stream));
+    await act(flush);
+    expect(media).toHaveBeenCalledTimes(2);
+    expect(h.ready).toHaveBeenLastCalledWith(second.stream);
+    expect(second.track.stop).not.toHaveBeenCalled();
   });
 
   it('reabre la cámara si Android termina la pista durante una sesión activa', async () => {

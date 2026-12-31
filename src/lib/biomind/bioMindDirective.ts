@@ -7,7 +7,13 @@
  * acción que el validador no haya aprobado.
  */
 
+import { clamp } from '@/utils/math';
+
 export type BioMindAction = 'guidance' | 'pressure' | 'wait';
+
+export const BIOMIND_DIRECTIVE_TTL_MS = 15_000;
+/** Confianza mínima para ejecutar una directiva del modelo. */
+export const BIOMIND_MIN_CONFIDENCE = 0.35;
 
 export interface BioMindDirective {
   action: BioMindAction;
@@ -39,7 +45,7 @@ function clampText(value: unknown, max: number): string {
  * resultado no cumple el contrato (acción desconocida, instrucción vacía).
  */
 export function parseBioMindDirective(text: string, observedAtMs: number): BioMindDirective | null {
-  if (typeof text !== 'string' || !text) return null;
+  if (typeof text !== 'string' || !text || !Number.isFinite(observedAtMs)) return null;
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
@@ -67,7 +73,7 @@ export function parseBioMindDirective(text: string, observedAtMs: number): BioMi
     : null;
 
   const confidence = typeof obj.confidence === 'number' && Number.isFinite(obj.confidence)
-    ? Math.min(1, Math.max(0, obj.confidence))
+    ? clamp(obj.confidence, 0, 1)
     : 0.5;
 
   return {
@@ -86,5 +92,6 @@ export function bioMindDirectiveExpired(
   nowMs: number,
   ttlMs: number,
 ): boolean {
-  return !Number.isFinite(nowMs) || nowMs - directive.observedAtMs > ttlMs;
+  return !Number.isFinite(nowMs) || nowMs < directive.observedAtMs ||
+    nowMs - directive.observedAtMs > ttlMs;
 }

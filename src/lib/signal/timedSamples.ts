@@ -6,13 +6,18 @@
  * asumida por el router. Las brechas grandes/jitter excesivo invalidan la
  * ventana en vez de deformar silenciosamente las escalas temporales.
  */
+import { median } from '@/utils/stats';
+
 export interface TimedSignalSample {
   value: number;
+  /** Segundo canal del mismo cuadro. Debe existir en toda la ventana o en ninguno. */
+  pairedValue?: number;
   timestampMs: number;
 }
 
 export interface ResampledTimedSignal {
   samples: number[];
+  pairedSamples?: number[];
   sampleRateHz: number;
   medianIntervalMs: number;
   jitterRatio: number;
@@ -25,15 +30,6 @@ export interface ResampleTimedSignalOptions {
   maxRateHz?: number;
   maxGapMultiple?: number;
   maxJitterRatio?: number;
-}
-
-function median(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0
-    ? (sorted[mid - 1] + sorted[mid]) / 2
-    : sorted[mid];
 }
 
 /**
@@ -63,10 +59,12 @@ export function resampleTimedSignal(
     return null;
   }
 
+  const paired = input[0].pairedValue !== undefined;
   const samples: TimedSignalSample[] = [];
   for (const sample of input) {
     if (
       !Number.isFinite(sample.value) ||
+      (paired ? !Number.isFinite(sample.pairedValue) : sample.pairedValue !== undefined) ||
       !Number.isFinite(sample.timestampMs) ||
       sample.timestampMs <= 0
     ) {
@@ -78,10 +76,10 @@ export function resampleTimedSignal(
 
     // Elimina timestamps duplicados sin inventar una separación temporal.
     if (previous && sample.timestampMs === previous.timestampMs) {
-      previous.value = sample.value;
+      samples[samples.length - 1] = sample;
       continue;
     }
-    samples.push({ value: sample.value, timestampMs: sample.timestampMs });
+    samples.push(sample);
   }
 
   if (samples.length < 3) return null;
@@ -114,6 +112,7 @@ export function resampleTimedSignal(
   if (outputCount < Math.ceil(sampleRateHz * 2)) return null;
 
   const output: number[] = [];
+  const pairedSamples: number[] | undefined = paired ? [] : undefined;
   let right = 1;
   const startMs = samples[0].timestampMs;
 
@@ -131,11 +130,14 @@ export function resampleTimedSignal(
 
     const fraction = (timestamp - a.timestampMs) / span;
     if (fraction < -1e-6 || fraction > 1 + 1e-6) return null;
-    output.push(a.value + (b.value - a.value) * Math.min(1, Math.max(0, fraction)));
+    const weight = Math.min(1, Math.max(0, fraction));
+    output.push(a.value + (b.value - a.value) * weight);
+    if (pairedSamples) pairedSamples.push(a.pairedValue! + (b.pairedValue! - a.pairedValue!) * weight);
   }
 
   return {
     samples: output,
+    pairedSamples,
     sampleRateHz,
     medianIntervalMs,
     jitterRatio,

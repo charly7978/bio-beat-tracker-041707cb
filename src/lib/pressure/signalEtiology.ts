@@ -38,6 +38,7 @@
  */
 
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { clamp01Finite } from '@/utils/math';
 
 const P = VITAL_THRESHOLDS.PRESSURE;
 
@@ -134,10 +135,6 @@ export interface SignalEtiology {
   contradicting: EtiologyFactor[];
 }
 
-function clamp01(v: number): number {
-  return Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0;
-}
-
 /**
  * Acoplamiento óptico mínimo para que una hipótesis de PERFUSIÓN sea aplicable.
  * Por debajo de esto la AC baja porque la luz no entra al tejido, no porque el
@@ -207,7 +204,7 @@ const CAUSES: Record<SignalCauseId, CauseSpec> = {
     action: 'CENTER',
     // Precondición geométrica: si la yema está centrada, el descentrado no es
     // una causa posible de la señal débil, por mucho residuo que quede.
-    eligible: (e) => clamp01(e.centering) < CENTERING_GATE && !hasUsableOpticalContact(e),
+    eligible: (e) => clamp01Finite(e.centering) < CENTERING_GATE && !hasUsableOpticalContact(e),
     weights: { sealMissing: 1.4, offCenter: 2.6, sealPresent: 0.8, pulseWeak: 0.5 },
   },
   EXCESS_PRESSURE: {
@@ -216,7 +213,7 @@ const CAUSES: Record<SignalCauseId, CauseSpec> = {
     // óptico: sin lente cubierta la AC baja por fuga de luz, no por colapso.
     label: 'Presión excesiva: blanqueo capilar',
     action: 'RELEASE',
-    eligible: (e) => clamp01(e.sealNorm) >= COUPLING_GATE,
+    eligible: (e) => clamp01Finite(e.sealNorm) >= COUPLING_GATE,
     weights: {
       sealPresent: 2.0,
       sealMissing: -2.0,
@@ -236,7 +233,7 @@ const CAUSES: Record<SignalCauseId, CauseSpec> = {
     // flash: el dedo está frío, no mal apoyado. Exige acoplamiento óptico.
     label: 'Vasoconstricción: dedo frío o estrés',
     action: 'WARM',
-    eligible: (e) => clamp01(e.sealNorm) >= COUPLING_GATE,
+    eligible: (e) => clamp01Finite(e.sealNorm) >= COUPLING_GATE,
     weights: {
       sealPresent: 2.2,
       sealMissing: -2.5,
@@ -301,20 +298,20 @@ const CAUSES: Record<SignalCauseId, CauseSpec> = {
 
 /** Construye el vector de evidencias normalizadas a partir de la medición. */
 function buildFeatures(e: EtiologyEvidence): Record<string, number> {
-  const sealNorm = clamp01(e.sealNorm);
-  const pulsatility = clamp01(e.pulsatility);
+  const sealNorm = clamp01Finite(e.sealNorm);
+  const pulsatility = clamp01Finite(e.pulsatility);
   const dcRatio = Number.isFinite(e.dcRatio) ? Math.max(0, e.dcRatio) : 1;
   // Cuánto ha subido el DC sobre el punto de mejor pulso del propio dedo.
   const dcAboveFull = P.DC_HIGH_MIN * 2;
-  const dcAbove = clamp01((dcRatio - 1) / Math.max(1e-6, dcAboveFull));
-  const cvRatio = clamp01(e.cvRatio);
-  const perfused = clamp01(e.perfusedFraction);
+  const dcAbove = clamp01Finite((dcRatio - 1) / Math.max(1e-6, dcAboveFull));
+  const cvRatio = clamp01Finite(e.cvRatio);
+  const perfused = clamp01Finite(e.perfusedFraction);
 
   return {
     sealMissing: 1 - sealNorm,
     sealPresent: sealNorm,
     // Cuánto falta para alcanzar el PISO de contacto (0 si ya lo supera).
-    belowContactFloor: clamp01(1 - clamp01(e.seal) / Math.max(1e-6, P.COVER_MIN)),
+    belowContactFloor: clamp01Finite(1 - clamp01Finite(e.seal) / Math.max(1e-6, P.COVER_MIN)),
     pulseWeak: 1 - pulsatility,
     pulseStrong: pulsatility,
     dcAbove,
@@ -322,13 +319,13 @@ function buildFeatures(e: EtiologyEvidence): Record<string, number> {
     piFalling: e.piTrend < 0 ? 1 : 0,
     piRising: e.piTrend > 0 ? 1 : 0,
     cvFlat: 1 - cvRatio,
-    motion: 1 - clamp01(e.stillness),
-    offCenter: 1 - clamp01(e.centering),
+    motion: 1 - clamp01Finite(e.stillness),
+    offCenter: 1 - clamp01Finite(e.centering),
     perfusedLow: 1 - perfused,
     noReference: e.hasReference ? 0 : 1,
-    stillness: clamp01(e.stillness),
-    centering: clamp01(e.centering),
-    blanching: clamp01(e.blanching),
+    stillness: clamp01Finite(e.stillness),
+    centering: clamp01Finite(e.centering),
+    blanching: clamp01Finite(e.blanching),
     saturated: e.capture === 'SATURATED' ? 1 : 0,
     underexposed: e.capture === 'UNDEREXPOSED' ? 1 : 0,
     lowFps: e.capture === 'LOW_FPS' ? 1 : 0,
@@ -359,10 +356,10 @@ function explain(
   cause: SignalCauseId,
   e: EtiologyEvidence,
 ): string {
-  const pulsPct = Math.round(clamp01(e.pulsatility) * 100);
+  const pulsPct = Math.round(clamp01Finite(e.pulsatility) * 100);
   const dcPct = Math.round((Number.isFinite(e.dcRatio) ? e.dcRatio : 1) * 100);
-  const sealPct = Math.round(clamp01(e.seal) * 100);
-  const perfPct = Math.round(clamp01(e.perfusedFraction) * 100);
+  const sealPct = Math.round(clamp01Finite(e.seal) * 100);
+  const perfPct = Math.round(clamp01Finite(e.perfusedFraction) * 100);
 
   switch (cause) {
     case 'SATURATED':
@@ -423,7 +420,7 @@ export function inferSignalEtiology(e: EtiologyEvidence): SignalEtiology {
   // Movimiento dominante: el patrón óptico que cambia entre frames es el dedo,
   // no la sangre. Ninguna causa fisiológica es sostenible con esa evidencia, así
   // que el movimiento no compite: es una precondición.
-  if (clamp01(e.stillness) < STILLNESS_GATE) {
+  if (clamp01Finite(e.stillness) < STILLNESS_GATE) {
     const spec = CAUSES.MOTION;
     return {
       cause: 'MOTION',
@@ -433,7 +430,7 @@ export function inferSignalEtiology(e: EtiologyEvidence): SignalEtiology {
       explanation: explain('MOTION', e),
       confidence: 1,
       alternatives: [],
-      supporting: [{ id: 'motion', value: 1 - clamp01(e.stillness), contribution: 1 }],
+      supporting: [{ id: 'motion', value: 1 - clamp01Finite(e.stillness), contribution: 1 }],
       contradicting: [],
     };
   }
@@ -491,7 +488,7 @@ export function inferSignalEtiology(e: EtiologyEvidence): SignalEtiology {
     .sort((a, b) => b.probability - a.probability)
     .slice(0, 2);
 
-  const confidence = expTotal > 0 ? clamp01(exps.find((e) => e.cause === top.cause)!.weight / expTotal) : 0;
+  const confidence = expTotal > 0 ? clamp01Finite(exps.find((e) => e.cause === top.cause)!.weight / expTotal) : 0;
 
   const supporting = top.contributions
     .filter((c) => c.contribution > 0)

@@ -1,6 +1,6 @@
 # BioMind Lab
 
-El laboratorio compara el arranque de la medición de contacto. Se abre desde **Laboratorio** en el monitor. **Captura base** mantiene el seguimiento óptico habitual. **Con asistente** permite que el razonador de adquisición proponga un cambio de región. El DSP mantiene la misma autoridad de confirmación en ambos modos.
+El laboratorio compara el arranque de la medición de contacto. Se abre desde **Laboratorio** en el monitor. **Captura base** mantiene el seguimiento óptico habitual. **Con asistente** permite que BioMind proponga un cambio de región. El DSP mantiene la misma autoridad de confirmación en ambos modos.
 
 ## Registrar un intento
 
@@ -8,7 +8,7 @@ El laboratorio compara el arranque de la medición de contacto. Se abre desde **
 2. Terminá el intento, incluso si faltó señal. Podés exportar el último intento como JSON. Si la cámara no abre, el laboratorio conserva ese resultado.
 3. Cambiá de modo entre intentos y exportá cada resultado que quieras conservar. El último informe queda en memoria hasta cerrar la página o reemplazarlo con el siguiente.
 
-El JSON usa el formato `bio-beat-acquisition@1`. Incluye resúmenes de cuatro regiones, tiempos relativos, revisiones de captura, decisiones, reversiones y el momento en que el enrutador verifica la señal. Los cuadros procesados cuentan las confirmaciones del worker. Las pausas comparan marcas de captura disponibles, por lo que no representan todos los cuadros perdidos por el hardware. Las pruebas no se guardan como mediciones del historial.
+El JSON usa el formato `bio-beat-acquisition@1`. Incluye resúmenes de cuatro regiones, tiempos relativos, revisiones de captura, propuestas de BioMind, aplicaciones y el momento en que el enrutador verifica la señal. Los cuadros procesados cuentan las confirmaciones del worker. Las pausas comparan marcas de captura disponibles, por lo que no representan todos los cuadros perdidos por el hardware. Las pruebas no se guardan como mediciones del historial.
 
 ## Comparar en PC
 
@@ -18,7 +18,7 @@ Desde la raíz del repositorio con las dependencias instaladas:
 node scripts/biomind-lab.mjs intento-base.json intento-con-asistente.json > informe.json
 ```
 
-El informe separa los resultados observados en cada modo y las decisiones calculadas de nuevo sobre los mismos resúmenes. Se usa el razonador de adquisición de la app con un estado inicial nuevo por intento. Para evaluar un modelo de lenguaje en sombra, iniciá un servidor local compatible con la API de chat y habilitá su soporte de herramientas:
+El informe separa los resultados observados en cada modo y evalúa sobre los mismos resúmenes las propuestas registradas del asistente, el control sin acción y, opcionalmente, un modelo de lenguaje en sombra. Para evaluar ese modelo, iniciá un servidor local compatible con la API de chat y habilitá su soporte de herramientas:
 
 ```sh
 node scripts/biomind-lab.mjs intento-base.json intento-con-asistente.json \
@@ -56,5 +56,5 @@ El laboratorio evalúa adquisición PPG. La exactitud clínica de presión, oxí
 
 - Chromium recorrió el monitor en 320×568, 390×844, 844×390 y 1280×800. Se comprobó una sola guía visible, los controles de 2D y 3D y el cierre de una prueba local.
 - Se exportaron desde la interfaz un intento con permiso de cámara denegado y dos intentos con video controlado de prueba. El CLI leyó esos tres archivos. Las pruebas verificaron el registro y la ausencia de escrituras de medición al historial. El video de prueba sirve para reproducir software y no mide el desempeño físico.
-- Se ejecutó Qwen3-4B Q4 local en CPU sobre cuatro casos ópticos controlados. Tres respuestas no produjeron una llamada válida y un caso venció a los 60 segundos. El razonador compacto acertó los cuatro rótulos de esta prueba exploratoria. Los casos y los tiempos describen este ensayo de laboratorio, sin estimar desempeño clínico o generalizar a otro equipo.
-- Falta validar con cámara física y referencia externa. La captura de uso habitual conserva el asistente probabilístico liviano. El modelo de lenguaje se evalúa desde el CLI en sombra.
+- Se ejecutó Qwen3-4B Q4 local en CPU sobre cuatro casos ópticos controlados. Tres respuestas no produjeron una llamada válida y un caso venció a los 60 segundos. Esos resultados describen este ensayo de laboratorio, sin estimar desempeño clínico o generalizar a otro equipo.
+- Falta validar con cámara física y referencia externa. La captura de uso habitual conserva la ruta determinista; el modelo de lenguaje se evalúa desde el CLI en sombra.

@@ -389,6 +389,7 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
       for (let t = 0; t < 30; t++) {
         const result = roi.processFrame(uniform, 3, t * 1000 / 30);
         expect(result.spatialObservation.registration.applied).toBe(false);
+        expect(result.spatialObservation.registration.correlation).toBe(0);
         if (t > 0) {
           expect(result.spatialObservation.green.fractionalChange).toBe(0);
           expect(result.spatialObservation.green.pulse).toBe(0);
@@ -402,7 +403,10 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
         const pulse = Math.round(2 * Math.sin(2 * Math.PI * 1.2 * t / 30));
         const result = roi.processFrame(texturedFinger(0, 0, pulse), 3, t * 1000 / 30);
         expect(result.spatialObservation.registration.applied).toBe(false);
-        if (t > 4) expect(result.spatialObservation.valid).toBe(true);
+        if (t > 4) {
+          expect(result.spatialObservation.valid).toBe(true);
+          expect(result.spatialObservation.registration.correlation).toBeGreaterThan(0.98);
+        }
       }
     });
 
@@ -563,6 +567,8 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
       expect(seeded.spatialObservation.matchedPixels).toBe(0);
       expect(seeded.centroidX).toBeLessThan(previous.centroidX);
       expect(seeded.centroidY).toBeGreaterThan(previous.centroidY);
+      expect(seeded.placementCentroidX).toBeCloseTo(previous.placementCentroidX, 6);
+      expect(seeded.placementCentroidY).toBeCloseTo(previous.placementCentroidY, 6);
     });
   });
 });

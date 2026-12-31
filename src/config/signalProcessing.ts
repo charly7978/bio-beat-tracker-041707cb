@@ -14,6 +14,13 @@ export const CAPTURE_TIMING_DEFAULTS = {
    * (el contacto se conserva). Más larga = reinicio completo.
    */
   maxResumeGapMs: 2000,
+  // El respaldo entra antes de perder continuidad. Sólo acepta vídeo nuevo.
+  videoCallbackGraceMs: 180,
+  backupPollMs: 32,
+  stallNoticeMs: 1500,
+  reopenAfterMs: 3000,
+  restartWindowMs: 30_000,
+  maxRestarts: 2,
   motionRecoveryMs: 650,
 };
 
@@ -37,7 +44,7 @@ export const OPTICAL_ANALYSIS_DEFAULTS = {
 export const PULSE_SOURCE_RANKING = {
   bandHighHz: 4.5,
   windowMs: 4_000, minWindowMs: 2_500, settleMs: 1_000, segmentGapMs: 1_000,
-  refreshEveryFrames: 8,
+  refreshMs: 8 * 1000 / 30,
   minBpm: 40, maxBpm: 200,
   /** Puntaje: periodicidad, fracción de potencia en banda y amplitud pulsátil. */
   periodicityWeight: 0.5, periodicityFloor: 0.2, periodicitySpan: 0.6,
@@ -89,44 +96,10 @@ export const MOTION_CANCELLER = {
   maxImuAgeMs: 250,
 } as const;
 
-/**
- * Copiloto de medición: filtro bayesiano de 7 condiciones sobre la evidencia por
- * cuadro. Decide la ÚNICA indicación al usuario, cuenta el tiempo útil y pide
- * reajustar la luz. Las escalas son de la evidencia ya normalizada del pipeline.
- */
-export const MEASUREMENT_COPILOT = {
-  /** Constante de tiempo de permanencia en una condición (inercia del modelo). */
-  stickinessMs: 900,
-  /** Cuadro de referencia para templar la verosimilitud por dt (independiente del fps). */
-  frameRefMs: 33,
-  maxStepMs: 250,
-  /** Tiempo sostenido antes de cambiar la indicación visible. */
-  dwellMs: { NO_FINGER: 450, CLEAN: 700, OTHER: 1_400 },
-  /**
-   * Una condición física (presión, movimiento) solo se le comunica al usuario si
-   * persiste este tiempo SIN ningún segundo útil: la app absorbe lo transitorio.
-   */
-  userCueAfterMs: 6_000,
-  /** Probabilidad de "señal limpia" a partir de la cual un cuadro cuenta como útil. */
-  usefulPosterior: 0.6,
-  /** Segundos útiles que completan la medición y techo de duración total. */
-  usefulTargetS: 60,
-  maxSessionS: 150,
-  /** Recorte sostenido que dispara un reajuste de exposición, y su enfriamiento. */
-  relightAfterMs: 2_500,
-  relightCooldownMs: 9_000,
-  relockAfterMs: 2_500,
-  /** Referencias personales (trackers de cuantil): semillas y velocidades. */
-  pulseRefSeed: 0.2, pulseRefFloor: 0.04, pulseRefRiseTauMs: 700, pulseRefFallTauMs: 15_000,
-  motionFloorSeed: 0.08, motionFloorFallTauMs: 700, motionFloorRiseTauMs: 4_000,
-  /** Movimiento mínimo absoluto que se considera "mover", sobre el piso aprendido. */
-  motionAbs: 0.12,
-  sqiRefSeed: 0.6, sqiRefRiseTauMs: 1_000, sqiRefFallTauMs: 20_000,
-  timelineSeconds: 150,
-} as const;
-
 /** Recuperación óptica previa al bloqueo manual, sin presuponer marca de cámara. */
 export const CAMERA_EXPOSURE_RECOVERY_DEFAULTS = {
+  stableLockDwellMs: 250,
+  maxLockRecoveries: 2,
   clippingDwellMs: 600,
   observationGapMs: 500,
   cooldownMs: 1_500,
@@ -342,3 +315,17 @@ export const RESP_SMART_FUSION = {
   MIN_SERIES_SAMPLES: 24,
 } as const;
 
+
+/** Observador de calidad: no modifica muestras, estimadores ni controles ISP. */
+export const MEASUREMENT_COPILOT = {
+  stickinessMs: 900, frameRefMs: 33, maxStepMs: 250,
+  dwellMs: { NO_FINGER: 450, CLEAN: 700, OTHER: 1_400 },
+  userCueAfterMs: 6_000,
+  usefulPosterior: 0.6, usefulTargetS: 60,
+  minUsefulSqi: VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR / 100,
+  maxUsefulClip: 0.15, minUsefulPeriodicity: 0.35,
+  pulseRefSeed: 0.2, pulseRefFloor: 0.04, pulseRefRiseTauMs: 700, pulseRefFallTauMs: 15_000,
+  motionFloorSeed: 0.08, motionFloorFallTauMs: 700, motionFloorRiseTauMs: 4_000,
+  motionAbs: 0.12, sqiRefSeed: 0.6, sqiRefRiseTauMs: 1_000, sqiRefFallTauMs: 20_000,
+  timelineSeconds: 150, publishEveryMs: 250,
+} as const;

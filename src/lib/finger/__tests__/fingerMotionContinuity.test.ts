@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity } from '../fingerMotionContinuity';
+import { MICRO_MOTION_CONTACT_HOLD_MS, shouldPreserveFingerContinuity, hasStrongCurrentOpticalContact } from '../fingerMotionContinuity';
 
 const tissue = {
   previouslyConfirmed: true,
@@ -41,5 +41,17 @@ describe('Continuidad óptica con micromovimiento', () => {
   it('respeta el reloj de adquisición y rechaza tiempos corruptos', () => {
     expect(shouldPreserveFingerContinuity({ ...tissue, msSinceLastOpticalContact: -10 })).toBe(false);
     expect(shouldPreserveFingerContinuity({ ...tissue, msSinceLastOpticalContact: Number.NaN })).toBe(false);
+  });
+});
+
+
+describe('presencia actual fuerte, independiente de confirmación cardíaca', () => {
+  it('mantiene presencia óptica sólo con soporte nuevo, incluso después de vencer memoria', () => {
+    const current = {...tissue,msSinceLastOpticalContact: 1200};
+    expect(shouldPreserveFingerContinuity(current)).toBe(false);
+    expect(hasStrongCurrentOpticalContact(current)).toBe(true);
+  });
+  it.each([{previouslyConfirmed:false},{opticalSeal:0},{coverageRatio:0},{clippedRatio:0.4},{openFlash:true},{red:245,green:240,blue:240},{opticalSeal:NaN},{coverageRatio:NaN},{clippedRatio:NaN}])('rechaza evidencia contradictoria %j', patch => {
+    expect(hasStrongCurrentOpticalContact({...tissue,...patch})).toBe(false);
   });
 });
