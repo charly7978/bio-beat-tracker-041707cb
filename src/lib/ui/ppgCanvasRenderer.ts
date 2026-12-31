@@ -933,20 +933,48 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
       else if (flag === null) flag = 'ok';
     }
     if (flag !== null) {
-      ctx.fillStyle = flag === 'clip' ? 'rgba(239, 68, 68, 0.88)'
-        : flag === 'motion' ? 'rgba(240, 177, 92, 0.85)'
-        : flag === 'pressure' ? 'rgba(195, 166, 232, 0.85)'
-        : lastCh === 'G' ? 'rgba(126, 224, 180, 0.65)'
-        : lastCh === 'R' ? 'rgba(244, 114, 182, 0.65)'
-        : 'rgba(111, 211, 232, 0.65)';
+      // Jerarquía Calm Monitor: fósforo limpio, ámbar para atención/artefacto, coral solo en recorte severo.
+      ctx.fillStyle = flag === 'clip' ? 'rgba(239, 92, 72, 0.86)'
+        : flag === 'motion' || flag === 'pressure' ? 'rgba(240, 177, 92, 0.82)'
+        : 'rgba(126, 224, 180, 0.56)';
       ctx.fillRect(plot.x + b * binW, stripY, Math.ceil(binW), 3.5);
     }
   }
   if (lastCh) {
     ctx.font = `600 9px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(215, 240, 230, 0.78)';
+    ctx.fillStyle = 'rgba(215, 240, 230, 0.62)';
     ctx.textAlign = 'left';
     ctx.fillText(`CH ${lastCh}`, plot.x + 6, stripY - 3);
+  }
+
+  // ── HALO AMBIENTAL RESPIRATORIO (solo con estimación válida real) ──
+  if (p.isMonitoring && p.isFingerDetected && p.respirationStatus === 'VALID' && typeof p.respirationRate === 'number' && p.respirationRate > 0) {
+    const breathPhase = 0.5 + 0.5 * Math.sin(2 * Math.PI * (state.now / 60000) * p.respirationRate);
+    const breathAlpha = 0.04 + 0.09 * breathPhase;
+    const breathGrad = cachedGradient(state, `br|${Math.round(plot.y)}|${Math.round(plot.h)}`, () => {
+      const g = ctx.createLinearGradient(0, plot.y + plot.h - 28, 0, plot.y + plot.h);
+      g.addColorStop(0, 'rgba(126, 224, 180, 0)');
+      g.addColorStop(1, 'rgba(126, 224, 180, 1)');
+      return g;
+    });
+    ctx.save();
+    ctx.globalAlpha = breathAlpha;
+    ctx.fillStyle = breathGrad;
+    ctx.fillRect(plot.x, plot.y + plot.h - 28, plot.w, 24);
+    ctx.restore();
+  }
+
+  // ── ILUMINACIÓN DE BORDE REACTIVA AL LATIDO (honesta, escalada por PI real) ──
+  if (p.isMonitoring && p.isFingerDetected && revealed && state.sweepPulse > 0.02) {
+    const piScale = Math.max(0, Math.min(1, (p.perfusionIndex || 0) * 25));
+    const edgeAlpha = state.sweepPulse * piScale * 0.22;
+    if (edgeAlpha > 0.008) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(126, 224, 180, ${edgeAlpha.toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(plot.x + 0.75, plot.y + 0.75, plot.w - 1.5, plot.h - 1.5);
+      ctx.restore();
+    }
   }
 
   // ── REGLA VERTICAL EN ÍNDICE DE PERFUSIÓN (PI %) ──
@@ -1268,14 +1296,14 @@ export function drawTrendStrip(ctx: CanvasRenderingContext2D, state: PpgRenderSt
       ctx.quadraticCurveTo(coords[k].x, coords[k].y, xc, yc);
     }
     ctx.lineTo(coords[end].x, coords[end].y);
+    ctx.strokeStyle = isArr ? COLORS.SIGNAL_ARR_GLOW : COLORS.SIGNAL_GLOW;
+    ctx.lineWidth = isArr ? 5.2 : 4.4;
+    ctx.stroke();
     ctx.strokeStyle = isArr ? COLORS.SIGNAL_ARR : COLORS.SIGNAL;
     ctx.lineWidth = isArr ? 2.4 : 2;
-    ctx.shadowColor = isArr ? COLORS.SIGNAL_ARR_GLOW : COLORS.SIGNAL_GLOW;
-    ctx.shadowBlur = isArr ? 8 : 5;
     ctx.stroke();
     seg = end + 1;
   }
-  ctx.shadowBlur = 0;
 
   for (let i = 0; i < coords.length; i++) {
     const c = coords[i];

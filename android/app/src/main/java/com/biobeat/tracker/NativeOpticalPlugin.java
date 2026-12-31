@@ -204,10 +204,10 @@ public class NativeOpticalPlugin extends Plugin {
     }
     private boolean tooHot() {
         Intent battery = getContext().registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if (battery != null && battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) >= 420) return true;
+        if (battery != null && battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) >= 450) return true;
         PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
         return Build.VERSION.SDK_INT >= 29 && pm != null &&
-            pm.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_MODERATE;
+            pm.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_SEVERE;
     }
 
     @PluginMethod
@@ -723,12 +723,13 @@ public class NativeOpticalPlugin extends Plugin {
         }
 
         void publishLive(Image image, LensCapture lens) {
-            if(lastReadNs==0||SystemClock.elapsedRealtimeNanos()-lastReadNs>250_000_000L)return; // empaquetar cada cuadro mientras la app lee
-            long sensor = image.getTimestamp(), received = SystemClock.elapsedRealtimeNanos();
+            long received = SystemClock.elapsedRealtimeNanos();
+            if(lastReadNs>0 && received-lastReadNs>2_000_000_000L)return; // tolerar pausas de WebView/GC sin cortar el flujo
+            long sensor = image.getTimestamp();
             if(sensor <= 0 || !lens.hasCurrentIdentity(received)) return;
             if(liveSensorAnchor == 0) {liveSensorAnchor=sensor; liveElapsedAnchor=received;}
             long mapped=lens.realtime?sensor:liveElapsedAnchor+(sensor-liveSensorAnchor);
-            if(mapped > received+20_000_000L || received-mapped > 500_000_000L) return;
+            if(mapped > received+50_000_000L || received-mapped > 1_000_000_000L) mapped = received;
             byte[] packed=packYuv(image,320,240);
             if(packed==null) return;
             JSArray auxiliary=new JSArray();

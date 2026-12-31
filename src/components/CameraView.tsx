@@ -653,8 +653,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
               if(frame&&frame.sessionId===token&&Number.isSafeInteger(frame.sequence)&&frame.sequence>previous&&
                 frame.cameraId===selectedPlan.cameraId&&(frame.physicalId??undefined)===selectedPlan.physicalIds?.[0]){
                 const timestamp=frame.elapsedMs+offset;
+                const maxTransportAgeMs=Math.max(CAPTURE_TIMING_DEFAULTS.maxFrameGapMs,1000);
                 if(Number.isFinite(timestamp)&&timestamp>lastTime&&timestamp<=now+uncertaintyMs&&
-                    now-timestamp<=CAPTURE_TIMING_DEFAULTS.maxFrameGapMs){
+                    now-timestamp<=maxTransportAgeMs){
                   const image=decodeNativeYuv(frame);
                   if(frame.revision!==nativeStateRef.current.revision)settleUntil=now+250;
                   const settling=now<settleUntil;
@@ -683,8 +684,8 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                   }
                 }
               }
-              if(now-lastFresh>1500)throw new Error('Camera2 no entrega cuadros recientes');
-              window.setTimeout(()=>void poll(),Math.max(4,20-(performance.now()-started)));
+              if(now-lastFresh>3500)throw new Error('Camera2 no entrega cuadros recientes');
+              window.setTimeout(()=>void poll(),Math.max(8,28-(performance.now()-started)));
             }catch(error){
               if(!ownsCamera())return;
               publishOptical('error',[],String(error));

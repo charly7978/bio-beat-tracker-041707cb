@@ -484,11 +484,14 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const [hybrid, setHybrid] = useState(true);
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>('derivatives');
   const analysisModeRef = useRef<AnalysisMode>('derivatives');
+  const analysisFadeRef = useRef<{ startedAt: number; prev: AnalysisMode | null }>({ startedAt: -Infinity, prev: null });
   const [showModelInfo, setShowModelInfo] = useState(false);
   const toggleAnalysisMode = useCallback(() => {
     // El escritorio reserva su panel lateral para los latidos superpuestos.
     const modes: readonly AnalysisMode[] = layoutRef.current.capturePreview ? ANALYSIS_MODES.filter(mode => mode !== 'beats') : ANALYSIS_MODES;
-    analysisModeRef.current = modes[(modes.indexOf(analysisModeRef.current) + 1) % modes.length];
+    const prev = analysisModeRef.current;
+    analysisModeRef.current = modes[(modes.indexOf(prev) + 1) % modes.length];
+    analysisFadeRef.current = { startedAt: getMonotonicNow(), prev };
     setAnalysisMode(analysisModeRef.current);
   }, []);
   const hybridRef = useRef(true);
@@ -698,20 +701,20 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         : Number.POSITIVE_INFINITY;
       // Se tolera un microcorte o bloqueo ISP sin colapsar la ventana; sólo al
       // vencer 1100 ms sin observaciones la guía vuelve a buscar señal.
-      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 250
+      const livePlacement = p.isMonitoring && previewPlacement && previewPlacementAge <= 1100
         ? previewPlacement
         : null;
       const liveDiagnostics: PpgRenderProps['diagnostics'] = livePlacement
         ? {
             ...p.diagnostics,
             placementEvidence: livePlacement.placementEvidence,
-            opticalSignalVerified: livePlacement.opticalSignalVerified === true && previewPlacementAge <= 250,
+            opticalSignalVerified: livePlacement.opticalSignalVerified === true && previewPlacementAge <= 1100,
             placementCorrection: livePlacement.placementCorrection,
             acquisitionStage: livePlacement.acquisitionStage ?? p.diagnostics?.acquisitionStage,
             acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
             previewOptics: livePlacement.previewOptics,
           }
-        : previewPlacement && p.isMonitoring && previewPlacementAge > 250
+        : previewPlacement && p.isMonitoring && previewPlacementAge > 1100
           ? {
               ...p.diagnostics,
               placementEvidence: undefined,
@@ -928,18 +931,32 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
       if (channels.morphology.h > 0) {
         renderState.layout = { ...fullLayout, plot: channels.morphology };
-        if (analysisModeRef.current === 'ecg') {
-          const frozen = renderState.inspection ? ecgInspectionRef.current : undefined;
-          drawEstimatedEcg(ctx, renderState,
-            renderState.inspection ? frozen?.buffer ?? null : ecgBufferRef.current,
-            renderState.inspection ? frozen?.estimate : ecgEstimateRef.current,
-          );
-        } else if (analysisModeRef.current === 'beats') {
-          drawBeatEnsemble(ctx, renderState);
-        } else if (analysisModeRef.current === 'poincare') {
-          drawLiveRhythm(ctx, renderState);
+        const fade = analysisFadeRef.current;
+        const fadeProgress = reducedMotionRef.current ? 1 : Math.min(1, Math.max(0, (getMonotonicNow() - fade.startedAt) / 200));
+        const drawMode = (mode: AnalysisMode, alpha: number) => {
+          if (alpha <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha *= alpha;
+          if (mode === 'ecg') {
+            const frozen = renderState.inspection ? ecgInspectionRef.current : undefined;
+            drawEstimatedEcg(ctx, renderState,
+              renderState.inspection ? frozen?.buffer ?? null : ecgBufferRef.current,
+              renderState.inspection ? frozen?.estimate : ecgEstimateRef.current,
+            );
+          } else if (mode === 'beats') {
+            drawBeatEnsemble(ctx, renderState);
+          } else if (mode === 'poincare') {
+            drawLiveRhythm(ctx, renderState);
+          } else {
+            drawPulseMorphology(ctx, renderState);
+          }
+          ctx.restore();
+        };
+        if (fadeProgress < 1 && fade.prev && fade.prev !== analysisModeRef.current) {
+          drawMode(fade.prev, 1 - fadeProgress);
+          drawMode(analysisModeRef.current, fadeProgress);
         } else {
-          drawPulseMorphology(ctx, renderState);
+          drawMode(analysisModeRef.current, 1);
         }
       }
 

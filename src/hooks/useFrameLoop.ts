@@ -138,9 +138,23 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       if (!isProcessingRef.current || generation !== generationRef.current) return false;
       const video = cameraRef.current?.getVideoElement();
       if (cameraRef.current?.isNativeAcquisition?.()) {
-        // Respaldo para el primer cuadro o un cambio de cámara. La lectura es destructiva.
+        // En adquisición nativa (Camera2 Android) los cuadros llegan por push
+        // mediante subscribeNativeFrames. No girar rAF a 60 Hz compitiendo con
+        // el hilo principal y el decodificador YUV: agendar un único rAF de
+        // arranque y usar un respaldo lento para cambios de cámara.
         const accepted = consumeNative();
-        frameLoopRef.current = requestAnimationFrame(ts => captureOneFrame(ts));
+        if (frameLoopRef.current === null) {
+          frameLoopRef.current = requestAnimationFrame(() => {
+            if (!isProcessingRef.current || generation !== generationRef.current) return;
+            frameLoopRef.current = null;
+            consumeNative();
+          });
+        }
+        clearStallWatchdog();
+        frameStallTimerRef.current = window.setTimeout(() => {
+          if (!isProcessingRef.current || generation !== generationRef.current) return;
+          captureOneFrame(getMonotonicNow());
+        }, 250);
         return accepted;
       }
       if (!video) {

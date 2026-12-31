@@ -645,24 +645,33 @@ export function drawWaveRibbon3D(
       ctx.strokeStyle = `rgba(3, 5, 4, ${(0.10 + 0.26 * occlusion).toFixed(3)})`;
       ctx.lineWidth = 1.6 + 1.4 * occlusion;
       ctx.stroke();
-      // Halo en dos capas muy suaves, sin aristas.
-      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.10)` : `rgba(${C.signal}, 0.10)`;
+      // Halo P1 con persistencia exponencial hacia la cola derecha→izquierda (sin shadowBlur).
+      const phosphorFade = cachedGradient(
+        state,
+        `p1|${arr ? 'a' : 's'}|${Math.round(plot.x)}|${Math.round(plot.w)}`,
+        () => {
+          const g = ctx.createLinearGradient(plot.x, 0, plot.x + plot.w, 0);
+          const rgb = arr ? C.arr : C.signal;
+          g.addColorStop(0, `rgba(${rgb}, 0.05)`);
+          g.addColorStop(0.55, `rgba(${rgb}, 0.18)`);
+          g.addColorStop(0.86, `rgba(${rgb}, 0.34)`);
+          g.addColorStop(1, `rgba(${rgb}, 0.48)`);
+          return g;
+        },
+      );
+      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.11)` : `rgba(${C.signal}, 0.10)`;
       ctx.lineWidth = 7.2;
       ctx.stroke();
-      ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.16)` : `rgba(${C.signal}, 0.18)`;
-      ctx.lineWidth = 4.4;
+      ctx.strokeStyle = phosphorFade;
+      ctx.lineWidth = 4.6;
       ctx.stroke();
-      // Núcleo con glow suave: RESTAURA LA SOLTURA. Es un único stroke por
-      // segmento (no por muestra), así que el coste sigue siendo acotado.
-      ctx.shadowColor = arr ? `rgba(${C.arr}, 0.45)` : `rgba(${C.signal}, 0.5)`;
-      ctx.shadowBlur = 4;
+      // Núcleo nítido exacto (sin shadowBlur en el bucle para máxima fluidez en Android).
       ctx.strokeStyle = arr ? `rgba(${C.arr}, 0.95)` : `rgb(${C.signalBright})`;
       ctx.lineWidth = 2.2;
       ctx.stroke();
-      ctx.shadowBlur = 0;
     } else {
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     }
   };
@@ -674,7 +683,6 @@ export function drawWaveRibbon3D(
     drawCrestSeg(s, e, arr);
     s = e;
   }
-  ctx.shadowBlur = 0;
 
   // 6) Marcadores fiduciales con VALORES en tiempo real: picos máximos (SYS),
   //    valles mínimos (DIA), muesca dícrota (DIC) y etiquetas de arritmia (ARR).
@@ -693,16 +701,17 @@ export function drawWaveRibbon3D(
       const next2 = at(i + 2).val;
       const p = Pf[i];
 
-      // Pico sistólico (máximo local) → punto + valor + etiqueta SYS/ARR.
+      // Pico sistólico (máximo local) → halo por capas + punto + etiqueta SYS/ARR (sin shadowBlur).
       if (v > prev && v > next && v > prev2 && v > next2 && v > geom.midValue) {
         const r = 2.6 + p.scale * 1.6;
         ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = isArr ? `rgba(${C.arr}, 0.24)` : `rgba(${C.cyan}, 0.20)`;
+        ctx.fill();
+        ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
         ctx.fillStyle = isArr ? `rgb(${C.arr})` : '#ffffff';
-        ctx.shadowColor = isArr ? `rgb(${C.arr})` : `rgb(${C.cyan})`;
-        ctx.shadowBlur = 8;
         ctx.fill();
-        ctx.shadowBlur = 0;
         notchOpen = true;
         if (p.x - lastSysX >= LABEL_GAP) {
           lastSysX = p.x;

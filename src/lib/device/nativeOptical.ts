@@ -117,16 +117,29 @@ export const setNativeLiveLock = (sessionId:string,lock:boolean) => optical.setL
 export function decodeNativeYuv(frame:NativeLiveFrame):ImageData {
   const {width:w,height:h}=frame;
   if(w!==320||h!==240)throw new Error('Dimensiones Camera2 inválidas');
-  const raw=atob(frame.yuv), n=w*h, cw=w/2;
+  const raw=atob(frame.yuv), n=w*h, cw=w>>1, vOffset=n+(n>>2);
   if(raw.length!==n*3/2)throw new Error('Cuadro Camera2 incompleto');
   const rgba=new Uint8ClampedArray(n*4);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-    const i=y*w+x,c=(y>>1)*cw+(x>>1),k=i*4;
-    const Y=Math.max(0,raw.charCodeAt(i)-16),U=raw.charCodeAt(n+c)-128,V=raw.charCodeAt(n+n/4+c)-128;
-    rgba[k]=(298*Y+409*V+128)>>8;
-    rgba[k+1]=(298*Y-100*U-208*V+128)>>8;
-    rgba[k+2]=(298*Y+516*U+128)>>8;
-    rgba[k+3]=255;
+  for(let y=0;y<h;y+=2){
+    const row0=y*w, row1=row0+w, chromaRow=(y>>1)*cw;
+    for(let x=0;x<w;x+=2){
+      const c=chromaRow+(x>>1);
+      const U=raw.charCodeAt(n+c)-128;
+      const V=raw.charCodeAt(vOffset+c)-128;
+      const rCh=409*V+128, gCh=-100*U-208*V+128, bCh=516*U+128;
+
+      let i=row0+x, k=i<<2, Y=raw.charCodeAt(i)-16; if(Y<0)Y=0; Y*=298;
+      rgba[k]=(Y+rCh)>>8; rgba[k+1]=(Y+gCh)>>8; rgba[k+2]=(Y+bCh)>>8; rgba[k+3]=255;
+
+      i=row0+x+1; k=i<<2; Y=raw.charCodeAt(i)-16; if(Y<0)Y=0; Y*=298;
+      rgba[k]=(Y+rCh)>>8; rgba[k+1]=(Y+gCh)>>8; rgba[k+2]=(Y+bCh)>>8; rgba[k+3]=255;
+
+      i=row1+x; k=i<<2; Y=raw.charCodeAt(i)-16; if(Y<0)Y=0; Y*=298;
+      rgba[k]=(Y+rCh)>>8; rgba[k+1]=(Y+gCh)>>8; rgba[k+2]=(Y+bCh)>>8; rgba[k+3]=255;
+
+      i=row1+x+1; k=i<<2; Y=raw.charCodeAt(i)-16; if(Y<0)Y=0; Y*=298;
+      rgba[k]=(Y+rCh)>>8; rgba[k+1]=(Y+gCh)>>8; rgba[k+2]=(Y+bCh)>>8; rgba[k+3]=255;
+    }
   }
   return new ImageData(rgba,w,h);
 }
