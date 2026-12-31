@@ -37,8 +37,6 @@ export const useHeartBeatProcessor = () => {
   const sessionIdRef = useRef<string>('');
   const processingStateRef = useRef<'IDLE' | 'ACTIVE' | 'RESETTING'>('IDLE');
   const processedSignalsRef = useRef<number>(0);
-  const lastBpmRef = useRef<number>(0);
-  const lastConfidenceRef = useRef<number>(0);
   const lastFilteredValueRef = useRef(0);
   const lastSqiRef = useRef<number>(0);
   const noContactFramesRef = useRef<number>(0);
@@ -96,12 +94,9 @@ export const useHeartBeatProcessor = () => {
 
       if (noContactFramesRef.current === NO_CONTACT_PEAK_RESET_FRAMES) {
         processorRef.current.resetPeakTracking();
-        lastBpmRef.current = 0;
       }
       if (noContactFramesRef.current === NO_CONTACT_FULL_RESET_FRAMES) {
         processorRef.current.reset();
-        lastBpmRef.current = 0;
-        lastConfidenceRef.current = 0;
         lastSqiRef.current = 0;
         lastFilteredValueRef.current = 0;
       }
@@ -119,30 +114,21 @@ export const useHeartBeatProcessor = () => {
     if (wasNoContactRef.current) {
       wasNoContactRef.current = false;
       const framesLost = noContactFramesRef.current;
-      if (framesLost >= NO_CONTACT_FULL_RESET_FRAMES) {
-        lastBpmRef.current = 0;
-        lastConfidenceRef.current = 0;
-      } else if (framesLost >= NO_CONTACT_PEAK_RESET_FRAMES) {
+      if (framesLost >= NO_CONTACT_PEAK_RESET_FRAMES && framesLost < NO_CONTACT_FULL_RESET_FRAMES) {
         processorRef.current.softReacquirePeaks(timestamp);
-        lastBpmRef.current = 0;
       }
     }
     noContactFramesRef.current = 0;
     processedSignalsRef.current++;
 
     const result = processorRef.current.processSignal(value, currentTime, sampleValid);
-    const rrIntervals = processorRef.current.getRRIntervals();
-    const lastPeakTime = processorRef.current.getLastPeakTime();
+    // El detector ya entrega una copia de los RR de este mismo cuadro.
+    const rrIntervals = result.rrData?.intervals ?? EMPTY_RR.intervals;
+    const lastPeakTime = result.rrData?.lastPeakTime;
     const roundedSQI = Math.round(result.sqi);
 
     lastSqiRef.current = roundedSQI;
     lastFilteredValueRef.current = result.filteredValue;
-    if (result.bpm > 0 && result.confidence >= 0.15) {
-      lastBpmRef.current = Math.round(result.bpm);
-      lastConfidenceRef.current = result.confidence;
-    } else if (result.confidence > 0) {
-      lastConfidenceRef.current = result.confidence;
-    }
 
     return {
       bpm: Math.round(result.bpm),
@@ -180,8 +166,6 @@ export const useHeartBeatProcessor = () => {
 
     if (processorRef.current) processorRef.current.reset();
 
-    lastBpmRef.current = 0;
-    lastConfidenceRef.current = 0;
     lastSqiRef.current = 0;
     lastFilteredValueRef.current = 0;
     processedSignalsRef.current = 0;

@@ -1,3 +1,4 @@
+import { CAPTURE_TIMING_DEFAULTS as timing } from '@/config/signalProcessing';
 import type { CameraCaptureState } from '@/types/measurements';
 import { useRef, useCallback, useEffect } from 'react';
 import type { CameraViewHandle } from '@/components/CameraView';
@@ -16,12 +17,10 @@ interface UseFrameLoopInput {
 }
 
 export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFrameStall }: UseFrameLoopInput) {
-  const FRAME_STALL_TIMEOUT_MS = 1500;
   const frameLoopRef = useRef<number | null>(null);
   const videoFrameLoopRef = useRef<number | null>(null);
   const frameStallTimerRef = useRef<number | null>(null);
   const isProcessingRef = useRef(false);
-  const frameIdentityRef = useRef(createVideoFrameIdentityState());
   const generationRef = useRef(0);
   const lastRafTsRef = useRef<number>(0);
   // El callback puede llegar con identidad nueva en cada render del padre;
@@ -38,11 +37,12 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
     if (!canvas || !ctx) return;
     isProcessingRef.current = true;
     const generation = ++generationRef.current;
-    frameIdentityRef.current = createVideoFrameIdentityState();
+    let frameIdentity = createVideoFrameIdentityState();
     lastRafTsRef.current = 0;
     let lastAcceptedFrameAt = getMonotonicNow();
     let lastStallNotifiedAt = Number.NEGATIVE_INFINITY;
     let videoCallbackToken = 0;
+    let usingBackup = false;
     // Un callback rVFC pertenece al elemento <video>, pero el elemento puede
     // cambiar de srcObject cuando Android reinicia la cámara. La identidad del
     // frame debe reiniciarse antes de aceptar cualquier cuadro del nuevo stream.
@@ -59,12 +59,6 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       }
     };
 
-    const hasReliableVideoIdentity = (video: HTMLVideoElement): boolean => {
-      const presentedFrames = video.getVideoPlaybackQuality?.()?.totalVideoFrames;
-      return (typeof presentedFrames === 'number' && Number.isFinite(presentedFrames) && presentedFrames > 0) ||
-        (Number.isFinite(video.currentTime) && video.currentTime > 0);
-    };
-
     const syncVideoSource = (video: HTMLVideoElement): boolean => {
       const source = video.srcObject;
       if (source === observedSource && video === observedVideo) return false;
@@ -74,7 +68,12 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       if (source !== null) { if (replacing) streamGeneration++; everHadSource = true; }
       observedVideo = video;
       observedSource = source;
-      frameIdentityRef.current = createVideoFrameIdentityState();
+      usingBackup = false;
+      if (source !== null) {
+        lastAcceptedFrameAt = getMonotonicNow();
+        lastStallNotifiedAt = Number.NEGATIVE_INFINITY;
+      }
+      frameIdentity = createVideoFrameIdentityState();
       ++videoCallbackToken;
       clearStallWatchdog();
       if (replacing) {
@@ -85,8 +84,11 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
 
     const noteStall = () => {
       const now = getMonotonicNow();
-      if (now - lastAcceptedFrameAt < FRAME_STALL_TIMEOUT_MS || now - lastStallNotifiedAt < FRAME_STALL_TIMEOUT_MS) return;
+      if (now - lastAcceptedFrameAt < timing.stallNoticeMs || now - lastStallNotifiedAt < timing.stallNoticeMs) return;
       lastStallNotifiedAt = now;
+      if (observedSource && now - lastAcceptedFrameAt >= timing.reopenAfterMs && !document.hidden) {
+        cameraRef.current?.recoverStalledStream?.(observedSource);
+      }
       try { onFrameStallRef.current?.(); } catch { /* conservar bucle */ }
     };
 
@@ -97,22 +99,29 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
     ): boolean => {
       if (!isProcessingRef.current || generation !== generationRef.current) return false;
       const video = cameraRef.current?.getVideoElement();
-      if(cameraRef.current?.isNativeAcquisition?.()){
-        const frame=cameraRef.current.takeNativeFrame?.();
-        if(video)syncVideoSource(video);
-        if(frame&&frame.timestamp>lastAcceptedTimestamp){
-          try{
-            if(video){
-              ctx.putImageData(frame.image,0,0);
-              publishFingerPreviewFrame(video,frame.image,getMonotonicNow(),canvas,frame.timestamp);
+      if (cameraRef.current?.isNativeAcquisition?.()) {
+        const frame = cameraRef.current.takeNativeFrame?.();
+        if (video) syncVideoSource(video);
+        const accepted = frame && Number.isFinite(frame.timestamp) && frame.timestamp > lastAcceptedTimestamp;
+        if (accepted) {
+          if (video) {
+            try {
+              const preview = frame.present(frame.image);
+              publishFingerPreviewFrame(video, frame.image, getMonotonicNow(), preview, frame.timestamp);
+            } catch {
+              // Un fallo del visor no descarta una observación Camera2 válida.
+              clearFingerPreviewFrame(video);
             }
-            processFrame(frame.image,frame.timestamp,frame.state);
-            lastAcceptedTimestamp=frame.timestamp;lastAcceptedFrameAt=getMonotonicNow();
-            lastStallNotifiedAt=Number.NEGATIVE_INFINITY;
-          }catch{if(video)clearFingerPreviewFrame(video);noteStall();}
-        }else noteStall();
-        frameLoopRef.current=requestAnimationFrame(ts=>captureOneFrame(ts));
-        return !!frame;
+          }
+          try {
+            processFrame(frame.image, frame.timestamp, frame.state);
+            lastAcceptedTimestamp = frame.timestamp;
+            lastAcceptedFrameAt = getMonotonicNow();
+            lastStallNotifiedAt = Number.NEGATIVE_INFINITY;
+          } catch { noteStall(); }
+        } else noteStall();
+        frameLoopRef.current = requestAnimationFrame(ts => captureOneFrame(ts));
+        return !!accepted;
       }
       if (!video) {
         noteStall();
@@ -138,7 +147,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
           presentedFrames: quality?.totalVideoFrames,
           mediaTime: video.currentTime,
         };
-        if (!acceptVideoFrame(frameIdentityRef.current, identity, fromVideoCallback)) {
+        if (!acceptVideoFrame(frameIdentity, identity, fromVideoCallback)) {
           noteStall();
           scheduleNext(video);
           return false;
@@ -180,6 +189,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         videoFrameLoopRef.current = vAny.requestVideoFrameCallback((now, metadata) => {
           if (callbackToken !== videoCallbackToken || !isProcessingRef.current || generation !== generationRef.current) return;
           clearStallWatchdog();
+          usingBackup = false;
           // Timestamp de sub-frame por hardware: `captureTime` es el instante real
           // de captura del sensor y `presentationTime` el de entrega a composición
           // (misma base monótona que performance.now(), precisión de µs). `now` es
@@ -192,36 +202,32 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         });
 
         clearStallWatchdog();
-        frameStallTimerRef.current = window.setTimeout(() => {
-          if (!isProcessingRef.current || generation !== generationRef.current) return;
-
-          // Invalidate the callback even on browsers that do not implement
-          // cancelVideoFrameCallback; a late callback then becomes harmless.
-          ++videoCallbackToken;
-          if (videoFrameLoopRef.current !== null && typeof vAny.cancelVideoFrameCallback === 'function') {
-            vAny.cancelVideoFrameCallback(videoFrameLoopRef.current);
-          }
-          videoFrameLoopRef.current = null;
-
-          // Do not turn a frozen video frame into a repeated physiological
-          // sample. The fallback is allowed only when the browser exposes a
-          // new video identity that rVFC failed to deliver.
-          if (video.readyState < 2 || video.videoWidth <= 0 || !hasReliableVideoIdentity(video)) {
-            noteStall();
-            scheduleNext(video);
+        // Si el compositor deja de avisar, seguir el contador de cuadros
+        // decodificados. currentTime por sí solo puede avanzar con vídeo fijo.
+        const probe = () => {
+          if (!isProcessingRef.current || generation !== generationRef.current || callbackToken !== videoCallbackToken) return;
+          if (video.srcObject !== observedSource) {
+            captureOneFrame();
             return;
           }
-
-          const fallbackNow = getMonotonicNow();
-          ppgPerf.markFrame(undefined, fallbackNow);
           const quality = video.getVideoPlaybackQuality?.();
-          const fallbackIdentity = {
-            presentedFrames: quality?.totalVideoFrames,
-            mediaTime: video.currentTime,
-          };
-          const captured = captureOneFrame(fallbackNow, fallbackIdentity);
-          if (!captured) noteStall();
-        }, FRAME_STALL_TIMEOUT_MS);
+          const count = quality ? quality.totalVideoFrames - (quality.droppedVideoFrames || 0) : 0;
+          const previous = frameIdentity.source === 'presented' ? frameIdentity.value : null;
+          if (video.readyState >= 2 && video.videoWidth > 0 && Number.isFinite(count) && count > (previous ?? 0)) {
+            ++videoCallbackToken;
+            if (videoFrameLoopRef.current !== null) vAny.cancelVideoFrameCallback?.(videoFrameLoopRef.current);
+            videoFrameLoopRef.current = null;
+            usingBackup = true;
+            const now = getMonotonicNow();
+            ppgPerf.markFrame(undefined, now);
+            captureOneFrame(now, { presentedFrames: count });
+            return;
+          }
+          noteStall();
+          // Mantener pendiente el callback real, incluso en cámaras lentas.
+          frameStallTimerRef.current = window.setTimeout(probe, timing.backupPollMs);
+        };
+        frameStallTimerRef.current = window.setTimeout(probe, usingBackup ? timing.backupPollMs : timing.videoCallbackGraceMs);
       } else {
         const tick = (ts: number) => {
           if (!isProcessingRef.current || generation !== generationRef.current) return;
@@ -237,8 +243,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       }
     };
 
-    const initialTimestamp = getMonotonicNow();
-    if (captureOneFrame(initialTimestamp)) lastAcceptedFrameAt = initialTimestamp;
+    captureOneFrame(getMonotonicNow());
   }, [cameraRef, canvasRef, ctxRef, processFrame]);
 
   const stopFrameLoop = useCallback(() => {

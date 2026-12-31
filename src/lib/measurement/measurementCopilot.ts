@@ -177,7 +177,7 @@ export class MeasurementCopilot {
   }
 
   /** Cuadro del pipeline → actualiza la creencia. */
-  observe(signal: ProcessedSignal): CopilotSnapshot {
+  observe(signal: ProcessedSignal, ready = true): CopilotSnapshot {
     if (!Number.isFinite(signal.timestamp) || (this.lastT !== null && signal.timestamp <= this.lastT)) return this.snapshot;
     readCopilotFeatures(signal, this.feat);
     this.feat.proven = this.feat.proven && signal.contactState === 'STABLE_CONTACT' && !signal.motionArtifact;
@@ -186,7 +186,7 @@ export class MeasurementCopilot {
     this.motionRemoved = mc && mc.state === 'CANCELLING' ? finite(mc.removedFraction) * finite(mc.gain, 1) : 0;
     const gw = d?.sourceRanking?.greenWeight;
     this.greenWeight = typeof gw === 'number' && Number.isFinite(gw) ? gw : null;
-    return this.step(signal.timestamp);
+    return this.step(signal.timestamp, ready);
   }
 
   /** Igual que `observe` pero con evidencia ya leída (pruebas y reproducción). */
@@ -205,7 +205,7 @@ export class MeasurementCopilot {
     return n;
   }
 
-  private step(t: number): CopilotSnapshot {
+  private step(t: number, ready = true): CopilotSnapshot {
     if (!Number.isFinite(t)) return this.snapshot;
     const gap = this.lastT === null ? 0 : t - this.lastT;
     const continuous = gap > 0 && gap <= C.maxStepMs;
@@ -285,7 +285,7 @@ export class MeasurementCopilot {
 
     // --- Tiempo útil y línea de tiempo --------------------------------------
     // Una creencia inercial nunca convierte un cuadro malo en tiempo útil.
-    const useful = f.contact && f.proven && f.pressure !== 'HEAVY' &&
+    const useful = ready && f.contact && f.proven && f.pressure !== 'HEAVY' &&
       f.sqi >= C.minUsefulSqi && Number.isFinite(f.sqi) &&
       glare < C.maxUsefulClip && f.periodicity >= C.minUsefulPeriodicity &&
       pClean >= C.usefulPosterior;

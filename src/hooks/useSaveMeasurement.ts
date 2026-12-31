@@ -191,10 +191,7 @@ export const useSaveMeasurement = () => {
         spo2: vsInterp.spo2,
         bloodPressure: vsInterp.bloodPressure,
         respiration: vsInterp.respiration,
-        arrhythmia: {
-          status: vsInterp.arrhythmia.value?.status ?? 'MISSING',
-          value: vsInterp.arrhythmia.value,
-        },
+        arrhythmia: vsInterp.arrhythmia,
       };
       const interpretation = interpretMeasurement({
         vitals: vitalsRecord,

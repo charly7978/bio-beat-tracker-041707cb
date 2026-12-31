@@ -1,5 +1,6 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useLazyRef } from './useLazyRef';
 import type { ProcessedSignal, ProcessingError } from '../types/signal';
 import type { CameraCaptureState, MotionObservation } from '../types/measurements';
 import {
@@ -51,12 +52,12 @@ export const useSignalProcessor = () => {
     ratioOfRatios: 0
   });
 
-  const backpressureStateRef = useRef({
+  const backpressureStateRef = useLazyRef(() => ({
     pixelStride: 3,
     estimatedSampleRate: 0,
     activeSource: 'RG',
-    config: loadBackpressureConfig()
-  });
+    config: loadBackpressureConfig(),
+  }));
 
   // Hot-path callback: corre por cada frame SIN pasar por React.
   const realtimeCbRef = useRef<((s: ProcessedSignal) => void) | null>(null);
@@ -192,10 +193,10 @@ export const useSignalProcessor = () => {
           // Actualizar las caches de telemetría.
           if (rgbStats) rgbStatsRef.current = rgbStats;
           if (backpressureState) {
+            if (backpressureState.pixelStride !== backpressureStateRef.current.pixelStride) {
+              setCurrentStride(backpressureState.pixelStride);
+            }
             backpressureStateRef.current = backpressureState;
-            setCurrentStride((prev) =>
-              prev !== backpressureState.pixelStride ? backpressureState.pixelStride : prev
-            );
           }
 
           // 1) Hot path: callback síncrono (DSP, ringbuffers, refs en Index).
@@ -299,7 +300,7 @@ export const useSignalProcessor = () => {
         }, 250);
       }
     }
-  }, []);
+  }, [backpressureStateRef]);
 
   // Al desmontar el hook, liberar el Worker si existe.
   useEffect(() => () => {
@@ -444,9 +445,10 @@ export const useSignalProcessor = () => {
                 accelerationIncludingGravity:null,rotationRate:null,
               });
             }
+            const useAcoustic = isAcousticContextEnabled();
             for (const sample of batch.samples) {
               const acoustic=batch.acoustic && batch.acoustic.elapsedMs<=sample.elapsedMs?batch.acoustic:previousAcoustic;
-              const observed=mapNativeMotionSample(sample,offset,now,performance.timeOrigin,previous,isAcousticContextEnabled()?acoustic:undefined);
+              const observed=mapNativeMotionSample(sample,offset,now,performance.timeOrigin,previous,useAcoustic?acoustic:undefined);
               if (!observed) continue;
               previous=observed.timestampMs; lastFresh=now;
               sendMotion(observed);
@@ -558,14 +560,16 @@ export const useSignalProcessor = () => {
 
   const getBackpressureState = useCallback(() => {
     return backpressureStateRef.current;
-  }, []);
+  }, [backpressureStateRef]);
 
   const getBackpressureConfig = useCallback((): BackpressureConfig => {
     return backpressureStateRef.current.config;
-  }, []);
+  }, [backpressureStateRef]);
 
   const setCameraRuntimeHints = useCallback((diag: Record<string, unknown> | null | undefined) => {
     cameraHintsCacheRef.current = diag;
+    // Al inicializar se enviará una sola vez, después de start.
+    if (initializationState.current !== 'READY' || !isProcessingRef.current) return;
     workerRef.current?.postMessage({
       type: 'setCameraRuntimeHints',
       data: diag
@@ -601,7 +605,7 @@ export const useSignalProcessor = () => {
     });
     
     return nextCfg;
-  }, []);
+  }, [backpressureStateRef]);
 
   const setSignalCallback = useCallback((cb: ((s: ProcessedSignal) => void) | null) => {
     realtimeCbRef.current = cb;

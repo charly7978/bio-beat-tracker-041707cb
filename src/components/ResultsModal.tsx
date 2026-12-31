@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Heart, AlertTriangle, Activity, X, Shield, Clock, CheckCircle2, XCircle, Brain, Loader2, Siren } from 'lucide-react';
+import { Heart, AlertTriangle, Activity, X, Shield, Clock, CheckCircle2, Brain, Loader2, Siren } from 'lucide-react';
 import { PoincarePlot } from './PoincarePlot';
 import { healthRiskAnalyzer } from '@/lib/ml/riskAnalyzer';
 import { interpretMeasurement } from '@/lib/sanity/measurementInterpreter';
@@ -9,8 +9,9 @@ import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor
 
 interface MeasurementSummaryData {
   totalBeats: number;
-  arrhythmiaBeats: number;
-  normalPercent: number;
+  assessed: number;
+  flagged: number;
+  usefulMs: number;
 }
 
 interface VitalSignsState {
@@ -49,17 +50,18 @@ export function ResultsModal({
   onAnalyzeAI,
   integritySnapshot,
 }: ResultsModalProps) {
-  const { totalBeats, arrhythmiaBeats, normalPercent } = summary;
-  const normalBeats = totalBeats - arrhythmiaBeats;
-  const avgBpm = (vitalSigns.heartRate.value ?? 0) > 0 ? Math.round(vitalSigns.heartRate.value!) : '--';
-
-  const statusColor = normalPercent >= 95 ? 'emerald' : normalPercent >= 80 ? 'yellow' : 'red';
-  const statusText = normalPercent >= 95 ? 'RITMO NORMAL' : normalPercent >= 80 ? 'LEVE IRREGULARIDAD' : 'IRREGULARIDAD DETECTADA';
-  const StatusIcon = normalPercent >= 95 ? CheckCircle2 : normalPercent >= 80 ? AlertTriangle : XCircle;
+  const { totalBeats, assessed, flagged, usefulMs } = summary;
+  const unflagged = assessed - flagged;
+  const unflaggedPercent = assessed ? (unflagged / assessed) * 100 : null;
+  const lastBpm = vitalSigns.heartRate.status === 'VALID' && (vitalSigns.heartRate.value ?? 0) > 0
+    ? Math.round(vitalSigns.heartRate.value!) : '--';
+  const statusColor = !assessed ? 'yellow' : flagged ? 'red' : 'emerald';
+  const statusText = !assessed ? 'RITMO NO EVALUABLE' : flagged ? 'IRREGULARIDAD DETECTADA' : 'SIN ALERTAS EN LAS VENTANAS EVALUADAS';
+  const StatusIcon = !assessed ? Clock : flagged ? AlertTriangle : CheckCircle2;
 
   const riskAssessment = useMemo(() => {
     try {
-      if (vitalSigns.heartRate.value == null && vitalSigns.spo2.value == null && vitalSigns.bloodPressure.value == null) return null;
+      if (![vitalSigns.heartRate, vitalSigns.spo2, vitalSigns.bloodPressure, vitalSigns.respiration, vitalSigns.arrhythmia].some(m => m?.status === 'VALID')) return null;
       return healthRiskAnalyzer.analyze(vitalSigns as unknown as VitalSignsResult);
     } catch {
       return null;
@@ -155,8 +157,8 @@ export function ResultsModal({
           <div className="grid grid-cols-2 gap-2">
             <div className="bg-zinc-950/80 rounded-xl p-3 text-center border border-zinc-900/50">
               <Heart className="w-4 h-4 text-red-400 mx-auto mb-1" fill="currentColor" />
-              <div className="text-white text-2xl font-bold leading-none">{avgBpm}</div>
-              <div className="text-zinc-500 text-[9px] mt-1 font-medium">BPM PROMEDIO</div>
+              <div className="text-white text-2xl font-bold leading-none">{lastBpm}</div>
+              <div className="text-zinc-500 text-[9px] mt-1 font-medium">ÚLTIMO PULSO (LPM)</div>
             </div>
             <div className="bg-zinc-950/80 rounded-xl p-3 text-center border border-zinc-900/50">
               <Activity className="w-4 h-4 text-amber-300 mx-auto mb-1" />
@@ -195,29 +197,29 @@ export function ResultsModal({
               <span className="text-zinc-400 text-[10px] font-semibold tracking-wide">ANÁLISIS DE RITMO</span>
               <div className="flex items-center gap-1">
                 <Clock className="w-3 h-3 text-zinc-500" />
-                <span className="text-zinc-500 text-[9px]">60s</span>
+                <span className="text-zinc-500 text-[9px]">{(usefulMs / 1000).toFixed(1)} s útiles</span>
               </div>
             </div>
 
             <div className="mb-2">
               <div className="flex justify-between items-center mb-0.5">
-                <span className="text-emerald-400 text-[9px] font-medium">■ Normales</span>
-                <span className="text-white text-xs font-bold">{normalBeats}</span>
+                <span className="text-emerald-400 text-[9px] font-medium">■ Ventanas sin alerta</span>
+                <span className="text-white text-xs font-bold">{unflagged}</span>
               </div>
               <div className="w-full h-2 bg-zinc-900 rounded-full overflow-hidden">
                 <div className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 rounded-full transition-all duration-1000 ease-out"
-                  style={{ width: `${totalBeats > 0 ? (normalBeats / totalBeats) * 100 : 0}%` }} />
+                  style={{ width: `${unflaggedPercent ?? 0}%` }} />
               </div>
             </div>
 
             <div>
               <div className="flex justify-between items-center mb-0.5">
-                <span className="text-red-400 text-[9px] font-medium">■ Arrítmicos</span>
-                <span className="text-white text-xs font-bold">{arrhythmiaBeats}</span>
+                <span className="text-red-400 text-[9px] font-medium">■ Ventanas con alerta</span>
+                <span className="text-white text-xs font-bold">{flagged}</span>
               </div>
               <div className="w-full h-2 bg-zinc-900 rounded-full overflow-hidden">
-                <div className={`h-full rounded-full transition-all duration-1000 ease-out ${arrhythmiaBeats > 0 ? 'bg-gradient-to-r from-red-600 to-red-400' : 'bg-slate-700'}`}
-                  style={{ width: `${totalBeats > 0 ? (arrhythmiaBeats / totalBeats) * 100 : 100}%` }} />
+                <div className={`h-full rounded-full transition-all duration-1000 ease-out ${flagged > 0 ? 'bg-gradient-to-r from-red-600 to-red-400' : 'bg-slate-700'}`}
+                  style={{ width: `${assessed ? (flagged / assessed) * 100 : 0}%` }} />
               </div>
             </div>
           </div>
@@ -239,18 +241,18 @@ export function ResultsModal({
                   fill="none"
                   className={strokeClass}
                   strokeWidth="3"
-                  strokeDasharray={`${normalPercent}, 100`}
+                  strokeDasharray={`${unflaggedPercent ?? 0}, 100`}
                   strokeLinecap="round" />
               </svg>
               <div className="absolute inset-0 flex items-center justify-center">
                 <span className={`text-sm font-bold ${textClass}`}>
-                  {normalPercent}%
+                  {unflaggedPercent === null ? '—' : `${Number(unflaggedPercent.toFixed(1))}%`}
                 </span>
               </div>
             </div>
             <div>
-              <div className="text-white text-xs font-semibold">Ritmo Normal</div>
-              <div className="text-zinc-500 text-[9px]">{totalBeats} latidos analizados</div>
+              <div className="text-white text-xs font-semibold">Ventanas sin alerta</div>
+              <div className="text-zinc-500 text-[9px]">{assessed} ventanas evaluadas · {totalBeats} latidos detectados</div>
               <div className={`text-[10px] font-semibold mt-0.5 ${textClass}`}>
                 {statusText}
               </div>

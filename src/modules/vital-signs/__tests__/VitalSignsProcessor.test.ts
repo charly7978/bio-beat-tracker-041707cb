@@ -6,6 +6,23 @@ import { BloodPressureProcessor } from '../BloodPressureProcessor';
 
 describe('VitalSignsProcessor', () => {
   afterEach(() => vi.restoreAllMocks());
+  it('una ventana RR vencida no alimenta PA ni se declara ritmo válido por SQI alto', () => {
+    const estimate = vi.spyOn(BloodPressureProcessor.prototype, 'estimate');
+    const processor = new VitalSignsProcessor();
+    for (const lastPeakTime of [1000, 6001, null]) {
+      const result = processor.processSignal(1, 90, 72, {
+        intervals: [800, 830, 805], lastPeakTime, timestampNow: 6000,
+      }, 0.005);
+      expect(result.arrhythmia.status).not.toBe('VALID');
+      expect(result.bloodPressure.status).not.toBe('VALID');
+    }
+    expect(estimate).not.toHaveBeenCalled();
+    processor.processSignal(1, 90, 72, {
+      intervals: [800, 830, 805], lastPeakTime: 5900, timestampNow: 6000,
+    }, 0.005);
+    expect(estimate).toHaveBeenCalledTimes(1);
+  });
+
   it('does not mix a previous blue observation with a new red and green frame', () => {
     const calculate = vi.spyOn(SpO2Calculator.prototype, 'calculate').mockReturnValue(0);
     const processor = new VitalSignsProcessor();

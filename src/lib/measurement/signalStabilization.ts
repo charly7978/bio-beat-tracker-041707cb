@@ -1,23 +1,18 @@
+import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { clamp01 } from '@/utils/math';
 
 /**
- * ESTABILIZACIÓN POR CONVERGENCIA (criterio REAL, no por tiempo).
- *
- * Decide cuándo la medición es CONFIABLE para revelar la onda y los resultados.
- * NO usa un warm-up fijo (eso es un timer arbitrario que se siente simulado): usa
- * el criterio que usa un equipo médico real → esperar a que la LECTURA DE HR se
- * asiente (deje de moverse / converja) Y la calidad se sostenga. El tiempo lo dicta
- * la SEÑAL: limpia → converge en pocos segundos; pobre → nunca converge → no revela
- * basura. Robusto a arritmia: usa el BPM SUAVIZADO (la frecuencia media se asienta
- * aunque el ritmo sea irregular), no la regularidad RR.
+ * La convergencia inicial exige una ventana de frecuencia estable, calidad
+ * sostenida y al menos dos RR confirmados. El enganche de presentación y
+ * la validez instantánea son distintos. Ninguno acredita exactitud clínica.
  */
 
 export type StabilizationStage = 'SEARCHING' | 'STABILIZING' | 'READY';
 
 export interface StabilizationSample {
   hasContact: boolean;
-  /** BPM suavizado actual (0 si aún no hay estimación). */
+  /** BPM del detector (0 si aún no hay estimación). */
   bpm: number;
   /** SQI 0..100. */
   sqi: number;
@@ -28,7 +23,7 @@ export interface StabilizationSample {
   /** Movimiento (IMU + señal) 0..~2. */
   motionScore: number;
   /** Intervalos RR emitidos a partir de latidos detectados (sin repetición por frame). */
-  confirmedRrCount?: number;
+  confirmedRrCount: number;
   nowMs: number;
 }
 
@@ -45,6 +40,8 @@ export interface StabilizationState {
 
 export interface StabilizationResult {
   stage: StabilizationStage;
+  /** Calidad y BPM vigentes en este cuadro, incluso después del primer READY. */
+  qualified: boolean;
   /** 0..1 — refleja el PEOR criterio (eslabón débil): honesto, se estanca si algo no avanza. */
   progress: number;
   /** Latch: una vez estable, no se des-revela por un blip transitorio. */
@@ -69,11 +66,11 @@ export function updateStabilization(
   if (!Number.isFinite(s.nowMs) || s.nowMs < 0 ||
       (state.lastSampleMs !== null && s.nowMs <= state.lastSampleMs)) {
     return { stage: state.stabilized ? 'READY' : state.lastSampleMs === null ? 'SEARCHING' : 'STABILIZING',
-      progress: state.progress, stabilized: state.stabilized, reason: 'WAIT_FRESH_FRAME' };
+      qualified: false, progress: state.progress, stabilized: state.stabilized, reason: 'WAIT_FRESH_FRAME' };
   }
   const gap = state.lastSampleMs === null ? 0 : s.nowMs - state.lastSampleMs;
   state.lastSampleMs = s.nowMs;
-  const discontinuity = gap > 250;
+  const discontinuity = gap > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs;
   const dt = discontinuity ? 0 : Math.min(gap, 125);
   const frameUnits = dt * 30 / 1000;
   if (!s.hasContact || discontinuity) {
@@ -86,17 +83,34 @@ export function updateStabilization(
   if (!s.hasContact) {
     state.stabilized = false;
     state.progress = 0;
-    return { stage: 'SEARCHING', progress: 0, stabilized: false, reason: 'NO_CONTACT' };
+    return { stage: 'SEARCHING', qualified: false, progress: 0, stabilized: false, reason: 'NO_CONTACT' };
   }
 
-  const qualityOk = [s.sqi, s.perfusionIndex, s.periodicity, s.motionScore].every(Number.isFinite) &&
+  const qualityOk = Number.isFinite(s.sqi) && Number.isFinite(s.perfusionIndex) &&
+    Number.isFinite(s.periodicity) && Number.isFinite(s.motionScore) &&
     s.sqi >= C.MIN_SQI && s.perfusionIndex >= C.MIN_PI &&
     s.periodicity >= C.MIN_PERIODICITY && s.motionScore >= 0 && s.motionScore <= C.MAX_MOTION;
   const bpmOk = Number.isFinite(s.bpm) && s.bpm >= HR.MIN && s.bpm <= HR.MAX;
+  const dwellMs = C.QUALITY_DWELL_FRAMES * 1000 / 30;
+  state.qualityMs = qualityOk
+    ? Math.min(dwellMs, state.qualityMs + (state.lastQualityOk ? dt : 0))
+    : Math.max(0, state.qualityMs - 2 * dt);
+  state.lastQualityOk = qualityOk;
+  state.qualityStreak = state.qualityMs >= dwellMs ? C.QUALITY_DWELL_FRAMES : state.qualityMs * 30 / 1000;
+
+  const enoughRealBeats = Number.isInteger(s.confirmedRrCount) && s.confirmedRrCount >= 2;
+  const qualified = qualityOk && bpmOk && enoughRealBeats && state.qualityStreak >= C.QUALITY_DWELL_FRAMES;
+
+  // Tras la convergencia se sigue evaluando la calidad y la vigencia de los
+  // RR. La ventana de dispersión ya no interviene hasta la próxima adquisición.
+  if (state.stabilized && state.progress === 1) {
+    return { stage: 'READY', qualified, progress: 1, stabilized: true, reason: 'READY' };
+  }
+
   const lastAccepted = state.bpmTimes[state.bpmTimes.length - 1];
   // Un microcorte no borra la sesión. Una interrupción sostenida, en cambio,
   // no puede unir evidencia cardíaca anterior y posterior.
-  if (lastAccepted !== undefined && s.nowMs - lastAccepted > 250) {
+  if (lastAccepted !== undefined && s.nowMs - lastAccepted > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs) {
     state.bpmTimes.length = 0;
     state.bpmVals.length = 0;
   }
@@ -112,21 +126,14 @@ export function updateStabilization(
     state.bpmVals.splice(0, drop);
   }
 
-  const dwellMs = C.QUALITY_DWELL_FRAMES * 1000 / 30;
-  state.qualityMs = qualityOk
-    ? Math.min(dwellMs, state.qualityMs + (state.lastQualityOk ? dt : 0))
-    : Math.max(0, state.qualityMs - 2 * dt);
-  state.lastQualityOk = qualityOk;
-  state.qualityStreak = state.qualityMs >= dwellMs ? C.QUALITY_DWELL_FRAMES : state.qualityMs * 30 / 1000;
-
-  // 3) Cálculo del Índice de Estabilidad de Contacto (0..1)
+  // Cálculo del Índice de Estabilidad de Contacto (0..1)
   const sMotion = qualityOk ? clamp01(1 - s.motionScore / Math.max(0.01, C.MAX_MOTION)) : 0;
   const sSqi = qualityOk ? clamp01(s.sqi / 80) : 0;
   const sPi = qualityOk ? clamp01(s.perfusionIndex / 0.005) : 0;
   const sPeriodicity = qualityOk ? clamp01(s.periodicity / 0.75) : 0;
   const fStability = sMotion * (sSqi * 0.4 + sPi * 0.3 + sPeriodicity * 0.3);
 
-  // 4) Umbrales dinámicos adaptativos basados en fStability
+  // Umbrales dinámicos adaptativos basados en fStability
   let minWindowMs = C.MIN_WINDOW_MS;
   let minSamples = C.MIN_SAMPLES;
   let bpmSpreadMax = C.BPM_SPREAD_MAX;
@@ -144,7 +151,7 @@ export function updateStabilization(
     progressFall = C.PROGRESS_FALL * 2.0; // cae rápido si se pierde estabilidad
   }
 
-  // 5) Convergencia del BPM en la ventana (la lectura "dejó de moverse").
+  // Convergencia del BPM en la ventana (la lectura "dejó de moverse").
   const n = state.bpmVals.length;
   const span = n > 0 ? state.bpmTimes[n - 1]! - state.bpmTimes[0]! : 0;
   let bmin = Infinity;
@@ -155,14 +162,12 @@ export function updateStabilization(
     if (v > bmax) bmax = v;
   }
   const spread = n > 0 ? bmax - bmin : Infinity;
-  const enoughRealBeats = s.confirmedRrCount === undefined || s.confirmedRrCount >= 2;
   const converged =
-    n >= minSamples && span >= minWindowMs && spread <= bpmSpreadMax && enoughRealBeats;
-  const qualitySustained = state.qualityStreak >= C.QUALITY_DWELL_FRAMES;
+    n >= minSamples && span >= minWindowMs && spread <= bpmSpreadMax;
 
-  if (converged && qualitySustained && qualityOk && bpmOk) state.stabilized = true; // latch
+  if (converged && qualified) state.stabilized = true; // latch
 
-  // 6) Progreso = el PEOR de los criterios (eslabón débil) → honesto.
+  // Progreso = el PEOR de los criterios (eslabón débil) → honesto.
   let target: number;
   let reason: string;
   if (state.stabilized) {
@@ -174,7 +179,7 @@ export function updateStabilization(
     const pConv = n >= 4 ? clamp01(1 - (spread - bpmSpreadMax) / (bpmSpreadMax * 2)) : 0;
     const pQual = clamp01(state.qualityStreak / C.QUALITY_DWELL_FRAMES);
     target = Math.min(0.96, pSpan, pSamples, pConv, pQual, enoughRealBeats ? 1 : 0.75);
-    reason =
+    reason = !enoughRealBeats && target === 0.75 ? 'WAIT_BEATS' :
       pQual <= pConv && pQual <= pSpan && pQual <= pSamples
         ? 'WAIT_QUALITY'
         : pConv <= pSpan && pConv <= pSamples
@@ -188,8 +193,13 @@ export function updateStabilization(
       ? Math.min(target, state.progress + progressRise * frameUnits)
       : Math.max(target, state.progress - progressFall * frameUnits);
 
+  if (state.stabilized && state.progress === 1) {
+    state.bpmTimes.length = 0;
+    state.bpmVals.length = 0;
+  }
   return {
     stage: state.stabilized ? 'READY' : 'STABILIZING',
+    qualified,
     progress: state.progress,
     stabilized: state.stabilized,
     reason,

@@ -74,6 +74,13 @@ export const MAX_CAPTURE_TO_PRESENTATION_MS = 250;
 /** Latencia máxima plausible captura → callback cuando no hay presentationTime. */
 export const MAX_CAPTURE_TO_CALLBACK_MS = 1000;
 
+/** Vigencia para tomar decisiones ópticas. Un refresco de margen absorbe
+ * el desfase de composición respecto del reloj monótono de la página. */
+export function isFreshCapture(timestamp: number, nowMs: number): boolean {
+  const age = nowMs - timestamp;
+  return timestamp > 0 && age >= -16 && age <= MAX_CAPTURE_TO_PRESENTATION_MS;
+}
+
 function isClockValue(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }

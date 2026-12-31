@@ -1,4 +1,6 @@
 import { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
+import { CAPTURE_TIMING_DEFAULTS as timing } from '@/config/signalProcessing';
+import { useLazyRef } from "@/hooks/useLazyRef";
 import { createLogger } from "@/utils/logger";
 import { clamp } from "@/utils/math";
 import { Camera } from '@capacitor/camera';
@@ -15,10 +17,18 @@ import { estimateNativeMotionClock } from '@/lib/device/nativeMotionClock';
 
 const log = createLogger("CameraView");
 
+interface NativeFrame {
+  image: ImageData;
+  timestamp: number;
+  state: CameraCaptureState;
+  present: (image: ImageData) => HTMLCanvasElement;
+}
+
 export interface CameraViewHandle {
   getVideoElement: () => HTMLVideoElement | null;
+  recoverStalledStream?: (source: MediaProvider) => void;
   isNativeAcquisition?: () => boolean;
-  takeNativeFrame?: () => {image:ImageData;timestamp:number;state:CameraCaptureState}|null;
+  takeNativeFrame?: () => NativeFrame | null;
   getDiagnostics: () => Record<string, unknown>;
   getAcquisitionState: () => CameraCaptureState;
   /**
@@ -231,6 +241,8 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [cameraRestartToken, setCameraRestartToken] = useState(0);
+  const restartRef = useRef<((source: MediaProvider) => boolean) | null>(null);
+  const restartsRef = useRef<number[]>([]);
   // El efecto de ciclo de vida de la cámara solo debe reaccionar a isMonitoring
   // y al reinicio por pista caída; la identidad del callback puede cambiar en
   // cada render del padre sin desarmar el hardware en plena adquisición.
@@ -242,18 +254,18 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   const streamRef = useRef<MediaStream | null>(null);
   const nativeTokenRef=useRef<string|null>(null);
   const nativeLockRef=useRef(false);
-  const nativeFrameRef=useRef<{image:ImageData;timestamp:number;state:CameraCaptureState}|null>(null);
+  const nativeFrameRef = useRef<NativeFrame | null>(null);
   const nativeDiagnosticsRef=useRef<Record<string,unknown>>({});
   const nativeStateRef=useRef<CameraCaptureState>({revision:0,settling:false});
 
   const cameraGenerationRef = useRef(0);
-  const retiringRef = useRef<Promise<void>>(Promise.resolve());
-  const exposureRecoveryRef = useRef(new FingerExposureRecovery());
+  const retiringRef = useLazyRef(() => Promise.resolve());
+  const exposureRecoveryRef = useLazyRef(() => new FingerExposureRecovery());
 
   // Último resultado del profiling de co-ubicación lente↔flash (solo diagnóstico).
   const lastLensScanRef = useRef<LensScanResult | null>(null);
   // Qué aceptó realmente la cámara en cada fase y qué lente quedó elegida.
-  const ledgerRef = useRef(new ConstraintLedger());
+  const ledgerRef = useLazyRef(() => new ConstraintLedger());
   const lensSelectionRef = useRef<TorchLensSelection | null>(null);
   // Capacidades y flags de soporte no cambian mientras dure la pista: releerlos
   // en cada diagnóstico cruza al proceso de cámara sin aportar nada. Se refrescan
@@ -269,6 +281,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
   useImperativeHandle(ref, () => ({
     getVideoElement: () => videoRef.current,
+    recoverStalledStream: source => { restartRef.current?.(source); },
     isNativeAcquisition:()=>nativeTokenRef.current!==null,
     takeNativeFrame:()=>{const frame=nativeFrameRef.current;nativeFrameRef.current=null;return frame;},
     getAcquisitionState: () => nativeTokenRef.current ? nativeStateRef.current : exposureRecoveryRef.current.getAcquisitionState(),
@@ -350,13 +363,29 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       void exposureRecoveryRef.current.lockForFinger(track, (isCurrent, markChange) => lockConvergedTrack(track, isCurrent, markChange, { ledger: ledgerRef.current, phase: 'lock' }))
         .catch(error => log.warn('No se pudo fijar el ISP convergido', error));
     },
-  }), []);
+  }), [exposureRecoveryRef, ledgerRef]);
 
   useEffect(() => {
     const mountedVideo = videoRef.current;
     const generation = ++cameraGenerationRef.current;
     const abort = new AbortController();
     const ownsCamera = () => cameraGenerationRef.current === generation && !abort.signal.aborted;
+    let restarting = false;
+    let published: MediaStream | null = null;
+    // El bucle y Camera2 pueden observar el mismo bloqueo. Sólo el dueño
+    // de la fuente publicada puede reabrirla, una vez por generación.
+    const restart = (source: MediaProvider) => {
+      if (!ownsCamera() || !published || published !== source || streamRef.current !== source) return false;
+      if (restarting) return true;
+      const now = performance.now();
+      const recent = restartsRef.current.filter(t => now - t < timing.restartWindowMs);
+      if (recent.length >= timing.maxRestarts) return false;
+      restartsRef.current = [...recent, now];
+      restarting = true;
+      setCameraRestartToken(value => value + 1);
+      return true;
+    };
+    restartRef.current = restart;
     let detachTrackEnded: () => void = () => undefined;
     let attempted:readonly string[]=[];
     const publishOptical=(phase:OpticalLiveStatus['phase'],active:OpticalLiveStatus['active']=[],detail?:string)=>{
@@ -436,8 +465,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       return { active: false, verified: false };
     };
 
-    const waitForVideo = (video: HTMLVideoElement): Promise<boolean> => new Promise((resolve, reject) => {
+    const waitForVideo = (video: HTMLVideoElement, track: MediaStreamTrack): Promise<boolean> => new Promise((resolve, reject) => {
       const cleanup = () => {
+        track.removeEventListener?.('ended', onError);
         video.removeEventListener('loadeddata', onReady);
         video.removeEventListener('canplay', onReady);
         video.removeEventListener('error', onError);
@@ -450,12 +480,14 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       const onAbort = () => finish(false);
       const onError = () => { cleanup(); reject(new Error('No se pudo reproducir el stream de cámara')); };
       if (!ownsCamera()) { resolve(false); return; }
+      if (!track || track.readyState === 'ended') { reject(new Error('Pista de cámara no disponible')); return; }
+      track.addEventListener?.('ended', onError, { once: true });
       video.addEventListener('loadeddata', onReady);
       video.addEventListener('canplay', onReady);
       video.addEventListener('error', onError);
       abort.signal.addEventListener('abort', onAbort, { once: true });
-      try { void video.play().catch(() => log.debug('Video play() rejected (autoplay policy)')); }
-      catch { log.debug('Video play() unavailable'); }
+      try { void video.play().catch(onError); }
+      catch { onError(); return; }
       onReady();
     });
 
@@ -551,6 +583,13 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           const previewTrack=nativeStream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
           if(typeof previewTrack.requestFrame!=='function'){previewTrack.stop();throw new Error('Actualización de visor nativo no disponible');}
           streamRef.current=nativeStream;mountedVideo.srcObject=nativeStream;void mountedVideo.play().catch(()=>undefined);
+          // Publicar exactamente el cuadro que el bucle entrega al DSP. El
+          // visor y la máscara comparten este lienzo hasta la próxima entrega.
+          const present = (image: ImageData) => {
+            surfaceCtx.putImageData(image, 0, 0);
+            previewTrack.requestFrame();
+            return surface;
+          };
           let previous=0,lastTime=0,lastFresh=performance.now(),ready=false,settleUntil=performance.now()+250;
           let effectiveFps=0;
           const lensPulse=new LensPulseConsensus();
@@ -579,18 +618,18 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                   const settling=now<settleUntil;
                   const lensEvidence=lensPulse.ingest(frame.lensSamples??[],receivedNow,frame.revision,settling);
                   nativeStateRef.current={revision:frame.revision,settling,streamGeneration:generation,lensPulse:lensEvidence};
-                  nativeFrameRef.current={image,timestamp:Math.min(now,timestamp),state:nativeStateRef.current};
-                  surfaceCtx.putImageData(image,0,0);previewTrack.requestFrame();
+                  nativeFrameRef.current = { image, timestamp: Math.min(now, timestamp), state: nativeStateRef.current, present };
                   if(lastTime>0 && timestamp>lastTime){const fps=1000/(timestamp-lastTime);effectiveFps=effectiveFps>0?effectiveFps*.85+fps*.15:fps;}
                   previous=frame.sequence;lastTime=timestamp;lastFresh=now;
                   nativeDiagnosticsRef.current={active:true,source:'Camera2',cameraId:frame.cameraId,physicalId:frame.physicalId,clock:frame.clock,sequence:frame.sequence,auxiliary:frame.auxiliary,lensPulse:lensEvidence,lensSizes:frame.lensSamples?.map(({id,width,height})=>({id,width,height})),torchRequested:true,torchSupported:true,torchActive:frame.torchEvidence?.confirmed===true,torchApplyVerified:frame.torchEvidence?.confirmed===true,torchEvidence:frame.torchEvidence,fpsEffective:effectiveFps,resolution:{width:320,height:240}};
-                  if(!ready){ready=true;onStreamReadyRef.current?.(nativeStream);}
+                  if(!ready){ready=true;published=nativeStream;onStreamReadyRef.current?.(nativeStream);}
                 }
               }
-              if(now-lastFresh>1500)throw new Error('Camera2 no entrega cuadros recientes');
+              if(now-lastFresh>timing.stallNoticeMs)throw new Error('Camera2 no entrega cuadros recientes');
               window.setTimeout(()=>void poll(),20);
             }catch(error){
               if(!ownsCamera())return;
+              if (ready && restart(nativeStream)) return;
               publishOptical('error',[],String(error));
               void stopCamera();
               window.dispatchEvent(new CustomEvent('camera-error',{detail:{type:'unknown',message:String(error)}}));
@@ -636,7 +675,8 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         const video = mountedVideo;
         if (!video) { void stopCamera(); return; }
         video.srcObject = stream;
-        if (!await waitForVideo(video) || !ownsCamera()) return;
+        const track = stream.getVideoTracks()[0];
+        if (!await waitForVideo(video, track) || !ownsCamera()) return;
 
         // Publicar el stream apenas el primer cuadro es reproducible. La
         // negociación de FPS, foco y flash continúa detrás de escena; esperar
@@ -645,9 +685,8 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         // vídeo ya estuviera disponible. El estado de adquisición informa al
         // procesador cuándo terminan los controles, así que no se adelanta
         // ninguna validación fisiológica.
+        published = stream;
         onStreamReadyRef.current?.(stream);
-
-        const track = stream.getVideoTracks()[0];
         if (track) {
           const trackWithEvents = track as MediaStreamTrack & {
             addEventListener?: (type: string, listener: EventListener) => void;
@@ -656,7 +695,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           const onTrackEnded: EventListener = () => {
             if (!ownsCamera()) return;
             log.warn('La pista de cámara terminó durante la medición; reintentando adquisición');
-            setCameraRestartToken(value => value + 1);
+            if (!restart(stream)) {
+              window.dispatchEvent(new CustomEvent('camera-error', { detail: { type: 'not_readable' } }));
+            }
           };
           if (typeof trackWithEvents.addEventListener === 'function') {
             trackWithEvents.addEventListener('ended', onTrackEnded);
@@ -714,7 +755,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     };
 
     if (isMonitoring) void startCamera();
-    else {publishOptical('idle');void stopCamera();}
+    else {restartsRef.current = [];publishOptical('idle');void stopCamera();}
     const releaseCamera = () => {
       detachTrackEnded();
       if (cameraGenerationRef.current === generation) {
@@ -723,10 +764,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       }
     };
     return () => {
+      restartRef.current = null;
       abort.abort();
       releaseCamera();
     };
-  }, [isMonitoring, cameraRestartToken]);
+  }, [isMonitoring, cameraRestartToken, exposureRecoveryRef, ledgerRef, retiringRef]);
 
   return (
     <>

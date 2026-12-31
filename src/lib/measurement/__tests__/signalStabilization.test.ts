@@ -20,6 +20,7 @@ function feed(
 function base(i: number, over: Partial<StabilizationSample>): StabilizationSample {
   return {
     hasContact: true,
+    confirmedRrCount: 2,
     bpm: 70,
     sqi: 55,
     perfusionIndex: 0.003,
@@ -46,6 +47,9 @@ describe('signalStabilization (convergencia, no timer)', () => {
     expect(r.stabilized).toBe(true);
     expect(r.stage).toBe('READY');
     expect(r.progress).toBeGreaterThan(0.99);
+    expect(st.bpmTimes).toHaveLength(0);
+    expect(r.qualified).toBe(true);
+    expect(updateStabilization(st, base(141, { motionScore: 1 })).qualified).toBe(false);
   });
 
   it('BPM que DERIVA (no converge) → nunca estabiliza, progreso estancado', () => {

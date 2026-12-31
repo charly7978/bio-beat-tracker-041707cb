@@ -57,7 +57,6 @@ const COPILOT_LABELS: Record<CopilotCondition, string> = {
 };
 
 export interface PPGSignalMeterProps {
-  value: number;
   quality: number;
   isFingerDetected: boolean;
   onStartMeasurement: () => void;
@@ -133,7 +132,6 @@ function getSafeAreaBottom(): number {
 }
 
 const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProps>(({
-  value,
   quality,
   isFingerDetected,
   onStartMeasurement,
@@ -187,7 +185,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const propsRef = useRef({
-    value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
+    quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
     arrhythmiaCount, preserveResults, isPeak, bpm, spo2, respirationRate, respirationStatus, rrIntervals,
     rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
     contactState, acquisitionStatus, diagnostics, getPreviewVideo,
@@ -360,7 +358,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
   useEffect(() => {
     propsRef.current = {
-      value, quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
+      quality, isFingerDetected, isMonitoring, arrhythmiaStatus,
       arrhythmiaCount, preserveResults, isPeak, bpm, spo2, respirationRate, respirationStatus, rrIntervals,
       rawArrhythmiaData, elapsedTime, perfusionIndex, pressure, bpStatus,
       contactState, acquisitionStatus, diagnostics, getPreviewVideo,
@@ -420,7 +418,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       displayDiaRef.current = 0;
     }
   }, [
-    value, quality, isFingerDetected, arrhythmiaStatus, preserveResults,
+    quality, isFingerDetected, arrhythmiaStatus, preserveResults,
     isPeak, bpm, spo2, respirationRate, respirationStatus, rrIntervals, rawArrhythmiaData, elapsedTime,
     perfusionIndex, pressure, bpStatus, arrhythmiaCount, isMonitoring,
     contactState, acquisitionStatus, diagnostics, getPreviewVideo,
@@ -696,7 +694,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             opticalSignalVerified: livePlacement.opticalSignalVerified === true && previewPlacementAge <= 250,
             placementCorrection: livePlacement.placementCorrection,
             acquisitionStage: livePlacement.acquisitionStage ?? p.diagnostics?.acquisitionStage,
-            acquisitionProgress: livePlacement.acquisitionProgress ?? p.diagnostics?.acquisitionProgress,
+            acquisitionProgress: livePlacement.acquisitionProgress,
             previewOptics: livePlacement.previewOptics,
           }
         : previewPlacement && p.isMonitoring && previewPlacementAge > 250
@@ -716,7 +714,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const renderState: PpgRenderState = {
         layout: layoutRef.current,
         props: {
-          value: p.value, quality: p.quality, isFingerDetected: liveFingerOn,
+          quality: p.quality, isFingerDetected: liveFingerOn,
           isMonitoring: p.isMonitoring, isPeak: p.isPeak ?? false, preserveResults: p.preserveResults,
           bpm: p.bpm, spo2: p.spo2 ?? 0, respirationRate: fingerOn || preserve ? p.respirationRate : 0, respirationStatus: p.respirationStatus, rrIntervals: p.rrIntervals ?? [],
           elapsedTime: p.elapsedTime ?? 0, perfusionIndex: p.perfusionIndex ?? 0,

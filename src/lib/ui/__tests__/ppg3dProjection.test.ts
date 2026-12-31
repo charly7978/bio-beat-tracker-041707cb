@@ -467,11 +467,13 @@ describe('visor de captura frontal', () => {
       expect(scene.geo.quad.nearRight.x - scene.geo.quad.nearLeft.x).toBeGreaterThan(160);
       const text = recordingContext();
       drawPreviewWellText(text.ctx, scene);
-      expect(text.texts.length).toBeGreaterThanOrEqual(2);
-      expect(text.texts[0].text).toBe('Apoyá el dedo');
+      expect(text.texts.map(t => t.text)).toEqual(['Apoyá el dedo', 'Al centro, sin apretar.']);
     });
 
-    it('mantiene la diana fija aunque la ROI adaptativa siga al dedo', () => {
+    it.each([
+      { pulsatility: 0.5, phase: 'SETTLING', correction: { u: 0, v: 0 } },
+      { pulsatility: 0.1, phase: 'ALIGN', correction: { u: -0.22, v: 0.32 } },
+    ])('mantiene la diana fija y respeta la pulsatilidad del contacto ($phase)', ({ pulsatility, phase, correction }) => {
       const state = monitoringState();
       state.props.diagnostics = {
         acquisitionStage: 'STABILIZING',
@@ -481,7 +483,7 @@ describe('visor de captura frontal', () => {
         roi: { x: 720, y: 180, width: 180, height: 180 },
         placementEvidence: {
           pressure: 'IDEAL', pressureScore: 0.5, seal: 0.7, alignment: 0.4,
-          placement: 'EDGE', readiness: 'ALIGNING', pulsatility: 0.5,
+          placement: 'EDGE', readiness: 'ALIGNING', pulsatility,
           centroid: { x: 0.72, y: 0.18 }, offset: { x: -0.22, y: 0.32 },
           guidance: { action: 'REPOSITION' }, etiology: { cause: 'MISALIGNED' },
         },
@@ -489,8 +491,8 @@ describe('visor de captura frontal', () => {
       const scene = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.78 });
       expect(scene.view.target).toEqual({ u: 0.5, v: 0.5 });
       expect(scene.view.ghost).toEqual({ u: 0.72, v: 0.18 });
-      expect(scene.view.correction).toEqual({ u: -0.22, v: 0.32 });
-      expect(scene.view.phase).toBe('ALIGN');
+      expect(scene.view.correction).toEqual(correction);
+      expect(scene.view.phase).toBe(phase);
     });
 
     it('muestra la espera de cámara antes de recibir vídeo, salvo si la fila de estado ya es visible', () => {

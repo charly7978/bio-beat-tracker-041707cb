@@ -9,7 +9,6 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import {
   setActiveProfile as setAuditProfile,
 } from '@/lib/sanity/sanityAuditLog';
-import type { CameraViewHandle } from '@/components/CameraView';
 import type { ValidationFrame } from '@/lib/acquisition/MeasurementWindowValidator';
 import type { IntegritySnapshot } from '@/lib/sanity/integritySentinel';
 import { healthBridge } from '@/lib/capacitor/healthBridge';
@@ -17,7 +16,6 @@ import { MeasurementCopilot, copilotSessionComplete, type CopilotSnapshot } from
 import { MEASUREMENT_COPILOT } from '@/config/signalProcessing';
 
 interface UseMeasurementSessionInput {
-  cameraRef: React.RefObject<CameraViewHandle>;
   startFrameLoop: () => void;
   stopFrameLoop: () => void;
   startProcessing: () => void;
@@ -27,7 +25,6 @@ interface UseMeasurementSessionInput {
   forceCalibrationCompletion: () => void;
   resetVitalSigns: () => VitalSignsResult | null;
   fullResetVitalSigns: () => void;
-  resetHeartBeat: () => void;
   saveMeasurement: (data: {
     vitalSigns: VitalSignsResult;
     signalQuality: number;
@@ -39,56 +36,39 @@ interface UseMeasurementSessionInput {
     };
     integritySnapshot?: IntegritySnapshot;
   }) => Promise<boolean>;
-  setCameraRuntimeHints: (diag: Record<string, unknown> | null | undefined) => void;
   syncCameraHints: () => void;
-  resetFingerContactSession: () => void;
   resetSessionRefs: () => void;
-  setShowResults: (v: boolean) => void;
-  setMeasurementSummary: (v: { totalBeats: number; arrhythmiaBeats: number; normalPercent: number } | null) => void;
-  setHeartbeatSignal: (v: number) => void;
-  setBeatMarker: (v: number) => void;
-  setRRIntervals: (v: number[]) => void;
   setVitalSigns: (v: VitalSignsResult | ((prev: VitalSignsResult) => VitalSignsResult)) => void;
   vitalSignsRef: React.MutableRefObject<VitalSignsResult>;
   totalBeatsRef: React.MutableRefObject<number>;
-  arrhythmiaBeatsRef: React.MutableRefObject<number>;
+  rhythmWindowsRef: React.MutableRefObject<{ assessed: number; flagged: number }>;
   motionArtifactFramesRef: React.MutableRefObject<number>;
   saturationFramesRef: React.MutableRefObject<number>;
   underexposedFramesRef: React.MutableRefObject<number>;
   artifactCheckFramesRef: React.MutableRefObject<number>;
-  lastArrhythmiaData: React.MutableRefObject<{ timestamp: number; rmssd: number; rrVariation: number } | null>;
   isMonitoringRef: React.MutableRefObject<boolean>;
   lastSignal: import('@/types/signal').ProcessedSignal | null;
   sanityProfileId: string;
-  getBackpressureConfig: () => import('@/lib/perf/backpressureConfig').BackpressureConfig;
   setHeartBeatRuntimeHints: (hints: import('@/lib/device/cameraDeviceProfile').CameraRuntimeHints) => void;
   getIntegritySnapshot?: () => IntegritySnapshot;
 }
 
 export function useMeasurementSession({
-  cameraRef: _cameraRef,
   startFrameLoop, stopFrameLoop,
   startProcessing, stopProcessing, isLocalLabCapture,
   startCalibration, forceCalibrationCompletion,
   resetVitalSigns, fullResetVitalSigns,
-  resetHeartBeat,
   saveMeasurement,
-  setCameraRuntimeHints: _setCameraRuntimeHints,
   syncCameraHints,
-  resetFingerContactSession,
   resetSessionRefs,
-  setShowResults: _setShowResults, setMeasurementSummary: _setMeasurementSummary,
-  setHeartbeatSignal, setBeatMarker, setRRIntervals,
   setVitalSigns,
   vitalSignsRef,
-  totalBeatsRef, arrhythmiaBeatsRef,
+  totalBeatsRef, rhythmWindowsRef,
   motionArtifactFramesRef, saturationFramesRef,
   underexposedFramesRef, artifactCheckFramesRef,
-  lastArrhythmiaData,
   isMonitoringRef,
   lastSignal,
   sanityProfileId,
-  getBackpressureConfig: _getBackpressureConfig,
   setHeartBeatRuntimeHints,
   getIntegritySnapshot,
 }: UseMeasurementSessionInput) {
@@ -99,11 +79,12 @@ export function useMeasurementSession({
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
-  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
   const [measurementSummary, setLocalMeasurementSummary] = useState<{
     totalBeats: number;
-    arrhythmiaBeats: number;
-    normalPercent: number;
+    assessed: number;
+    flagged: number;
+    usefulMs: number;
   } | null>(null);
   const [showResults, setLocalShowResults] = useState(false);
   const [validationVerdict, setValidationVerdict] = useState<import('@/lib/acquisition/MeasurementWindowValidator').ValidationVerdict | null>(null);
@@ -115,10 +96,10 @@ export function useMeasurementSession({
   const monitoringStartedAtRef = useRef<number>(0);
   const copilotRef = useRef<MeasurementCopilot | null>(null);
   if (!copilotRef.current) copilotRef.current = new MeasurementCopilot();
-  const monitoringActiveRef = useRef(false);
   const finalizeRef = useRef<(() => Promise<void>) | null>(null);
   const [copilotSnapshot, setCopilotSnapshot] = useState<CopilotSnapshot | null>(null);
   const [copilotFresh, setCopilotFresh] = useState(false);
+  const reachedReadyRef = useRef(false);
   const lastCopilotFrameAtRef = useRef<number | null>(null);
   const publishCopilot = useCallback(() => {
     const s = copilotRef.current!.snapshot;
@@ -129,17 +110,18 @@ export function useMeasurementSession({
     setCopilotFresh(frameAt !== null && performance.now() - frameAt <= MEASUREMENT_COPILOT.maxStepMs);
   }, []);
 
-  const observeCopilotSignal = useCallback((signal: import('@/types/signal').ProcessedSignal) => {
-    if (!monitoringActiveRef.current || isLocalLabCapture?.() ||
+  const observeCopilotSignal = useCallback((signal: import('@/types/signal').ProcessedSignal, ready: boolean) => {
+    if (!isMonitoringRef.current || isLocalLabCapture?.() ||
         !Number.isFinite(signal.timestamp) || performance.now() - signal.timestamp > MEASUREMENT_COPILOT.maxStepMs ||
         signal.timestamp > performance.now() + MEASUREMENT_COPILOT.maxStepMs) return;
-    copilotRef.current!.observe(signal);
+    if (ready) reachedReadyRef.current = true;
+    copilotRef.current!.observe(signal, ready);
     lastCopilotFrameAtRef.current = signal.timestamp;
     if (copilotSessionComplete(copilotRef.current!.snapshot.usefulMs)) {
       publishCopilot();
       void finalizeRef.current?.().catch(error => logWarn('useMeasurementSession', 'Measurement finalization failed', error));
     }
-  }, [isLocalLabCapture, publishCopilot]);
+  }, [isLocalLabCapture, publishCopilot, isMonitoringRef]);
 
   // Fullscreen
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -157,30 +139,36 @@ export function useMeasurementSession({
     };
   }, []);
 
-  // Wake lock
-  const requestWakeLock = useCallback(async () => {
-    if ('wakeLock' in navigator && navigator.wakeLock) {
-      try {
-        wakeLockRef.current = await navigator.wakeLock.request('screen');
-      } catch {
-        logWarn('useMeasurementSession', 'WakeLock request failed');
-      }
-    }
-  }, []);
-
+  // Una solicitud por sesión visible. Si el permiso llega tarde, liberar
+  // ese bloqueo sin tocar el que pueda pertenecer a otra medición.
   const releaseWakeLock = useCallback(() => {
-    if (wakeLockRef.current) {
-      wakeLockRef.current.release();
-      wakeLockRef.current = null;
-    }
+    const lock = wakeLockRef.current;
+    wakeLockRef.current = null;
+    if (lock && !lock.released) void lock.release().catch(() => undefined);
   }, []);
 
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && isMonitoring) {
-        requestWakeLock();
+    if (!isMonitoring) return;
+    let disposed = false;
+    let pending = false;
+    const requestWakeLock = async () => {
+      if (disposed || pending || !isMonitoringRef.current || !navigator.wakeLock ||
+          (wakeLockRef.current && !wakeLockRef.current.released)) return;
+      pending = true;
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (disposed || !isMonitoringRef.current) await lock.release();
+        else wakeLockRef.current = lock;
+      } catch {
+        logWarn('useMeasurementSession', 'WakeLock request failed');
+      } finally {
+        pending = false;
       }
     };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void requestWakeLock();
+    };
+    void requestWakeLock();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const preventScroll = (e: Event) => {
@@ -191,28 +179,17 @@ export function useMeasurementSession({
       e.preventDefault();
     };
 
-    if (isMonitoring) {
-      document.body.addEventListener('touchmove', preventScroll, { passive: false });
-      document.body.addEventListener('scroll', preventScroll, { passive: false });
-    }
+    document.body.addEventListener('touchmove', preventScroll, { passive: false });
+    document.body.addEventListener('scroll', preventScroll, { passive: false });
 
     return () => {
+      disposed = true;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.body.removeEventListener('touchmove', preventScroll);
       document.body.removeEventListener('scroll', preventScroll);
       releaseWakeLock();
     };
-  }, [isMonitoring, requestWakeLock, releaseWakeLock]);
-
-  useEffect(() => {
-    if (isMonitoring) {
-      if (isMonitoring && monitoringStartedAtRef.current === 0) {
-        monitoringStartedAtRef.current = performance.now();
-      }
-    } else {
-      monitoringStartedAtRef.current = 0;
-    }
-  }, [isMonitoring]);
+  }, [isMonitoring, isMonitoringRef, releaseWakeLock]);
 
   // Fullscreen
   const enterFullScreen = useCallback(async () => {
@@ -235,15 +212,16 @@ export function useMeasurementSession({
     }
   }, [isFullscreen]);
 
-
-
   const finalizingRef = useRef(false);
+  const sessionId = useRef(0);
 
   // === INICIO DE MONITOREO ===
   const startMonitoring = useCallback(() => {
-    if (isMonitoring || monitoringActiveRef.current) return;
+    if (isMonitoring || isMonitoringRef.current) return;
+    sessionId.current++;
+    reachedReadyRef.current = false;
     finalizingRef.current = false;
-    monitoringActiveRef.current = true;
+    isMonitoringRef.current = true;
     monitoringStartedAtRef.current = performance.now();
     copilotRef.current!.reset();
     lastCopilotFrameAtRef.current = null;
@@ -257,14 +235,10 @@ export function useMeasurementSession({
     setValidationVerdict(null);
     validationBufferRef.current = [];
     setElapsedTime(0);
-    totalBeatsRef.current = 0;
-    arrhythmiaBeatsRef.current = 0;
-    // arrhythmia se resetea desde VitalSignsProcessor; no hay propiedad plana
 
     startProcessing();
     setIsCameraOn(true);
     setIsMonitoring(true);
-    requestWakeLock();
 
     if (measurementTimerRef.current) {
       clearInterval(measurementTimerRef.current);
@@ -277,48 +251,49 @@ export function useMeasurementSession({
     setAuditProfile(sanityProfileId);
 
     startCalibration();
-    resetFingerContactSession();
+    resetSessionRefs();
     setHeartBeatRuntimeHints(inferCameraRuntimeHints());
-  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, requestWakeLock, sanityProfileId, setHeartBeatRuntimeHints, totalBeatsRef, arrhythmiaBeatsRef, resetFingerContactSession, publishCopilot, isLocalLabCapture]);
+  }, [isMonitoring, enterFullScreen, startProcessing, startCalibration, sanityProfileId, setHeartBeatRuntimeHints, isMonitoringRef, resetSessionRefs, publishCopilot, isLocalLabCapture]);
 
   // === CUANDO LA CÁMARA ESTÁ LISTA ===
   const handleStreamReady = useCallback((stream: MediaStream) => {
-    if (!monitoringActiveRef.current) {
+    if (!isMonitoringRef.current) {
       stream.getTracks().forEach(track => track.stop());
       return;
     }
-    setCameraStream(stream);
+    cameraStreamRef.current = stream;
     syncCameraHints();
     // El propio bucle espera readyState. No dejar listeners canplay vivos
     // después de terminar o reiniciar la sesión.
     startFrameLoop();
-  }, [startFrameLoop, syncCameraHints]);
+  }, [startFrameLoop, syncCameraHints, isMonitoringRef]);
+
+  const stopCapture = useCallback(() => {
+    isMonitoringRef.current = false;
+    stopFrameLoop();
+    if (measurementTimerRef.current !== null) {
+      clearInterval(measurementTimerRef.current);
+      measurementTimerRef.current = null;
+    }
+    stopProcessing();
+    setIsCameraOn(false);
+    cameraStreamRef.current?.getTracks().forEach(track => track.stop());
+    cameraStreamRef.current = null;
+    releaseWakeLock();
+  }, [isMonitoringRef, stopFrameLoop, stopProcessing, releaseWakeLock]);
 
   // === FINALIZAR MEDICIÓN ===
   const finalizeMeasurement = useCallback(async () => {
-    if (!isMonitoring || finalizingRef.current) return;
+    if (!isMonitoring || !isMonitoringRef.current || finalizingRef.current) return;
     finalizingRef.current = true;
-    monitoringActiveRef.current = false;
+    const id = sessionId.current;
 
     try {
       const localTrial = isLocalLabCapture?.() === true;
       playCompletionSound();
       void triggerSessionEndHaptic();
 
-      stopFrameLoop();
-      if (measurementTimerRef.current) {
-        clearInterval(measurementTimerRef.current);
-        measurementTimerRef.current = null;
-      }
-
-      stopProcessing();
-      setIsCameraOn(false);
-
-      if (cameraStream) {
-        cameraStream.getTracks().forEach(track => track.stop());
-        setCameraStream(null);
-      }
-      releaseWakeLock();
+      stopCapture();
 
       if (vitalSignsRef.current.isCalibrating) {
         forceCalibrationCompletion();
@@ -326,7 +301,13 @@ export function useMeasurementSession({
 
       const savedResults = resetVitalSigns();
 
-      const dataToSave = savedResults ?? vitalSignsRef.current;
+      const result = savedResults ?? vitalSignsRef.current;
+      // Un cierre manual antes de la convergencia conserva el intento para
+      // auditoría, sin convertir el pulso provisional en una lectura válida.
+      const dataToSave = !reachedReadyRef.current && result.heartRate.status === 'VALID'
+        ? { ...result, heartRate: { ...result.heartRate, status: 'WARMUP' as const,
+            reason: 'La señal no llegó a estabilizarse.' } }
+        : result;
       const sqForSave = Math.round(
         dataToSave.signalQuality ?? lastSignalRef.current?.quality ?? 0,
       );
@@ -364,10 +345,8 @@ export function useMeasurementSession({
         }
       }
 
-
+      if (sessionId.current !== id) return;
       setIsMonitoring(false);
-      isMonitoringRef.current = false;
-      releaseWakeLock();
 
       if (localTrial) {
         fullResetVitalSigns();
@@ -377,65 +356,50 @@ export function useMeasurementSession({
         return;
       }
 
-      if (savedResults) setVitalSigns(savedResults);
+      setVitalSigns(dataToSave);
       setLocalShowResults(true);
 
-      const total = totalBeatsRef.current;
-      const arrBeats = arrhythmiaBeatsRef.current;
       setLocalMeasurementSummary({
-        totalBeats: total,
-        arrhythmiaBeats: arrBeats,
-        normalPercent: total > 0 ? Math.round(((total - arrBeats) / total) * 100) : 100,
+        totalBeats: totalBeatsRef.current,
+        assessed: rhythmWindowsRef.current.assessed,
+        flagged: rhythmWindowsRef.current.flagged,
+        usefulMs: copilotRef.current!.snapshot.usefulMs,
       });
 
       setElapsedTime(0);
     } catch (error) {
+      if (sessionId.current !== id) return;
       finalizingRef.current = false;
+      if (!isMonitoringRef.current) setIsMonitoring(false);
       throw error;
     }
-  }, [isMonitoring, cameraStream, stopFrameLoop, stopProcessing, isLocalLabCapture, forceCalibrationCompletion, resetVitalSigns, fullResetVitalSigns, saveMeasurement, vitalSignsRef, releaseWakeLock, isMonitoringRef, totalBeatsRef, arrhythmiaBeatsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns, getIntegritySnapshot]);
+  }, [isMonitoring, stopCapture, isLocalLabCapture, forceCalibrationCompletion, resetVitalSigns, fullResetVitalSigns, saveMeasurement, vitalSignsRef, isMonitoringRef, totalBeatsRef, rhythmWindowsRef, motionArtifactFramesRef, saturationFramesRef, underexposedFramesRef, artifactCheckFramesRef, setVitalSigns, getIntegritySnapshot]);
 
   finalizeRef.current = finalizeMeasurement;
 
   // === RESET COMPLETO ===
   const handleReset = useCallback(() => {
-    monitoringActiveRef.current = false;
+    sessionId.current++;
+    stopCapture();
     copilotRef.current!.reset();
     lastCopilotFrameAtRef.current = null;
     setCopilotSnapshot(null);
     setCopilotFresh(false);
-    stopFrameLoop();
-    if (measurementTimerRef.current) {
-      clearInterval(measurementTimerRef.current);
-      measurementTimerRef.current = null;
-    }
-
-    stopProcessing();
     fullResetVitalSigns();
-    resetHeartBeat();
-
-    setIsCameraOn(false);
-
-    if (cameraStream) {
-      cameraStream.getTracks().forEach(track => track.stop());
-      setCameraStream(null);
-    }
-
     setIsMonitoring(false);
-    isMonitoringRef.current = false;
     setLocalShowResults(false);
     setLocalMeasurementSummary(null);
     setValidationVerdict(null);
     validationBufferRef.current = [];
     setElapsedTime(0);
-    setVitalSigns(createDefaultVitalSignsResult());
-
     resetSessionRefs();
-    setHeartbeatSignal(0);
-    setBeatMarker(0);
-    setRRIntervals([]);
-    lastArrhythmiaData.current = null;
-  }, [cameraStream, stopFrameLoop, stopProcessing, fullResetVitalSigns, resetHeartBeat, resetSessionRefs, isMonitoringRef, setHeartbeatSignal, setBeatMarker, setRRIntervals, lastArrhythmiaData, setVitalSigns]);
+  }, [stopCapture, fullResetVitalSigns, resetSessionRefs]);
+
+  const abortCameraStartup = useCallback(() => {
+    // Un error al abrir no deja el Worker, el IMU y el reloj esperando.
+    // Con un stream previo se conserva la medición parcial para su cierre.
+    if (isMonitoringRef.current && !cameraStreamRef.current) handleReset();
+  }, [handleReset, isMonitoringRef]);
 
   // La captura de laboratorio conserva su límite previo; la medición usa tiempo útil.
   useEffect(() => {
@@ -447,25 +411,13 @@ export function useMeasurementSession({
   }, [elapsedTime, isMonitoring, finalizeMeasurement, isLocalLabCapture]);
 
   useEffect(() => () => {
-    monitoringActiveRef.current = false;
-    if (measurementTimerRef.current) clearInterval(measurementTimerRef.current);
-  }, []);
-
-  // Sincronizar isMonitoringRef
-  useEffect(() => {
-    isMonitoringRef.current = isMonitoring;
-  }, [isMonitoring, isMonitoringRef]);
+    isMonitoringRef.current = false;
+    if (measurementTimerRef.current !== null) clearInterval(measurementTimerRef.current);
+  }, [isMonitoringRef]);
 
   return {
     copilotSnapshot, copilotFresh, observeCopilotSignal,
-    isMonitoring,
-    setIsMonitoring,
-    isCameraOn,
-    setIsCameraOn,
-    elapsedTime,
-    setElapsedTime,
-    cameraStream,
-    setCameraStream,
+    isMonitoring, isCameraOn, elapsedTime, abortCameraStartup,
     measurementSummary,
     showResults,
     isFullscreen,

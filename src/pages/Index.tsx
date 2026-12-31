@@ -6,6 +6,8 @@ import { useHeartBeatProcessor } from "@/hooks/useHeartBeatProcessor";
 import { useVitalSignsProcessor } from "@/hooks/useVitalSignsProcessor";
 import { useSaveMeasurement } from "@/hooks/useSaveMeasurement";
 import { useHealthAnalysis } from "@/hooks/useHealthAnalysis";
+import { useLazyRef } from "@/hooks/useLazyRef";
+import type { StabilizationStage } from "@/lib/measurement/signalStabilization";
 import { useFrameLoop } from "@/hooks/useFrameLoop";
 import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
@@ -27,8 +29,7 @@ import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
 import { getMonotonicNow } from "@/utils/time";
-import { contactSessionExpired } from "@/lib/measurement/contactSessionPolicy";
-import { VITAL_THRESHOLDS } from "@/config/vitalThresholds";
+import { FingerExposureDwell } from "@/lib/device/exposureRecovery";
 
 // Code-splitting: modales y paneles pesados se cargan bajo demanda para
 // reducir el parse/execución del chunk inicial en dispositivos gama media.
@@ -77,7 +78,6 @@ const Index = () => {
     listenToAcquisitionLab,
     lastSignal, 
     processFrame, 
-    isProcessing: _isProcessing, 
     getRGBStats,
     getBackpressureState,
     getBackpressureConfig,
@@ -126,7 +126,7 @@ const Index = () => {
     [listenToAcquisitionLab, recordLabEvent, acknowledgeStop]);
 
   // Camera hints (shared)
-  const cameraHintsRef = useRef(inferCameraRuntimeHints());
+  const cameraHintsRef = useLazyRef(inferCameraRuntimeHints);
   // `getDiagnostics()` sondea settings/capabilities y construye el ledger: hacerlo
   // en cada snapshot de UI (~10 Hz) competía con la cámara y el Worker. Se cachea
   // ~0,5 s; el estado de adquisición sigue refrescándose con cada señal.
@@ -134,31 +134,35 @@ const Index = () => {
   const syncCameraHints = useCallback(() => {
     const d = cameraRef.current?.getDiagnostics?.() as Record<string, unknown> | undefined;
     if (!d?.active) return;
+    cameraDiagCacheRef.current = { at: getMonotonicNow(), value: d };
     cameraHintsRef.current = inferCameraRuntimeHints(d);
     setCameraRuntimeHints(d);
     setHeartBeatRuntimeHints(cameraHintsRef.current);
-  }, [setCameraRuntimeHints, setHeartBeatRuntimeHints]);
+  }, [setCameraRuntimeHints, setHeartBeatRuntimeHints, cameraHintsRef]);
 
   // Signal router (encapsula todo el routing de señal, throttling, latch, sanity)
+  const heartProcessor = React.useMemo(() => ({
+    processSignal: processHeartBeat,
+    setFingerPlacementMode: setHeartBeatPlacementMode,
+    setRuntimeHints: setHeartBeatRuntimeHints,
+    reacquirePeaks: reacquireHeartPeaks,
+    breakSegment: breakHeartSegment,
+    reset: resetHeartBeat,
+  }), [processHeartBeat, setHeartBeatPlacementMode, setHeartBeatRuntimeHints, reacquireHeartPeaks, breakHeartSegment, resetHeartBeat]);
+  const vitalsProcessor = React.useMemo(() => ({
+    processSignal: processVitalSigns,
+    resetMorphologyWindow,
+    resetRespirationWindow,
+    resetOpticalWindow,
+    setPlacementMode: setVitalsPlacementMode,
+    setRGBData,
+    setOpticalEnvironment,
+    getRGBStats,
+  }), [processVitalSigns, resetMorphologyWindow, resetRespirationWindow, resetOpticalWindow,
+    setVitalsPlacementMode, setRGBData, setOpticalEnvironment, getRGBStats]);
   const router = useSignalRouter({
-    processHeartBeat: {
-      processSignal: processHeartBeat,
-      setFingerPlacementMode: (mode) => { setHeartBeatPlacementMode(mode); },
-      setRuntimeHints: setHeartBeatRuntimeHints,
-      reacquirePeaks: reacquireHeartPeaks,
-      breakSegment: breakHeartSegment,
-      reset: resetHeartBeat,
-    },
-    processVitalSigns: {
-      processSignal: processVitalSigns,
-      resetMorphologyWindow,
-      resetRespirationWindow,
-      resetOpticalWindow,
-      setPlacementMode: setVitalsPlacementMode,
-      setRGBData,
-      setOpticalEnvironment,
-      getRGBStats,
-    },
+    processHeartBeat: heartProcessor,
+    processVitalSigns: vitalsProcessor,
     cameraHintsRef,
     ppgMeterRef,
     onOpticalSignalVerified: markSignalConfirmed,
@@ -178,7 +182,6 @@ const Index = () => {
 
   // Session management
   const session = useMeasurementSession({
-    cameraRef,
     startFrameLoop,
     stopFrameLoop,
     startProcessing,
@@ -188,45 +191,64 @@ const Index = () => {
     forceCalibrationCompletion,
     resetVitalSigns,
     fullResetVitalSigns,
-    resetHeartBeat,
     saveMeasurement,
-    setCameraRuntimeHints,
     syncCameraHints,
-    resetFingerContactSession: router.resetFingerContactSession,
     resetSessionRefs: router.resetSessionRefs,
-    setShowResults: (v) => session.setLocalShowResults(v),
-    setMeasurementSummary: (v) => session.setLocalMeasurementSummary(v),
-    setHeartbeatSignal: (v) => router.setHeartbeatSignal(v),
-    setBeatMarker: (v) => router.setBeatMarker(v),
-    setRRIntervals: (v) => router.setRRIntervals(v),
     setVitalSigns: router.setVitalSigns,
     vitalSignsRef: router.vitalSignsRef,
     totalBeatsRef: router.totalBeatsRef,
-    arrhythmiaBeatsRef: router.arrhythmiaBeatsRef,
+    rhythmWindowsRef: router.rhythmWindowsRef,
     motionArtifactFramesRef: router.motionArtifactFramesRef,
     saturationFramesRef: router.saturationFramesRef,
     underexposedFramesRef: router.underexposedFramesRef,
     artifactCheckFramesRef: router.artifactCheckFramesRef,
-    lastArrhythmiaData: router.lastArrhythmiaData,
     isMonitoringRef: router.isMonitoringRef,
     lastSignal,
     sanityProfileId: router.sanityProfileId,
-    getBackpressureConfig,
     setHeartBeatRuntimeHints,
     getIntegritySnapshot: router.getIntegritySnapshot,
   });
 
+  const exposureRef = useRef<FingerExposureDwell | null>(null);
+  const exposureHintTimerRef = useRef<number | null>(null);
+  const clearExposure = useCallback(() => {
+    exposureRef.current = null;
+    if (exposureHintTimerRef.current !== null) {
+      window.clearTimeout(exposureHintTimerRef.current);
+      exposureHintTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => session.isCameraOn ? clearExposure : undefined, [session.isCameraOn, clearExposure]);
+
   const handleStreamReady = session.handleStreamReady;
   const streamReady = useCallback((stream: MediaStream) => {
+    clearExposure();
+    exposureRef.current = new FingerExposureDwell();
     markCameraReady();
     handleStreamReady(stream);
-  }, [markCameraReady, handleStreamReady]);
+  }, [clearExposure, markCameraReady, handleStreamReady]);
 
-  const setRouterIsMonitoringRef = router.setIsMonitoringRef;
-  const setRouterVitalSigns = router.setVitalSigns;
-  const setSessionResultsVisible = session.setLocalShowResults;
-  const stabilizationListenerRef = useRef<((signal: ProcessedSignal) => void) | null>(null);
-  const subscribeToStabilization = useCallback((listener: (signal: ProcessedSignal) => void) => {
+  const observeExposure = useCallback((signal: ProcessedSignal, ready: boolean) => {
+    const camera = cameraRef.current;
+    if (!camera || !exposureRef.current) return;
+    const action = exposureRef.current.observe(signal, getMonotonicNow(), ready);
+    if (action === 'resume') {
+      if (exposureHintTimerRef.current !== null) window.clearTimeout(exposureHintTimerRef.current);
+      exposureHintTimerRef.current = null;
+      camera.resumeFingerAcquisition();
+    }
+    if (action === 'lock' && signal.rawRed !== undefined) {
+      camera.optimizeForFinger(signal.rawRed);
+      exposureHintTimerRef.current = window.setTimeout(() => {
+        exposureHintTimerRef.current = null;
+        syncCameraHints();
+      }, 1500);
+    }
+  }, [syncCameraHints]);
+
+  type StabilizationListener = (signal: ProcessedSignal, stage: StabilizationStage) => void;
+  const stabilizationListenerRef = useRef<StabilizationListener | null>(null);
+  const subscribeToStabilization = useCallback((listener: StabilizationListener) => {
     stabilizationListenerRef.current = listener;
     return () => {
       if (stabilizationListenerRef.current === listener) stabilizationListenerRef.current = null;
@@ -252,12 +274,15 @@ const Index = () => {
     setSignalCallback((signal) => {
       // El grabador solo copia el cuadro; la medición sigue su camino intacta.
       recordFrame(signal, recorderVitalsRef.current.heartRate.value);
-      routeSignal(signal);
-      observeCopilotSignal(signal);
-      stabilizationListenerRef.current?.(signal);
+      const stage = routeSignal(signal);
+      if (stage) {
+        observeExposure(signal, stage === 'READY');
+        observeCopilotSignal(signal, stage === 'READY');
+        stabilizationListenerRef.current?.(signal, stage);
+      }
     });
     return () => setSignalCallback(null);
-  }, [setSignalCallback, routeSignal, observeCopilotSignal, recordFrame, recorderVitalsRef]);
+  }, [setSignalCallback, routeSignal, observeCopilotSignal, observeExposure, recordFrame, recorderVitalsRef]);
 
   // Una grabación por medición: empieza y termina con ella.
   const wasMonitoringRef = useRef(false);
@@ -277,89 +302,15 @@ const Index = () => {
     });
   }, [session.isMonitoring, startRecording, finishRecording, finalVitals, isLocalCapture]);
 
-  // Sincronizar isMonitoringRef
-  useEffect(() => {
-    setRouterIsMonitoringRef(session.isMonitoring);
-  }, [session.isMonitoring, setRouterIsMonitoringRef]);
-
-  // Al estabilizarse el contacto, bloquear la exposición de la cámara a la
-  // escena real del dedo iluminado. Frena la deriva del auto-exposure.
-  const exposureLockedRef = useRef(false);
-  const exposureStableSinceRef = useRef<number | null>(null);
-  const exposureUncoveredSinceRef = useRef<number | null>(null);
-  const exposureHintTimerRef = useRef<number | null>(null);
-
-  // La cámara cambia de régimen sólo por una nueva colocación sostenida.
-  // Un cuadro rechazado o un microcorte no desbloquean AE/AWB.
-  useEffect(() => {
-    if (!session.isMonitoring) {
-      exposureLockedRef.current = false;
-      exposureStableSinceRef.current = null;
-      exposureUncoveredSinceRef.current = null;
-      if (exposureHintTimerRef.current !== null) {
-        window.clearTimeout(exposureHintTimerRef.current);
-        exposureHintTimerRef.current = null;
-      }
-      return;
-    }
-    if (!lastSignal) return;
-    const timestamp = lastSignal.timestamp;
-    if (!Number.isFinite(timestamp) || timestamp <= 0) return;
-    const seal = lastSignal.diagnostics?.photometry?.sealRatio;
-    const uncovered = lastSignal.contactState === 'NO_CONTACT' &&
-      typeof seal === 'number' && seal < VITAL_THRESHOLDS.PRESSURE.COVER_MIN;
-    if (uncovered) {
-      if (exposureUncoveredSinceRef.current === null || timestamp < exposureUncoveredSinceRef.current) {
-        exposureUncoveredSinceRef.current = timestamp;
-      }
-      if (exposureLockedRef.current && contactSessionExpired(exposureUncoveredSinceRef.current, timestamp)) {
-        exposureLockedRef.current = false;
-        cameraRef.current?.resumeFingerAcquisition();
-      }
-    } else {
-      exposureUncoveredSinceRef.current = null;
-    }
-    const stable = lastSignal.contactState === 'STABLE_CONTACT' &&
-      lastSignal.diagnostics?.continuity?.valid === true && !lastSignal.motionArtifact;
-    if (!stable) {
-      exposureStableSinceRef.current = null;
-      return;
-    }
-    if (exposureStableSinceRef.current === null || timestamp < exposureStableSinceRef.current) {
-      exposureStableSinceRef.current = timestamp;
-    }
-    if (!exposureLockedRef.current && timestamp - exposureStableSinceRef.current >= 250) {
-      exposureLockedRef.current = true;
-      cameraRef.current?.optimizeForFinger?.(lastSignal.rawRed ?? 0);
-      if (exposureHintTimerRef.current !== null) window.clearTimeout(exposureHintTimerRef.current);
-      exposureHintTimerRef.current = window.setTimeout(() => {
-        exposureHintTimerRef.current = null;
-        syncCameraHints();
-      }, 1500);
-    }
-  }, [lastSignal, session.isMonitoring, syncCameraHints]);
-
-  useEffect(() => () => {
-    if (exposureHintTimerRef.current !== null) window.clearTimeout(exposureHintTimerRef.current);
-  }, []);
-
   // Recuperar recorte sostenido mientras AE sigue automático. También se recibe
   // fotometría en NO_CONTACT: un ROI recortado aún no puede confirmar pulso.
   useEffect(() => {
-    if (!session.isMonitoring || exposureLockedRef.current) return;
+    if (!session.isCameraOn || !exposureRef.current || exposureRef.current.locked) return;
     const photometry = lastSignal?.diagnostics?.photometry;
     if (photometry && lastSignal) {
       cameraRef.current?.recoverFingerExposure(photometry, lastSignal.timestamp);
     }
-  }, [lastSignal, session.isMonitoring]);
-
-  // Sincronizar resultados post-medición
-  useEffect(() => {
-    if (lastValidResults && !session.isMonitoring) {
-      setRouterVitalSigns(lastValidResults);
-      setSessionResultsVisible(true);
-    }
-  }, [lastValidResults, session.isMonitoring, setRouterVitalSigns, setSessionResultsVisible]);
+  }, [lastSignal, session.isCameraOn]);
 
   // UI Modal states
   const [showAIAnalysis, setShowAIAnalysis] = useState(false);
@@ -477,6 +428,7 @@ const Index = () => {
   }, [router.vitalSigns.isCalibrating, getCalibrationProgress]);
 
   const resetMeasurement = session.handleReset;
+  const abortCameraStartup = session.abortCameraStartup;
 
   // Toasts de error de cámara
   useEffect(() => {
@@ -488,6 +440,7 @@ const Index = () => {
         resetMeasurement();
         return;
       }
+      abortCameraStartup();
       const titles: Record<string, string> = {
         permission_denied: "Permiso de cámara denegado",
         not_found: "No se encontró cámara trasera",
@@ -510,7 +463,7 @@ const Index = () => {
     };
     window.addEventListener('camera-error', handler);
     return () => window.removeEventListener('camera-error', handler);
-  }, [isLocalCapture, finishLabAttempt, resetMeasurement]);
+  }, [isLocalCapture, finishLabAttempt, resetMeasurement, abortCameraStartup]);
 
   const stopCapture = () => {
     void session.finalizeMeasurement().catch(err => {
@@ -659,7 +612,6 @@ const Index = () => {
             <PPGSignalMeter 
               ref={ppgMeterRef}
               getPreviewVideo={getPreviewVideo}
-              value={router.heartbeatSignal}
               quality={lastSignal?.quality || 0}
               isFingerDetected={
                 !!lastSignal?.fingerDetected &&

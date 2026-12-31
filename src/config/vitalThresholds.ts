@@ -871,8 +871,6 @@ export const VITAL_THRESHOLDS = {
     STALE_PEAK_REACQUIRE_FRAMES: 40,
     /** useSignalRouter: frames con dedo sin BPM → reset agresivo de SpO2/BP */
     STALE_NO_BPM_FRAMES: 90,
-    /** useSignalRouter: frames de cero/inestable antes de limpiar todo el estado */
-    UNSTABLE_ZERO_THRESHOLD_FRAMES: 60,
   },
 
   /**

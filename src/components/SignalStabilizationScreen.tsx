@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
+import type { StabilizationStage } from '@/lib/measurement/signalStabilization';
 import type { ProcessedSignal } from '@/types/signal';
 import './SignalStabilizationScreen.css';
 
 interface SignalStabilizationScreenProps {
-  subscribe: (listener: (signal: ProcessedSignal) => void) => () => void;
+  subscribe: (listener: (signal: ProcessedSignal, stage: StabilizationStage) => void) => () => void;
   isMonitoring: boolean;
   laboratory?: ReactNode;
   onClose: () => void;
@@ -13,7 +14,6 @@ interface SignalStabilizationScreenProps {
 
 type StabilizationReading = NonNullable<NonNullable<ProcessedSignal['diagnostics']>['stabilizationFrame']>;
 
-type AcquisitionStage = NonNullable<ProcessedSignal['diagnostics']>['acquisitionStage'];
 type CancellerState = NonNullable<NonNullable<ProcessedSignal['diagnostics']>['motionCanceller']>['state'];
 
 interface SignalFrame {
@@ -21,7 +21,7 @@ interface SignalFrame {
   elapsedMs: number;
   epoch?: number;
   reading?: StabilizationReading;
-  acquisitionStage: AcquisitionStage;
+  acquisitionStage: StabilizationStage;
   cancellerState?: CancellerState;
   contact: boolean;
   motion: boolean;
@@ -195,7 +195,7 @@ export function SignalStabilizationScreen({ subscribe, isMonitoring, laboratory,
     setReplay(null);
 
     let paintRequest: number | null = null;
-    const unsubscribe = subscribe(signal => {
+    const unsubscribe = subscribe((signal, acquisitionStage) => {
       const { timestamp, diagnostics } = signal;
       if (!Number.isFinite(timestamp)) return;
       firstTimestampRef.current ??= timestamp;
@@ -211,7 +211,9 @@ export function SignalStabilizationScreen({ subscribe, isMonitoring, laboratory,
         elapsedMs,
         reading,
         epoch: diagnostics?.continuity?.epoch,
-        acquisitionStage: diagnostics?.acquisitionStage,
+        // El Worker califica la óptica. El router ya verificó la convergencia
+        // cardíaca para este mismo cuadro, también al revisarlo en pausa.
+        acquisitionStage,
         cancellerState: diagnostics?.motionCanceller?.state,
         contact: signal.contactState !== 'NO_CONTACT',
         motion: signal.motionArtifact === true,

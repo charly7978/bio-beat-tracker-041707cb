@@ -347,7 +347,6 @@ export interface AmplitudeStats {
 }
 
 export interface PpgRenderProps {
-  value: number;
   quality: number;
   isFingerDetected: boolean;
   isMonitoring: boolean;
