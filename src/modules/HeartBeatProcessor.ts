@@ -10,7 +10,6 @@ import { VITAL_THRESHOLDS } from '../config/vitalThresholds';
 import { PeakDetectionEnsemble } from './signal-processing/detectors/PeakDetectionEnsemble';
 import { autocorrDominantLag } from './signal-processing/shared/dsp';
 import { computeRrHrv } from '../utils/physio';
-import { getMonotonicNow } from '../utils/time';
 import {
   inferCameraRuntimeHints,
   type CameraRuntimeHints,
@@ -191,7 +190,7 @@ export class HeartBeatProcessor {
     };
     ensembleDiagnostics?: Record<string, unknown>;
   } {
-    const now = timestamp ?? getMonotonicNow();
+    const now = timestamp ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
     // Los ceros de una onda PPG filtrada incluyen cruces de fase genuinos.
     // No reusar el último valor ni inventar muestras en un frame descartado.
@@ -576,7 +575,7 @@ export class HeartBeatProcessor {
    * Reabre detección sin vaciar buffers (dedo quieto que dejó de latir).
    */
   softReacquirePeaks(nowMs?: number): void {
-    const t = nowMs ?? getMonotonicNow();
+    const t = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
     this.gateRelaxUntilMs = t + 6500;
     this.reacquireModeUntilMs = t + 6500;
     this.consecutivePeaks = 0;

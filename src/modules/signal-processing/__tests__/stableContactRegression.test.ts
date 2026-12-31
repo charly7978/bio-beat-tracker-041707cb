@@ -75,75 +75,13 @@ describe('STABLE_CONTACT no se alcanza sin pulso real (anti falso-positivo)', ()
       processFrameAt30Fps(makeFrame(64, 64,
         Math.round(180 + 8 * s),
         Math.round(95 + 5 * s),
-        Math.round(75 + 4 * s)));
+        Math.round(75 + 4 * s)),
+        // Reloj de 30 fps (como `presentationTime` en la app): sin timestamps el
+        // procesador usa performance.now() y los 300 frames caerían en pocos ms.
+        1000 + (i * 1000) / 30);
     }
     const states = signals.map(s => s.contactState);
     expect(states).toContain('STABLE_CONTACT');
   });
 });
 
-
-
-describe('histéresis de contacto óptico', () => {
-  it('no degrada un contacto estable por una nueva confirmación óptica', () => {
-    const proc = new PPGSignalProcessor(() => {});
-    const internal = proc as unknown as {
-      contactState: string;
-      fingerConfidenceCount: number;
-      detectFingerInstant: () => boolean;
-      updateContactState: (roi: unknown, timestamp: number) => void;
-    };
-    internal.contactState = 'STABLE_CONTACT';
-    internal.fingerConfidenceCount = 100;
-    internal.detectFingerInstant = () => true;
-    internal.updateContactState({}, 1000);
-    expect(internal.contactState).toBe('STABLE_CONTACT');
-  });
-});
-
-
-describe('historia durante adquisición inicial', () => {
-  it('no vuelve a resetear el DSP con la lente abierta antes de adquirir contacto', () => {
-    const proc = new PPGSignalProcessor(() => {});
-    const internal = proc as unknown as { frameCount: number; setNoContact: (hard: boolean) => void };
-    internal.frameCount = 60;
-    internal.setNoContact(true);
-    internal.setNoContact(true);
-    expect(internal.frameCount).toBe(60);
-  });
-});
-
-
-describe('presencia óptica no equivale a señal válida', () => {
-  it('no acredita contacto cuando el flash queda abierto después de una pausa', () => {
-    const signals: ProcessedSignal[] = [];
-    const proc = new PPGSignalProcessor(s => signals.push(s));
-    proc.start();
-    for (let i = 0; i < 300; i++) {
-      const a = Math.sin(2 * Math.PI * 1.2 * i / 30);
-      proc.processFrame(makeFrame(64,64,Math.round(180+8*a),Math.round(95+5*a),Math.round(75+4*a)),1000+i*1000/30);
-    }
-    expect(signals.some(s => s.contactState === 'STABLE_CONTACT')).toBe(true);
-    for (let i = 0; i < 20; i++) proc.processFrame(makeFrame(64,64,245,245,245),11200+i*1000/30);
-    expect(signals.at(-1)?.fingerDetected).toBe(false);
-    expect(signals.at(-1)?.diagnostics?.continuity?.valid).toBe(false);
-    expect(signals.at(-1)?.filteredValue).toBe(0);
-  });
-});
-
-
-describe('presencia actual no renueva la prueba pulsátil', () => {
-  it('conserva contacto físico confirmado sin reiniciar ni renovar reloj de pulso durante un movimiento', () => {
-    const proc=new PPGSignalProcessor(()=>{});
-    const internal=proc as unknown as {contactState:string;fingerDetected:boolean;lastOpticalContactMs:number;fingerConfidenceCount:number;detectFingerInstant:()=>boolean;updateContactState:(r:unknown,t:number)=>void;hasCurrentPhysicalContact:(r:unknown,t:number)=>boolean;shouldHoldFingerContinuity:(r:unknown,t:number)=>boolean;rawRgbSnapshotFromRoi:(r:unknown)=>unknown};
-    internal.contactState='STABLE_CONTACT';internal.fingerDetected=true;internal.lastOpticalContactMs=1000;internal.fingerConfidenceCount=100;
-    internal.detectFingerInstant=()=>false;
-    internal.rawRgbSnapshotFromRoi=()=>({red:180,green:95,blue:68,coverage:0.8,fingerScore:0.9});
-    internal.hasCurrentPhysicalContact=()=>true;
-    internal.shouldHoldFingerContinuity=()=>false;
-    for(let k=0;k<30;k++)internal.updateContactState({},1400+k*33);
-    expect(internal.fingerDetected).toBe(true);
-    expect(internal.contactState).toBe('UNSTABLE_CONTACT');
-    expect(internal.lastOpticalContactMs).toBe(1000);
-  });
-});

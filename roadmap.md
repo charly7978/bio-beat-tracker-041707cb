@@ -1,8 +1,3 @@
-# APK local: cámaras y calibración de presión
-- [x] Compilar y verificar un APK debug con el cierre de cámaras y la calibración específica de presión (firma, integridad, 1.208 pruebas web y pruebas nativas).
-- [x] Entregar el APK con instrucciones de instalación y comprobación en Files (21 de diciembre de 2026).
-- [ ] Validar dos mediciones consecutivas y la calibración con tensiómetro en el teléfono del usuario (requiere instalación y prueba del usuario).
-
 # Fase 1: adquisición (cámara, reloj por frame, ROI)
 - [x] Cadencia real en el Worker: fps, jitter y frames perdidos desde los timestamps de muestra (hoy el Worker lee un contador que solo se alimenta en el hilo principal).
 - [x] Retune de filtros sin reinicio ante cambios pequeños de sample rate.
@@ -43,15 +38,3 @@
 - [x] Solicitud de recuperación del correo elegido aceptada desde la vista previa (HTTP 200), sin cambiar su contraseña.
 - [ ] Abrir el enlace y completar recuperación: requiere que el usuario abra su correo.
 - [ ] Entrega y confirmación de un registro nuevo: el correo elegido ya existe y está confirmado; requiere otro correo del usuario.
-
-# Copiloto en medición real
-- [ ] Recuperar el observador y conectarlo a cada cuadro real, sin modificar DSP ni cámara.
-- [ ] Mostrar inferencia, evidencia y segundos útiles restantes en la franja del monitor.
-- [ ] Cerrar con 60 segundos útiles; conservar resultados, guardado y cierre de cámara.
-- [ ] Pruebas de conteo, interrupciones, cierre único y revisión en tamaño teléfono.
-
-# Alertas IA en el panel de medición
-- [ ] Detectar valores anormales solo con estado válido y calidad suficiente, usando la política clínica existente.
-- [ ] Exigir persistencia temporal y limitar las consultas para no llamar a la IA por cuadro.
-- [ ] Mostrar valores exactos, nivel de alerta y consejos de IA en el panel; nunca completar datos ausentes.
-- [ ] Probar umbrales, ausencia de datos, persistencia, fallo de IA y presentación en tamaño teléfono.

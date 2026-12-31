@@ -2,7 +2,7 @@ import { contactSessionExpired, heldHeartRate } from '@/lib/measurement/contactS
 import { useState, useRef, useCallback, useEffect } from 'react';
 import type { ProcessedSignal, ContactState, FingerPlacementMode } from '@/types/signal';
 import type { VitalSignsResult, RGBData } from '@/modules/vital-signs/VitalSignsProcessor';
-import type { useVitalSignsProcessor } from './useVitalSignsProcessor';
+import type { SignalQualityMetrics } from '@/types/measurements';
 import type { CameraRuntimeHints } from '@/lib/device/cameraDeviceProfile';
 import type { TimedSignalSample } from '@/lib/signal/timedSamples';
 
@@ -13,8 +13,7 @@ import {
   updateMeasurementSessionLatch,
 } from '@/lib/measurement/measurementSessionLatch';
 import { canCollectMorphologyFrame, evaluateMeasurementReadiness } from '@/lib/measurement/measurementReadiness';
-
-import { placementAllowsVerifiedSignal } from '@/lib/finger/fingerPlacementEvidence';
+import { bpmFromEmittedRr } from '@/lib/measurement/peakEmitPolicy';
 import {
   createStabilizationState,
   updateStabilization,
@@ -62,10 +61,33 @@ interface HeartBeatProcessorAPI {
 }
 
 interface VitalSignsProcessorAPI {
-  processSignal: ReturnType<typeof useVitalSignsProcessor>['processSignal'];
+  processSignal: (
+    value: number,
+    quality: number,
+    bpm: number,
+    rrData?: { intervals: number[]; lastPeakTime: number | null; timestampNow?: number },
+    perfusionIndexFromPpg?: number,
+    sqmBundle?: Partial<SignalQualityMetrics>,
+    morphologyValue?: number,
+    splitterChannels?: {
+      morphologyFiltered?: number;
+      respirationFiltered?: number;
+      arrhythmiaFiltered?: number;
+      spo2Channels?: {
+        acRed: number;
+        dcRed: number;
+        acGreen: number;
+        dcGreen: number;
+        acBlue?: number;
+        dcBlue?: number;
+      };
+    },
+    accelRespiration?: { rpm: number; quality: number },
+    morphologyBatch?: TimedSignalSample[],
+    sampleTimestampMs?: number,
+  ) => VitalSignsResult;
   resetMorphologyWindow: () => void;
   resetRespirationWindow: () => void;
-  resetOpticalWindow?: () => void;
   setPlacementMode: (mode: FingerPlacementMode) => void;
   setRGBData: (data: RGBData) => void;
   setOpticalEnvironment: (environment: {
@@ -323,15 +345,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
    */
   const breakSignalSegment = useCallback(() => {
     processHeartBeat.breakSegment();
-    stabilizationRef.current = createStabilizationState();
     lastRrSnapshotRef.current = null;
     lastSanitySampleRef.current = { peakTime: -1, bpm: -1 };
     morphologyBatchRef.current = [];
     morphologyStreamActiveRef.current = false;
     processVitalSigns.resetMorphologyWindow();
     processVitalSigns.resetRespirationWindow();
-    processVitalSigns.resetOpticalWindow?.();
-    vitalSignsFrameCounter.current = 0;
     ppgMeterRef?.current?.markSignalGap();
   }, [processHeartBeat, processVitalSigns, ppgMeterRef]);
 
@@ -379,8 +398,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   const acquisitionEpochRef = useRef<number | null>(null);
   /** Hay una sesión de contacto abierta que todavía no se dio por terminada. */
   const contactSessionOpenRef = useRef(false);
-  const handleSignalRealtime = useCallback((lastSignal: ProcessedSignal): boolean => {
-    if (!isMonitoringRef.current) return false;
+  const handleSignalRealtime = useCallback((lastSignal: ProcessedSignal) => {
+    if (!isMonitoringRef.current) return;
     signalGapSinceRef.current = -1;
     signalGapClearedRef.current = false;
     const epoch = lastSignal.diagnostics?.continuity?.epoch;
@@ -452,7 +471,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       (contactState === 'STABLE_CONTACT'
         ? Q.MIN_ENSEMBLE_CONF_STABLE
         : Q.MIN_ENSEMBLE_CONF_UNSTABLE) * hints.ensembleConfScale;
-    const observedSqi =
+    const rawSqi =
       (diag && typeof diag === 'object' && diag.sqm && typeof diag.sqm.sqi === 'number'
         ? diag.sqm.sqi
         : lastSignal.quality) || 0;
@@ -469,9 +488,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       statusForHeartbeat !== 'SATURATED' &&
       statusForHeartbeat !== 'UNDEREXPOSED' &&
       statusForHeartbeat !== 'LOW_FPS' &&
-      statusForHeartbeat !== 'NO_FINGER' && statusForHeartbeat !== 'NO_VALID_SIGNAL';
-    // Una calidad histórica alta no vuelve válida una observación rechazada.
-    const rawSqi = sampleValid && Number.isFinite(observedSqi) ? observedSqi : 0;
+      statusForHeartbeat !== 'NO_FINGER';
     integrityRef.current.observeSampleValidity(sampleValid, hasUsableContact, nowT);
     const frameTimeMs =
       Number.isFinite(lastSignal.timestamp) && lastSignal.timestamp > 0
@@ -498,13 +515,21 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     // El push del diag se hace MÁS ABAJO, tras sobreescribir el stage/progress de
     // estabilización con el criterio REAL por convergencia (necesita bpmLive).
 
+    const bpmForLatch =
+      heartBeatResult.bpm > 0
+        ? heartBeatResult.bpm
+        : hasUsableContact
+          ? lastGoodBpmRef.current
+          : 0;
+    if (bpmForLatch > 0 && hasUsableContact) lastGoodBpmRef.current = bpmForLatch;
+
     measurementLatchRef.current = updateMeasurementSessionLatch(
       measurementLatchRef.current,
       hasUsableContact,
-      heartBeatResult.bpm,
+      bpmForLatch,
       rawSqi,
       nowT,
-      sampleValid && heartBeatResult.isPeak,
+      heartBeatResult.isPeak,
     );
     const latchPeakMs = measurementLatchRef.current.lastPeakMs;
     const peakRecent =
@@ -513,19 +538,23 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       nowT - latchPeakMs < SESSION_LATCH.MAX_PEAK_GAP_MS;
 
     const rrForBpm = heartBeatResult.rrData?.intervals ?? [];
+    const bpmFromRr =
+      rrForBpm.length >= 1 ? bpmFromEmittedRr(rrForBpm) : 0;
     const bpmProcessor =
       heartBeatResult.bpm >= VITAL_THRESHOLDS.HR.MIN &&
       heartBeatResult.bpm <= VITAL_THRESHOLDS.HR.MAX
         ? heartBeatResult.bpm
         : 0;
-    // Los RR históricos permanecen disponibles después de vencer el BPM.
-    // Sólo el detector decide si todavía puede publicarlo.
-    const peakTime = heartBeatResult.rrData?.lastPeakTime ?? 0;
-    const bpmLive = fingerConfirmed && sampleValid && peakRecent && peakTime > 0 &&
-      peakTime <= frameTimeMs ? bpmProcessor : 0;
+    const bpmLive =
+      fingerConfirmed && (bpmProcessor > 0 || bpmFromRr > 0)
+        ? bpmProcessor > 0
+          ? bpmProcessor
+          : bpmFromRr
+        : 0;
+
     if (bpmLive > 0) {
       lastGoodBpmRef.current = bpmLive;
-      lastBpmSeenAtRef.current = peakTime;
+      lastBpmSeenAtRef.current = nowT;
     }
 
     const bpmOut =
@@ -538,13 +567,13 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     // revela la onda y el número.
     const stab = updateStabilization(stabilizationRef.current, {
       hasContact: hasUsableContact,
-      bpm: sampleValid ? bpmLive : 0,
+      bpm: bpmLive,
       sqi: sampleValid ? rawSqi : 0,
       perfusionIndex: lastSignal.perfusionIndex ?? 0,
       periodicity: typeof sqm.periodicity === 'number' ? sqm.periodicity : 0,
       motionScore: typeof sqm.motionScore === 'number' ? sqm.motionScore : 0,
       confirmedRrCount: rrForBpm.length,
-      nowMs: frameTimeMs,
+      nowMs: nowT,
     });
     if (stab.stabilized) acqReadyLatchRef.current = true;
     const acqStabilized = acqReadyLatchRef.current;
@@ -569,12 +598,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       (lastSignal.perfusionIndex ?? 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PI &&
       (typeof sqm.periodicity === 'number' ? sqm.periodicity : 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PERIODICITY &&
       (typeof sqm.motionScore === 'number' ? sqm.motionScore : Infinity) <= VITAL_THRESHOLDS.STABILIZATION.MAX_MOTION;
-    const frameAge = nowT - frameTimeMs;
-    const freshOptics = Number.isFinite(lastSignal.timestamp) && lastSignal.timestamp > 0 && frameAge >= -16 && frameAge <= 250;
     const opticalSignalVerified = diag?.continuity?.valid === true && sampleValid && !staleStatus &&
-      freshOptics && bpmLive > 0 && !diag?.continuity?.transferActive && peakRecent && rrForBpm.length >= 2 &&
-      stabilizationRef.current.qualityStreak >= VITAL_THRESHOLDS.STABILIZATION.QUALITY_DWELL_FRAMES &&
-      placementAllowsVerifiedSignal(diag?.placementEvidence, diag?.previewOptics?.wrongLensDark) &&
       contactState === 'STABLE_CONTACT' && stab.stage === 'READY' && previewQualityReady;
     const md = mergedDiag as Record<string, unknown>;
     md.acquisitionStage = hasUsableContact ? stab.stage : 'SEARCHING';
@@ -675,7 +699,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     // reducida de VitalSignsProcessor. Los timestamps provienen del frame real.
     const morphologyValue = lastSignal.morphologyFiltered;
     const morphologyFrame = {
-      vitalsDspReady: sampleValid && vitalsDspReady && !diag?.continuity?.transferActive,
+      vitalsDspReady: vitalsDspReady && !diag?.continuity?.transferActive,
       hasUsableContact,
       contactState,
       motionArtifact: !!lastSignal.motionArtifact,
@@ -717,7 +741,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       lastHrPushRef.current = nowT;
       const sqRounded = Math.round(rawSqi);
       const hrStatus: import('@/types/measurements').MeasurementStatus =
-        opticalSignalVerified && hrReady
+        acqStabilized && contactState === 'STABLE_CONTACT' && bpmLive > 0 && hrReady
           ? 'VALID'
           : bpmDisplay > 0
             ? 'WARMUP'
@@ -864,7 +888,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       lastRrSnapshotRef.current = null;
     }
 
-    const emittedPeak = sampleValid && hasUsableContact && heartBeatResult.isPeak;
+    const emittedPeak = hasUsableContact && heartBeatResult.isPeak;
     // La evidencia de colocación ya contiene el desplazamiento del centroide
     // medido en el cuadro completo. Hasta ahora se actualizaba la huella, pero
     // se descartaba este vector antes de llegar a la diana de la previsualización:
@@ -885,12 +909,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       previewOptics: diag?.previewOptics,
       contactState,
       isFingerDetected: fingerConfirmed,
-      updatedAtMs: frameTimeMs,
+      updatedAtMs: nowT,
     });
     ppgMeterRef?.current?.updatePreviewSignal(
       opticalSignalVerified,
       emittedPeak,
-      frameTimeMs,
+      nowT,
       heartBeatResult.rrData?.lastPeakTime,
     );
 
@@ -924,7 +948,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
 
     // Un traspaso regional prueba pulso R/G, pero no certifica que sus
     // coeficientes cromáticos sean comparables para SpO2/PA/glucosa.
-    if (!sampleValid || !vitalsDspReady || diag?.continuity?.transferActive) {
+    if (!vitalsDspReady || diag?.continuity?.transferActive) {
       if (
         hasUsableContact &&
         (vitalSignsRef.current.spo2.value ?? 0) > 0 &&
@@ -938,7 +962,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
           signalQuality: Math.round(rawSqi),
         }));
       }
-      return opticalSignalVerified;
+      return;
     }
 
     vitalSignsFrameCounter.current++;
@@ -959,9 +983,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
         seal: framePressure?.seal,
       });
 
-      {
-        // Invalid stats explicitly clear current RGB rather than reusing a
-        // previous sample. The setter validates all four required channels.
+      if (rgbStats.redDC > 0 && rgbStats.greenDC > 0) {
         processVitalSigns.setRGBData({
           redAC: rgbStats.redAC,
           redDC: rgbStats.redDC,
@@ -1104,7 +1126,6 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
         }
       }
     }
-    return opticalSignalVerified;
   }, [
     onOpticalSignalVerified,
     isLocalLabCapture,

@@ -1,7 +1,5 @@
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
-import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { isPhysiologicalRR } from '@/utils/physio';
-import { median } from '@/utils/stats';
 import type { PPGDataPoint } from '@/utils/CircularBuffer';
 import { traceMeasuredPath } from './measuredTrace';
 import type { PpgRenderState } from './ppgCanvasRenderer';
@@ -25,29 +23,12 @@ export interface EnsemblePoint {
   breakBefore?: boolean;
 }
 
-export interface BeatFiducials {
-  systolicIdx: number;
-  notchIdx?: number;
-  reflectedIdx?: number;
-}
-
 export interface EnsembleBeat {
   /** Milisegundos desde el pie del latido. */
   t: number[];
   /** Amplitud observada, relativa al pie del propio latido. */
   v: number[];
   durationMs: number;
-  fiducials?: BeatFiducials;
-  crestTimeMs?: number;
-  reflectionIndexPct?: number;
-  outlier?: boolean;
-}
-
-export interface BeatEnvelope {
-  t: number[];
-  low: number[];
-  high: number[];
-  isQuartile: boolean;
 }
 
 export interface BeatEnsemble {
@@ -58,9 +39,6 @@ export interface BeatEnsemble {
   /** Extremos comunes para una escala vertical única. */
   min: number;
   max: number;
-  envelope?: BeatEnvelope;
-  medianCrestTimeMs: number | null;
-  medianRiPct: number | null;
 }
 
 export const BEAT_ENSEMBLE = {
@@ -74,6 +52,12 @@ export const BEAT_ENSEMBLE = {
   /** Muestras mínimas para dibujar un latido. */
   MIN_SAMPLES: 5,
 } as const;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
 
 /**
  * Búferes reutilizables de `collectBeatEnsemble`. El render lo llama por frame
@@ -103,7 +87,7 @@ export function collectBeatEnsemble(
   rrIntervals: readonly number[],
   scratch?: EnsembleScratch,
 ): BeatEnsemble {
-  const empty: BeatEnsemble = { beats: [], meanMs: 0, spreadMs: 0, min: 0, max: 0, medianCrestTimeMs: null, medianRiPct: null };
+  const empty: BeatEnsemble = { beats: [], meanMs: 0, spreadMs: 0, min: 0, max: 0 };
   const rr = rrIntervals.filter(isPhysiologicalRR);
   if (rr.length < 2 || points.length < BEAT_ENSEMBLE.MIN_SAMPLES * 2) return empty;
   const expected = median(rr.slice(-8));
@@ -178,121 +162,7 @@ export function collectBeatEnsemble(
   const meanMs = sum / shown.length;
   let variance = 0;
   for (const beat of shown) variance += (beat.durationMs - meanMs) ** 2;
-
-  // Fiduciales reales por latido (pico sistólico, muesca dicrótica, onda reflejada)
-  const crestTimes: number[] = [];
-  const riValues: number[] = [];
-  const durMedian = median(shown.map(b => b.durationMs));
-  for (const beat of shown) {
-    const len = beat.v.length;
-    if (len < 6) continue;
-    const sysLimit = Math.max(2, Math.floor(len * 0.65));
-    let sysIdx = 1;
-    let sysVal = beat.v[1];
-    for (let i = 2; i < sysLimit; i++) {
-      if (beat.v[i] > sysVal) { sysVal = beat.v[i]; sysIdx = i; }
-    }
-    if (sysVal <= 0 || beat.t[sysIdx] < 40 || beat.t[sysIdx] > 420) continue;
-
-    let notchIdx: number | undefined;
-    let reflectedIdx: number | undefined;
-    const searchEnd = Math.min(len - 2, Math.floor(len * 0.85));
-    for (let i = sysIdx + 1; i < searchEnd; i++) {
-      if (beat.v[i] <= beat.v[i - 1] && beat.v[i] <= beat.v[i + 1] && beat.v[i] < sysVal * 0.96) {
-        notchIdx = i;
-        break;
-      }
-    }
-    if (notchIdx !== undefined) {
-      let maxAfter = beat.v[notchIdx];
-      let maxIdx = -1;
-      for (let i = notchIdx + 1; i < len - 1; i++) {
-        if (beat.v[i] > maxAfter) { maxAfter = beat.v[i]; maxIdx = i; }
-      }
-      if (maxIdx > notchIdx && maxAfter > beat.v[notchIdx] && maxAfter <= sysVal * 1.05) {
-        reflectedIdx = maxIdx;
-      }
-    }
-    beat.fiducials = { systolicIdx: sysIdx, notchIdx, reflectedIdx };
-    beat.crestTimeMs = beat.t[sysIdx];
-    crestTimes.push(beat.t[sysIdx]);
-    if (reflectedIdx !== undefined) {
-      const ri = (beat.v[reflectedIdx] / sysVal) * 100;
-      if (Number.isFinite(ri) && ri >= 5 && ri <= 105) {
-        beat.reflectionIndexPct = ri;
-        riValues.push(ri);
-      }
-    }
-  }
-
-  // Envolvente P25-P75 (o mín/máx si <4 latidos) sobre rejilla temporal común
-  const GRID_N = 28;
-  const maxDur = Math.max(...shown.map(b => b.durationMs));
-  const envT: number[] = [];
-  const envLow: number[] = [];
-  const envHigh: number[] = [];
-  const envMed: number[] = [];
-  const sampleAt = (beat: EnsembleBeat, targetT: number): number | null => {
-    const bt = beat.t;
-    if (targetT > bt[bt.length - 1]) return null;
-    for (let i = 1; i < bt.length; i++) {
-      if (bt[i] >= targetT) {
-        const dt = bt[i] - bt[i - 1];
-        const frac = dt > 0 ? (targetT - bt[i - 1]) / dt : 0;
-        return beat.v[i - 1] + (beat.v[i] - beat.v[i - 1]) * frac;
-      }
-    }
-    return null;
-  };
-  const colVals: number[] = [];
-  for (let g = 0; g < GRID_N; g++) {
-    const tg = (g / (GRID_N - 1)) * maxDur;
-    colVals.length = 0;
-    for (const beat of shown) {
-      const valAt = sampleAt(beat, tg);
-      if (valAt !== null) colVals.push(valAt);
-    }
-    if (colVals.length >= 2) {
-      colVals.sort((a, b) => a - b);
-      envT.push(tg);
-      if (colVals.length >= 4) {
-        envLow.push(colVals[Math.floor((colVals.length - 1) * 0.25)]);
-        envHigh.push(colVals[Math.floor((colVals.length - 1) * 0.75)]);
-      } else {
-        envLow.push(colVals[0]);
-        envHigh.push(colVals[colVals.length - 1]);
-      }
-      envMed.push(colVals[Math.floor(colVals.length / 2)]);
-    }
-  }
-
-  // Marcar outliers por duración (>22% de la mediana) o desviación de forma respecto a la mediana
-  const ampSpan = Math.max(1e-6, max - min);
-  for (const beat of shown) {
-    const durDev = durMedian > 0 ? Math.abs(beat.durationMs - durMedian) / durMedian : 0;
-    let rmsDev = 0;
-    let matched = 0;
-    for (let g = 0; g < envT.length; g++) {
-      const vAt = sampleAt(beat, envT[g]);
-      if (vAt !== null) {
-        rmsDev += ((vAt - envMed[g]) / ampSpan) ** 2;
-        matched++;
-      }
-    }
-    const rmsNorm = matched > 0 ? Math.sqrt(rmsDev / matched) : 0;
-    beat.outlier = durDev > 0.22 || rmsNorm > 0.22;
-  }
-
-  return {
-    beats: shown,
-    meanMs,
-    spreadMs: Math.sqrt(variance / shown.length),
-    min,
-    max,
-    envelope: envT.length >= 4 ? { t: envT, low: envLow, high: envHigh, isQuartile: shown.length >= 4 } : undefined,
-    medianCrestTimeMs: crestTimes.length >= 2 ? median(crestTimes) : null,
-    medianRiPct: riValues.length >= 2 ? median(riValues) : null,
-  };
+  return { beats: shown, meanMs, spreadMs: Math.sqrt(variance / shown.length), min, max };
 }
 
 /** Ventana de historia que alimenta la superposición. */
@@ -341,12 +211,9 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
   ctx.textAlign = stacked ? 'left' : 'right';
   ctx.fillStyle = '#a9c2cc';
   ctx.font = `${compact ? 10 : 11}px ui-monospace, monospace`;
-  const qualityOk = (state.props.quality ?? 0) >= VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR;
-  const ctLabel = qualityOk && ensemble.medianCrestTimeMs !== null ? `${Math.round(ensemble.medianCrestTimeMs)}ms` : '—';
-  const riLabel = qualityOk && ensemble.medianRiPct !== null ? `${Math.round(ensemble.medianRiPct)}%` : '—';
   ctx.fillText(
     ensemble.beats.length
-      ? `n=${ensemble.beats.length} · CT ${ctLabel} · RI ${riLabel}`
+      ? `n=${ensemble.beats.length} · ${Math.round(ensemble.meanMs)} ± ${Math.round(ensemble.spreadMs)} ms`
       : 'n=0',
     stacked ? plot.x + 8 : plot.x + plot.w - 8, plot.y + (stacked ? 28 : 14),
   );
@@ -383,18 +250,6 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
     ctx.fillText(ms === 0 ? 'pie' : `${ms} ms`, ms === 0 ? x + 2 : x, plot.y + plot.h - 4);
   }
 
-  // Banda de dispersión real (P25-P75 o mín/máx)
-  if (ensemble.envelope && ensemble.envelope.t.length >= 2) {
-    const { t: et, low, high } = ensemble.envelope;
-    ctx.beginPath();
-    ctx.moveTo(xOf(et[0]), yOf(high[0]));
-    for (let i = 1; i < et.length; i++) ctx.lineTo(xOf(et[i]), yOf(high[i]));
-    for (let i = et.length - 1; i >= 0; i--) ctx.lineTo(xOf(et[i]), yOf(low[i]));
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(126, 224, 180, 0.11)';
-    ctx.fill();
-  }
-
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   const count = ensemble.beats.length;
@@ -413,12 +268,6 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
     ctx.beginPath();
     ctx.moveTo(path[0].x, path[0].y);
     traceMeasuredPath(ctx, path);
-    if (beat.outlier) {
-      ctx.strokeStyle = 'rgba(240, 177, 92, 0.85)';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      return;
-    }
     if (newest) {
       ctx.strokeStyle = 'rgba(126, 224, 180, 0.22)';
       ctx.lineWidth = 5;
@@ -427,26 +276,6 @@ export function drawBeatEnsemble(ctx: CanvasRenderingContext2D, state: PpgRender
     ctx.strokeStyle = newest ? '#c4f5dc' : `rgba(126, 224, 180, ${(0.14 + 0.34 * age).toFixed(3)})`;
     ctx.lineWidth = newest ? 1.8 : 1.1;
     ctx.stroke();
-
-    // Fiduciales del latido más reciente si es limpio
-    if (newest && beat.fiducials) {
-      const f = beat.fiducials;
-      const drawDot = (idx: number, color: string, label: string) => {
-        const px = xOf(beat.t[idx]);
-        const py = yOf(beat.v[idx]);
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(px, py, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.font = '9px ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(label, px, py - 5);
-      };
-      drawDot(0, '#5f7d86', 'pie');
-      drawDot(f.systolicIdx, '#8fd3e8', 'S');
-      if (f.notchIdx !== undefined) drawDot(f.notchIdx, '#f0b15c', 'D');
-      if (f.reflectedIdx !== undefined) drawDot(f.reflectedIdx, '#c3a6e8', 'R');
-    }
   });
   ctx.restore();
 }

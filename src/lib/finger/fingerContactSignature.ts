@@ -41,10 +41,14 @@ export function getZlo(): { r: number; g: number; b: number; calibrated: boolean
   return { r: zloR, g: zloG, b: zloB, calibrated: zloCalibrated };
 }
 
-function summarizeHistogram(hist: Uint32Array, total: number): HistogramStats {
+export function computeHistogramStats(grayPixels: Uint8ClampedArray): HistogramStats {
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < grayPixels.length; i++) {
+    hist[grayPixels[i]]++;
+  }
   let binsOccupied = 0;
   let peakHeight = 0;
-  if (total <= 0) return { binsOccupied, peakHeight };
+  const total = grayPixels.length;
   for (let i = 0; i < 256; i++) {
     if (hist[i] > 0) binsOccupied++;
     const h = hist[i] / total;
@@ -53,24 +57,9 @@ function summarizeHistogram(hist: Uint32Array, total: number): HistogramStats {
   return { binsOccupied, peakHeight };
 }
 
-export function computeHistogramStats(grayPixels: Uint8ClampedArray): HistogramStats {
-  const hist = new Uint32Array(256);
-  for (let i = 0; i < grayPixels.length; i++) hist[grayPixels[i]]++;
-  return summarizeHistogram(hist, grayPixels.length);
-}
-
-/** Exactamente la misma luminancia entera, sin crear ni recorrer otra imagen. */
-export function computeRgbaHistogramStats(rgba: Uint8ClampedArray, histogram: Uint32Array): HistogramStats {
-  histogram.fill(0);
-  for (let i = 0; i + 3 < rgba.length; i += 4) {
-    histogram[(rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8]++;
-  }
-  return summarizeHistogram(histogram, Math.floor(rgba.length / 4));
-}
-
 export function computeFingerEnsemble(
   snapshot: FingerRgbSnapshot,
-  grayPixels: Uint8ClampedArray | HistogramStats | null,
+  grayPixels: Uint8ClampedArray | null,
   temporalVariance: number | null,
 ): FingerEnsembleMetrics {
   const total = snapshot.red + snapshot.green + snapshot.blue;
@@ -82,7 +71,7 @@ export function computeFingerEnsemble(
 
   let histScore = 0.3;
   if (grayPixels) {
-    const h = grayPixels instanceof Uint8ClampedArray ? computeHistogramStats(grayPixels) : grayPixels;
+    const h = computeHistogramStats(grayPixels);
     if (h.binsOccupied < 60 && h.peakHeight > 0.12) {
       histScore = 1.0;
     } else if (h.binsOccupied < 100 && h.peakHeight > 0.08) {

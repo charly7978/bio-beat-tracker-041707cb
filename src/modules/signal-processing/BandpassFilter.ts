@@ -1,4 +1,3 @@
-import { createBiquadState } from './shared/biquadState';
 /**
  * FILTRO PASABANDA IIR BUTTERWORTH 4º ORDEN - OPTIMIZADO PARA PPG
  *
@@ -45,8 +44,14 @@ export class BandpassFilter {
     this.lpfA = [[1, 0, 0], [1, 0, 0]];
 
     // Estados (2 biquads × 3 taps)
-    this.hpfState = createBiquadState();
-    this.lpfState = createBiquadState();
+    this.hpfState = [
+      { x: [0, 0, 0], y: [0, 0, 0] },
+      { x: [0, 0, 0], y: [0, 0, 0] },
+    ];
+    this.lpfState = [
+      { x: [0, 0, 0], y: [0, 0, 0] },
+      { x: [0, 0, 0], y: [0, 0, 0] },
+    ];
 
     this.computeCoefficients();
   }
@@ -167,8 +172,14 @@ export class BandpassFilter {
   }
 
   reset(): void {
-    this.hpfState = createBiquadState();
-    this.lpfState = createBiquadState();
+    this.hpfState = [
+      { x: [0, 0, 0], y: [0, 0, 0] },
+      { x: [0, 0, 0], y: [0, 0, 0] },
+    ];
+    this.lpfState = [
+      { x: [0, 0, 0], y: [0, 0, 0] },
+      { x: [0, 0, 0], y: [0, 0, 0] },
+    ];
   }
 
   /**

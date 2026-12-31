@@ -21,7 +21,6 @@
  */
 
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { clamp, clamp01Finite } from '@/utils/math';
 import {
   inferSignalEtiology,
   hasUsableOpticalContact,
@@ -152,8 +151,16 @@ export function resetPlacementEvidence(): void {
   ev.cy = 0.5;
 }
 
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
 function norm(v: number, lo: number, hi: number): number {
   return v <= lo ? 0 : v >= hi ? 1 : (v - lo) / (hi - lo);
+}
+
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? clamp(v, 0, 1) : 0;
 }
 
 export interface EvidenceInput {
@@ -203,8 +210,8 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
   // (no en el centro) para no arrastrar medio segundo de animación falsa.
   // Mientras el dedo aún no cubre bien o no está centrado, responde más rápido
   // para que mover el dedo se sienta inmediato en la previsualización.
-  const cxInst = clamp01Finite(input.centroidX);
-  const cyInst = clamp01Finite(input.centroidY);
+  const cxInst = clamp01(input.centroidX);
+  const cyInst = clamp01(input.centroidY);
   const centroidAlpha = reading.seal < COVER_GOOD || ev.center < CENTERED_MIN ? CENTROID_ALIGN_EMA : EMA_A;
   if (model.frame <= 1) {
     ev.cx = cxInst;
@@ -216,7 +223,7 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
   // Vector de corrección: del centroide medido AL centro de la lente.
   const offsetX = 0.5 - ev.cx;
   const offsetY = 0.5 - ev.cy;
-  const alignment = clamp01Finite(ev.center);
+  const alignment = clamp01(ev.center);
 
   // Estabilidad: cambio de sellado frame a frame + quietud.
   const stabInst = clamp(
@@ -320,7 +327,7 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
     action: etiology.action,
     headline: etiology.headline,
     detail: etiology.explanation,
-    progress: clamp01Finite(
+    progress: clamp01(
       etiology.cause === 'OPTIMAL'
         ? 0.85 + 0.15 * reading.pulsatility
         : etiology.cause === 'EXCESS_PRESSURE'
@@ -366,11 +373,3 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
   };
 }
 
-
-/** Precondition for a positive placement indication; independent of the historical HR latch. */
-export function placementAllowsVerifiedSignal(e: FingerPlacementEvidence | undefined, wrongLensDark = false): boolean {
-  if (!e || wrongLensDark || !Number.isFinite(e.seal) || e.seal < COVER_MIN || e.pressure === 'HEAVY') return false;
-  const cause = e.etiology?.cause;
-  return cause !== 'NO_CONTACT' && cause !== 'EXCESS_PRESSURE' && cause !== 'MOTION' &&
-    cause !== 'SATURATED' && cause !== 'UNDEREXPOSED' && cause !== 'LOW_FPS';
-}

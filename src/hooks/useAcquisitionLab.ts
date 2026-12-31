@@ -50,6 +50,9 @@ export function useAcquisitionLab() {
       case 'application':
         target.recordApplication(event.requestId, event.probe, event.applied);
         break;
+      case 'outcome':
+        target.recordOutcome(event.requestId, event.result.probe, event.result.verdict, undefined, event.result.rollback);
+        break;
     }
   }, []);
 

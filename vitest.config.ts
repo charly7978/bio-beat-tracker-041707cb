@@ -13,9 +13,6 @@ export default defineConfig({
     hookTimeout: 30_000,
   },
   resolve: {
-    alias: {
-      '@': path.resolve(import.meta.dirname, './src'),
-      'npm:zod@3.25.76': 'zod',
-    },
+    alias: { '@': path.resolve(__dirname, './src') },
   },
 });

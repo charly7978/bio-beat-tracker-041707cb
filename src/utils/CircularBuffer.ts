@@ -6,10 +6,6 @@ interface PPGDataPoint {
   breakBefore?: boolean;
   /** Canal óptico lineal anterior al AGC, para representar derivadas observadas. */
   sourceValue?: number;
-  /** Canal óptico activo de procedencia ('R' | 'G' | 'RG'). */
-  channel?: 'R' | 'G' | 'RG';
-  /** Estado de integridad óptica en este instante. */
-  integrity?: 'ok' | 'clip' | 'motion' | 'pressure';
 }
 
 /**

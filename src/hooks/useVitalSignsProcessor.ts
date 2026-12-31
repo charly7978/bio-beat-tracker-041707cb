@@ -111,10 +111,6 @@ export const useVitalSignsProcessor = () => {
     processorRef.current?.resetMorphologyWindow();
   }, []);
 
-  const resetOpticalWindow = useCallback(() => {
-    processorRef.current?.resetOpticalWindow();
-  }, []);
-
   const resetRespirationWindow = useCallback(() => {
     processorRef.current?.resetRespirationWindow();
   }, []);
@@ -142,7 +138,6 @@ export const useVitalSignsProcessor = () => {
     processSignal,
     resetMorphologyWindow,
     resetRespirationWindow,
-    resetOpticalWindow,
     setPlacementMode,
     setRGBData,
     setOpticalEnvironment,

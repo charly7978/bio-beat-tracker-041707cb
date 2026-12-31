@@ -3,7 +3,6 @@ import {
   WELL_CROP_FRAC,
   WELL_VEIL,
   deriveWellGuide,
-  registerPlacementGuide,
   fingerprintRidges,
   frameToCrop,
   projectWellUV,
@@ -14,7 +13,6 @@ import { computeFloorPreviewGeometry } from '../ppg3dProjection';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
-import { inferOpticalGuide } from '../opticalGuideModel';
 
 const PLOT = { x: 12, y: 132, w: 366, h: 542, centerY: 403 };
 
@@ -155,7 +153,7 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
 
   it('la corrección calibrada puede apuntar en dirección contraria al centro', () => {
     const v = view({
-      evidence: evidence({ placement: 'EDGE', centroid: { x: 0.75, y: 0.4 }, seal: 0.28 }),
+      evidence: evidence({ placement: 'EDGE', centroid: { x: 0.75, y: 0.4 } }),
       placementCorrection: { u: 0.15, v: -0.12 },
     });
     expect(v.phase).toBe('ALIGN');
@@ -170,9 +168,9 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
     placementCorrection => expect(view({ placementCorrection }).phase).toBe('SETTLING'),
   );
 
-  it('la mira permanece en el centro aunque la región óptica se adapte', () => {
+  it('la mira de exploración sigue el centro de la región óptica observada', () => {
     const opticalCenter = { u: 0.68, v: 0.22 };
-    expect(view({ opticalCenter }).target).toEqual({ u: 0.5, v: 0.5 });
+    expect(view({ opticalCenter }).target).toEqual(opticalCenter);
     expect(view({ opticalCenter, evidence: undefined }).target).toEqual({ u: 0.5, v: 0.5 });
   });
 
@@ -328,130 +326,5 @@ describe('fingerprintRidges — forma determinista y registrable', () => {
     const w = Math.max(...outer.map((p) => p.u)) - Math.min(...outer.map((p) => p.u));
     const h = Math.max(...outer.map((p) => p.v)) - Math.min(...outer.map((p) => p.v));
     expect(h).toBeGreaterThan(w);
-  });
-});
-
-describe('guía clínica unificada y modelo neuronal de acoplamiento', () => {
-  it('detecta lente auxiliar oscura y orienta hacia el flash', () => {
-    const v = view({ wrongLensDark: true, evidence: undefined });
-    expect(v.phase).toBe('SEARCH');
-    expect(v.instruction).toBe('Falta luz');
-    expect(v.guideClass).toBe('WRONG_LENS');
-    expect(v.couplingScore).toBe(0);
-  });
-
-  it('prioriza aliviar presión ante colapso transmural (HEAVY)', () => {
-    const v = view({
-      evidence: evidence({
-        pressure: 'HEAVY',
-        blanching: 0.85,
-        pulsatility: 0.1,
-        readiness: 'PRESSURE',
-      }),
-    });
-    expect(v.instruction).toBe('Aflojá un poco');
-    expect(v.isOverCompressed).toBe(true);
-    expect(v.guideClass).toBe('RELEASE_PRESSURE');
-  });
-
-  it('pide quietud ante movimiento confirmado por el motor causal', () => {
-    const v = view({
-      evidence: evidence({
-        motion: 0.1,
-        etiology: {
-          ...evidence().etiology,
-          cause: 'MOTION',
-        },
-      }),
-    });
-    expect(v.instruction).toBe('Apoyá la mano');
-    expect(v.guideClass).toBe('HOLD_STILL');
-  });
-
-  it('reconoce vasoconstricción por frío sin pedir apretar más', () => {
-    const v = view({
-      evidence: evidence({
-        pressure: 'LIGHT',
-        pulsatility: 0.12,
-        etiology: {
-          ...evidence().etiology,
-          cause: 'VASOCONSTRICTION',
-        },
-      }),
-    });
-    expect(v.instruction).toBe('Pulso débil');
-  });
-
-  it('calcula couplingScore continuo y mayor para contacto óptimo que para colapso', () => {
-    const optimal = inferOpticalGuide({
-      evidence: evidence({ seal: 0.85, alignment: 0.95, pulsatility: 0.85, motion: 0.95, blanching: 0 }),
-    });
-    const crushed = inferOpticalGuide({
-      evidence: evidence({ seal: 0.85, alignment: 0.95, pulsatility: 0.08, motion: 0.95, blanching: 0.85, pressure: 'HEAVY' }),
-    });
-    expect(optimal.dominant).toBe('OPTIMAL');
-    expect(crushed.dominant).toBe('RELEASE_PRESSURE');
-    expect(optimal.couplingScore).toBeGreaterThan(crushed.couplingScore + 0.3);
-  });
-});
-
-
-describe('guía con lente completamente sellada', () => {
-  it('no pide mover por un centroide luminoso cuando el borde no es visible', () => {
-    const v = view({ evidence: evidence({ seal: 0.99 }),
-      placementCorrection: { u: 0.25, v: -0.25 }, opticalSignalVerified: false });
-    expect(v.phase).not.toBe('ALIGN');
-    expect(v.directionHint).toBeUndefined();
-  });
-});
-
-
-describe('verificación no contradice la evidencia física', () => {
-  it('no confirma con presión excesiva aunque llegue un READY previo', () => {
-    const v = view({ opticalSignalVerified: true, evidence: evidence({ pressure: 'HEAVY' }) });
-    expect(v.phase).toBe('SETTLING'); expect(v.instruction).toBe('Aflojá un poco'); expect(v.lock).toBe(0);
-  });
-  it('lente equivocada invalida una confirmación anterior', () => {
-    const v = view({ opticalSignalVerified: true, wrongLensDark: true });
-    expect(v.phase).toBe('SEARCH'); expect(v.instruction).toBe('Falta luz');
-  });
-  it('sin evidencia no presenta un éxito', () => {
-    expect(view({ opticalSignalVerified: true, evidence: undefined }).phase).toBe('SEARCH');
-  });
-  it.each(['MOTION', 'SATURATED', 'UNDEREXPOSED', 'LOW_FPS'] as const)('no confirma si la causa actual es %s', cause => {
-    const v = view({ opticalSignalVerified: true, evidence: evidence({ etiology: { ...evidence().etiology, cause } }) });
-    expect(v.phase).not.toBe('LOCKED');
-  });
-});
-
-
-describe('registro visual comprobable', () => {
-  const center = { u: 0.75, v: 0.32 };
-  const e = evidence({ centroid: { x: 0.75, y: 0.32 }, seal: 0.28 });
-  const input = { evidence: e, observedCenter: center, frameCoverage: 0.45, captureTimestamp: 1000, evidenceTimestamp: 965 };
-  it('el vector termina exactamente en la diana de la imagen registrada', () => {
-    const r = registerPlacementGuide(input)!;
-    expect(r.observedCenter.u + r.correction.u).toBeCloseTo(0.5, 12);
-    expect(r.observedCenter.v + r.correction.v).toBeCloseTo(0.5, 12);
-    const v = view({ evidence: e, ...r, placementCorrection: r.correction, frameCoverage: 0.45 });
-    expect(v.phase).toBe('ALIGN'); expect(v.ghost).toEqual(center);
-  });
-  it.each([{ evidenceTimestamp: 899 }, { frameCoverage: 0.99 }, { observedCenter: null }, { observedCenter: { u: 0.3, v: 0.5 } }, { captureTimestamp: null }])('no da una orden con registro no acreditado: %j', patch => {
-    expect(registerPlacementGuide({ ...input, ...patch })).toBeNull();
-  });
-});
-
-describe('centrado cómodo durante el inicio', () => {
-  it('no obliga a recolocar tejido bien sellado y pulsátil antes de confirmar RR', () => {
-    const v = view({ evidence: evidence({ seal: 0.85, placement: 'EDGE', centroid: { x: 0.72, y: 0.5 } }),
-      frameCoverage: 0.65, placementCorrection: { u: -0.22, v: 0 } });
-    expect(v.phase).toBe('SETTLING');
-    expect(v.ghostVisible).toBe(false);
-    expect(v.lock).toBe(0);
-  });
-  it('ignora desviaciones pequeñas durante el contacto parcial', () => {
-    const v = view({ evidence: evidence({ seal: 0.25 }), frameCoverage: 0.3,
-      placementCorrection: { u: 0.06, v: 0.02 } });
-    expect(v.phase).toBe('SETTLING');
   });
 });

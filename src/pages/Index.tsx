@@ -11,9 +11,8 @@ import { useSignalRouter } from "@/hooks/useSignalRouter";
 import { useMeasurementSession } from "@/hooks/useMeasurementSession";
 import { toast } from "@/hooks/use-toast";
 import PPGSignalMeter from "@/components/PPGSignalMeter";
-import { OpticalStatus } from "@/components/OpticalStatus";
-import type { AcquisitionVariant } from "@/lib/finger/acquisitionLabEvents";
 import { useAcquisitionLab } from "@/hooks/useAcquisitionLab";
+import type { AcquisitionVariant } from "@/lib/finger/acquisitionLabEvents";
 import { DisclaimerModal } from "@/components/DisclaimerModal";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
 import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
@@ -21,14 +20,10 @@ import type { ContactState, ProcessedSignal } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
 import { useFacePulseChannel } from '@/hooks/useFacePulseChannel';
-import { isNative } from "@/lib/device/platform";
 import { useFacePulseEnabled } from '@/hooks/useFacePulseEnabled';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
-import { getMonotonicNow } from "@/utils/time";
-import { contactSessionExpired } from "@/lib/measurement/contactSessionPolicy";
-import { VITAL_THRESHOLDS } from "@/config/vitalThresholds";
 
 // Code-splitting: modales y paneles pesados se cargan bajo demanda para
 // reducir el parse/execución del chunk inicial en dispositivos gama media.
@@ -85,8 +80,6 @@ const Index = () => {
     setSignalCallback,
     setProcessingGapCallback,
     setCameraRuntimeHints,
-    submitBioMindRegion,
-    lastBioMindActionResult,
   } = useSignalProcessor();
 
   const {
@@ -102,7 +95,6 @@ const Index = () => {
     processSignal: processVitalSigns,
     resetMorphologyWindow,
     resetRespirationWindow,
-    resetOpticalWindow,
     setPlacementMode: setVitalsPlacementMode,
     setRGBData,
     setOpticalEnvironment,
@@ -153,7 +145,6 @@ const Index = () => {
       processSignal: processVitalSigns,
       resetMorphologyWindow,
       resetRespirationWindow,
-      resetOpticalWindow,
       setPlacementMode: setVitalsPlacementMode,
       setRGBData,
       setOpticalEnvironment,
@@ -242,22 +233,20 @@ const Index = () => {
   // La segunda cámara (frontal) es opt-in: en gama media duplica la carga del
   // sensor/ISP y puede saturar el pipeline completo durante la medición.
   const facePulseEnabled = useFacePulseEnabled();
-  const faceActive = !isNative() && session.isMonitoring && !isLocalCapture() && !!lastSignal?.fingerDetected && facePulseEnabled;
+  const faceActive = session.isMonitoring && !isLocalCapture() && !!lastSignal?.fingerDetected && facePulseEnabled;
   const facePulse = useFacePulseChannel(faceActive);
   const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
   const routeSignal = router.handleSignalRealtime;
-  const observeCopilotSignal = session.observeCopilotSignal;
   const recorderVitalsRef = router.vitalSignsRef;
   useEffect(() => {
     setSignalCallback((signal) => {
       // El grabador solo copia el cuadro; la medición sigue su camino intacta.
       recordFrame(signal, recorderVitalsRef.current.heartRate.value);
-      const verified = routeSignal(signal);
-      observeCopilotSignal(signal, verified);
+      routeSignal(signal);
       stabilizationListenerRef.current?.(signal);
     });
     return () => setSignalCallback(null);
-  }, [setSignalCallback, routeSignal, observeCopilotSignal, recordFrame, recorderVitalsRef]);
+  }, [setSignalCallback, routeSignal, recordFrame, recorderVitalsRef]);
 
   // Una grabación por medición: empieza y termina con ella.
   const wasMonitoringRef = useRef(false);
@@ -285,68 +274,26 @@ const Index = () => {
   // Al estabilizarse el contacto, bloquear la exposición de la cámara a la
   // escena real del dedo iluminado. Frena la deriva del auto-exposure.
   const exposureLockedRef = useRef(false);
-  const exposureStableSinceRef = useRef<number | null>(null);
-  const exposureUncoveredSinceRef = useRef<number | null>(null);
-  const exposureHintTimerRef = useRef<number | null>(null);
+  const lastRawRedRef = useRef(0);
+  if (typeof lastSignal?.rawRed === 'number') lastRawRedRef.current = lastSignal.rawRed;
 
-  // La cámara cambia de régimen sólo por una nueva colocación sostenida.
-  // Un cuadro rechazado o un microcorte no desbloquean AE/AWB.
   useEffect(() => {
-    if (!session.isMonitoring) {
+    const cs = lastSignal?.contactState;
+    if (cs === 'NO_CONTACT' || cs == null) {
+      if (exposureLockedRef.current) cameraRef.current?.resumeFingerAcquisition();
       exposureLockedRef.current = false;
-      exposureStableSinceRef.current = null;
-      exposureUncoveredSinceRef.current = null;
-      if (exposureHintTimerRef.current !== null) {
-        window.clearTimeout(exposureHintTimerRef.current);
-        exposureHintTimerRef.current = null;
-      }
       return;
     }
-    if (!lastSignal) return;
-    const timestamp = lastSignal.timestamp;
-    if (!Number.isFinite(timestamp) || timestamp <= 0) return;
-    const seal = lastSignal.diagnostics?.photometry?.sealRatio;
-    const uncovered = lastSignal.contactState === 'NO_CONTACT' &&
-      typeof seal === 'number' && seal < VITAL_THRESHOLDS.PRESSURE.COVER_MIN;
-    if (uncovered) {
-      if (exposureUncoveredSinceRef.current === null || timestamp < exposureUncoveredSinceRef.current) {
-        exposureUncoveredSinceRef.current = timestamp;
-      }
-      if (exposureLockedRef.current && contactSessionExpired(exposureUncoveredSinceRef.current, timestamp)) {
-        exposureLockedRef.current = false;
-        cameraRef.current?.resumeFingerAcquisition();
-      }
-    } else {
-      exposureUncoveredSinceRef.current = null;
-    }
-    const stable = lastSignal.contactState === 'STABLE_CONTACT' &&
-      lastSignal.diagnostics?.continuity?.valid === true && !lastSignal.motionArtifact;
-    if (!stable) {
-      exposureStableSinceRef.current = null;
-      return;
-    }
-    if (exposureStableSinceRef.current === null || timestamp < exposureStableSinceRef.current) {
-      exposureStableSinceRef.current = timestamp;
-    }
-    // No congelar una escena que está recortando: el bloqueo espera a que la
-    // exposición automática la saque del recorte.
-    const lockRed = lastSignal.rawRed ?? 0;
-    const lockClip = lastSignal.diagnostics?.photometry?.clippedRatio;
-    const sceneClipping = lockRed >= 250 || (typeof lockClip === 'number' && lockClip >= 0.15);
-    if (!exposureLockedRef.current && !sceneClipping && timestamp - exposureStableSinceRef.current >= 250) {
+    if (!exposureLockedRef.current && cs === 'STABLE_CONTACT') {
       exposureLockedRef.current = true;
-      cameraRef.current?.optimizeForFinger?.(lastSignal.rawRed ?? 0);
-      if (exposureHintTimerRef.current !== null) window.clearTimeout(exposureHintTimerRef.current);
-      exposureHintTimerRef.current = window.setTimeout(() => {
-        exposureHintTimerRef.current = null;
-        syncCameraHints();
-      }, 1500);
+      cameraRef.current?.optimizeForFinger?.(lastRawRedRef.current);
+      // Tras el lock ISP, refrescar la CCT medida para que la mBLL use la
+      // temperatura de color realmente fijada, no la de la escena previa.
+      const hintTimer = window.setTimeout(syncCameraHints, 1500);
+      return () => window.clearTimeout(hintTimer);
     }
-  }, [lastSignal, session.isMonitoring, syncCameraHints]);
-
-  useEffect(() => () => {
-    if (exposureHintTimerRef.current !== null) window.clearTimeout(exposureHintTimerRef.current);
-  }, []);
+    return undefined;
+  }, [lastSignal?.contactState, syncCameraHints]);
 
   // Recuperar recorte sostenido mientras AE sigue automático. También se recibe
   // fotometría en NO_CONTACT: un ROI recortado aún no puede confirmar pulso.
@@ -428,8 +375,8 @@ const Index = () => {
       });
     } else {
       toast({
-        title: "Muestreo restaurado",
-        description: `La cámara recuperó la frecuencia de muestreo.`,
+        title: "✓ Rendimiento óptimo",
+        description: `Muestreo completo restaurado.`,
         duration: 2500,
       });
     }
@@ -443,10 +390,10 @@ const Index = () => {
     const cs: ContactState =
       lastSignal.contactState ??
       (lastSignal.fingerDetected ? "UNSTABLE_CONTACT" : "NO_CONTACT");
-    const diagNow = getMonotonicNow();
+    const diagNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const diagCache = cameraDiagCacheRef.current;
     let cam = diagCache.value;
-    if (cameraRef.current?.isNativeAcquisition?.() || !diagCache.value || diagNow - diagCache.at >= 500) {
+    if (!diagCache.value || diagNow - diagCache.at >= 500) {
       cam = cameraRef.current?.getDiagnostics?.() as Record<string, unknown> | undefined;
       cameraDiagCacheRef.current = { at: diagNow, value: cam };
     }
@@ -493,7 +440,6 @@ const Index = () => {
         resetMeasurement();
         return;
       }
-      resetMeasurement();
       const titles: Record<string, string> = {
         permission_denied: "Permiso de cámara denegado",
         not_found: "No se encontró cámara trasera",
@@ -510,7 +456,7 @@ const Index = () => {
       };
       toast({
         title: titles[errType] || "Cámara trasera no disponible",
-        description: descriptions[errType] || (isNative() && detail?.message ? String(detail.message).slice(0, 240) : "Verifica los permisos de cámara e intenta nuevamente."),
+        description: descriptions[errType] || "Verifica los permisos de cámara e intenta nuevamente.",
         duration: 5000,
       });
     };
@@ -559,41 +505,6 @@ const Index = () => {
     if (button && !button.disabled) void triggerTapHaptic();
   }, []);
 
-  // Props del monitor con identidad estable: sin esto cada actualización de
-  // señal (~10 Hz) creaba objetos y funciones nuevas y obligaba a rehacer el
-  // monitor completo aunque nada visible hubiera cambiado.
-  const meterHandlersRef = useRef({ toggle: handleToggleMonitoring, reset: handleReset });
-  meterHandlersRef.current = { toggle: handleToggleMonitoring, reset: handleReset };
-  const onMeterStart = useCallback(() => meterHandlersRef.current.toggle(), []);
-  const onMeterReset = useCallback(() => meterHandlersRef.current.reset(), []);
-  const openStabilization = useCallback(() => setShowStabilization(true), []);
-
-  const bloodPressure = router.vitalSigns.bloodPressure;
-  const meterPressure = React.useMemo(() => ({
-    ...(bloodPressure.value ?? { systolic: 0, diastolic: 0 }),
-    confidence: bloodPressure.status,
-    featureQuality:
-      typeof bloodPressure.diagnostics?.featureQuality === 'number'
-        ? bloodPressure.diagnostics.featureQuality
-        : undefined,
-  }), [bloodPressure]);
-
-  const routerDiagnostics = router.currentDiagnostics;
-  const signalRoi = lastSignal?.roi;
-  const roiX = signalRoi?.x, roiY = signalRoi?.y, roiW = signalRoi?.width, roiH = signalRoi?.height;
-  const frameW = canvasRef.current?.width ?? 320;
-  const frameH = canvasRef.current?.height ?? 240;
-  // El canal facial se lee al ritmo del render; inactivo devuelve una constante.
-  const faceReading = facePulse.getReading();
-  const faceKey = faceActive ? faceReading : faceReading.state;
-  const meterDiagnostics = React.useMemo(() => ({
-    ...(routerDiagnostics as import('@/components/PPGSignalMeter').PPGSignalMeterProps['diagnostics']),
-    roi: signalRoi,
-    frameSize: { width: frameW, height: frameH },
-    facePulse: faceReading,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [routerDiagnostics, roiX, roiY, roiW, roiH, frameW, frameH, faceKey]);
-
   return (
     <div className="fixed inset-0 flex flex-col bg-black" onPointerDownCapture={tapFeedback} style={{ 
       height: '100svh',
@@ -615,11 +526,11 @@ const Index = () => {
             <div className="welcome-instrument" aria-hidden="true"><div/><div/><div/><span>PPG</span></div>
             <p className="welcome-kicker">FOTOPLETISMOGRAFÍA POR CÁMARA</p>
             <h1>Monitor óptico <span>de pulso</span></h1>
-            <p className="welcome-description">Registrá la señal de tu pulso y explorá su forma en el monitor 3D.</p>
+            <p className="welcome-description">Registrá la señal de tu pulso y explorá su forma en 2D o 3D.</p>
             <div className="welcome-steps">
-              <p><b>01</b><span>Sentate y apoyá la mano en una mesa.</span></p>
-              <p><b>02</b><span>Con las manos limpias, ubicá la cámara trasera junto al flash.</span></p>
-              <p><b>03</b><span>Al iniciar, cubrí la lente con la yema sin apretar. Si sentís calor, retirá el dedo.</span></p>
+              <p><b>01</b><span>Sentate.</span></p>
+              <p><b>02</b><span>Asegurate de tener las manos limpias.</span></p>
+              <p><b>03</b><span>Apoyá el dedo cuando lo indique la ventana de cámara.</span></p>
             </div>
             <button onClick={session.enterFullScreen} className="welcome-start">Abrir monitor <ScanLine size={18} aria-hidden="true" /></button>
             <p className="welcome-note">Estimaciones orientativas · Sin validación clínica</p>
@@ -638,7 +549,6 @@ const Index = () => {
           />
         </div>
 
-        <OpticalStatus enabled={isNative() && session.isCameraOn} />
         {/* BOTÓN AJUSTES */}
         <button
           type="button"
@@ -672,9 +582,9 @@ const Index = () => {
                 lastSignal?.contactState !== 'NO_CONTACT'
               }
               isLabCapture={session.isMonitoring && isLocalCapture()}
-              onStartMeasurement={onMeterStart}
-              onOpenStabilization={openStabilization}
-              onReset={onMeterReset}
+              onStartMeasurement={handleToggleMonitoring}
+              onOpenStabilization={() => setShowStabilization(true)}
+              onReset={handleReset}
               isMonitoring={session.isMonitoring}
               arrhythmiaStatus={router.vitalSigns.arrhythmia.value?.status ?? ''}
               rawArrhythmiaData={router.lastArrhythmiaData.current}
@@ -687,20 +597,30 @@ const Index = () => {
               arrhythmiaCount={router.vitalSigns.arrhythmia.value?.count ?? 0}
               rrIntervals={router.rrIntervals}
               elapsedTime={session.elapsedTime}
-              copilot={session.isMonitoring && !isLocalCapture() ? session.copilotSnapshot : null}
-              copilotFresh={session.copilotFresh}
               perfusionIndex={lastSignal?.perfusionIndex || 0}
-              pressure={meterPressure}
+              pressure={{
+                ...(router.vitalSigns.bloodPressure.value ?? { systolic: 0, diastolic: 0 }),
+                confidence: router.vitalSigns.bloodPressure.status,
+                featureQuality:
+                  typeof router.vitalSigns.bloodPressure.diagnostics?.featureQuality === 'number'
+                    ? router.vitalSigns.bloodPressure.diagnostics.featureQuality
+                    : undefined,
+              }}
               bpStatus={router.vitalSigns.bloodPressure.status}
               contactState={
                 lastSignal?.contactState ??
                 (lastSignal?.fingerDetected ? 'UNSTABLE_CONTACT' : 'NO_CONTACT')
               }
               acquisitionStatus={acquisitionStatusLabel}
-              diagnostics={meterDiagnostics}
+              diagnostics={{
+                ...(router.currentDiagnostics as import('@/components/PPGSignalMeter').PPGSignalMeterProps['diagnostics']),
+                roi: lastSignal?.roi,
+                frameSize: { width: canvasRef.current?.width ?? 320, height: canvasRef.current?.height ?? 240 },
+                facePulse: facePulse.getReading(),
+              }}
             />
             {faceActive && (() => {
-              const fp = faceReading;
+              const fp = facePulse.getReading();
               const label =
                 fp.state === 'TRACKING' ? `CARA ${Math.round(fp.bpm)} BPM`
                 : fp.state === 'WARMUP' ? 'CARA: CALENTANDO'
@@ -730,15 +650,17 @@ const Index = () => {
                 <>
                   <BioMindAssistant
                     signal={lastSignal}
-                    active={session.isMonitoring &&
-                      lastSignal?.contactState !== 'STABLE_CONTACT' &&
-                      lastSignal?.diagnostics?.cardiacMode?.proven !== true}
+                    active={session.isMonitoring}
                     captureFrame={capturePreviewFrame}
                     getGuideStatus={getGuideStatus}
-                    submitAcquisitionRegion={submitBioMindRegion}
-                    actionResult={lastBioMindActionResult}
                   />
-                  <AcquisitionLabPanel isMonitoring={session.isMonitoring} isRecording={lab.isRecording} completed={lab.completed} onStart={startLabCapture} onStop={stopCapture} />
+                  <AcquisitionLabPanel
+                    isMonitoring={session.isMonitoring}
+                    isRecording={lab.isRecording}
+                    completed={lab.completed}
+                    onStart={startLabCapture}
+                    onStop={stopCapture}
+                  />
                 </>
               }
               onClose={closeStabilization}

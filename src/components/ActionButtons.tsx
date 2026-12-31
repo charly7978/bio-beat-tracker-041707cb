@@ -1,4 +1,3 @@
-import { memo } from 'react';
 import { Activity, Play, RotateCcw, Square } from 'lucide-react';
 import { MONITOR_ACTIONS_H } from '@/lib/ui/monitorLayout';
 
@@ -10,8 +9,8 @@ interface ActionButtonsProps {
   onReset: () => void;
 }
 
-function ActionButtonsImpl({ isMonitoring, isLabCapture, onStartMeasurement, onOpenStabilization, onReset }: ActionButtonsProps) {
-  const primaryLabel = !isMonitoring ? 'Iniciar medición' : isLabCapture ? 'Terminar prueba' : 'Detener';
+export function ActionButtons({ isMonitoring, isLabCapture, onStartMeasurement, onOpenStabilization, onReset }: ActionButtonsProps) {
+  const primaryLabel = !isMonitoring ? 'Iniciar misión' : isLabCapture ? 'Terminar prueba' : 'Detener';
   return (
     <div
       className="monitor-actions fixed bottom-0 left-0 right-0 z-10"
@@ -57,5 +56,3 @@ function ActionButtonsImpl({ isMonitoring, isLabCapture, onStartMeasurement, onO
     </div>
   );
 }
-
-export const ActionButtons = memo(ActionButtonsImpl);

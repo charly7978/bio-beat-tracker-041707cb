@@ -1,8 +1,6 @@
 import { clamp } from '../../utils/math';
 import { createLogger } from '../../utils/logger';
-import { computeRrHrv } from '../../utils/physio';
-import { getMonotonicNow } from '../../utils/time';
-import { median } from '../../utils/stats';
+import { getMonotonicNow, computeRrHrv } from '../../utils/physio';
 import { VITAL_THRESHOLDS } from '../../config/vitalThresholds';
 
 const log = createLogger('ArrhythmiaProcessor');
@@ -180,15 +178,19 @@ export class ArrhythmiaProcessor {
       return;
     }
 
-    const rrMedian = median(validRaw);
-    if (rrMedian <= 0) {
+    const sorted = [...validRaw].sort((a, b) => a - b);
+    const n2 = sorted.length;
+    const median = n2 % 2 === 0
+      ? (sorted[n2 / 2 - 1] + sorted[n2 / 2]) / 2
+      : sorted[Math.floor(n2 / 2)] ?? 0;
+    if (median <= 0) {
       this.arrhythmiaDetected = false;
       return;
     }
 
     // --- Reject noise / micro-movement patterns before computing features ---
     // Noise produces intervals too short and too erratic for real cardiac activity.
-    if (this.rejectNoisePattern(validRaw, rrMedian)) {
+    if (this.rejectNoisePattern(validRaw, median)) {
       this.arrhythmiaDetected = false;
       return;
     }
@@ -198,7 +200,7 @@ export class ArrhythmiaProcessor {
     // jitter normal de cámara (que satura pNN31/pNN325 → causa raíz de FP)
     // desaparece; las desviaciones grandes (arritmia real >100 ms) sobreviven.
     // Las features se computan sobre esta señal "limpia".
-    const valid = this.applyDeadband(validRaw, rrMedian);
+    const valid = this.applyDeadband(validRaw, median);
 
     const n = valid.length;
 
@@ -247,22 +249,22 @@ export class ArrhythmiaProcessor {
     const sampleEntropy = n >= 6 ? this.computeSampleEntropy(valid, 2, std * 0.2) : 0;
 
     // --- 6. Outlier count ---
-    const outlierCount = valid.filter(r => Math.abs(r - rrMedian) / Math.max(1, rrMedian) > this.A.OUTLIER_RATIO).length;
+    const outlierCount = valid.filter(r => Math.abs(r - median) / Math.max(1, median) > this.A.OUTLIER_RATIO).length;
 
     // --- 7. Abrupt diff count ---
     let abruptDiffCount = 0;
     for (let i = 1; i < n; i++) {
       const d = Math.abs(valid[i] - valid[i - 1]);
-      if (d > Math.max(100, rrMedian * this.A.ABRUPT_RR_FRAC)) {
+      if (d > Math.max(100, median * this.A.ABRUPT_RR_FRAC)) {
         abruptDiffCount++;
       }
     }
 
     // --- 8. RR variation (last vs median) ---
-    const rrVariation = Math.abs(valid[n - 1] - rrMedian) / Math.max(1, rrMedian);
+    const rrVariation = Math.abs(valid[n - 1] - median) / Math.max(1, median);
 
     // --- 9. Latidos prematuros (PVC/PAC): acoplamiento corto + pausa compensatoria ---
-    const prematureBeatCount = this.countPrematureBeats(valid, rrMedian);
+    const prematureBeatCount = this.countPrematureBeats(valid, median);
 
     this.metrics = {
       rmssd, cv, pnn50, pnn31, pnn325, tpr,
@@ -477,9 +479,9 @@ export class ArrhythmiaProcessor {
     );
     if (valid.length < 4) return;
     const sorted = [...valid].sort((a, b) => a - b);
-    const windowMedian = sorted[Math.floor(sorted.length / 2)] ?? 0;
-    if (windowMedian <= 0) return;
-    for (const r of valid) this.warmupSpread.push(Math.abs(r - windowMedian));
+    const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+    if (median <= 0) return;
+    for (const r of valid) this.warmupSpread.push(Math.abs(r - median));
     if (this.warmupSpread.length > 400) {
       this.warmupSpread = this.warmupSpread.slice(-400);
     }

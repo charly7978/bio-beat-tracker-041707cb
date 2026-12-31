@@ -92,3 +92,12 @@ export function saveBackpressureConfig(cfg: BackpressureConfig): void {
     // Ignore error if localStorage is disabled
   }
 }
+
+export function resetBackpressureConfig(): BackpressureConfig {
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // Ignore error if localStorage is disabled
+  }
+  return { ...DEFAULT_BACKPRESSURE_CONFIG };
+}

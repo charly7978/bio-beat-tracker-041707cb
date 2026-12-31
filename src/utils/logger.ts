@@ -6,8 +6,6 @@
  * - No introduce overhead notable: contadores y buffers ring de tamaño fijo.
  */
 
-import { getMonotonicNow } from './time';
-
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'silent';
 
 const ORDER: Record<LogLevel, number> = {
@@ -53,6 +51,16 @@ export function logWarn(scope: string, ...args: unknown[]) {
   emit('warn', scope, args);
 }
 
+/** Lightweight one-shot error without creating a logger instance. */
+export function logError(scope: string, ...args: unknown[]) {
+  emit('error', scope, args);
+}
+
+/** Lightweight one-shot debug without creating a logger instance. */
+export function logDebug(scope: string, ...args: unknown[]) {
+  emit('debug', scope, args);
+}
+
 export function createLogger(scope: string) {
   return {
     debug: (...a: unknown[]) => emit('debug', scope, a),
@@ -67,7 +75,7 @@ export function createLogger(scope: string) {
 const RING = 120;
 
 function now(): number {
-  return getMonotonicNow();
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
 }
 
 export type RingStats = {

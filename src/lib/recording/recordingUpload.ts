@@ -5,7 +5,6 @@
  */
 import { supabase } from '@/integrations/supabase/client';
 import type { RecordingHeader } from './sessionRecording';
-import { openIdbStore } from '@/utils/indexedDb';
 
 const DB_NAME = 'ppg-recordings';
 const STORE = 'pending';
@@ -31,7 +30,16 @@ export function setSessionRecordingEnabled(enabled: boolean): void {
 }
 
 function open(): Promise<IDBDatabase> {
-  return openIdbStore(DB_NAME, STORE);
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) {
+        req.result.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
 }
 
 function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T> | null): Promise<T | undefined> {

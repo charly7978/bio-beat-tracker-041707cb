@@ -193,6 +193,11 @@ export const VITAL_THRESHOLDS = {
       RESISTANCE: { k: 0.15, ipa: 0.40, decay: 0.45 },
       COMPLIANCE: { stiff: 0.10, si: 0.30, aix: 0.28, vMax: 0.02, sutRatio: 0.30 },
       REFLECTION: { dDivA: 0.30, agi: 0.20, dicroticDepth: 0.30, stiffnessIndex: 0.20 },
+      FUSION: { hemodynamic: 0.52, morphology: 0.48 },
+      MORPHOLOGY: {
+        sbp: { sut: 0.30, stiff: 0.28, dicrotic: 0.22, aix: 0.12, hr: 0.08 },
+        dbp: { pw50: 0.26, diaPhase: 0.24, decay: 0.20, dicrotic: 0.12, hrv: 0.08, ipa: 0.10 },
+      },
     },
   },
   
@@ -973,44 +978,20 @@ export const VITAL_THRESHOLDS = {
     /** PA sistólica/diastólica (mmHg) que amerita contacto con profesional. */
     BP_CONTACT_SYSTOLIC: 180,
     BP_CONTACT_DIASTOLIC: 120,
-    /** PA elevada o baja que conviene confirmar en reposo y con un tensiómetro. */
-    BP_ELEVATED_SYSTOLIC: 140,
-    BP_ELEVATED_DIASTOLIC: 90,
-    BP_LOW_SYSTOLIC: 90,
-    BP_LOW_DIASTOLIC: 60,
     /** PA extrema que amerita evaluación urgente. */
     BP_URGENT_SYSTOLIC: 200,
     BP_URGENT_DIASTOLIC: 130,
-    /** SpO2 (%) umbrales: observación / contacto profesional / evaluación urgente. */
-    SPO2_MONITOR: 95,
+    /** SpO2 (%) umbrales: contacto profesional / evaluación urgente. */
     SPO2_CONTACT: 90,
     SPO2_URGENT: 88,
-    /** FC (lpm) fuera de rango habitual / extremo (con lectura válida). */
-    HR_MONITOR_MIN: 50,
-    HR_MONITOR_MAX: 100,
+    /** FC (lpm) fuera de rango que amerita consulta (con lectura válida). */
     HR_CONTACT_MIN: 40,
     HR_CONTACT_MAX: 150,
-    /** Alertas en vivo: calidad mínima, persistencia de entrada y salida. */
-    LIVE_MIN_QUALITY: 40,
-    LIVE_EVALUATE_EVERY_MS: 500,
-    LIVE_ENTER_MS: 8000,
-    LIVE_EXIT_MS: 4000,
-    LIVE_AI_COOLDOWN_MS: 60000,
   },
 };
 
 export const CALIBRATION_CONFIG = {
-  /** Vigencia de un perfil de calibración; fuera de ella no se aplica. */
+  SPO2_REQUIRED_SAMPLES: 15,
+  BP_REQUIRED_SAMPLES: 25,
   EXPIRATION_DAYS: 30,
-  /** Umbral de calidad para anclar PA a una referencia real, no exactitud clínica. */
-  BP_REFERENCE_MIN_SQI: 50,
-  /** Rango aceptado para una referencia de pulso ingresada a mano (lpm). */
-  PULSE_REFERENCE_MIN_BPM: 30,
-  PULSE_REFERENCE_MAX_BPM: 220,
-  /**
-   * Coincidencia exigida entre el pulso medido y el de referencia: la mayor de
-   * ±5 lpm o ±10 % (criterio de exactitud de frecuencia de ANSI/AAMI EC13).
-   */
-  PULSE_REFERENCE_TOLERANCE_BPM: 5,
-  PULSE_REFERENCE_TOLERANCE_FRACTION: 0.10,
 };

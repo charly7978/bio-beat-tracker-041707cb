@@ -1,13 +1,12 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { createLogger } from '@/utils/logger';
-import type { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
-import { createHealthAnalysisPayload } from '@/lib/measurement/healthAnalysisPayload';
-import { toast } from '@/hooks/use-toast';
 
 const log = createLogger('useHealthAnalysis');
+import { VitalSignsResult } from '@/modules/vital-signs/VitalSignsProcessor';
+import { toast } from '@/hooks/use-toast';
 
-export interface HealthAnalysisInput {
+interface AnalysisInput {
   vitalSigns: VitalSignsResult;
   quality: number;
 }
@@ -15,63 +14,76 @@ export interface HealthAnalysisInput {
 export const useHealthAnalysis = () => {
   const [analysis, setAnalysis] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const analysisInFlightRef = useRef(false);
 
-  const requestAnalysis = useCallback(async (payload: Record<string, unknown>): Promise<string> => {
-    const { data: result, error } = await supabase.functions.invoke('analyze-vitals', { body: payload });
-    if (error) throw new Error(error.message || 'Error al analizar');
-    if (typeof result?.analysis !== 'string' || !result.analysis.trim()) {
-      throw new Error('La IA no devolvió un consejo utilizable.');
-    }
-    return result.analysis.trim();
-  }, []);
+  const analyzeVitals = useCallback(async (data: AnalysisInput) => {
+    if (isAnalyzing) return;
 
-  const analyzeVitals = useCallback(async (data: HealthAnalysisInput) => {
-    if (analysisInFlightRef.current) return;
-    const payload = createHealthAnalysisPayload(data.vitalSigns, data.quality, 'full');
-    if (!payload) {
+    const { vitalSigns, quality } = data;
+    const hr = vitalSigns.heartRate.value;
+
+    if ((hr == null || hr <= 0) && (vitalSigns.spo2.value == null || vitalSigns.spo2.value <= 0)) {
       toast({
-        title: 'Datos insuficientes',
-        description: 'Se necesita al menos una lectura válida y señal suficiente para el análisis.',
-        variant: 'destructive',
-        duration: 3500,
+        title: "Datos insuficientes",
+        description: "Se necesitan datos de medición válidos para el análisis.",
+        variant: "destructive",
+        duration: 3000
       });
       return;
     }
 
-    analysisInFlightRef.current = true;
+    if (vitalSigns.heartRate.status !== 'VALID' || quality < 40) {
+      toast({
+        title: "Calidad insuficiente",
+        description: "El análisis IA requiere HR en estado VALID y señal razonablemente estable.",
+        variant: "destructive",
+        duration: 3500
+      });
+      return;
+    }
+
+    // Solo enviar datos que realmente se midieron — sin valores ficticios de relleno
+    const bodyPayload: Record<string, unknown> = {
+      quality,
+      arrhythmiaCount: vitalSigns.arrhythmia.value?.count ?? 0,
+    };
+    if (hr != null && hr > 0) bodyPayload.heartRate = hr;
+    if (vitalSigns.spo2.value != null && vitalSigns.spo2.value > 0) bodyPayload.spo2 = vitalSigns.spo2.value;
+    const bpVal = vitalSigns.bloodPressure.value;
+    if (bpVal && bpVal.systolic > 0) bodyPayload.systolic = bpVal.systolic;
+    if (bpVal && bpVal.diastolic > 0) bodyPayload.diastolic = bpVal.diastolic;
+
     setIsAnalyzing(true);
     setAnalysis(null);
+
     try {
-      setAnalysis(await requestAnalysis(payload));
+      const { data: result, error } = await supabase.functions.invoke('analyze-vitals', {
+        body: bodyPayload
+      });
+
+
+      if (error) {
+        throw new Error(error.message || 'Error al analizar');
+      }
+
+      setAnalysis(result.analysis);
     } catch (err: unknown) {
       log.error('Error análisis AI:', err);
       const msg = err instanceof Error ? err.message : 'Error desconocido';
       if (msg.includes('429') || msg.includes('rate')) {
-        toast({ title: 'Demasiadas solicitudes', description: 'Intenta de nuevo en unos segundos.', variant: 'destructive', duration: 4000 });
+        toast({ title: "Demasiadas solicitudes", description: "Intenta de nuevo en unos segundos.", variant: "destructive", duration: 4000 });
       } else if (msg.includes('402') || msg.includes('payment') || msg.includes('créditos')) {
-        toast({ title: 'Créditos agotados', description: 'Añade créditos para usar el análisis AI.', variant: 'destructive', duration: 4000 });
+        toast({ title: "Créditos agotados", description: "Añade créditos para usar el análisis AI.", variant: "destructive", duration: 4000 });
       } else {
-        toast({ title: 'Error de análisis', description: msg, variant: 'destructive', duration: 4000 });
+        toast({ title: "Error de análisis", description: msg, variant: "destructive", duration: 4000 });
       }
     } finally {
-      analysisInFlightRef.current = false;
       setIsAnalyzing(false);
     }
-  }, [requestAnalysis]);
+  }, [isAnalyzing]);
 
-  /** Vía silenciosa para alertas en vivo: el panel conserva su consejo clínico si falla. */
-  const analyzeAlert = useCallback(async (data: HealthAnalysisInput): Promise<string | null> => {
-    const payload = createHealthAnalysisPayload(data.vitalSigns, data.quality, 'alert');
-    if (!payload) return null;
-    try {
-      return await requestAnalysis(payload);
-    } catch (err: unknown) {
-      log.warn('Consejo IA de alerta no disponible', err);
-      return null;
-    }
-  }, [requestAnalysis]);
+  const clearAnalysis = useCallback(() => {
+    setAnalysis(null);
+  }, []);
 
-  const clearAnalysis = useCallback(() => setAnalysis(null), []);
-  return { analysis, isAnalyzing, analyzeVitals, analyzeAlert, clearAnalysis };
+  return { analysis, isAnalyzing, analyzeVitals, clearAnalysis };
 };

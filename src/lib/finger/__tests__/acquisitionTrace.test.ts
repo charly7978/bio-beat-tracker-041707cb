@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AcquisitionProbe, AcquisitionSnapshot } from '../acquisitionProbe';
+import type { AcquisitionProbe, AcquisitionSnapshot } from '../acquisitionReasoner';
 import type { AcquisitionQuadrantOptics } from '../acquisitionOptics';
 import { ACQUISITION_TRACE_MAX_EVENTS, AcquisitionTraceRecorder } from '../acquisitionTrace';
 
@@ -72,15 +72,18 @@ describe('AcquisitionTraceRecorder', () => {
     recorder.recordProbe(2, { ...probe, regime: 1 }, 112);
     recorder.recordProbe(2, probe, 113);
     recorder.recordApplication(2, { ...probe, timestamp: 100 }, true, 113);
+    recorder.recordOutcome(2, probe, 'verified', 114);
     recorder.recordApplication(2, probe, true, 115);
-    recorder.recordApplication(2, probe, false, 116);
-    recorder.recordObservation(3, observation(100), 117);
+    recorder.recordObservation(3, observation(100), 116);
+    recorder.recordOutcome(2, probe, 'not_recovered', 113);
+    recorder.recordOutcome(2, probe, 'not_recovered', 140);
+    recorder.recordOutcome(2, probe, 'inconclusive', 141);
     const trace = recorder.finish('timeout', 150);
     expect(trace?.events.map(({ type, atMs }) => [type, atMs])).toEqual([
-      ['observation', 12], ['proposal', 13], ['application', 15],
+      ['observation', 12], ['proposal', 13], ['application', 15], ['outcome', 40],
     ]);
     expect(trace?.events[0]).toMatchObject({ requestId: 2, snapshot: { timestamp: 10, regime: 2, interruptedAt: 2 } });
-    expect(trace?.events[2]).toMatchObject({ requestId: 2, probe: { timestamp: 10, regime: 2 }, applied: true });
+    expect(trace?.events[3]).toMatchObject({ requestId: 2, probe: { timestamp: 10, regime: 2 }, outcome: 'not_recovered' });
   });
 
   it('copies only the known optical fields and clears active and completed data', () => {

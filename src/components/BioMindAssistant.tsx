@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Network } from '@capacitor/network';
 import {
   addBioMindProgressListener,
   analyzeBioMind,
@@ -11,10 +12,9 @@ import {
   type BioMindStatus,
 } from '@/lib/biomind/nativeBioMind';
 import { BioMindDirector, type BioMindDirectorState } from '@/lib/biomind/bioMindDirector';
-import { BIOMIND_MIN_CONFIDENCE, type BioMindDirective } from '@/lib/biomind/bioMindDirective';
+import type { BioMindDirective } from '@/lib/biomind/bioMindDirective';
 import type { ProcessedSignal } from '@/types/signal';
 import type { WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
-import type { BioMindAcquisitionResult } from '@/lib/finger/acquisitionBroker';
 import './AcquisitionLabPanel.css';
 
 interface BioMindAssistantProps {
@@ -25,13 +25,9 @@ interface BioMindAssistantProps {
   captureFrame?: () => string | null;
   /** Estado vigente de la guía de colocación (fase + instrucción). */
   getGuideStatus?: () => WellPlacementStatus | undefined;
-  /** Envía una sugerencia de cuadrante al árbitro determinista del DSP. */
-  submitAcquisitionRegion?: (region: number, observedAtMs: number) => number | null;
-  /** Resultado de la última propuesta que el worker recibió. */
-  actionResult?: BioMindAcquisitionResult | null;
 }
 
-type Phase = 'checking' | 'consent' | 'download' | 'ready' | 'working' | 'error';
+type Phase = 'checking' | 'download' | 'metered' | 'ready' | 'working' | 'error';
 
 const DIRECTOR_TICK_MS = 1000;
 const SIGNAL_FRESH_MS = 2000;
@@ -43,14 +39,7 @@ const ACTION_LABEL: Record<BioMindDirective['action'], string> = {
 };
 
 /** El modelo recibe el último estado real y trabaja fuera del hilo de captura. */
-export function BioMindAssistant({
-  signal,
-  active = false,
-  captureFrame,
-  getGuideStatus,
-  submitAcquisitionRegion,
-  actionResult,
-}: BioMindAssistantProps) {
+export function BioMindAssistant({ signal, active = false, captureFrame, getGuideStatus }: BioMindAssistantProps) {
   const [phase, setPhase] = useState<Phase>('checking');
   const [message, setMessage] = useState('');
   const [answer, setAnswer] = useState('');
@@ -58,7 +47,6 @@ export function BioMindAssistant({
   const [status, setStatus] = useState<BioMindStatus | null>(null);
   const [progress, setProgress] = useState<BioMindProgress | null>(null);
   const [director, setDirector] = useState<BioMindDirectorState>({ phase: 'idle', directive: null, failures: 0 });
-  const [actionStatus, setActionStatus] = useState('');
   const supported = hasNativeBioMind();
 
   const signalRef = useRef(signal);
@@ -67,20 +55,15 @@ export function BioMindAssistant({
   captureRef.current = captureFrame;
   const guideRef = useRef(getGuideStatus);
   guideRef.current = getGuideStatus;
-  const submittedObservationRef = useRef<number | null>(null);
-  const pendingActionRequestRef = useRef<number | null>(null);
-
-  const preparing = useRef(false);
-  const statusPoll = useRef<Promise<void> | null>(null);
+  // La auto-activación corre una sola vez por montaje del panel.
+  const autoStartedRef = useRef(false);
+  const autoCheckingRef = useRef(false);
 
   const prepare = async () => {
-    if (preparing.current) return;
-    preparing.current = true;
     setPhase('working');
     setProgress(null);
     setMessage('');
     try {
-      await statusPoll.current;
       await prepareBioMind();
       setStatus(await getBioMindStatus());
       setProgress(null);
@@ -90,27 +73,49 @@ export function BioMindAssistant({
       setProgress(null);
       setMessage(error instanceof Error ? error.message : 'No se pudo preparar BioMind.');
       setPhase('error');
-    } finally {
-      preparing.current = false;
     }
   };
-  // La descarga del modelo (~2.34 GB) siempre requiere una acción explícita.
+  const prepareRef = useRef(prepare);
+  prepareRef.current = prepare;
+
+  // Estado del modelo nativo + progreso de descarga (el plugin reporta bytes).
+  // Cuando el modelo no está listo ni ocupado, la activación arranca sola:
+  // en WiFi/desconocido directo; en datos móviles se pide confirmación
+  // porque el modelo pesa ~2.3 GB.
   useEffect(() => {
     if (!supported) return;
     let activeFlag = true;
     const poll = () => {
-      if (preparing.current || statusPoll.current) return;
-      statusPoll.current = getBioMindStatus().then(next => {
-        if (!activeFlag || preparing.current) return;
+      void getBioMindStatus().then(next => {
+        if (!activeFlag) return;
         setStatus(next);
         setPhase(current => {
-          if (current === 'working' || current === 'error') return current;
-          if (next.ready) return 'ready';
-          return next.downloaded ? 'download' : 'consent';
+          if (current === 'working' || current === 'error' || current === 'metered') return current;
+          return next.ready ? 'ready' : 'download';
         });
+        if (!next.ready && !next.busy && !autoStartedRef.current && !autoCheckingRef.current) {
+          autoCheckingRef.current = true;
+          void (async () => {
+            try {
+              const net = await Network.getStatus();
+              if (!activeFlag || autoStartedRef.current || !net.connected) return;
+              autoStartedRef.current = true;
+              const unmetered = net.connectionType === 'wifi' || net.connectionType === 'unknown';
+              if (unmetered) void prepareRef.current();
+              else setPhase('metered');
+            } catch {
+              if (activeFlag && !autoStartedRef.current) {
+                autoStartedRef.current = true;
+                void prepareRef.current();
+              }
+            } finally {
+              autoCheckingRef.current = false;
+            }
+          })();
+        }
       }).catch(() => {
-        if (activeFlag && !preparing.current) setPhase('error');
-      }).finally(() => { statusPoll.current = null; });
+        if (activeFlag) setPhase('error');
+      });
     };
     poll();
     const timer = window.setInterval(poll, 1500);
@@ -160,49 +165,10 @@ export function BioMindAssistant({
       const current = signalRef.current;
       const fresh = !!current && Number.isFinite(current.timestamp) &&
         Math.abs(performance.now() - current.timestamp) < SIGNAL_FRESH_MS;
-      const verified = current?.contactState === 'STABLE_CONTACT' ||
-        current?.diagnostics?.cardiacMode?.proven === true;
-      engine.tick(active && fresh && !verified);
+      engine.tick(active && fresh);
     }, DIRECTOR_TICK_MS);
     return () => { window.clearInterval(timer); engine.dispose(); };
   }, [supported, status?.ready, status?.vision, active]);
-
-  useEffect(() => {
-    const directive = director.directive;
-    const current = signalRef.current;
-    const verified = current?.contactState === 'STABLE_CONTACT' ||
-      current?.diagnostics?.cardiacMode?.proven === true;
-    if (!active || verified || !directive || directive.action !== 'guidance' ||
-        directive.region === null || directive.confidence < BIOMIND_MIN_CONFIDENCE ||
-        submittedObservationRef.current === directive.observedAtMs) return;
-
-    submittedObservationRef.current = directive.observedAtMs;
-    const requestId = submitAcquisitionRegion?.(directive.region, directive.observedAtMs) ?? null;
-    if (requestId === null) {
-      setActionStatus('La adquisición local continúa; no se pudo enviar esta sugerencia al DSP.');
-      return;
-    }
-    pendingActionRequestRef.current = requestId;
-    setActionStatus('Sugerencia enviada; el DSP verificará la zona antes de mover el ROI.');
-  }, [active, director.directive, submitAcquisitionRegion]);
-
-  useEffect(() => {
-    if (!actionResult || pendingActionRequestRef.current !== actionResult.requestId) return;
-    pendingActionRequestRef.current = null;
-    setActionStatus(actionResult.applied
-      ? 'El DSP aplicó la sonda de ROI; la señal aún debe verificarse.'
-      : actionResult.reason === 'busy'
-        ? 'El DSP ya está verificando otra acción; esta sugerencia se descartó.'
-        : actionResult.reason === 'inactive'
-          ? 'La adquisición ya no está activa; la sugerencia se descartó.'
-          : actionResult.reason === 'stopped'
-            ? 'La adquisición terminó antes de aplicar la sugerencia.'
-                : actionResult.reason === 'cooldown'
-                  ? 'El DSP limita la frecuencia de cambios; mantiene la zona actual y volverá a evaluar después.'
-                  : actionResult.reason === 'limit'
-                    ? 'Se alcanzó el límite de propuestas aplicadas en esta sesión; el DSP sigue funcionando.'
-            : 'La evidencia actual no autorizó el movimiento; el rastreador continúa sin cambios.');
-  }, [actionResult]);
 
   if (!supported) return null;
 
@@ -246,21 +212,11 @@ export function BioMindAssistant({
             Reintentar activación
           </button>
         )}
-        {phase === 'consent' && (
+        {phase === 'metered' && (
           <>
-            <p className="acquisition-lab-help">
-              El modelo ocupa aproximadamente 2.34 GB. No se descargará hasta que lo autorices; revisá tu conexión y almacenamiento.
-            </p>
+            <p className="acquisition-lab-help">BioMind se activa solo con WiFi. Con datos móviles, la descarga del modelo (~2.3 GB) queda a tu criterio.</p>
             <button type="button" className="instrument-primary-action" onClick={() => void prepare()}>
-              Descargar y activar BioMind
-            </button>
-          </>
-        )}
-        {phase === 'download' && (
-          <>
-            <p className="acquisition-lab-help">El modelo ya está descargado y verificado, pero todavía no está cargado en memoria.</p>
-            <button type="button" className="instrument-primary-action" onClick={() => void prepare()}>
-              Activar BioMind
+              Descargar ahora
             </button>
           </>
         )}
@@ -297,7 +253,6 @@ export function BioMindAssistant({
           <p><strong>BioMind · {ACTION_LABEL[directive.action]}</strong></p>
           <p>{directive.instruction}</p>
           {directive.rationale && <p><em>{directive.rationale}</em></p>}
-          {actionStatus && <p>{actionStatus}</p>}
         </div>
       )}
       {(message || answer) && <div className="acquisition-lab-result" role="status">

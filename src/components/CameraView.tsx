@@ -3,37 +3,17 @@ import { createLogger } from "@/utils/logger";
 import { clamp } from "@/utils/math";
 import { Camera } from '@capacitor/camera';
 import { isNative } from "@/lib/device/platform";
-import { opticalInventorySignature, orderOpticalAttempts, recallOpticalPlan, rememberOpticalPlan } from "@/lib/device/opticalPlanMemory";
 import { startLensCoLocationScan, type LensScanResult } from "@/lib/device/lensCoLocation";
 import { toast } from "@/hooks/use-toast";
 import { FingerExposureRecovery, type FingerExposurePhotometry } from '@/lib/device/exposureRecovery';
 import type { CameraCaptureState } from '@/types/measurements';
 import { ConstraintLedger, deriveSupportFlags, type CameraPhase } from '@/lib/device/constraintLedger';
 import { selectTorchCapableStream, type TorchLensSelection } from '@/lib/device/torchLensSelection';
-import {
-  hasNativeOptical, cancelNativeOptical, readNativeOpticalInventory, startNativeLive, readNativeLive,
-  stopNativeLive, nativeLiveClock, setNativeLiveLock, decodeNativeYuv, readNativeLiveStatus,
-  concurrentOpticalPlans, observedCameraStreams, nativeTorchConfirmed, OPTICAL_STATUS_EVENT,
-  type NativeLiveFrame, type NativeLiveStatus, type OpticalLiveStatus,
-} from '@/lib/device/nativeOptical';
-import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
-import { LensPulseConsensus } from '@/lib/device/lensPulseConsensus';
-import { estimateNativeMotionClock } from '@/lib/device/nativeMotionClock';
 
 const log = createLogger("CameraView");
 
-interface NativeCapture {
-  image: ImageData;
-  timestamp: number;
-  state: CameraCaptureState;
-  surface: HTMLCanvasElement;
-}
-
 export interface CameraViewHandle {
   getVideoElement: () => HTMLVideoElement | null;
-  isNativeAcquisition?: () => boolean;
-  takeNativeFrame?: () => NativeCapture | null;
-  subscribeNativeFrames?: (notify: () => void) => () => void;
   getDiagnostics: () => Record<string, unknown>;
   getAcquisitionState: () => CameraCaptureState;
   /**
@@ -66,9 +46,6 @@ type AdvancedConstraint = MediaTrackConstraintSet & {
   focusDistance?: number;
   frameRate?: number;
 };
-/** Vigencia de las capacidades cacheadas por pista. */
-const TRACK_STATICS_TTL_MS = 5000;
-
 type ExtendedCapabilities = MediaTrackCapabilities & {
   torch?: boolean;
   exposureMode?: string[];
@@ -228,7 +205,7 @@ async function lockConvergedTrack(track: MediaStreamTrack, isCurrent: () => bool
   }
   // Without a measured manual value, leave automatic exposure running. A
   // supported manual mode alone cannot reproduce the converged exposure.
-  if (caps.exposureMode?.includes('manual') && iso !== undefined && exposureTime !== undefined) {
+  if (caps.exposureMode?.includes('manual') && (iso !== undefined || exposureTime !== undefined)) {
     if (await applyCameraStep(track, { exposureMode: 'manual' }, 'exposición manual', isCurrent, markChange, audit)) {
       let preserved = true;
       if (iso !== undefined) preserved = await applyCameraStep(track, { iso }, 'ISO convergido', isCurrent, markChange, audit) && preserved;
@@ -255,14 +232,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   });
 
   const streamRef = useRef<MediaStream | null>(null);
-  const nativeTokenRef=useRef<string|null>(null);
-  const nativeLockRef=useRef(false);
-  const nativeFrameRef = useRef<NativeCapture | null>(null);
-  const notifyFrameRef = useRef<(() => void) | null>(null);
-  const nativeDiagnosticsRef=useRef<(Record<string,unknown> & {
-    captureAt:number; reportedAt:number; torchEvidence?:NativeLiveFrame['torchEvidence'];
-  })|null>(null);
-  const nativeStateRef=useRef<CameraCaptureState>({revision:0,settling:false});
 
   const cameraGenerationRef = useRef(0);
   const retiringRef = useRef<Promise<void>>(Promise.resolve());
@@ -273,58 +242,17 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
   // Qué aceptó realmente la cámara en cada fase y qué lente quedó elegida.
   const ledgerRef = useRef(new ConstraintLedger());
   const lensSelectionRef = useRef<TorchLensSelection | null>(null);
-  // Capacidades y flags de soporte no cambian mientras dure la pista: releerlos
-  // en cada diagnóstico cruza al proceso de cámara sin aportar nada. Se refrescan
-  // cada pocos segundos porque algunos Android publican `torch` con retraso.
-  const trackStaticsRef = useRef<{
-    track: MediaStreamTrack;
-    at: number;
-    caps: ExtendedCapabilities;
-    supportedConstraints: string[];
-    supportFlags: ReturnType<typeof deriveSupportFlags>;
-  } | null>(null);
 
 
   useImperativeHandle(ref, () => ({
     getVideoElement: () => videoRef.current,
-    isNativeAcquisition:()=>nativeTokenRef.current!==null,
-    subscribeNativeFrames: notify => {
-      notifyFrameRef.current = notify;
-      return () => {
-        if (notifyFrameRef.current === notify) notifyFrameRef.current = null;
-      };
-    },
-    takeNativeFrame:()=>{const frame=nativeFrameRef.current;nativeFrameRef.current=null;return frame;},
-    getAcquisitionState: () => nativeTokenRef.current ? nativeStateRef.current : exposureRecoveryRef.current.getAcquisitionState(),
+    getAcquisitionState: () => exposureRecoveryRef.current.getAcquisitionState(),
     getDiagnostics: () => {
-      if(nativeTokenRef.current){
-        const diag=nativeDiagnosticsRef.current;
-        const now=performance.now();
-        if(!diag||now-diag.captureAt>CAPTURE_TIMING_DEFAULTS.maxFrameGapMs){
-          return {source:'Camera2',active:false,torchSupported:true,torchActive:false,torchApplyVerified:false};
-        }
-        const verified=nativeTorchConfirmed(diag.torchEvidence,now-diag.reportedAt);
-        return {...diag,torchActive:verified,torchApplyVerified:verified,
-          torchEvidence:diag.torchEvidence&&{...diag.torchEvidence,confirmed:verified}};
-      }
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (!track) return { active: false };
       try {
         const settings = (track.getSettings?.() ?? {}) as ExtendedSettings;
-        const staticsNow = performance.now();
-        let statics = trackStaticsRef.current;
-        if (!statics || statics.track !== track || staticsNow - statics.at >= TRACK_STATICS_TTL_MS) {
-          const freshCaps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
-          statics = {
-            track,
-            at: staticsNow,
-            caps: freshCaps,
-            supportedConstraints: Object.keys(navigator.mediaDevices.getSupportedConstraints()),
-            supportFlags: deriveSupportFlags(freshCaps as Record<string, unknown>),
-          };
-          trackStaticsRef.current = statics;
-        }
-        const caps = statics.caps;
+        const caps = (track.getCapabilities?.() ?? {}) as ExtendedCapabilities;
         let applied: MediaTrackConstraints | undefined;
         const torchVerified = settings.torch === true;
         try {
@@ -339,7 +267,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           readyState: track.readyState,
           browser: navigator.userAgent,
           userAgent: navigator.userAgent,
-          supportedConstraints: statics.supportedConstraints,
+          supportedConstraints: Object.keys(navigator.mediaDevices.getSupportedConstraints()),
           capabilities: caps,
           settings: settings,
           appliedConstraints: applied,
@@ -353,7 +281,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           whiteBalanceMode: settings.whiteBalanceMode,
           focusMode: settings.focusMode,
           lensCoLocation: lastLensScanRef.current,
-          supportFlags: statics.supportFlags,
+          supportFlags: deriveSupportFlags(caps as Record<string, unknown>),
           constraintLedger: ledgerRef.current.snapshot(),
           lensSelection: lensSelectionRef.current,
           exposureRecovery: exposureRecoveryRef.current.getDiagnostics(),
@@ -364,12 +292,10 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       }
     },
     recoverFingerExposure: (photometry, timestampMs) => {
-      if(nativeTokenRef.current)return; // no WebView constraints on native camera
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (track) void exposureRecoveryRef.current.observe(track, photometry, timestampMs);
     },
     resumeFingerAcquisition: () => {
-      if(nativeTokenRef.current){if(nativeLockRef.current){nativeLockRef.current=false;void setNativeLiveLock(nativeTokenRef.current,false).catch(()=>undefined);}return;}
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (track) {
         void exposureRecoveryRef.current.resumeAcquisition(track, (isCurrent, markChange) => restoreAutomatic(track, isCurrent, markChange, { ledger: ledgerRef.current, phase: 'resume' }))
@@ -377,16 +303,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       }
     },
     optimizeForFinger: (redLevel: number) => {
-      const nativeToken=nativeTokenRef.current;
-      if(nativeToken){
-        if(!nativeLockRef.current&&Number.isFinite(redLevel)&&redLevel>0){
-          nativeLockRef.current=true;
-          void setNativeLiveLock(nativeToken,true).catch(()=>{
-            if(nativeTokenRef.current===nativeToken)nativeLockRef.current=false;
-          });
-        }
-        return;
-      }
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (!track || !Number.isFinite(redLevel) || redLevel <= 0) return;
       void exposureRecoveryRef.current.lockForFinger(track, (isCurrent, markChange) => lockConvergedTrack(track, isCurrent, markChange, { ledger: ledgerRef.current, phase: 'lock' }))
@@ -400,11 +316,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     const abort = new AbortController();
     const ownsCamera = () => cameraGenerationRef.current === generation && !abort.signal.aborted;
     let detachTrackEnded: () => void = () => undefined;
-    let attempted:readonly string[]=[];
-    const publishOptical=(phase:OpticalLiveStatus['phase'],active:OpticalLiveStatus['active']=[],detail?:string)=>{
-      if(ownsCamera())window.dispatchEvent(new CustomEvent<OpticalLiveStatus>(OPTICAL_STATUS_EVENT,{detail:{phase,attempted,active,at:performance.now(),detail}}));
-    };
-
 
     const stopCamera = () => {
       const recovery = exposureRecoveryRef.current;
@@ -414,17 +325,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       // the reference/video belonging to a later startup.
       streamRef.current = null;
       if (mountedVideo?.srcObject === stream) mountedVideo.srcObject = null;
-      const nativeToken=nativeTokenRef.current;
-      if(nativeToken){
-        nativeTokenRef.current=null;nativeFrameRef.current=null;nativeDiagnosticsRef.current=null;nativeLockRef.current=false;
-        stream?.getTracks().forEach(track=>track.stop());
-        // Un cierre tardío no puede dejar todos los arranques futuros rechazados.
-        // cancelNativeOptical vuelve a confirmar la liberación antes de abrir.
-        retiringRef.current=stopNativeLive(nativeToken).catch(error => {
-          log.warn('Camera2: cierre pendiente de confirmar', error);
-        });
-        return retiringRef.current;
-      }
       if (!stream) return retiringRef.current;
       const pending = recovery.whenIdle();
       const retirement = (async () => {
@@ -508,17 +408,11 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     const startCamera = async () => {
       // A previous instance can still be finishing a driver request. Open the
       // next stream only after that instance has released its hardware.
-      try {
-        await retiringRef.current;
-      } catch (error) {
-        log.warn('Cierre del visor anterior incompleto', error);
-      }
+      await retiringRef.current;
       if (!ownsCamera()) return;
-      if(isNative())publishOptical('opening');
       const permitted = await requestCameraPermission();
       if (!ownsCamera()) return;
       if (!permitted) {
-        publishOptical('error',[],'Permiso de cámara denegado');
         window.dispatchEvent(new CustomEvent('camera-error', {
           detail: { type: 'permission_denied', message: 'Permiso de cámara denegado' },
         }));
@@ -529,174 +423,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       ledger.clear();
       lensSelectionRef.current = null;
       try {
-        // A native lab session must actually release Camera2 before WebView opens.
-        if (hasNativeOptical()) await cancelNativeOptical();
-        if (!ownsCamera()) return;
-        if (hasNativeOptical()) {
-          const inventory=await readNativeOpticalInventory();
-          if(!ownsCamera())return;
-          const plans=concurrentOpticalPlans(inventory.cameras,inventory.concurrentCameraSets??[]);
-          if(!plans.length)throw new Error('No hay cámara trasera Camera2 con flash');
-          // Measure the bridge before the capture thread and WebView compete for
-          // CPU. Opening multiple streams can temporarily delay plugin replies.
-          let clock:ReturnType<typeof estimateNativeMotionClock>=null;
-          for(let i=0;i<8;i++){
-            if(!ownsCamera())return;
-            const before=performance.now(), time=await nativeLiveClock();
-            const sample=estimateNativeMotionClock(before,performance.now(),time.elapsedMs);
-            if(sample&&(!clock||sample.uncertaintyMs<clock.uncertaintyMs))clock=sample;
-            if(clock&&clock.uncertaintyMs<=5)break;
-          }
-          if(!clock)throw new Error('Reloj Camera2 no verificado antes de la captura');
-          const token='live-'+generation+'-'+performance.now();
-          nativeTokenRef.current=token;
-          nativeStateRef.current={revision:0,settling:true,streamGeneration:generation};
-          nativeLockRef.current=false;
-          // El contacto PPG usa la trasera con flash, sin arrancar cámaras auxiliares.
-          const planSignature=opticalInventorySignature(inventory);
-          const attempts=orderOpticalAttempts(plans,recallOpticalPlan(planSignature,plans),'rear-only');
-          let selected:{plan:typeof plans[number];status:NativeLiveStatus;active:OpticalLiveStatus['active']}|undefined;
-          const failures:string[]=[];
-          for(const plan of attempts){
-            if(!ownsCamera())return;
-            const multi=plan.requiredIds.length>1;
-            try {
-              attempted=plan.requiredIds;
-              publishOptical('opening');
-              await startNativeLive(token,plan.cameraId,plan.physicalIds,plan.additionalIds);
-              if(!ownsCamera())return;
-              let previousStatus=await readNativeLiveStatus(token);
-              // Allow a second window for AE, first frames or a late auxiliary.
-              // Current primary frames are sufficient for a degraded session.
-              const windows=multi?4:8;
-              for(let interval=0;ownsCamera()&&interval<windows;interval++){
-                await new Promise<void>(resolve=>window.setTimeout(resolve,300));
-                if(!ownsCamera())return;
-                const status=await readNativeLiveStatus(token);
-                if(!ownsCamera())return;
-                const transportMs=performance.now()-status.elapsedMs-clock.offsetMs+clock.uncertaintyMs;
-                const active=observedCameraStreams(plan,previousStatus,status,transportMs);
-                previousStatus=status;
-                const primary=active.find(lens=>lens.id===plan.requiredIds[0]);
-                if(!primary)continue;
-                // Don't retain optional streams at the cost of the main PPG.
-                // A single camera may report no flash metadata. Such frames can
-                // be inspected but must never be reported as verified torch.
-                const flash=nativeTorchConfirmed(status.torchEvidence,transportMs);
-                if(multi&&(!flash||primary.fps<20||active.length!==plan.requiredIds.length))continue;
-                if(interval===0&&(!flash||active.length!==plan.requiredIds.length))continue;
-                selected={plan,status,active};
-                break;
-              }
-              if(!selected)throw new Error('Sin confirmación de la cámara principal y su iluminación');
-              break;
-            }catch(error){
-              if(!ownsCamera())return;
-              failures.push(plan.cameraId+' ['+plan.requiredIds.join(',')+']: '+String(error));
-              await stopNativeLive(token);
-            }
-          }
-          if(!selected)throw new Error('No se pudo iniciar la captura: '+failures.join('; '));
-          const {plan:selectedPlan,active}=selected;
-
-          let lastStatus=selected.status;
-          if(!ownsCamera())return;
-          // A delayed post-open reply is not a clock discontinuity. Retain
-          // the bounded pre-open calibration; only a reliable contradictory
-          // measurement can invalidate it.
-          const before=performance.now(), time=await nativeLiveClock();
-          const check=estimateNativeMotionClock(before,performance.now(),time.elapsedMs);
-          if(check&&Math.abs(check.offsetMs-clock.offsetMs)>75)throw new Error('Discontinuidad de reloj Camera2');
-          if(check&&check.uncertaintyMs<clock.uncertaintyMs)clock=check;
-          if(!ownsCamera()){await stopNativeLive(token);return;}
-          const {offsetMs:offset,uncertaintyMs}=clock;
-          const surface=document.createElement('canvas');surface.width=320;surface.height=240;
-          const surfaceCtx=surface.getContext('2d',{alpha:false});
-          if(!surfaceCtx||!mountedVideo||typeof surface.captureStream!=='function')throw new Error('Previsualización Camera2 no disponible');
-          // WebView puede implementar captureStream sin requestFrame.
-          // Esta pista es solo del visor. El DSP sigue recibiendo YUV de Camera2.
-          const nativeStream=surface.captureStream(30);
-          streamRef.current=nativeStream;mountedVideo.srcObject=nativeStream;void mountedVideo.play().catch(()=>undefined);
-          let previous=0,lastTime=0,lastFresh=performance.now(),ready=false,settleUntil=performance.now()+250;
-          let effectiveFps=0;
-          let lensPulse=new LensPulseConsensus();
-          let activeIds=new Set(active.map(lens=>lens.id));
-          const updateActive=(fresh:OpticalLiveStatus['active'])=>{
-            if(activeIds.size!==fresh.length||fresh.some(lens=>!activeIds.has(lens.id))){
-              // Clear only the corroborating lens history. A disappearing
-              // auxiliary must not reset the primary detector or ISP.
-              lensPulse=new LensPulseConsensus();
-              activeIds=new Set(fresh.map(lens=>lens.id));
-            }
-            publishOptical('live',fresh);
-          };
-          updateActive(active);
-          let statusBusy=false,lastStatusRequest=performance.now();
-          const poll=async()=>{
-            if(!ownsCamera()||nativeTokenRef.current!==token)return;
-            try{
-              const started=performance.now();
-              const {frame,elapsedMs:receivedNow}=await readNativeLive(token,previous);
-              if(!ownsCamera()||nativeTokenRef.current!==token)return;
-              const now=performance.now();
-              if(now-lastStatusRequest>=600&&!statusBusy){
-                statusBusy=true;lastStatusRequest=now;
-                void readNativeLiveStatus(token).then(status=>{
-                  if(!ownsCamera()||nativeTokenRef.current!==token)return;
-                  const delay=performance.now()-status.elapsedMs-offset+uncertaintyMs;
-                  updateActive(observedCameraStreams(selectedPlan,lastStatus,status,delay));
-                  lastStatus=status;
-                }).catch(()=>{
-                  if(ownsCamera()&&nativeTokenRef.current===token)updateActive([]);
-                }).finally(()=>{statusBusy=false;});
-              }
-              if(frame&&frame.sessionId===token&&Number.isSafeInteger(frame.sequence)&&frame.sequence>previous&&
-                frame.cameraId===selectedPlan.cameraId&&(frame.physicalId??undefined)===selectedPlan.physicalIds?.[0]){
-                const timestamp=frame.elapsedMs+offset;
-                const maxTransportAgeMs=Math.max(CAPTURE_TIMING_DEFAULTS.maxFrameGapMs,1000);
-                if(Number.isFinite(timestamp)&&timestamp>lastTime&&timestamp<=now+uncertaintyMs&&
-                    now-timestamp<=maxTransportAgeMs){
-                  const image=decodeNativeYuv(frame);
-                  if(frame.revision!==nativeStateRef.current.revision)settleUntil=now+250;
-                  const settling=now<settleUntil;
-                  const validStatus=receivedNow>=lastStatus.elapsedMs&&receivedNow-lastStatus.elapsedMs<=1500;
-                  const batches=validStatus?frame.lensSamples?.filter(batch=>activeIds.has(batch.id)):[];
-                  const lensEvidence=lensPulse.ingest(batches??[],receivedNow,frame.revision,settling||!validStatus);
-                  nativeStateRef.current={revision:frame.revision,settling,streamGeneration:generation,lensPulse:lensEvidence};
-                  nativeFrameRef.current={image,surface,timestamp:Math.min(now,timestamp),state:nativeStateRef.current};
-                  surfaceCtx.putImageData(image,0,0);
-                  if(lastTime>0 && timestamp>lastTime){const fps=1000/(timestamp-lastTime);effectiveFps=effectiveFps>0?effectiveFps*.85+fps*.15:fps;}
-                  previous=frame.sequence;lastTime=timestamp;lastFresh=now;
-                  nativeDiagnosticsRef.current={
-                    active:true,source:'Camera2',cameraId:frame.cameraId,physicalId:frame.physicalId,
-                    clock:frame.clock,sequence:frame.sequence,auxiliary:frame.auxiliary,lensPulse:lensEvidence,
-                    lensSizes:frame.lensSamples?.map(({id,width,height})=>({id,width,height})),
-                    torchRequested:frame.torchRequested===true,torchSupported:true,torchEvidence:frame.torchEvidence,
-                    reportedAt:(frame.receivedElapsedMs??frame.elapsedMs)+offset-uncertaintyMs,
-                    captureAt:timestamp,fpsEffective:effectiveFps,resolution:{width:320,height:240},
-                  };
-                  // El Worker puede transferir el buffer. Terminar el visor antes de avisar.
-                  notifyFrameRef.current?.();
-                  if(!ready){
-                    ready=true;
-                    rememberOpticalPlan(planSignature,selectedPlan);
-                    onStreamReadyRef.current?.(nativeStream);
-                  }
-                }
-              }
-              if(now-lastFresh>3500)throw new Error('Camera2 no entrega cuadros recientes');
-              window.setTimeout(()=>void poll(),Math.max(8,28-(performance.now()-started)));
-            }catch(error){
-              if(!ownsCamera())return;
-              publishOptical('error',[],String(error));
-              void stopCamera();
-              window.dispatchEvent(new CustomEvent('camera-error',{detail:{type:'unknown',message:String(error)}}));
-            }
-          };
-          void poll();
-          return;
-        }
-        if(isNative())throw new Error('Motor Camera2 no disponible');
         // Fase 1 — stream base: perfil preferido y, si el driver no lo admite, relajado.
         let relaxed = false;
         const openWith = async (selector: MediaTrackConstraints): Promise<MediaStream> => {
@@ -801,7 +527,6 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       } catch (error) {
         if (!ownsCamera()) return;
         const type = classifyCameraError(error);
-        publishOptical('error',[],String(error));
         log.error(`Error al inicializar cámara trasera (${type})`, error);
         void stopCamera();
         window.dispatchEvent(new CustomEvent('camera-error', {
@@ -811,7 +536,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     };
 
     if (isMonitoring) void startCamera();
-    else {publishOptical('idle');void stopCamera();}
+    else void stopCamera();
     const releaseCamera = () => {
       detachTrackEnded();
       if (cameraGenerationRef.current === generation) {

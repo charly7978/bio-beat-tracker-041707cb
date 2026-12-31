@@ -2,11 +2,10 @@ import { ArrhythmiaProcessor } from './arrhythmia-processor';
 import { BloodPressureProcessor } from './BloodPressureProcessor';
 import { SpO2Calculator, type RGBData } from './SpO2Calculator';
 export type { RGBData };
-import { DisplayHold } from './DisplayHold';
+import { DisplaySmoothing } from './DisplaySmoothing';
 
 import { createLogger } from '../../utils/logger';
-import { isPhysiologicalRR } from '../../utils/physio';
-import { getMonotonicNow } from '../../utils/time';
+import { isPhysiologicalRR, getMonotonicNow } from '../../utils/physio';
 import { VitalMeasurement, MeasurementStatus, SignalQualityMetrics } from '../../types/measurements';
 import { CalibrationManager } from './CalibrationManager';
 import { SignalQualityIndex } from '../signal-quality/SignalQualityIndex';
@@ -49,6 +48,8 @@ interface RRData {
   lastPeakTime: number | null;
   timestampNow?: number;
 }
+
+// getMonotonicNow importado desde utils/physio.ts
 
 /**
  * PROCESADOR DE SIGNOS VITALES - SIN CLAMPS
@@ -135,13 +136,13 @@ export class VitalSignsProcessor {
 
   // Módulos extraídos para reducir tamaño del procesador
   private readonly spo2Calculator: SpO2Calculator;
-  private readonly displayHold: DisplayHold;
+  private readonly displaySmoothing: DisplaySmoothing;
 
   constructor() {
     this.arrhythmiaProcessor = new ArrhythmiaProcessor();
     this.bloodPressureProcessor = new BloodPressureProcessor();
     this.spo2Calculator = new SpO2Calculator();
-    this.displayHold = new DisplayHold();
+    this.displaySmoothing = new DisplaySmoothing();
     this.arrhythmiaProcessor.setArrhythmiaDetectionCallback((detected) => {
       log.info(`Estado arritmia → ${detected ? 'ARRITMIA' : 'NORMAL'}`);
     });
@@ -184,7 +185,7 @@ export class VitalSignsProcessor {
     this.bpDiaWeightedSum = 0;
     this.bpTotalWeight = 0;
     this.spo2Calculator.reset();
-    this.displayHold.reset();
+    this.displaySmoothing.reset();
   }
 
   forceCalibrationCompletion(): void {
@@ -193,19 +194,7 @@ export class VitalSignsProcessor {
   }
 
   setRGBData(data: RGBData): void {
-    this.rgbData = [data.redAC,data.redDC,data.greenAC,data.greenDC].every(Number.isFinite) && data.redDC > 0 && data.greenDC > 0
-      ? data : { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
-  }
-
-  /** A new optical regime invalidates spectral history, not saved results. */
-  resetOpticalWindow(): void {
-    this.rgbData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
-    this.spo2Calculator.reset();
-    this.displayHold.resetSpO2();
-    this.lastPpgPerfusionIndex = 0;
-    this.lastCoherentSpO2 = 0;
-    this.spo2IncoherentStreak = 0;
-    this.measurements.spo2 = 0;
+    this.rgbData = data;
   }
 
   /**
@@ -296,7 +285,7 @@ export class VitalSignsProcessor {
     // Canal 2 (SpO2 AC/DC): si disponible, actualiza rgbData con los canales limpios del splitter
     if (splitterChannels?.spo2Channels) {
       const { acRed, dcRed, acGreen, dcGreen, acBlue, dcBlue } = splitterChannels.spo2Channels;
-      if ([acRed,dcRed,acGreen,dcGreen].every(Number.isFinite) && dcRed > 0 && dcGreen > 0) {
+      if (dcRed > 0 && dcGreen > 0) {
         // RGBData usa redAC/redDC/greenAC/greenDC (no acRed/dcRed). El canal AZUL
         // del splitter (banda 0.5–3.5 Hz limpia + DEMA-DC) es usado por SpO2Calculator
         // para la PI azul y como referencia espectral — fuente única vs. el rgbData
@@ -312,8 +301,6 @@ export class VitalSignsProcessor {
           blueAC: hasBlue ? acBlue : undefined,
           blueDC: hasBlue ? dcBlue : undefined,
         };
-      } else {
-        this.rgbData = { redAC: 0, redDC: 0, greenAC: 0, greenDC: 0 };
       }
     }
     // Control de calibración
@@ -549,8 +536,6 @@ export class VitalSignsProcessor {
   /** SpO2 ratio-of-ratios: no requiere ventana RR, solo RGB + perfusión mínima */
   private getSpo2Confidence(): 'LOW' | 'INVALID' {
     const sq = this.measurements.signalQuality;
-    if (![this.rgbData.redAC, this.rgbData.redDC, this.rgbData.greenAC, this.rgbData.greenDC].every(Number.isFinite) ||
-        this.rgbData.redDC < VITAL_THRESHOLDS.SPO2.MIN_RED_DC || this.rgbData.greenDC < VITAL_THRESHOLDS.SPO2.MIN_GREEN_DC) return 'INVALID';
     const piRgb = this.rgbData.greenDC > 0 ? this.rgbData.greenAC / this.rgbData.greenDC : 0;
     const pi = Math.max(piRgb, this.lastPpgPerfusionIndex);
     if (SignalQualityIndex.isAdequateForLiveVitals(sq, pi)) return 'LOW';
@@ -633,13 +618,13 @@ export class VitalSignsProcessor {
     const bpUiReady =
       vitalUiGate || (this.validPulseCount >= 2 && sqi >= 12);
 
-    const spo2Shown = this.displayHold.updateSpO2Hold(
+    const spo2Shown = this.displaySmoothing.updateSpO2Hold(
       this.measurements.spo2,
       spo2UiReady && this.measurements.spo2 >= 70 && this.measurements.spo2 <= 100,
     );
     const spo2HasDisplay = spo2Shown >= 70 && spo2Shown <= 100;
 
-    const spo2Status: MeasurementStatus = !spo2UiReady
+    const spo2Status: MeasurementStatus = !spo2UiReady && !spo2HasDisplay
       ? "LOW_SIGNAL_QUALITY"
       : !spo2HasDisplay
         ? "NO_VALID_SIGNAL"
@@ -649,7 +634,7 @@ export class VitalSignsProcessor {
             ? "VALID"
             : "REQUIRES_CALIBRATION";
 
-    const bpShown = this.displayHold.updateBPHold(
+    const bpShown = this.displaySmoothing.updateBPHold(
       this.measurements.systolicPressure,
       this.measurements.diastolicPressure,
       bpUiReady && this.measurements.systolicPressure > 0 && this.measurements.diastolicPressure > 0,
@@ -1048,7 +1033,7 @@ export class VitalSignsProcessor {
     this.lastBpCalibrationWeight = 0;
     this.lastBpPressureQuality = 1;
     this.lastPpgPerfusionIndex = 0;
-    this.displayHold.reset();
+    this.displaySmoothing.reset();
     this.isCalibrating = false;
     this.calibrationSamples = 0;
     this.arrhythmiaProcessor.reset();
