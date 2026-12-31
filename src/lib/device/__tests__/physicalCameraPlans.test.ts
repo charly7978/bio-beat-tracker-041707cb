@@ -1,4 +1,5 @@
-import {afterEach,describe,expect,it} from 'vitest';
+import {afterEach,beforeEach,describe,expect,it} from 'vitest';
+import {createBrowserStorageHarness} from '@/lib/__tests__/browserStorageHarness';
 import {physicalCameraPlans,additionalCameraPlans,qualifiedConcurrentStreams,concurrentOpticalPlans} from '../nativeOptical';
 import {opticalPlanKey,orderOpticalAttempts,recallOpticalPlan,rememberOpticalPlan} from '../opticalPlanMemory';
 describe('Selección de cámaras sin duplicados',()=>{
@@ -53,10 +54,9 @@ describe('Intentos y preferencia de plan óptico',()=>{
  const plans=concurrentOpticalPlans(cameras,[['rear','front']]);
  const signature='rear-front';
  const legacyKey='biobeat-native-optical-plan-v1';
- afterEach(()=>{
-  localStorage.removeItem(legacyKey);
-  localStorage.removeItem('bb-optical-plan');
- });
+ let disposeStorage: () => void;
+ beforeEach(()=>{ disposeStorage=createBrowserStorageHarness(); });
+ afterEach(()=>disposeStorage());
  it('intenta una combinación y luego la trasera',()=>{
   expect(orderOpticalAttempts(plans).map(p=>p.requiredIds)).toEqual([['rear','front'],['rear']]);
  });

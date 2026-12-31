@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createBrowserStorageHarness } from '@/lib/__tests__/browserStorageHarness';
 import { concurrentOpticalPlans } from '../nativeOptical';
 import {
   opticalInventorySignature, opticalPlanKey, orderOpticalAttempts, recallOpticalPlan, rememberOpticalPlan,
@@ -59,7 +60,12 @@ describe('Apertura de cámaras: un solo intento con varias', () => {
 
 describe('Memoria de la combinación por teléfono', () => {
   const inventory = { model: 'SM-A546', cameras, concurrentCameraSets: sets };
-  beforeEach(() => localStorage.clear());
+  let disposeStorage: () => void;
+  beforeEach(() => {
+    disposeStorage = createBrowserStorageHarness();
+    localStorage.clear();
+  });
+  afterEach(() => disposeStorage());
 
   it('guarda la combinación que funcionó y la devuelve en la siguiente medición', () => {
     const signature = opticalInventorySignature(inventory);
