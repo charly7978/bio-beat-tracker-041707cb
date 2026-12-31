@@ -1,21 +1,22 @@
 import { memo } from 'react';
-import { Focus, Minus, Plus, ScanLine, ArrowLeft, ArrowRight, Radio, Minimize2, Tags } from 'lucide-react';
+import { Focus, Minus, Plus, ScanLine, ArrowLeft, ArrowRight, Radio, Minimize2, Tags, Wind, Flag } from 'lucide-react';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { useMonitorViewport } from '@/hooks/useMonitorViewport';
 import type { PpgLayout } from '@/lib/ui/ppgCanvasRenderer';
 import type { AnalysisMode } from '@/lib/ui/monitorViewport';
 import { computeMonitorViewControls, hasInlineMonitorControls, splitMorphologyPlot } from '@/lib/ui/monitorLayout';
 
-type Props = { viewport: ReturnType<typeof useMonitorViewport>; layout: PpgLayout; quality: number; signalVerified: boolean; isMonitoring: boolean; hasSamples: boolean; hybrid: boolean; onToggleHybrid: () => void; analysisMode: AnalysisMode; onToggleAnalysisMode: () => void };
+type Props = { viewport: ReturnType<typeof useMonitorViewport>; layout: PpgLayout; quality: number; signalVerified: boolean; isMonitoring: boolean; hasSamples: boolean; hybrid: boolean; onToggleHybrid: () => void; analysisMode: AnalysisMode; onToggleAnalysisMode: () => void; onMarkEvent?: () => void };
 
-const ANALYSIS_LABEL = { derivatives: 'VPG/APG', beats: 'LATIDOS', ecg: 'ECG IA' } as const;
+const ANALYSIS_LABEL = { derivatives: 'VPG/APG', beats: 'LATIDOS', ecg: 'ECG IA', poincare: 'RITMO' } as const;
 const ANALYSIS_NEXT = {
   derivatives: 'Mostrar latidos superpuestos',
   beats: 'Mostrar ECG estimado por modelo entrenado',
-  ecg: 'Mostrar derivadas ópticas VPG y APG',
+  ecg: 'Mostrar Poincaré y tacograma RR en vivo',
+  poincare: 'Mostrar derivadas ópticas VPG y APG',
 } as const;
 
-function MonitorControlsImpl({ viewport: v, layout, quality, signalVerified, isMonitoring, hasSamples, hybrid, onToggleHybrid, analysisMode, onToggleAnalysisMode }: Props) {
+function MonitorControlsImpl({ viewport: v, layout, quality, signalVerified, isMonitoring, hasSamples, hybrid, onToggleHybrid, analysisMode, onToggleAnalysisMode, onMarkEvent }: Props) {
   const wide = layout.width >= 1024 && layout.height >= 600;
   const inline = hasInlineMonitorControls(layout.width, layout.height);
   const hybridAvailable = splitMorphologyPlot(layout.plot, true, layout.contentBottom).morphology.h > 0;
@@ -52,7 +53,9 @@ function MonitorControlsImpl({ viewport: v, layout, quality, signalVerified, isM
         <button className="monitor-icon-button" aria-label="Acercar señal" disabled={v.windowMs <= 1000} onClick={() => v.changeWindow(v.windowMs / 1.5)}><Plus size={16} /></button>
       </div>
       <div className="monitor-control-group">
-        {showHybrid && hasSamples ? <button className="monitor-analysis-mode" aria-label={ANALYSIS_NEXT[analysisMode]} onClick={onToggleAnalysisMode} title="Cambiar el canal de análisis: derivadas, latidos superpuestos o ECG estimado">{ANALYSIS_LABEL[analysisMode]}</button> : <button className={`monitor-icon-button ${v.annotations ? 'selected' : ''}`} aria-label="Mostrar u ocultar anotaciones de onda" aria-pressed={v.annotations} onClick={v.toggleAnnotations}><Tags size={16}/></button>}
+        {isMonitoring && onMarkEvent && <button className="monitor-icon-button" aria-label="Marcar hito en la línea de tiempo" title="Fijar marca de evento en la línea de tiempo" onClick={onMarkEvent}><Flag size={15}/></button>}
+        <button className={`monitor-icon-button ${v.respOverlay ? 'selected' : ''}`} aria-label="Superponer envolvente respiratoria" aria-pressed={v.respOverlay} title="Envolvente respiratoria sobre PPG" onClick={v.toggleRespOverlay}><Wind size={15}/></button>
+        {showHybrid && hasSamples ? <button className="monitor-analysis-mode" aria-label={ANALYSIS_NEXT[analysisMode]} onClick={onToggleAnalysisMode} title="Cambiar el canal de análisis: derivadas, latidos superpuestos, ECG estimado o ritmo en vivo">{ANALYSIS_LABEL[analysisMode]}</button> : <button className={`monitor-icon-button ${v.annotations ? 'selected' : ''}`} aria-label="Mostrar u ocultar anotaciones de onda" aria-pressed={v.annotations} onClick={v.toggleAnnotations}><Tags size={16}/></button>}
         <button className={`monitor-icon-button ${v.inspecting ? 'selected' : ''}`} disabled={!hasSamples && !v.inspecting} aria-label={v.inspecting ? 'Volver a señal en vivo' : 'Inspeccionar señal sin detener captura'} aria-pressed={v.inspecting} onClick={v.inspecting ? v.returnLive : v.inspect}>{v.inspecting ? <Radio size={17}/> : <ScanLine size={17}/>}</button>
         <button className="monitor-icon-button" disabled={layout.height < 650} aria-label={v.focus ? 'Restaurar panel completo' : 'Ampliar área del monitor'} aria-pressed={v.focus} onClick={v.toggleFocus}>{v.focus ? <Minimize2 size={17}/> : <Focus size={17}/>}</button>
       </div>

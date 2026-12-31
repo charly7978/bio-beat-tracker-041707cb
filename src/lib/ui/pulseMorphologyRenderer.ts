@@ -1,9 +1,42 @@
 import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
+import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { PPGDataPoint } from '@/utils/CircularBuffer';
 import type { PpgRenderState } from './ppgCanvasRenderer';
 import { MONITOR_VIEW } from './monitorViewport';
 import { derivePulseMorphology } from './pulseMorphology';
 import type { PulseMorphologySegment } from './pulseMorphology';
+
+/** Calcula la relación b/a de la APG sobre segmentos limpios; devuelve null si no es limpia. */
+function computeApgBaRatio(segments: readonly PulseMorphologySegment[]): number | null {
+  const ratios: number[] = [];
+  for (const seg of segments) {
+    if (seg.length < 10) continue;
+    let maxAcc = 0;
+    for (const pt of seg) maxAcc = Math.max(maxAcc, Math.abs(pt.acceleration));
+    if (maxAcc <= 0) continue;
+    for (let i = 1; i < seg.length - 3; i++) {
+      const a = seg[i].acceleration;
+      if (a > maxAcc * 0.35 && a >= seg[i - 1].acceleration && a >= seg[i + 1].acceleration) {
+        let minB = 0;
+        let minIdx = -1;
+        for (let j = i + 1; j < seg.length - 1; j++) {
+          const dt = seg[j].time - seg[i].time;
+          if (dt > 240) break;
+          if (dt >= 30 && seg[j].acceleration < minB) {
+            minB = seg[j].acceleration;
+            minIdx = j;
+          }
+        }
+        if (minIdx > i && minB < -maxAcc * 0.15) {
+          ratios.push(minB / a);
+        }
+      }
+    }
+  }
+  if (!ratios.length) return null;
+  ratios.sort((x, y) => x - y);
+  return ratios[Math.floor(ratios.length / 2)];
+}
 
 /** Scratch por frame: `derivePulseMorphology` lo consume de forma síncrona. */
 const MORPHOLOGY_POINTS_SCRATCH: PPGDataPoint[] = [];
@@ -44,6 +77,8 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
   ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
 
   const compact = plot.w < 520;
+  const apgClean = (state.props.quality ?? 0) >= VITAL_THRESHOLDS.QUALITY.MIN_FOR_HR ? computeApgBaRatio(segments) : null;
+  const baText = apgClean !== null ? `b/a ${apgClean.toFixed(2)}` : 'b/a —';
   const channels = [
     { key: 'velocity' as const, title: compact ? 'VPG · dPPG/dt' : 'VPG · PRIMERA DERIVADA · dPPG/dt', color: '#7ee0b4', unit: 'u.r./s' },
     { key: 'acceleration' as const, title: compact ? 'APG · d²PPG/dt²' : 'APG · SEGUNDA DERIVADA · d²PPG/dt²', color: '#8fd3e8', unit: 'u.r./s²' },
@@ -70,6 +105,10 @@ export function drawPulseMorphology(ctx: CanvasRenderingContext2D, state: PpgRen
     ctx.font = scaleFont;
     const scaleWidth = ctx.measureText(scaleText).width;
     const scaleBelow = titleWidth + scaleWidth + 28 > plot.w;
+    if (channel.key === 'acceleration' && !scaleBelow) {
+      ctx.fillStyle = '#a9c2cc';
+      ctx.fillText(baText, plot.x + 8 + titleWidth + 8, top + 13);
+    }
 
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(140, 170, 185, 0.19)';

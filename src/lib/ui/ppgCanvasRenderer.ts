@@ -410,7 +410,9 @@ export interface PpgRenderState {
   windowMs?: number;
   reducedMotion?: boolean;
   showAnnotations?: boolean;
-  inspection?: { buffer: CircularBuffer; endMs: number; cursorFraction?: number; stats: AmplitudeStats; strength: number; traceRevealed: boolean };
+  showRespOverlay?: boolean;
+  eventMarkers?: readonly { time: number; label: string }[];
+  inspection?: { buffer: CircularBuffer; endMs: number; cursorFraction?: number; calipers?: { a: number; b: number }; stats: AmplitudeStats; strength: number; traceRevealed: boolean };
   displayBpm: number;
   displaySpo2: number;
   displaySys: number;
@@ -910,6 +912,155 @@ export function drawSignal(ctx: CanvasRenderingContext2D, state: PpgRenderState)
   // Los marcadores fiduciales (SYS/DIA/DIC/ARR con valores) y el halo de la
   // punta los pinta `drawWaveRibbon3D` sobre la cresta proyectada: dibujarlos
   // también aquí, en coordenadas planas, duplicaba cada pico en pantalla.
+
+  // ── BANDA DE INTEGRIDAD Y PROCEDENCIA BAJO LA ONDA ──
+  const stripY = plot.y + plot.h - 5;
+  let lastCh: 'R' | 'G' | 'RG' | undefined;
+  const binCount = Math.max(8, Math.min(120, Math.floor(plot.w / 4)));
+  const binW = plot.w / binCount;
+  for (let b = 0; b < binCount; b++) {
+    const t0 = endMs - windowMs + (b / binCount) * windowMs;
+    const t1 = endMs - windowMs + ((b + 1) / binCount) * windowMs;
+    let flag: 'ok' | 'clip' | 'motion' | 'pressure' | null = null;
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      if (pt.time < t0 || pt.time > t1) continue;
+      if (pt.channel) lastCh = pt.channel;
+      const cur = pt.integrity ?? 'ok';
+      if (cur === 'clip') { flag = 'clip'; break; }
+      if (cur === 'motion') flag = 'motion';
+      else if (cur === 'pressure' && flag === null) flag = 'pressure';
+      else if (flag === null) flag = 'ok';
+    }
+    if (flag !== null) {
+      ctx.fillStyle = flag === 'clip' ? 'rgba(239, 68, 68, 0.88)'
+        : flag === 'motion' ? 'rgba(240, 177, 92, 0.85)'
+        : flag === 'pressure' ? 'rgba(195, 166, 232, 0.85)'
+        : lastCh === 'G' ? 'rgba(126, 224, 180, 0.65)'
+        : lastCh === 'R' ? 'rgba(244, 114, 182, 0.65)'
+        : 'rgba(111, 211, 232, 0.65)';
+      ctx.fillRect(plot.x + b * binW, stripY, Math.ceil(binW), 3.5);
+    }
+  }
+  if (lastCh) {
+    ctx.font = `600 9px ${FONT_MONO}`;
+    ctx.fillStyle = 'rgba(215, 240, 230, 0.78)';
+    ctx.textAlign = 'left';
+    ctx.fillText(`CH ${lastCh}`, plot.x + 6, stripY - 3);
+  }
+
+  // ── REGLA VERTICAL EN ÍNDICE DE PERFUSIÓN (PI %) ──
+  if (p.isFingerDetected && Number.isFinite(p.perfusionIndex) && p.perfusionIndex > 0) {
+    const pi = p.perfusionIndex;
+    const rx = plot.x + plot.w - 6;
+    ctx.strokeStyle = 'rgba(143, 211, 232, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(rx, plot.y + wavePadTop);
+    ctx.lineTo(rx, plot.y + wavePadTop + waveH);
+    ctx.stroke();
+    ctx.font = `9px ${FONT_MONO}`;
+    ctx.fillStyle = '#8fd3e8';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${pi.toFixed(2)}% PI`, rx - 4, plot.y + wavePadTop + 9);
+    ctx.fillText('0%', rx - 4, plot.y + wavePadTop + waveH - 2);
+  }
+
+  // ── ENVOLVENTE RESPIRATORIA REAL SUPERPUESTA ──
+  if (state.showRespOverlay && coords.length >= 16) {
+    const upperEnv: { x: number; y: number }[] = [];
+    const lowerEnv: { x: number; y: number }[] = [];
+    const stepWin = Math.max(4, Math.floor(coords.length / 10));
+    for (let i = 1; i < coords.length - 1; i += stepWin) {
+      let minY = Infinity, maxY = -Infinity;
+      let minX = coords[i].x, maxX = coords[i].x;
+      const endJ = Math.min(coords.length, i + stepWin);
+      for (let j = i; j < endJ; j++) {
+        if (coords[j].y < minY) { minY = coords[j].y; minX = coords[j].x; }
+        if (coords[j].y > maxY) { maxY = coords[j].y; maxX = coords[j].x; }
+      }
+      if (Number.isFinite(minY)) upperEnv.push({ x: minX, y: minY });
+      if (Number.isFinite(maxY)) lowerEnv.push({ x: maxX, y: maxY });
+    }
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(111, 211, 232, 0.72)';
+    ctx.lineWidth = 1.25;
+    if (upperEnv.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(upperEnv[0].x, upperEnv[0].y);
+      for (let i = 1; i < upperEnv.length; i++) ctx.lineTo(upperEnv[i].x, upperEnv[i].y);
+      ctx.stroke();
+    }
+    if (lowerEnv.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(lowerEnv[0].x, lowerEnv[0].y);
+      for (let i = 1; i < lowerEnv.length; i++) ctx.lineTo(lowerEnv[i].x, lowerEnv[i].y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    const respValid = p.respirationStatus === 'VALID' && typeof p.respirationRate === 'number' && p.respirationRate > 0;
+    ctx.font = `600 10px ${FONT_MONO}`;
+    ctx.fillStyle = '#6fd3e8';
+    ctx.textAlign = 'left';
+    ctx.fillText(respValid ? `RESP ${Math.round(p.respirationRate!)} rpm` : 'RESP —', plot.x + 6, plot.y + 16);
+    ctx.restore();
+  }
+
+  // ── MARCAS DE EVENTO EN LA LÍNEA DE TIEMPO ──
+  if (state.eventMarkers && state.eventMarkers.length > 0) {
+    for (const ev of state.eventMarkers) {
+      const age = endMs - ev.time - VISUAL_DELAY_MS;
+      if (age < 0 || age > windowMs) continue;
+      const ex = plot.x + plot.w - (age * plot.w / windowMs);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(240, 177, 92, 0.85)';
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(ex, plot.y + 4); ctx.lineTo(ex, plot.y + plot.h - 6); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#f0b15c';
+      ctx.font = `600 9px ${FONT_MONO}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(ev.label, Math.min(ex + 3, plot.x + plot.w - 58), plot.y + 14);
+      ctx.restore();
+    }
+  }
+
+  // ── CALIPERS TÁCTILES EN INSPECCIÓN ──
+  if (state.inspection?.calipers) {
+    const { a, b } = state.inspection.calipers;
+    const xA = plot.x + a * plot.w;
+    const xB = plot.x + b * plot.w;
+    const dtMs = Math.abs(b - a) * windowMs;
+    const instBpm = dtMs >= 80 ? 60000 / dtMs : null;
+
+    const drawCaliper = (cx: number, tag: string, color: string) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(cx, plot.y + 14); ctx.lineTo(cx, plot.y + plot.h - 6); ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(cx, plot.y + 14, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#061014';
+      ctx.font = `700 8px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(tag, cx, plot.y + 17);
+    };
+    drawCaliper(xA, '1', '#7ee0b4');
+    drawCaliper(xB, '2', '#8fd3e8');
+
+    const midX = Math.max(plot.x + 70, Math.min(plot.x + plot.w - 70, (xA + xB) / 2));
+    const caliperLabel = `Δt ${Math.round(dtMs)} ms${instBpm !== null ? ` · ${instBpm.toFixed(1)} lpm` : ''}`;
+    ctx.font = `600 10px ${FONT_MONO}`;
+    const lw = ctx.measureText(caliperLabel).width + 12;
+    ctx.fillStyle = 'rgba(6, 12, 16, 0.88)';
+    ctx.fillRect(midX - lw / 2, plot.y + 4, lw, 16);
+    ctx.strokeStyle = 'rgba(143, 211, 232, 0.45)';
+    ctx.strokeRect(midX - lw / 2, plot.y + 4, lw, 16);
+    ctx.fillStyle = '#eef7f4';
+    ctx.textAlign = 'center';
+    ctx.fillText(caliperLabel, midX, plot.y + 15);
+  }
 
   ctx.restore();
 }

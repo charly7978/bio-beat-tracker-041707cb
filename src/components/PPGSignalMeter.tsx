@@ -42,6 +42,7 @@ import { computeMonitorLayout, splitMorphologyPlot } from '@/lib/ui/monitorLayou
 import { drawPulseMorphology } from '@/lib/ui/pulseMorphologyRenderer';
 import { drawEstimatedEcg } from '@/lib/ui/estimatedEcgRenderer';
 import { drawBeatEnsemble } from '@/lib/ui/beatEnsemble';
+import { drawLiveRhythm } from '@/lib/ui/liveRhythmRenderer';
 import { ANALYSIS_MODES, type AnalysisMode } from '@/lib/ui/monitorViewport';
 import type { EcgEstimate } from '@/types/signal';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
@@ -160,6 +161,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const containerRef = useRef<HTMLDivElement>(null);
   const backgroundCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const backgroundSizeRef = useRef({ width: 0, height: 0, cssWidth: 0, cssHeight: 0 });
+  const displayWindowMsRef = useRef(4000);
 
   const animationRef = useRef<number | null>(null);
   const isRunningRef = useRef(false);
@@ -243,11 +245,23 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const isArrhythmia = now < arrActiveUntilRef.current;
       const breakBefore = waveGapPendingRef.current && dataBufferRef.current.getPointsCount() > 0;
       waveGapPendingRef.current = false;
+      const d = propsRef.current.diagnostics;
+      const rawSrc = d?.continuity?.opticalSource;
+      const channel = rawSrc === 'R' || rawSrc === 'G' || rawSrc === 'RG' ? rawSrc : undefined;
+      const integrity: 'ok' | 'clip' | 'motion' | 'pressure' = (d?.sqm?.saturationRatio ?? 0) > 0.15
+        ? 'clip'
+        : (d?.sqm?.motionScore ?? 0) > 0.5
+          ? 'motion'
+          : d?.placementEvidence?.pressure === 'HEAVY'
+            ? 'pressure'
+            : 'ok';
       dataBufferRef.current.push({
         time: sampleTime,
         value: scaledValue,
         sourceValue,
         isArrhythmia,
+        channel,
+        integrity,
         ...(breakBefore ? { breakBefore: true } : {}),
       });
     },
@@ -724,10 +738,20 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           diagnostics: liveDiagnostics,
         },
         now,
-        windowMs: viewportRef.current.windowMs,
+        windowMs: (() => {
+          const target = viewportRef.current.windowMs;
+          const cur = displayWindowMsRef.current;
+          const next = reducedMotionRef.current || Math.abs(target - cur) < 4
+            ? target
+            : cur + (target - cur) * 0.25;
+          displayWindowMsRef.current = next;
+          return next;
+        })(),
         inspection: viewportRef.current.inspection,
         reducedMotion: reducedMotionRef.current,
         showAnnotations: viewportRef.current.annotations,
+        showRespOverlay: viewportRef.current.respOverlay,
+        eventMarkers: viewportRef.current.eventMarkers,
         displayBpm: displayBpmRef.current,
         displaySpo2: displaySpo2Ref.current,
         displaySys: displaySysRef.current,
@@ -912,6 +936,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
           );
         } else if (analysisModeRef.current === 'beats') {
           drawBeatEnsemble(ctx, renderState);
+        } else if (analysisModeRef.current === 'poincare') {
+          drawLiveRhythm(ctx, renderState);
         } else {
           drawPulseMorphology(ctx, renderState);
         }
@@ -1056,7 +1082,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         <dt>Respiración estimada</dt><dd>{(isFingerDetected || preserveResults) && respirationRate > 0 ? `${Math.round(respirationRate)} rpm` : 'Sin lectura'} · {respirationStatus}</dd>
       </dl>
       {!feedback && <PulseIndicator showPulse={showPulse && ready && !viewport.inspecting} />}
-      <MonitorControls viewport={viewport} layout={layoutUi} quality={quality} signalVerified={ready} isMonitoring={isMonitoring} hasSamples={hasSamples} hybrid={hybrid} onToggleHybrid={toggleHybrid} analysisMode={analysisMode} onToggleAnalysisMode={toggleAnalysisMode} />
+      <MonitorControls viewport={viewport} layout={layoutUi} quality={quality} signalVerified={ready} isMonitoring={isMonitoring} hasSamples={hasSamples} hybrid={hybrid} onToggleHybrid={toggleHybrid} analysisMode={analysisMode} onToggleAnalysisMode={toggleAnalysisMode} onMarkEvent={() => viewport.addEventMarker(Date.now(), 'Hito')} />
       {hybrid && analysisMode === 'ecg' && morphology.h > 0 && <button type="button" className="monitor-model-info" aria-label="Ver evaluación del modelo PPG a ECG" title="Resultados reales de evaluación del modelo" onClick={() => setShowModelInfo(true)} style={{ top: morphology.y, left: layoutUi.plot.x + layoutUi.plot.w - 36 }}><Info size={16}/></button>}
       {showModelInfo && <EcgModelInfo onClose={() => setShowModelInfo(false)}/>}
       <div
