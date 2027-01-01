@@ -166,7 +166,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const backgroundSizeRef = useRef({ width: 0, height: 0, cssWidth: 0, cssHeight: 0 });
 
   const animationRef = useRef<number | null>(null);
-  const wakeRenderRef = useRef<(() => void) | null>(null);
   const isRunningRef = useRef(false);
   const dataBufferRef = useRef<CircularBuffer | null>(null);
   const waveGapPendingRef = useRef(false);
@@ -367,7 +366,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     };
     // Cualquier prop nueva puede cambiar píxeles: despierta el raster dormido.
     idleSettleRef.current = 0;
-    wakeRenderRef.current?.();
 
     const nowMs = Date.now();
 
@@ -506,7 +504,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   // siguiente RAF vuelve a rasterizar antes de poder volver a dormir.
   useEffect(() => {
     idleSettleRef.current = 0;
-    wakeRenderRef.current?.();
   }, [viewport.windowMs, viewport.inspecting, viewport.annotations, viewport.focus, hybrid, analysisMode]);
 
   const layoutHasCopilot = isMonitoring && !!copilot;
@@ -538,7 +535,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     setLayoutUi(layoutRef.current);
     // Un nuevo layout cambia el encuadre pintado: fuerza un frame de dibujo.
     idleSettleRef.current = 0;
-    wakeRenderRef.current?.();
   }, [viewportRef, layoutHasCopilot]);
 
   useLayoutEffect(() => {
@@ -641,7 +637,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (sceneIdle) {
         idleSettleRef.current += 1;
         if (idleSettleRef.current > 90) {
-          animationRef.current = null;
+          animationRef.current = requestAnimationFrame(render);
           return;
         }
       } else {
@@ -959,7 +955,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       wasVisible = true;
       animationRef.current = requestAnimationFrame(render);
     };
-    wakeRenderRef.current = startRender;
     const onVisibilityChange = () => {
       if (document.hidden) {
         wasVisible = false;
@@ -974,7 +969,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
     return () => {
       isRunningRef.current = false;
-      wakeRenderRef.current = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
       animationRef.current = null;

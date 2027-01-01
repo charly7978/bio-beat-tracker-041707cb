@@ -206,7 +206,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
   private readonly periodicityScratch = new Float32Array(DSP_CONSTANTS.BUFFER_SIZE);
   private readonly perfusionTimeScratch = new Float32Array(DSP_CONSTANTS.BUFFER_SIZE);
   private readonly perfusionValueScratch = new Float32Array(DSP_CONSTANTS.BUFFER_SIZE);
-  private readonly motionCadenceIntervals = new Float32Array(IMU_RESPIRATION_DEFAULTS.cadenceWindowSamples);
   // Scratch dedicados R/G/B para AC/DC: las 3 ventanas se necesitan vivas a la vez
   // (DC de las 3 antes del early-return, luego AC de cada una). Asignados una vez.
   private readonly acdcRedScratch = new Float32Array(this.ACDC_WINDOW);
@@ -2081,25 +2080,14 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       this.resetMotionAcquisition();
       return;
     }
-    const recentCount = Math.min(cfg.cadenceWindowSamples, this.accelRespSamples.length);
-    const startIndex = this.accelRespSamples.length - recentCount;
-    let intervalCount = 0;
-    for (let i = startIndex + 1; i < this.accelRespSamples.length; i++) {
-      const interval = this.accelRespSamples[i].timestampMs - this.accelRespSamples[i - 1].timestampMs;
-      if (Number.isFinite(interval) && interval > 0) {
-        this.motionCadenceIntervals[intervalCount++] = interval;
-      }
-    }
-    let typicalIntervalMs = cfg.maxGapMs;
-    if (intervalCount > 0) {
-      const intervals = this.motionCadenceIntervals.subarray(0, intervalCount);
-      intervals.sort();
-      const middle = Math.floor(intervalCount / 2);
-      typicalIntervalMs = intervalCount % 2 === 0
-        ? (intervals[middle - 1] + intervals[middle]) / 2
-        : intervals[middle];
-    }
-    const maxContinuousGapMs = intervalCount >= 3
+    const recent = this.accelRespSamples.slice(-cfg.cadenceWindowSamples);
+    const intervals = recent.slice(1).map((sample, i) => sample.timestampMs - recent[i].timestampMs);
+    intervals.sort((a, b) => a - b);
+    const middle = Math.floor(intervals.length / 2);
+    const typicalIntervalMs = intervals.length % 2 === 0
+      ? (intervals[middle - 1] + intervals[middle]) / 2
+      : intervals[middle];
+    const maxContinuousGapMs = intervals.length >= 3
       ? Math.min(cfg.maxGapMs, typicalIntervalMs * cfg.maxGapMultiple)
       : cfg.maxGapMs;
     if (

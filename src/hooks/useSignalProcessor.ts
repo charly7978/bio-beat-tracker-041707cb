@@ -349,8 +349,6 @@ export const useSignalProcessor = () => {
     if (!isProcessing) return;
 
     let motionListenerActive = false;
-    let motionSendTimer: number | undefined;
-    let pendingMotionObservation: MotionObservation | null = null;
     let disposed = false;
     let timer: number | undefined;
     let nativeStarted = false;
@@ -366,7 +364,7 @@ export const useSignalProcessor = () => {
       if (!current()) return;
       const acc = event.accelerationIncludingGravity;
       const rot = event.rotationRate;
-      pendingMotionObservation = {
+      const observation: MotionObservation = {
         // Conservar el reloj del evento aunque el Worker reciba tarde.
         timestampMs: event.timeStamp,
         timeOriginMs: performance.timeOrigin,
@@ -374,14 +372,8 @@ export const useSignalProcessor = () => {
         accelerationIncludingGravity: acc ? { x: acc.x, y: acc.y, z: acc.z } : null,
         rotationRate: rot ? { alpha: rot.alpha, beta: rot.beta, gamma: rot.gamma } : null,
       };
-      if (motionSendTimer !== undefined) return;
-      motionSendTimer = window.setTimeout(() => {
-        motionSendTimer = undefined;
-        if (!pendingMotionObservation || !current()) return;
-        const latest = pendingMotionObservation;
-        pendingMotionObservation = null;
-        sendMotion(latest);
-      }, 32);
+
+      sendMotion(observation);
     };
 
     const startBrowserMotion = () => {
@@ -478,9 +470,6 @@ export const useSignalProcessor = () => {
 
     return () => {
       disposed = true;
-      if (motionSendTimer !== undefined) window.clearTimeout(motionSendTimer);
-      motionSendTimer = undefined;
-      pendingMotionObservation = null;
       void closeNative();
       if (motionListenerActive) {
         window.removeEventListener('devicemotion', handleMotionEvent);
