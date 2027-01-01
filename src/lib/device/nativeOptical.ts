@@ -127,20 +127,31 @@ export function decodeNativeYuv(frame:NativeLiveFrame):ImageData {
   if(raw.length!==n*3/2)throw new Error('Cuadro Camera2 incompleto');
   for(let i=0;i<raw.length;i++) YUV_BYTE_SCRATCH[i]=raw.charCodeAt(i);
   const rgba=new Uint8ClampedArray(n*4);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-    const i=y*w+x,c=(y>>1)*cw+(x>>1),k=i*4;
-    const Y=YUV_BYTE_SCRATCH[i],U=YUV_BYTE_SCRATCH[n+c],V=YUV_BYTE_SCRATCH[n+n/4+c];
-    const yv=YUV_Y_SCALE[Y];
-    let r=(yv+YUV_R_V[V])>>8;
-    let g=(yv+YUV_G_U[U]+YUV_G_V[V])>>8;
-    let b=(yv+YUV_B_U[U])>>8;
-    if(r<0)r=0;else if(r>255)r=255;
-    if(g<0)g=0;else if(g>255)g=255;
-    if(b<0)b=0;else if(b>255)b=255;
-    rgba[k]=r;
-    rgba[k+1]=g;
-    rgba[k+2]=b;
-    rgba[k+3]=255;
+  for(let y=0;y<h;y+=2){
+    const top=y*w, bottom=top+w, chromaRow=(y>>1)*cw;
+    for(let x=0;x<w;x+=2){
+      const c=chromaRow+(x>>1);
+      const u=YUV_BYTE_SCRATCH[n+c],v=YUV_BYTE_SCRATCH[n+n/4+c];
+      const redChroma=YUV_R_V[v];
+      const greenChroma=YUV_G_U[u]+YUV_G_V[v];
+      const blueChroma=YUV_B_U[u];
+      for(let dy=0;dy<2;dy++){
+        const row=dy===0?top:bottom;
+        for(let dx=0;dx<2;dx++){
+          const i=row+x+dx,k=i*4,yv=YUV_Y_SCALE[YUV_BYTE_SCRATCH[i]];
+          let r=(yv+redChroma)>>8;
+          let g=(yv+greenChroma)>>8;
+          let b=(yv+blueChroma)>>8;
+          if(r<0)r=0;else if(r>255)r=255;
+          if(g<0)g=0;else if(g>255)g=255;
+          if(b<0)b=0;else if(b>255)b=255;
+          rgba[k]=r;
+          rgba[k+1]=g;
+          rgba[k+2]=b;
+          rgba[k+3]=255;
+        }
+      }
+    }
   }
   return new ImageData(rgba,w,h);
 }
