@@ -41,6 +41,57 @@ describe('useSignalProcessor: continuidad del Worker DSP', () => {
     vi.unstubAllGlobals();
   });
 
+  it('coalescea muestras de movimiento del navegador antes de enviarlas al Worker', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('Worker', FakePpgWorker);
+    const FakeDeviceMotionEvent = class extends Event {
+      accelerationIncludingGravity: { x: number | null; y: number | null; z: number | null } | null;
+      rotationRate: { alpha: number | null; beta: number | null; gamma: number | null } | null;
+      constructor(type: string, init: {
+        accelerationIncludingGravity?: { x: number | null; y: number | null; z: number | null } | null;
+        rotationRate?: { alpha: number | null; beta: number | null; gamma: number | null } | null;
+      }) {
+        super(type);
+        this.accelerationIncludingGravity = init.accelerationIncludingGravity ?? null;
+        this.rotationRate = init.rotationRate ?? null;
+      }
+    };
+    vi.stubGlobal('DeviceMotionEvent', FakeDeviceMotionEvent);
+    vi.useFakeTimers();
+
+    let processor!: ReturnType<typeof useSignalProcessor>;
+    function Harness() {
+      processor = useSignalProcessor();
+      return null;
+    }
+
+    const root = createRoot(document.createElement('div'));
+    act(() => root.render(createElement(Harness)));
+    try {
+      act(() => processor.startProcessing());
+      await flushWorkerInit();
+
+      act(() => {
+        window.dispatchEvent(new FakeDeviceMotionEvent('devicemotion', {
+          accelerationIncludingGravity: { x: 0, y: 0, z: 9 },
+        }));
+        window.dispatchEvent(new FakeDeviceMotionEvent('devicemotion', {
+          accelerationIncludingGravity: { x: 1, y: 0, z: 9 },
+        }));
+        vi.advanceTimersByTime(32);
+      });
+
+      const motionMessages = fakeWorkers[0].messages.filter(message => message.type === 'motion');
+      expect(motionMessages).toHaveLength(1);
+      expect((motionMessages[0].data as { accelerationIncludingGravity: { x: number } }).accelerationIncludingGravity.x).toBe(1);
+    } finally {
+      act(() => {
+        processor.stopProcessing();
+        root.unmount();
+      });
+    }
+  });
+
   it('reconstruye el Worker después de un fallo y descarta mensajes de la instancia vieja', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('Worker', FakePpgWorker);
