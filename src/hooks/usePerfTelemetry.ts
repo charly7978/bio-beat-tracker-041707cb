@@ -33,6 +33,8 @@ export function usePerfTelemetry(opts: {
   const { enabled, intervalMs = 15000, context } = opts;
   const sessionIdRef = useRef<string>(`s_${Date.now().toString(36)}`);
   const flushingRef = useRef<boolean>(false);
+  const contextRef = useRef(context);
+  contextRef.current = context;
 
   const flush = useCallback(async () => {
     if (flushingRef.current) return;
@@ -54,8 +56,8 @@ export function usePerfTelemetry(opts: {
             frames: snap.frames,
             stages: snap.stages,
             device: deviceInfo(),
-            camera: context?.getCamera() ?? {},
-            pipeline: context?.getPipeline() ?? {},
+            camera: contextRef.current?.getCamera() ?? {},
+            pipeline: contextRef.current?.getPipeline() ?? {},
             app_version: APP_VERSION,
             consent_given: true,
           });
@@ -84,8 +86,8 @@ export function usePerfTelemetry(opts: {
         frames: snap.frames,
         stages: snap.stages,
         device: deviceInfo(),
-        camera: context?.getCamera() ?? {},
-        pipeline: context?.getPipeline() ?? {},
+        camera: contextRef.current?.getCamera() ?? {},
+        pipeline: contextRef.current?.getPipeline() ?? {},
         app_version: APP_VERSION,
         consent_given: true,
       };
@@ -98,7 +100,7 @@ export function usePerfTelemetry(opts: {
     } finally {
       flushingRef.current = false;
     }
-  }, [context]);
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
