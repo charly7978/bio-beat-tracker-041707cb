@@ -105,19 +105,41 @@ export const readNativeLive = (sessionId:string,afterSequence:number) => optical
 export const stopNativeLive = (sessionId:string) => optical.stopLive({sessionId});
 export const setNativeLiveLock = (sessionId:string,lock:boolean) => optical.setLiveLock({sessionId,lock});
 
+const YUV_Y_SCALE=new Int32Array(256);
+const YUV_R_V=new Int32Array(256);
+const YUV_G_U=new Int32Array(256);
+const YUV_G_V=new Int32Array(256);
+const YUV_B_U=new Int32Array(256);
+for(let i=0;i<256;i++){
+  YUV_Y_SCALE[i]=298*Math.max(0,i-16);
+  YUV_R_V[i]=409*(i-128)+128;
+  YUV_G_U[i]=-100*(i-128);
+  YUV_G_V[i]=-208*(i-128)+128;
+  YUV_B_U[i]=516*(i-128)+128;
+}
+
 /** Convert actual planar YUV420 camera data without encoding to JPEG. */
 export function decodeNativeYuv(frame:NativeLiveFrame):ImageData {
   const {width:w,height:h}=frame;
   if(w!==320||h!==240)throw new Error('Dimensiones Camera2 inválidas');
   const raw=atob(frame.yuv), n=w*h, cw=w/2;
   if(raw.length!==n*3/2)throw new Error('Cuadro Camera2 incompleto');
+  const bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++) bytes[i]=raw.charCodeAt(i);
   const rgba=new Uint8ClampedArray(n*4);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const i=y*w+x,c=(y>>1)*cw+(x>>1),k=i*4;
-    const Y=Math.max(0,raw.charCodeAt(i)-16),U=raw.charCodeAt(n+c)-128,V=raw.charCodeAt(n+n/4+c)-128;
-    rgba[k]=(298*Y+409*V+128)>>8;
-    rgba[k+1]=(298*Y-100*U-208*V+128)>>8;
-    rgba[k+2]=(298*Y+516*U+128)>>8;
+    const Y=bytes[i],U=bytes[n+c],V=bytes[n+n/4+c];
+    const yv=YUV_Y_SCALE[Y];
+    let r=(yv+YUV_R_V[V])>>8;
+    let g=(yv+YUV_G_U[U]+YUV_G_V[V])>>8;
+    let b=(yv+YUV_B_U[U])>>8;
+    if(r<0)r=0;else if(r>255)r=255;
+    if(g<0)g=0;else if(g>255)g=255;
+    if(b<0)b=0;else if(b>255)b=255;
+    rgba[k]=r;
+    rgba[k+1]=g;
+    rgba[k+2]=b;
     rgba[k+3]=255;
   }
   return new ImageData(rgba,w,h);

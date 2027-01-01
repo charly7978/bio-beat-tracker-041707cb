@@ -21,4 +21,18 @@ describe('Native Camera2 YUV bridge',()=>{
     expect(()=>decodeNativeYuv({...frame(16,128,128),yuv:'AA=='})).toThrow();
     expect(()=>decodeNativeYuv({...frame(16,128,128),width:640})).toThrow();
   });
+  it('matches the prior integer YUV formula at representative chroma points',()=>{
+    vi.stubGlobal('ImageData',class {constructor(public data:Uint8ClampedArray,public width:number,public height:number){}});
+    const cases=[[16,128,128],[81,90,240],[150,196,85],[235,128,128]];
+    for(const [y,u,v] of cases){
+      const pixels=decodeNativeYuv(frame(y,u,v)).data;
+      const Y=Math.max(0,y-16), U=u-128, V=v-128;
+      const expected=[
+        Math.max(0,Math.min(255,(298*Y+409*V+128)>>8)),
+        Math.max(0,Math.min(255,(298*Y-100*U-208*V+128)>>8)),
+        Math.max(0,Math.min(255,(298*Y+516*U+128)>>8)),
+      ];
+      expect(Array.from(pixels.slice(0,3))).toEqual(expected);
+    }
+  });
 });
