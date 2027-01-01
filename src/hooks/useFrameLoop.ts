@@ -156,8 +156,14 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         if (!Number.isFinite(timestamp) || timestamp <= lastAcceptedTimestamp) {
           noteStall(); scheduleNext(video); return false;
         }
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const endCapture = ppgPerf.start('capture');
+        let imageData: ImageData;
+        try {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        } finally {
+          endCapture();
+        }
         // Copia reducida para la guía antes de transferir el cuadro al DSP.
         publishFingerPreviewFrame(video, imageData, getMonotonicNow(), canvas, timestamp);
         const captureState = cameraRef.current?.getAcquisitionState?.();

@@ -203,6 +203,23 @@ export class PerfTracker {
     this.frames = 0;
   }
 
+  /**
+   * Fusiona resúmenes de etapas producidas por otro hilo (por ejemplo, el
+   * Web Worker). Usa la media observada como una muestra de latencia: no
+   * afecta frame counts, FPS ni jitter del hilo principal.
+   */
+  mergeStages(stageSnapshots: Record<string, RingStats>): void {
+    for (const [stage, snapshot] of Object.entries(stageSnapshots)) {
+      if (!snapshot || !Number.isFinite(snapshot.mean) || snapshot.mean < 0) continue;
+      let ring = this.stages.get(stage);
+      if (!ring) {
+        ring = new Ring();
+        this.stages.set(stage, ring);
+      }
+      ring.push(snapshot.mean);
+    }
+  }
+
   /** Devuelve un snapshot y resetea atómicamente. Útil para flush periódico. */
   drainSnapshot() {
     const s = this.snapshot();

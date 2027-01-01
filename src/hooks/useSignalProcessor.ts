@@ -8,7 +8,7 @@ import {
   saveBackpressureConfig,
   type BackpressureConfig,
 } from '../lib/perf/backpressureConfig';
-import { createLogger } from '../utils/logger';
+import { createLogger, ppgPerf } from '../utils/logger';
 import { getMonotonicNow } from '../utils/time';
 import type { AcquisitionLabMessage, AcquisitionLabOptions } from '../lib/finger/acquisitionLabEvents';
 import type { BioMindAcquisitionResult } from '../lib/finger/acquisitionBroker';
@@ -188,7 +188,11 @@ export const useSignalProcessor = () => {
         } else if (type === 'signalReady') {
           if (initializationState.current !== 'READY' || !isProcessingRef.current || runId !== runIdRef.current) return;
           workerRecoveryAttemptsRef.current = 0;
-          const { signal, rgbStats, backpressureState } = data;
+          const { signal, rgbStats, backpressureState, workerPerfStages } = data;
+
+          if (workerPerfStages && typeof workerPerfStages === 'object') {
+            ppgPerf.mergeStages(workerPerfStages);
+          }
 
           // Actualizar las caches de telemetría.
           if (rgbStats) rgbStatsRef.current = rgbStats;

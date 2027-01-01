@@ -46,6 +46,20 @@ describe('PerfTracker ( snapshot / jitter / cached stats )', () => {
     expect(s.stages.roi?.max).toBeGreaterThanOrEqual(0);
   });
 
+  it('fusiona resúmenes de etapas provenientes del Worker sin alterar frames', () => {
+    const p = new PerfTracker();
+    p.mergeStages({
+      roi: { mean: 1.25, p50: 1.2, p95: 2.1, max: 2.4, n: 30 },
+      bandpass: { mean: 0.75, p50: 0.7, p95: 1.1, max: 1.3, n: 30 },
+    });
+
+    const s = p.snapshot();
+    expect(s.frames).toBe(0);
+    expect(s.stages.roi?.n).toBe(1);
+    expect(s.stages.roi?.mean).toBeCloseTo(1.25, 5);
+    expect(s.stages.bandpass?.mean).toBeCloseTo(0.75, 5);
+  });
+
   it('reset limpia frames, etapas y estimación de frames perdidos', () => {
     const p = new PerfTracker();
     p.markFrame({ mediaTime: 1 }, 1000);

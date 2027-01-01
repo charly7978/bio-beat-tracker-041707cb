@@ -4,6 +4,7 @@ import type { CameraCaptureState, MotionObservation } from '../types/measurement
 import { PpgToEcgEstimator } from '../lib/models/ppgToEcg';
 import { AcquisitionBroker } from '../lib/finger/acquisitionBroker';
 import type { AcquisitionLabEvent, AcquisitionLabOptions } from '../lib/finger/acquisitionLabEvents';
+import { ppgPerf } from '../utils/logger';
 
 let processor: PPGSignalProcessor | null = null;
 let ecgEstimator: PpgToEcgEstimator | null = null;
@@ -12,6 +13,7 @@ let labOptions: AcquisitionLabOptions | null = null;
 let labFrameId = 0;
 let activeRunId: number | null = null;
 let lensEvidence: CameraCaptureState["lensPulse"];
+let lastPerfStagePush = 0;
 
 function recordLabEvent(event: AcquisitionLabEvent): void {
   if (!labOptions) return;
@@ -46,13 +48,18 @@ self.onmessage = async (event: MessageEvent) => {
             };
           }
           // Serializar el resultado junto con las estadísticas necesarias
+          const now = performance.now();
+          const workerPerfStages = now - lastPerfStagePush >= 2000
+            ? (lastPerfStagePush = now, ppgPerf.snapshot().stages)
+            : undefined;
           self.postMessage({
             type: 'signalReady',
             runId: activeRunId,
             data: {
               signal,
               rgbStats: processor ? processor.getRGBStats() : null,
-              backpressureState: processor ? processor.getBackpressureState() : null
+              backpressureState: processor ? processor.getBackpressureState() : null,
+              workerPerfStages
             }
           });
         };

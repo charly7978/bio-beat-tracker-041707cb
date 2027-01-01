@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useCallback, useState, useLayoutEffect, useImperativeHandle } from 'react';
 import { CircularBuffer } from '../utils/CircularBuffer';
 import { isNative } from '@/lib/device/platform';
+import { ppgPerf } from '@/utils/logger';
 import { calculateHRV, isPhysiologicalRR } from '../utils/physio';
 import { getMonotonicNow } from '../utils/time';
 import {
@@ -615,6 +616,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const elapsed = rafTimestamp - lastRenderTime;
       lastRenderTime = elapsed > frameTime * 4 ? rafTimestamp : rafTimestamp - Math.max(0, elapsed - frameTime) % frameTime;
       const renderStarted = performance.now();
+      const endCanvasRender = ppgPerf.start('canvas');
       const now = rafTimestamp + (clockOffsetRef.current ?? initialClockOffset);
 
       const p = propsRef.current;
@@ -937,6 +939,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // Lower only presentation cadence if the measured drawing cost is high.
       // Recovery has hysteresis; optical samples retain their own clock.
       const cost = performance.now() - renderStarted;
+      endCanvasRender();
       renderCost = renderCost ? renderCost * 0.9 + cost * 0.1 : cost;
       if (mobile) {
         overBudget = renderCost > 10 ? overBudget + 1 : 0;
