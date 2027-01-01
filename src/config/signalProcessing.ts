@@ -17,6 +17,7 @@ export const CAPTURE_TIMING_DEFAULTS = {
   // El respaldo entra antes de perder continuidad. Sólo acepta vídeo nuevo.
   videoCallbackGraceMs: 180,
   backupPollMs: 32,
+  nativeLivePollMs: 33,
   stallNoticeMs: 1500,
   reopenAfterMs: 3000,
   restartWindowMs: 30_000,

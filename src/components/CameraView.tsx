@@ -626,7 +626,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
                 }
               }
               if(now-lastFresh>timing.stallNoticeMs)throw new Error('Camera2 no entrega cuadros recientes');
-              window.setTimeout(()=>void poll(),20);
+              window.setTimeout(()=>void poll(),timing.nativeLivePollMs);
             }catch(error){
               if(!ownsCamera())return;
               if (ready && restart(nativeStream)) return;

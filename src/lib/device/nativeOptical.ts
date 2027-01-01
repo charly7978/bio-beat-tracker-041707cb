@@ -110,6 +110,7 @@ const YUV_R_V=new Int32Array(256);
 const YUV_G_U=new Int32Array(256);
 const YUV_G_V=new Int32Array(256);
 const YUV_B_U=new Int32Array(256);
+const YUV_BYTE_SCRATCH=new Uint8Array(320*240*3/2);
 for(let i=0;i<256;i++){
   YUV_Y_SCALE[i]=298*Math.max(0,i-16);
   YUV_R_V[i]=409*(i-128)+128;
@@ -124,12 +125,11 @@ export function decodeNativeYuv(frame:NativeLiveFrame):ImageData {
   if(w!==320||h!==240)throw new Error('Dimensiones Camera2 inválidas');
   const raw=atob(frame.yuv), n=w*h, cw=w/2;
   if(raw.length!==n*3/2)throw new Error('Cuadro Camera2 incompleto');
-  const bytes=new Uint8Array(raw.length);
-  for(let i=0;i<raw.length;i++) bytes[i]=raw.charCodeAt(i);
+  for(let i=0;i<raw.length;i++) YUV_BYTE_SCRATCH[i]=raw.charCodeAt(i);
   const rgba=new Uint8ClampedArray(n*4);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const i=y*w+x,c=(y>>1)*cw+(x>>1),k=i*4;
-    const Y=bytes[i],U=bytes[n+c],V=bytes[n+n/4+c];
+    const Y=YUV_BYTE_SCRATCH[i],U=YUV_BYTE_SCRATCH[n+c],V=YUV_BYTE_SCRATCH[n+n/4+c];
     const yv=YUV_Y_SCALE[Y];
     let r=(yv+YUV_R_V[V])>>8;
     let g=(yv+YUV_G_U[U]+YUV_G_V[V])>>8;
