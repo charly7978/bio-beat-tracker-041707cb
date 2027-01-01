@@ -59,7 +59,8 @@ self.onmessage = async (event: MessageEvent) => {
               signal,
               rgbStats: processor ? processor.getRGBStats() : null,
               backpressureState: processor ? processor.getBackpressureState() : null,
-              workerPerfStages
+              workerPerfStages,
+              frameAck: labOptions === null
             }
           });
         };
@@ -123,13 +124,16 @@ self.onmessage = async (event: MessageEvent) => {
           lensEvidence=captureState?.settling?undefined:captureState?.lensPulse;
           processor.processFrame(imageData, timestamp, captureState);
         } finally {
-          // ACK único por frame: signalReady es dato, frameProcessed es control
-          // de flujo. Así un error accesorio nunca libera dos veces la misma imagen.
-          const data = labOptions ? {
-            token: labOptions.token,
-            event: { type: 'frame', frameId: ++labFrameId, captureTimestamp: timestamp } satisfies AcquisitionLabEvent,
-          } : undefined;
-          self.postMessage({ type: 'frameProcessed', runId, data });
+          // En captura normal signalReady ya incluye frameAck y no exige un
+          // segundo postMessage por frame. El lab conserva frameProcessed
+          // para su ACK con metadatos de adquisición.
+          if (labOptions) {
+            const data = {
+              token: labOptions.token,
+              event: { type: 'frame', frameId: ++labFrameId, captureTimestamp: timestamp } satisfies AcquisitionLabEvent,
+            };
+            self.postMessage({ type: 'frameProcessed', runId, data });
+          }
         }
         acquisitionBroker?.afterFrame(labOptions !== null);
         break;

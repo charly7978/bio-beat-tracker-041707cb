@@ -188,10 +188,14 @@ export const useSignalProcessor = () => {
         } else if (type === 'signalReady') {
           if (initializationState.current !== 'READY' || !isProcessingRef.current || runId !== runIdRef.current) return;
           workerRecoveryAttemptsRef.current = 0;
-          const { signal, rgbStats, backpressureState, workerPerfStages } = data;
+          const { signal, rgbStats, backpressureState, workerPerfStages, frameAck } = data;
 
           if (workerPerfStages && typeof workerPerfStages === 'object') {
             ppgPerf.mergeStages(workerPerfStages);
+          }
+          if (frameAck === true) {
+            lastFrameAckAtRef.current = getMonotonicNow();
+            releaseFrameAndFlushLatest();
           }
 
           // Actualizar las caches de telemetría.
