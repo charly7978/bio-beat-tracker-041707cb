@@ -65,3 +65,12 @@ La rama parte de una versión anterior a la restauración de la principal: se ap
 
 - [x] Reducidos reinicios de la espera fotométrica: mantiene 1,5 s, cobertura, movimiento, recorte y todos los gates de señal; permite solo oscilación verde acotada con rojo útil y retorno, sin saltos. Se conserva la ventana original como garantía de no retrasar el fijado tras una deriva. Dos trazas reales aisladas: 12089,5 → 3139,3 ms y 17982,2 → 17814,7 ms; no representa hardware ni tiempo hasta pulso. Regresiones de cadencia, límites, gates y comparación anterior/nueva; monitor abre sin errores.
 - [ ] Verificación de hardware: medir dedo → fijado y dedo → pulso con archivos formato 5 del teléfono; las trazas fotométricas no reproducen la respuesta de exposición al fijar.
+
+## Dedo "corrido" en la ventana: campo de cobertura de la lente (2 de enero de 2027)
+
+- [x] Estudio sobre las 61 grabaciones: el centro del rojo queda siempre del mismo lado (geometría flash–lente) y no se relaciona con la calidad; la app leía "descentrado" en 48 % del contacto estable.
+- [x] `lensCoverField.ts` (tejido / luz ajena / sin información) como fuente única; evidencia de colocación sin centro ni alineación; causa `LIGHT_LEAK`; ventana con cobertura pareja y forma fija (`lensCoverView.ts` reemplaza al seguidor de silueta). Señal, contacto y compuertas de pulso sin cambios.
+- [x] Comprobado en navegador con cámara de prueba (dedo iluminado de un lado; luz de ambiente por un borde).
+- [ ] Validar en teléfono: ventana llena con el dedo apoyado, sin pedido de mover; franja descubierta visible al destapar un borde.
+- [ ] Ajustar `OPEN_MIN` con cuadros reales (hoy de criterio) y estudiar en teléfono el costo de componer el lienzo del monitor.
+

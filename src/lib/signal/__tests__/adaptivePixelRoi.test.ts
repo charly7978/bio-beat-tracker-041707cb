@@ -567,3 +567,48 @@ describe('AdaptivePixelRoi — máscara por píxel', () => {
   });
 });
 
+describe('AdaptivePixelRoi — cobertura de la lente sobre el cuadro completo', () => {
+  /** Dedo que cubre todo, con el flash a la izquierda: un lado brillante y otro a oscuras. */
+  const oneSided = (w: number) => (x: number): [number, number, number] => {
+    const d = x / (w - 1);
+    return [Math.round(235 * Math.exp(-4.5 * d)), Math.round(60 * Math.exp(-9 * d)), Math.round(8 * Math.exp(-9 * d))];
+  };
+
+  it('un dedo iluminado sólo de un lado cubre la lente aunque el centro del rojo quede corrido', () => {
+    const roi = new AdaptivePixelRoi();
+    const light = oneSided(160);
+    let frame = roi.processFrame(makeFrame(160, 120, (x) => light(x)), 2, 0);
+    for (let i = 1; i < 12; i++) frame = roi.processFrame(makeFrame(160, 120, (x) => light(x)), 2, i * 33);
+    // El centro del rojo queda del lado del flash (lo que antes se leía como dedo corrido)…
+    expect(frame.centroidX).toBeLessThan(0.4);
+    expect(frame.quadrantSeal[1]).toBeLessThan(0.2);
+    // …pero no entra luz ajena por ningún lado: lente cubierta entera.
+    expect(frame.lensCover.contact).toBe(true);
+    expect(frame.lensCover.open).toBe(0);
+    expect(frame.lensCover.cover).toBe(1);
+    expect(frame.quadrantCover).toEqual([1, 1, 1, 1]);
+  });
+
+  it('luz de ambiente por la esquina superior derecha baja la cobertura sólo en ese cuadrante', () => {
+    const roi = new AdaptivePixelRoi();
+    const light = oneSided(160);
+    const frame = roi.processFrame(
+      makeFrame(160, 120, (x, y) => (x >= 110 && y < 40 ? [190, 200, 205] : light(x))), 2, 0,
+    );
+    expect(frame.lensCover.contact).toBe(true);
+    expect(frame.lensCover.open).toBeGreaterThan(0.08);
+    expect(frame.lensCover.openX).toBeGreaterThan(0.6);
+    expect(frame.lensCover.openY).toBeLessThan(0.3);
+    expect(frame.quadrantCover[1]).toBeLessThan(0.7);
+    expect(frame.quadrantCover[0]).toBe(1);
+    expect(frame.quadrantCover[2]).toBe(1);
+    expect(frame.quadrantCover[3]).toBe(1);
+  });
+
+  it('sin dedo no informa cobertura por cuadrante', () => {
+    const roi = new AdaptivePixelRoi();
+    const frame = roi.processFrame(makeFrame(160, 120, () => [190, 200, 205]), 2, 0);
+    expect(frame.lensCover.contact).toBe(false);
+    expect(frame.quadrantCover).toEqual([0, 0, 0, 0]);
+  });
+});

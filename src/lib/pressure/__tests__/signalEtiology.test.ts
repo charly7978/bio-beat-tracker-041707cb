@@ -26,7 +26,7 @@ const OPTIMAL: EtiologyEvidence = {
   cvRatio: 1,
   perfusedFraction: 0.7,
   stillness: 0.95,
-  centering: 0.95,
+  lensCover: 0.95,
   capture: 'OK',
 };
 
@@ -72,17 +72,17 @@ describe('signalEtiology — razonamiento causal de la señal', () => {
       expect(r.action).toBe('PRESS_MORE');
     });
 
-    it('dedo descentrado con cobertura parcial → CENTER', () => {
+    it('luz ajena entrando con cobertura parcial → COVER', () => {
       const r = infer({
         seal: 0.3,
         sealNorm: (0.3 - P.COVER_MIN) / (P.COVER_GOOD - P.COVER_MIN),
-        centering: 0.05,
+        lensCover: 0.05,
         pulsatility: 0.3,
         hasReference: false,
         perfusedFraction: 0.3,
       });
-      expect(r.cause).toBe('OFF_CENTER');
-      expect(r.action).toBe('CENTER');
+      expect(r.cause).toBe('LIGHT_LEAK');
+      expect(r.action).toBe('COVER');
     });
 
     it('blanqueo mecánico (AC cae + DC sube) → RELEASE', () => {
@@ -264,7 +264,7 @@ describe('signalEtiology — razonamiento causal de la señal', () => {
         { seal: Number.NaN, sealNorm: Number.NaN },
         { dcRatio: Number.NaN },
         { cvRatio: Number.NaN, pulsatility: Number.NaN },
-        { perfusedFraction: Number.NaN, centering: Number.NaN },
+        { perfusedFraction: Number.NaN, lensCover: Number.NaN },
         { seal: -5, sealNorm: 9, dcRatio: -3, cvRatio: 12 },
       ];
       for (const c of cases) {
@@ -309,7 +309,7 @@ describe('signalEtiology — razonamiento causal de la señal', () => {
     it('toda causa declarada produce etiqueta y explicación no vacías', () => {
       const signatures: Array<[SignalCauseId, Partial<EtiologyEvidence>]> = [
         ['NO_CONTACT', { seal: 0.01, sealNorm: 0, pulsatility: 0, hasReference: false, cvRatio: 0 }],
-        ['OFF_CENTER', { seal: 0.3, sealNorm: 0.6, centering: 0.02, pulsatility: 0.3, hasReference: false }],
+        ['LIGHT_LEAK', { seal: 0.3, sealNorm: 0.6, lensCover: 0.02, pulsatility: 0.3, hasReference: false }],
         ['INSUFFICIENT_CONTACT', { seal: 0.15, sealNorm: 0.15, pulsatility: 0.2, hasReference: false }],
         ['EXCESS_PRESSURE', { seal: 0.9, pulsatility: 0.1, dcRatio: 1.5, dcRise: 0.9, blanching: 0.8 }],
         ['VASOCONSTRICTION', { seal: 0.65, pulsatility: 0.25, dcRatio: 1, piTrend: 1, perfusedFraction: 0.3 }],

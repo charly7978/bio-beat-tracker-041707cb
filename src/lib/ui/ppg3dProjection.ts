@@ -20,7 +20,8 @@
 import { traceMeasuredPath } from './measuredTrace';
 import { WINDOW_MS, type PpgRenderState } from './ppgCanvasRenderer';
 import { cachedGradient } from './gradientCache';
-import type { FingerSilhouette } from './fingerSilhouetteTracker';
+import type { LensCoverField } from '@/lib/finger/lensCoverField';
+import { LensCoverView } from './lensCoverView';
 import {
   WELL_VEIL,
   deriveWellGuide,
@@ -893,10 +894,6 @@ export interface PreviewWellAnim {
   alpha?: number;
   /** Expansión 3D hacia el observador y despliegue anatómico del dedo [0..1]. */
   expansion?: number;
-  /** Mezcla del perfil: 0 = anatómico, 1 = silueta MEDIDA de la cámara. */
-  morph?: number;
-  /** Silueta real del cuadro (undefined si aún no hay vídeo o no es fiable). */
-  silhouette?: FingerSilhouette | null;
   /** Envolvente del mismo pico real para la escala y el brillo [0..1]. */
   beatPulse?: number;
   /** Ampliación de colocación [0..1]: la ventana ocupa el monitor mientras se apoya el dedo. */
@@ -960,95 +957,6 @@ export function anatomicalFingerProfile(): FingerProfile {
   return ANATOMICAL_PROFILE;
 }
 
-/** Perfil derivado de la silueta MEDIDA del cuadro de la cámara. */
-export function silhouetteFingerProfile(sil: FingerSilhouette): FingerProfile {
-  const n = Math.max(2, sil.size);
-  const denom = n - 1;
-  const sample = (arr: Float32Array, v: number): number => {
-    const t = clamp(v, 0, 1) * denom;
-    const i = Math.floor(t);
-    const f = t - i;
-    const j = i + 1 < n ? i + 1 : i;
-    return arr[i] * (1 - f) + arr[j] * f;
-  };
-  const vTop = clamp(sil.vTop, 0, 1);
-  const vBottom = clamp(sil.vBottom, vTop, 1);
-  return {
-    vTop,
-    vBottom,
-    leftAt: (v) => sample(sil.left, v),
-    rightAt: (v) => sample(sil.right, v),
-    cacheKey: `measured:${sil.revision}`,
-  };
-}
-
-/** Anchura mínima de fila (u) para contar como tejido en el centroide. */
-const SILHOUETTE_CENTROID_MIN_WIDTH = 0.004;
-
-/**
- * Centroide del contorno MEDIDO en coordenadas de cuadro (u/v ∈ [0,1]),
- * ponderado por anchura de fila — la misma magnitud que el centroide de
- * tejido de `placementEvidence`, pero derivada del `<video>` en vivo: misma
- * fuente y misma latencia que el contorno dibujado, así el fantasma de la
- * guía nunca queda desfasado respecto al dedo visible.
- *
- * `null` cuando la silueta no es fiable; el llamador debe conservar la
- * evidencia del procesador como respaldo.
- */
-export function silhouetteCentroid(
-  sil: FingerSilhouette | null,
-): { u: number; v: number } | null {
-  if (!sil || sil.size < 2) return null;
-  const reliable = (sil.exact && sil.confidence >= 0.3) || sil.retained === true;
-  if (!reliable) return null;
-  const n = sil.size;
-  const denom = n - 1;
-  let sumU = 0;
-  let sumV = 0;
-  let sumW = 0;
-  for (let i = 0; i < n; i++) {
-    const w = sil.right[i] - sil.left[i];
-    if (!(w > SILHOUETTE_CENTROID_MIN_WIDTH)) continue;
-    const cu = (sil.left[i] + sil.right[i]) * 0.5;
-    sumU += cu * w;
-    sumV += (i / denom) * w;
-    sumW += w;
-  }
-  if (sumW <= 0) return null;
-  return { u: sumU / sumW, v: sumV / sumW };
-}
-
-/**
- * Mezcla dos perfiles (0 = anatómico, 1 = medido). La transición es continua en
- * `vTop`/`vBottom` y en los bordes, así el dedo MÓRFIA sin saltos al aparecer.
- */
-export function blendFingerProfiles(
-  a: FingerProfile,
-  b: FingerProfile,
-  t: number,
-): FingerProfile {
-  const m = clamp(t, 0, 1);
-  if (m <= 0.001) return a;
-  if (m >= 0.999) return b;
-  const vTop = a.vTop + (b.vTop - a.vTop) * m;
-  const vBottom = a.vBottom + (b.vBottom - a.vBottom) * m;
-  const clampB = (v: number) => (b.vBottom > b.vTop ? clamp(v, b.vTop, b.vBottom) : v);
-  return {
-    vTop,
-    vBottom,
-    leftAt: (v) => {
-      const av = a.leftAt(v);
-      const bv = b.leftAt(clampB(v));
-      return av + (bv - av) * m;
-    },
-    rightAt: (v) => {
-      const av = a.rightAt(v);
-      const bv = b.rightAt(clampB(v));
-      return av + (bv - av) * m;
-    },
-  };
-}
-
 // === Respuesta óptica del contorno anatómico ================================
 //
 // La geometría permanece igual durante el latido: solo la iluminación responde
@@ -1063,26 +971,24 @@ export function previewBeatEnvelope(frameMs: number, detectedAtMs: number, durat
   return remaining * remaining;
 }
 
-/** Expansión de la ventana desde el horizonte; la forma conserva el borde observado. */
+/** Expansión de la ventana desde el horizonte, según cuánto de la lente cubre el dedo. */
 export function previewAdaptiveExpansion(
   hasContact: boolean,
-  silhouette: FingerSilhouette | null,
+  cover: LensCoverField | null,
   strength: number,
   quality: number,
   ready: boolean,
 ): number {
   if (!hasContact) return 0.14;
-  const hasOutline = !!silhouette && (
-    (silhouette.exact && silhouette.confidence >= 0.3) || silhouette.retained === true
-  );
-  const coverage = silhouette ? clamp(silhouette.coverage, 0, 1) : 0.18;
-  // La máscara de imagen registra sólo tejido VISIBLE. Un apoyo de punta
-  // puede ocupar una fracción pequeña y aun así dar buena señal real.
+  const hasOutline = cover?.contact === true;
+  // Con el dedo apoyado cuenta todo lo que no recibe luz ajena: el lado oscuro
+  // (lejos del flash) también está cubierto. Sin medida se usa un valor bajo.
   // Esta referencia es visual, no un mínimo de cobertura clínica.
+  const coverage = cover ? clamp(cover.contact ? cover.cover : cover.tissue, 0, 1) : 0.18;
   const spatial = smoothstep01(coverage / 0.16);
   const optical = Math.max(clamp(strength, 0, 1), clamp(quality / 100, 0, 1));
   const target = 0.26 + 0.36 * spatial + 0.22 * optical + (ready ? 0.16 : 0);
-  // Sin silueta comprobada, el perfil anatómico no debe ocupar el tamaño pleno.
+  // Sin dedo apoyado comprobado, la ventana no ocupa el tamaño pleno.
   return clamp(target, 0.14, hasOutline ? 0.97 : 0.62);
 }
 
@@ -1300,6 +1206,8 @@ let videoFrameCanvas: HTMLCanvasElement | null = null;
 let videoFrameCtx: CanvasRenderingContext2D | null = null;
 let videoFrameSource: HTMLVideoElement | null = null;
 let videoFrameKey: string | null = null;
+let videoFrameCover: LensCoverField | null = null;
+const coverView = new LensCoverView();
 
 /**
  * Identidad del cuadro que el navegador ya presentó. `totalVideoFrames` es la
@@ -1325,6 +1233,8 @@ export interface PreviewVideoFrame {
   image: CanvasImageSource;
   width: number;
   height: number;
+  /** Campo de cobertura medido sobre este mismo cuadro; `null` si no se pudo leer. */
+  cover: LensCoverField | null;
 }
 
 const PREVIEW_VIDEO_MAX_SIDE = 480;
@@ -1342,21 +1252,28 @@ function previewVideoSize(width: number, height: number): { width: number; heigh
  * `drawImage(video)` obliga al navegador a convertir el cuadro completo; hacerlo
  * una docena de veces por repintado era el mayor costo del monitor. Si el cuadro
  * no cambió, la copia se reutiliza. Sin canvas 2D se dibuja desde el vídeo.
+ *
+ * Sobre esa misma copia se mide la cobertura de la lente y se pinta su capa:
+ * lo cubierto por el dedo se ve parejo (no sólo el lado del flash) y por donde
+ * entra luz ajena se sigue viendo lo que ve la cámara. Guía y dibujo salen del
+ * mismo cuadro, sin una segunda lectura del vídeo.
  */
-function snapshotVideoFrame(source: HTMLVideoElement): PreviewVideoFrame {
+export function capturePreviewFrame(source: HTMLVideoElement): PreviewVideoFrame {
   if (typeof document === 'undefined') {
-    return { image: source, width: source.videoWidth, height: source.videoHeight };
+    return { image: source, width: source.videoWidth, height: source.videoHeight, cover: null };
   }
   const frameKey = previewVideoFrameKey(source);
   if (source !== videoFrameSource) {
     videoFrameSource = source;
     videoFrameKey = null;
+    videoFrameCover = null;
+    coverView.reset();
   }
   if (!videoFrameCanvas) {
     videoFrameCanvas = document.createElement('canvas');
     try { videoFrameCtx = videoFrameCanvas.getContext('2d', { alpha: false }); } catch { videoFrameCtx = null; }
   }
-  if (!videoFrameCtx) return { image: source, width: source.videoWidth, height: source.videoHeight };
+  if (!videoFrameCtx) return { image: source, width: source.videoWidth, height: source.videoHeight, cover: null };
   const size = previewVideoSize(source.videoWidth, source.videoHeight);
   if (videoFrameCanvas.width !== size.width || videoFrameCanvas.height !== size.height) {
     videoFrameCanvas.width = size.width;
@@ -1364,11 +1281,18 @@ function snapshotVideoFrame(source: HTMLVideoElement): PreviewVideoFrame {
     videoFrameKey = null;
   }
   if (frameKey !== null && frameKey === videoFrameKey) {
-    return { image: videoFrameCanvas, width: size.width, height: size.height };
+    return { image: videoFrameCanvas, width: size.width, height: size.height, cover: videoFrameCover };
   }
   videoFrameCtx.drawImage(source, 0, 0, size.width, size.height);
   videoFrameKey = frameKey;
-  return { image: videoFrameCanvas, width: size.width, height: size.height };
+  // Se mide ANTES de pintar la capa: la medida es del cuadro real.
+  videoFrameCover = coverView.measure(videoFrameCanvas, size.width, size.height);
+  const layer = coverView.layer;
+  if (layer) {
+    videoFrameCtx.imageSmoothingEnabled = true;
+    videoFrameCtx.drawImage(layer, 0, 0, size.width, size.height);
+  }
+  return { image: videoFrameCanvas, width: size.width, height: size.height, cover: videoFrameCover };
 }
 
 function drawFloorWarpedVideoToFinger(
@@ -1382,7 +1306,7 @@ function drawFloorWarpedVideoToFinger(
   if (source.videoWidth <= 0 || source.videoHeight <= 0) return;
   const screenH = Math.max(1, nearY - farY);
   const step = Math.max(2, screenH / 12);
-  const frame = snapshotVideoFrame(source);
+  const frame = capturePreviewFrame(source);
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
@@ -1587,7 +1511,7 @@ export function buildPreviewWellScene(
     // captura (y no mueve visualmente el objetivo).
     opticalCenter: hasVideo ? { u: 0.5, v: 0.5 } : undefined,
     acquisitionProgress: p.diagnostics?.acquisitionProgress,
-    quadrantSeal: roi ? undefined : photo?.quadrantSeal,
+    quadrantCover: roi ? undefined : photo?.quadrantCover,
     wrongLensDark: photo?.wrongLensDark,
     isMonitoring: p.isMonitoring,
     hasVideo,
@@ -1596,14 +1520,9 @@ export function buildPreviewWellScene(
     reducedMotion: state.reducedMotion === true,
   });
   const expansion = clamp(anim?.expansion ?? 0.16, 0.14, 1);
-  const morph = clamp(anim?.morph ?? 0, 0, 1);
-  const silhouette = anim?.silhouette ?? null;
-  // El contorno real sustituye al perfil genérico de forma continua: `morph`
-  // mezcla ambos, así el dedo se transforma sin saltos al aparecer.
-  const profile =
-    silhouette && morph > 0.001
-      ? blendFingerProfiles(ANATOMICAL_PROFILE, silhouetteFingerProfile(silhouette), morph)
-      : ANATOMICAL_PROFILE;
+  // La ventana tiene una forma fija. En contacto la cámara no ve el contorno
+  // del dedo: lo que cambia es cuánto de la ventana queda cubierto.
+  const profile = ANATOMICAL_PROFILE;
   const stage = clamp(anim?.stage ?? 0, 0, 1);
   const geo = computeFloorPreviewGeometry(state, expansion, stage);
   const isOptimal = view.phase === 'LOCKED';
@@ -1625,7 +1544,7 @@ export function buildPreviewWellScene(
     : 0;
   const ripple = clamp(anim?.ripple ?? 0, 0, 1);
   return {
-    hasVideo, evidence, alpha, view, expansion, morph, silhouette, profile,
+    hasVideo, evidence, alpha, view, expansion, profile,
     geo, palette, isOptimal, plot: state.layout.plot, hasFeedback: !!state.layout.feedback,
     beatPulse, beatProgress, stage, ripple, rippleAlpha,
   };
@@ -1727,7 +1646,7 @@ export function drawPreviewWell3D(
   const { proj, quad, farY, nearY } = geo;
   const { tint, accent } = palette;
   const { plot } = state.layout;
-  // El contorno medido reemplaza al perfil anatómico sin convertirse en otra figura.
+  // La forma de la ventana es fija.
   // Path2D reutiliza geometría estática y evita dibujarla varias veces por cuadro.
   const fingerPath = buildProfilePath(proj, quad.halfW, quad.zn, quad.zf, profile);
   const traceFinger = () => {
@@ -1804,11 +1723,11 @@ export function drawPreviewWell3D(
   ctx.restore();
 
   // 3) Vídeo real: cuadro completo, transparente y apoyado bajo el plano de la onda.
-  //    Durante la búsqueda y sin silueta confirmada, mostramos la apertura óptica
+  //    Hasta que la señal esté verificada, mostramos la apertura óptica
   //    completa (sin recortar a una yema estrecha) para que se vean los bordes
   //    de la lente y por dónde entra el dedo o fuga la luz.
   if (hasVideo && source) {
-    const showFullOpticalField = !isOptimal && resolved.morph < 0.5;
+    const showFullOpticalField = !isOptimal;
     ctx.save();
     if (showFullOpticalField) {
       const { nearLeft, nearRight, farRight, farLeft } = geo.quad;

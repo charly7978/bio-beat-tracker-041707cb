@@ -106,8 +106,7 @@ function makeState(width = 390): PpgRenderState {
 function evidence(o: Partial<FingerPlacementEvidence>): FingerPlacementEvidence {
   return {
     score: 0.8, pressure: 'IDEAL', pressureScore: 0.5, pressureAxis: 'NONE', blanching: 0,
-    seal: 0.62, pulsatility: 0.9, perfusedFraction: 0.7, placement: 'CENTERED',
-    centroid: { x: 0.5, y: 0.5 }, offset: { x: 0, y: 0 }, alignment: 1, readiness: 'READY',
+    seal: 0.62, pulsatility: 0.9, perfusedFraction: 0.7, placement: 'COVERED', offset: { x: 0, y: 0 }, lensCover: 1, readiness: 'READY',
     failing: [], coverage: 0.62, centering: 1, stability: 1, motion: 0.05,
     guidance: { action: 'HOLD', headline: '', detail: '', progress: 1, confidence: 1 },
     etiology: { cause: 'OPTIMAL', confidence: 1, alternatives: [], explanation: '', headline: '', action: 'HOLD', evidence: [] },
@@ -168,7 +167,7 @@ describe('contrato de pintado de la guía', () => {
 
   it('SEARCH: sin fantasma (no hay tejido) y con instrucción de colocación', () => {
     const { ctx } = paint({
-      evidence: evidence({ placement: 'NO_FINGER', readiness: 'NO_CONTACT', seal: 0.02, alignment: 0 }),
+      evidence: evidence({ placement: 'NO_FINGER', readiness: 'NO_CONTACT', seal: 0.02, lensCover: 0 }),
     });
     const texts = textCalls(ctx);
     expect(texts[0].text).toBe('Apoyá el dedo');
@@ -176,16 +175,14 @@ describe('contrato de pintado de la guía', () => {
     expect(ctx.calls.some((c) => c.op === 'S' && c.dash?.length === 2)).toBe(false);
   });
 
-  it('ALIGN: el fantasma se pinta en la posición MEDIDA y el haz sigue la dirección calibrada', () => {
-    const centroid = { x: 0.82, y: 0.68 };
+  it('ALIGN: el haz nace del lado cubierto y sigue la dirección de la luz ajena', () => {
     const evidenceValue = evidence({
       placement: 'EDGE',
       readiness: 'ALIGNING',
-      alignment: 0.1,
-      centroid,
+      lensCover: 0.1,
       offset: { x: -0.32, y: -0.18 },
       seal: 0.28,
-      guidance: { ...evidence({}).guidance, action: 'CENTER' },
+      guidance: { ...evidence({}).guidance, action: 'COVER' },
     });
     const input: WellGuideInput = {
       evidence: evidenceValue,
@@ -209,7 +206,7 @@ describe('contrato de pintado de la guía', () => {
     );
 
     // El fantasma usa el patrón [5,5]. Los puntos de sus trazos deben
-    // caer dentro del radio de la huella centrada en el centroide MEDIDO: eso
+    // caer dentro del radio de la huella centrada en el origen del haz: eso
     // demuestra el registro sin depender del orden interno de las crestas.
     const dashed = ctx.calls
       .filter((c) => c.op === 'S' && c.dash?.[0] === 5 && c.dash[1] === 5)
@@ -249,8 +246,7 @@ describe('contrato de pintado de la guía', () => {
     const { ctx } = paint({
       evidence: evidence({
         placement: 'EDGE',
-        centroid: { x: 0.82, y: 0.68 },
-        guidance: { action: 'CENTER', headline: 'CENTRÁ EL DEDO', detail: '', progress: 0.4, confidence: 0.9 },
+        guidance: { action: 'COVER', headline: 'CENTRÁ EL DEDO', detail: '', progress: 0.4, confidence: 0.9 },
         failing: ['Sostén el dedo quieto'],
       }),
     }, 560);

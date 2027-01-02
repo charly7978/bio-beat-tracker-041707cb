@@ -43,10 +43,9 @@ function evidence(
     seal: 0.62,
     pulsatility: 0.9,
     perfusedFraction: 0.7,
-    placement: 'CENTERED',
-    centroid: { x: 0.5, y: 0.5 },
+    placement: 'COVERED',
     offset: { x: 0, y: 0 },
-    alignment: 1,
+    lensCover: 1,
     readiness: 'READY',
     failing: [],
     guidance: {
@@ -116,8 +115,7 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
         placement: 'EDGE',
         readiness: 'ALIGNING',
         seal: 0.18,
-        alignment: 0.28,
-        centroid: { x: 0.73, y: 0.42 },
+        lensCover: 0.28,
       }),
     });
     expect(v.readiness).toBe('READY');
@@ -133,14 +131,13 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
     expect(v.lock).toBe(0);
   });
 
-  it.each(['CENTER', 'REPOSITION', 'PRESS_MORE', 'RELEASE', 'FIX_SATURATION'] as const)(
+  it.each(['COVER', 'REPOSITION', 'PRESS_MORE', 'RELEASE', 'FIX_SATURATION'] as const)(
     'una etiqueta diagnóstica %s no interrumpe la búsqueda con una orden',
     action => {
       const v = view({
         evidence: evidence({
           placement: 'EDGE',
           readiness: 'ALIGNING',
-          centroid: { x: 0.85, y: 0.5 },
           guidance: { ...evidence().guidance, action },
         }),
       });
@@ -151,22 +148,23 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
     },
   );
 
-  it('la corrección calibrada puede apuntar en dirección contraria al centro', () => {
+  it('con la lente descubierta el haz nace del lado cubierto y apunta a la luz ajena', () => {
     const v = view({
-      evidence: evidence({ placement: 'EDGE', seal: 0.2, centroid: { x: 0.75, y: 0.4 } }),
+      evidence: evidence({ placement: 'EDGE', seal: 0.2 }),
       placementCorrection: { u: 0.15, v: -0.12 },
     });
     expect(v.phase).toBe('ALIGN');
     expect(v.instruction).toBe('Cubrí toda la cámara');
     expect(v.ghostVisible).toBe(true);
-    expect(v.ghost).toEqual({ u: 0.75, v: 0.4 });
+    expect(v.ghost.u).toBeCloseTo(0.35, 6);
+    expect(v.ghost.v).toBeCloseTo(0.62, 6);
     expect(v.correction).toEqual({ u: 0.15, v: -0.12 });
     expect(v.detail).toBe('Llevá el dedo hacia arriba y a la derecha.');
   });
 
   it('un dedo corrido que ya sella la lente no recibe ninguna corrección', () => {
     const v = view({
-      evidence: evidence({ placement: 'EDGE', centroid: { x: 0.75, y: 0.4 } }),
+      evidence: evidence({ placement: 'EDGE' }),
       placementCorrection: { u: 0.15, v: -0.12 },
     });
     expect(v.phase).toBe('HOLD');
@@ -177,7 +175,7 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
   it('con la colocación aceptada, un dedo corrido sin sellar tampoco se corrige', () => {
     const v = view({
       guide: { stage: 'ACCEPTED' },
-      evidence: evidence({ placement: 'EDGE', seal: 0.2, centroid: { x: 0.75, y: 0.4 } }),
+      evidence: evidence({ placement: 'EDGE', seal: 0.2 }),
       placementCorrection: { u: 0.15, v: -0.12 },
     });
     expect(v.phase).toBe('HOLD');

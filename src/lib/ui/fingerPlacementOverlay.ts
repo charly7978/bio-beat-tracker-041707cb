@@ -37,7 +37,7 @@ export interface WellPlacementInput {
   evidence?: FingerPlacementEvidence;
   /** Veredicto del router para la observación óptica vigente. */
   opticalSignalVerified?: boolean;
-  /** Desplazamiento calibrado en coordenadas normalizadas del cuadro. */
+  /** Corrección hacia la luz ajena, en coordenadas normalizadas del cuadro; (0,0) = lente cubierta. */
   placementCorrection?: { u: number; v: number };
   /** Acuerdo de colocación vigente; sin él se usa la decisión sin memoria. */
   guide?: PlacementGuideDecision;
@@ -51,7 +51,7 @@ export interface WellGuideInput extends WellPlacementInput {
   /** Progreso normalizado [0..1] de estabilización de la señal. */
   acquisitionProgress?: number;
   /** Cobertura por cuadrante [TL, TR, BL, BR] del cuadro completo. */
-  quadrantSeal?: readonly [number, number, number, number];
+  quadrantCover?: readonly [number, number, number, number];
   /** Lente cubierta a oscuras con flash activo (probable lente auxiliar). */
   wrongLensDark?: boolean;
   /** Reloj del render (ms) para la animación. */
@@ -71,11 +71,14 @@ export interface WellPlacementStatus {
 
 export interface WellGuideView extends WellPlacementStatus {
   readiness: WellReadiness;
-  /** 1 = centrado perfecto. */
+  /** Parte de la lente libre de luz ajena [0..1]: 1 = cubierta. */
   alignment: number;
   /** Sellado normalizado [0..1]: 0 = nada de lente cubierta. */
   coverage: number;
-  /** Centro MEDIDO del tejido, en coordenadas del recorte del vídeo. */
+  /**
+   * Origen del haz de corrección, en coordenadas del recorte: el centro
+   * corrido en contra de la luz ajena. No es una posición medida del dedo.
+   */
   ghost: { u: number; v: number };
   /** Centro de la región óptica observada o de la guía de colocación inicial. */
   target: { u: number; v: number };
@@ -98,7 +101,7 @@ export interface WellGuideView extends WellPlacementStatus {
   /** Progreso normalizado de estabilización [0..1]. */
   stabilizationProgress: number;
   /** Cobertura real por cuadrante [TL, TR, BL, BR]. */
-  quadrantSeal?: readonly [number, number, number, number];
+  quadrantCover?: readonly [number, number, number, number];
   /** Lente cubierta a oscuras con flash confirmado activo. */
   wrongLensDark?: boolean;
   /** Fase del barrido de crestas [0..1). */
@@ -186,12 +189,13 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   const target = status.phase !== 'SEARCH' && input.opticalCenter
     ? { u: finiteClamp01(input.opticalCenter.u), v: finiteClamp01(input.opticalCenter.v) }
     : center;
-  const rawU = frameToCrop(evidence?.centroid.x ?? 0.5);
-  const rawV = frameToCrop(evidence?.centroid.y ?? 0.5);
-  const ghost = { u: finiteClamp01(rawU), v: finiteClamp01(rawV) };
   const correction = status.phase === 'ALIGN' && input.placementCorrection
     ? input.placementCorrection
     : { u: 0, v: 0 };
+  // El haz nace del lado cubierto y apunta hacia donde entra luz ajena.
+  const rawU = frameToCrop(0.5 - correction.u);
+  const rawV = frameToCrop(0.5 - correction.v);
+  const ghost = { u: finiteClamp01(rawU), v: finiteClamp01(rawV) };
   const coverage = finiteClamp01(
     ((evidence?.seal ?? 0) - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN),
   );
@@ -207,7 +211,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   return {
     ...status,
     readiness,
-    alignment: finiteClamp01(evidence?.alignment ?? 0),
+    alignment: finiteClamp01(evidence?.lensCover ?? 0),
     coverage,
     ghost,
     target,
@@ -221,7 +225,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     pressure: finiteClamp01(evidence?.pressureScore ?? 0.5),
     pulsatility,
     stabilizationProgress: finiteClamp01(input.acquisitionProgress ?? 0),
-    quadrantSeal: input.quadrantSeal,
+    quadrantCover: input.quadrantCover,
     wrongLensDark: input.wrongLensDark === true,
     scan: reducedMotion ? 0.5 : (input.nowMs % OV.SCAN_PERIOD_MS) / OV.SCAN_PERIOD_MS,
     lock: status.phase === 'LOCKED' ? finiteClamp01(input.beatPulse) : 0,
@@ -584,7 +588,7 @@ function drawOpticalTargetRing(
 ): void {
   const ru = OV.RIDGE_U * OV.COVERAGE_RING;
   const rv = OV.RIDGE_V * OV.COVERAGE_RING;
-  const q = view.quadrantSeal;
+  const q = view.quadrantCover;
   ctx.save();
   ctx.lineCap = 'round';
 

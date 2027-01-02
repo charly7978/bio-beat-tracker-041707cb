@@ -27,10 +27,10 @@ import {
   drawPreviewWell3D,
   drawPreviewWellText,
   previewAdaptiveExpansion,
-  silhouetteCentroid,
+  capturePreviewFrame,
 } from '@/lib/ui/ppg3dProjection';
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
-import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
+import { coverCorrection } from '@/lib/finger/lensCoverField';
 import { deriveWellPlacementStatus, type WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
 import { PlacementGuide } from '@/lib/ui/placementGuide';
 import { PreviewStage, PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
@@ -161,8 +161,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const ecgEstimateRef = useRef<EcgEstimate>();
   const ecgInspectionRef = useRef<{ buffer: CircularBuffer; estimate?: EcgEstimate }>();
   const previewSourceRef = useRef<MediaProvider | null>(null);
-  const silhouetteTrackerRef = useRef<FingerSilhouetteTracker | null>(null);
-  const previewAnimRef = useRef({ alpha: 0, expansion: 0.14, morph: 0, init: false });
+  const coverCorrectionRef = useRef({ u: 0, v: 0, inst: { u: 0, v: 0 } });
+  const previewAnimRef = useRef({ alpha: 0, expansion: 0.14, init: false });
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({ readyAt: -Infinity, beatAt: -Infinity });
   const previewStageRef = useRef<PreviewStage | null>(null);
@@ -182,7 +182,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
   const sweepPulseRef = useRef(0);
   // Contador de frames elegibles para dormir el raster: la escena vacía es
-  // pixel-estática, pero las EMA visuales (alpha/morph/ripple) necesitan ~1.5 s
+  // pixel-estática, pero las EMA visuales (alpha/ripple) necesitan ~1.5 s
   // para asentarse antes de congelar el último frame idéntico.
   const idleSettleRef = useRef(0);
   const lastPeakTimeRef = useRef(0);
@@ -293,10 +293,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       ecgBufferRef.current?.clear();
       ecgEstimateRef.current = undefined;
       clockOffsetRef.current = null;
-      silhouetteTrackerRef.current?.reset();
       // El nuevo contacto vuelve al contorno reducido, sin eventos luminosos.
       previewAnimRef.current.expansion = 0.14;
-      previewAnimRef.current.morph = 0;
       previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
       pulseFeedbackRef.current?.reset();
       previewStageRef.current?.reset();
@@ -750,10 +748,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const hasContact = p.isMonitoring && hasVideo && liveContactState !== 'NO_CONTACT' &&
         ((ev?.seal ?? 0) > 0.05 || liveFingerOn);
 
-      silhouetteTrackerRef.current ??= new FingerSilhouetteTracker();
-      const tracker = silhouetteTrackerRef.current;
       if (source !== previewSourceRef.current) {
-        tracker.reset();
         previewSourceRef.current = source;
         previewSignalRef.current.readyAt = -Infinity;
         previewSignalRef.current.beatAt = -Infinity;
@@ -761,11 +756,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         previewStageRef.current?.reset();
         placementGuideRef.current?.reset();
       }
-      // Recoge el borde durante la aproximación. Al sellarse la lente, el borde
-      // puede desaparecer del encuadre y el tracker conserva el último perfil
-      // fiable de este mismo stream para la salida visual.
-      const silhouette = p.isMonitoring && hasVideo ? tracker.update(video, rafTimestamp) : null;
-      const targetMorph = hasContact && silhouette && ((silhouette.exact && silhouette.confidence >= 0.3) || silhouette.retained) ? 1 : 0;
+      // Cobertura de la lente medida sobre el MISMO cuadro que se va a dibujar:
+      // cuánta luz pasó por el dedo y por dónde entra luz ajena. En contacto la
+      // cámara no ve el contorno ni la posición del dedo, sólo eso.
+      const cover = p.isMonitoring && hasVideo ? capturePreviewFrame(video).cover : null;
       const preview = previewSignalRef.current;
       const ready = p.isMonitoring && hasVideo && liveDiagnostics?.opticalSignalVerified === true
         && rafTimestamp - preview.readyAt < 500;
@@ -777,21 +771,20 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
       }
 
-      // Fantasma y haz de corrección anclados al contorno MEDIDO del vídeo:
-      // la evidencia del worker llega con doble suavizado y cola asíncrona, así
-      // que el marcador quedaba desfasado del dedo visible durante el gesto.
-      // Con la misma fuente y la misma cadencia, guía y contorno nunca se
-      // separan; sin silueta fiable se conserva la evidencia del procesador.
-      const fingerAnchor = silhouetteCentroid(silhouette);
-      const guideDiagnostics = fingerAnchor && renderState.props.diagnostics?.placementEvidence
-        ? {
-            ...renderState.props.diagnostics,
-            placementEvidence: {
-              ...renderState.props.diagnostics.placementEvidence,
-              centroid: { x: fingerAnchor.u, y: fingerAnchor.v },
-            },
-            placementCorrection: { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v },
-          }
+      // La dirección de la guía sale del cuadro visible (misma fuente y misma
+      // cadencia que el dibujo): apunta a la luz ajena y vale cero si no entra.
+      // Sin lectura del cuadro se conserva la evidencia del procesador.
+      const leak = coverCorrectionRef.current;
+      if (cover) {
+        const inst = coverCorrection(cover.open, cover.openX, cover.openY, leak.inst);
+        // Suavizado corto de presentación: la indicación no parpadea en el umbral.
+        leak.u += 0.35 * (inst.u - leak.u);
+        leak.v += 0.35 * (inst.v - leak.v);
+      } else {
+        leak.u = leak.v = 0;
+      }
+      const guideDiagnostics = cover && renderState.props.diagnostics?.placementEvidence
+        ? { ...renderState.props.diagnostics, placementCorrection: leak }
         : renderState.props.diagnostics;
       const guideEvidence = guideDiagnostics?.placementEvidence;
       const guide = placementGuideRef.current ??= new PlacementGuide();
@@ -814,7 +807,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       // La ventana abierta al iniciar cámara (GUIDE_FLOOR) permite ver el encuadre
       // completo y la diana desde el primer instante; luego crece con cobertura/calidad.
       const baseExpansion = previewAdaptiveExpansion(
-        hasContact, silhouette, signalStrengthNow, p.quality ?? 0, ready,
+        hasContact, cover, signalStrengthNow, p.quality ?? 0, ready,
       );
       const targetExpansion =
         p.isMonitoring && hasVideo
@@ -830,12 +823,10 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (reducedMotionRef.current) {
         anim.alpha = p.isMonitoring ? 1 : 0;
         anim.expansion = targetExpansion;
-        anim.morph = targetMorph;
       } else {
         if (!anim.init) {
           anim.alpha = p.isMonitoring ? 1 : 0;
           anim.expansion = targetExpansion;
-          anim.morph = targetMorph;
           anim.init = true;
         }
         // La guía debe seguir al dedo en el mismo gesto que actualiza la
@@ -843,7 +834,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         // sus gates continúan gobernados por el pipeline de medición.
         anim.alpha += ((p.isMonitoring ? 1 : 0) - anim.alpha) * (1 - Math.exp(-dt / 160));
         anim.expansion += (targetExpansion - anim.expansion) * (1 - Math.exp(-dt / 100));
-        anim.morph += (targetMorph - anim.morph) * (1 - Math.exp(-dt / 120));
       }
 
       // La fase se deriva de la evidencia VIGENTE, no del estado React del
@@ -872,8 +862,6 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const wellAnim = {
         alpha: anim.alpha,
         expansion: anim.expansion,
-        morph: anim.morph,
-        silhouette,
         beatPulse,
         stage,
         ripple: ready ? pulse.ripple : 0,
@@ -986,10 +974,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     ecgEstimateRef.current = undefined;
     ecgInspectionRef.current = undefined;
     clockOffsetRef.current = null;
-    silhouetteTrackerRef.current?.reset();
     // Nuevo registro óptico: la ventana retorna a la posición de reposo.
     previewAnimRef.current.expansion = 0.14;
-    previewAnimRef.current.morph = 0;
     previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
     pulseFeedbackRef.current?.reset();
     previewStageRef.current?.reset();

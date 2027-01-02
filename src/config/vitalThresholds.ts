@@ -98,9 +98,27 @@ export const VITAL_THRESHOLDS = {
      * veredicto de COLOCACIÓN (el veredicto de presión sigue en PRESSURE y el
      * de adquisición en `AcquisitionStabilizer`; aquí no se redecide ninguno).
      */
-    /** Centroide a esta distancia del centro de la lente = dedo centrado. */
-    CENTERED_MIN: 0.72,
-    /** Por debajo de esto el tejido está en el borde del encuadre. */
+    /**
+     * Campo de cobertura de la lente (`lensCoverField.ts`). La cámara en
+     * contacto no ve la posición del dedo: ve luz. Sólo la luz que NO pasó por
+     * tejido dice que la lente está descubierta; un lado oscuro no dice nada.
+     */
+    COVER: {
+      /**
+       * Verde+azul medio admitido, como fracción del rojo, para luz que
+       * atravesó tejido. Medido en 61 grabaciones reales: 99 % de los 28 821
+       * cuadros de contacto estable quedan por debajo de 0,5; 87 % de los
+       * cuadros sin dedo, por encima de 0,6.
+       */
+      TRANSMISSION_CHROMA_MAX: 0.5,
+      /** Fracción del campo con luz de tejido para afirmar dedo apoyado (piso de contacto). */
+      CONTACT_LIGHT_MIN: 0.10,
+      /** Fracción del campo con luz ajena desde la que la lente cuenta como descubierta. */
+      OPEN_MIN: 0.08,
+    },
+    /** Campo libre de luz ajena desde el que la lente está cubierta (1 − OPEN_MIN). */
+    COVERED_MIN: 0.92,
+    /** Por debajo de esto la mayor parte de la lente recibe luz ajena. */
     EDGE_MAX: 0.45,
     /** Quietud mínima (1 = totalmente quieto) para dar la colocación por buena. */
     STILL_MIN: 0.55,

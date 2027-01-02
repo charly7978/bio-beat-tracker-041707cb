@@ -2,6 +2,9 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { OPTICAL_ANALYSIS_DEFAULTS, SPATIAL_OBSERVATION_DEFAULTS as S } from '@/config/signalProcessing';
 import type { AcquisitionOptics, AcquisitionQuadrantOptics } from '@/lib/finger/acquisitionOptics';
 import { clamp } from '@/utils/math';
+import {
+  LIGHT_OPEN, LIGHT_TISSUE, classifyLight, createLensCoverField, resolveLensCover, type LensCoverField,
+} from '@/lib/finger/lensCoverField';
 
 /**
  * ROI adaptativo con fotometría de escena y observaciones espaciales separadas.
@@ -52,6 +55,13 @@ export interface AdaptivePixelRoiFrame {
   perfusionRatio: number;
   /** Sellado óptico por cuadrante del cuadro completo [TL, TR, BL, BR] en [0..1]. */
   quadrantSeal: [number, number, number, number];
+  /**
+   * Campo de cobertura de la lente sobre el cuadro completo (objeto
+   * reutilizado): luz de tejido, luz ajena y hacia dónde entra.
+   */
+  lensCover: LensCoverField;
+  /** Parte de cada cuadrante [TL, TR, BL, BR] libre de luz ajena; 0 sin dedo apoyado. */
+  quadrantCover: [number, number, number, number];
   /** Luminancia media del cuadro completo (0..255) para distinguir escena abierta vs lente tapada. */
   meanLuma: number;
   /** Fracción del cuadro completo por debajo del corte oscuro. */
@@ -293,6 +303,8 @@ export class AdaptivePixelRoi {
   }));
   private readonly quadrantCounts = new Uint32Array(4);
   private readonly quadrantTotals = new Uint32Array(4);
+  private readonly quadrantOpen = new Uint32Array(4);
+  private readonly lensCover = createLensCoverField();
   private readonly matchedCurrent = new Float64Array(3);
   private readonly matchedPrevious = new Float64Array(3);
 
@@ -623,6 +635,10 @@ export class AdaptivePixelRoi {
     const qTotals = this.quadrantTotals;
     qCounts.fill(0);
     qTotals.fill(0);
+    const qOpen = this.quadrantOpen;
+    qOpen.fill(0);
+    let coverTissue = 0, coverOpen = 0, coverOpenX = 0, coverOpenY = 0;
+    let coverRed = 0, coverGreen = 0, coverBlue = 0;
     const acquisitionQuadrants = sampleAcquisitionOptics ? this.acquisitionQuadrants : undefined;
     if (acquisitionQuadrants) {
       for (const quadrant of acquisitionQuadrants) {
@@ -661,6 +677,17 @@ export class AdaptivePixelRoi {
           fullSumX += x;
           fullSumY += y;
         }
+        // Cobertura de la lente: sólo la luz que no pasó por tejido la descubre.
+        const light = classifyLight(r, g, b);
+        if (light === LIGHT_TISSUE) {
+          coverTissue++;
+          coverRed += r; coverGreen += g; coverBlue += b;
+        } else if (light === LIGHT_OPEN) {
+          coverOpen++;
+          qOpen[qIdx]++;
+          coverOpenX += x;
+          coverOpenY += y;
+        }
         if (acquisitionQuadrants) {
           const quadrant = acquisitionQuadrants[qIdx];
           quadrant.redSum += r;
@@ -680,6 +707,15 @@ export class AdaptivePixelRoi {
       qTotals[2] > 0 ? qCounts[2] / qTotals[2] : 0,
       qTotals[3] > 0 ? qCounts[3] / qTotals[3] : 0,
     ];
+    const lensCover = this.lensCover;
+    lensCover.tissueRed = coverTissue > 0 ? coverRed / coverTissue : 0;
+    lensCover.tissueGreen = coverTissue > 0 ? coverGreen / coverTissue : 0;
+    lensCover.tissueBlue = coverTissue > 0 ? coverBlue / coverTissue : 0;
+    resolveLensCover(lensCover, fullSamples, coverTissue, coverOpen, coverOpenX, coverOpenY, width, height);
+    const quadrantCover: [number, number, number, number] = [0, 0, 0, 0];
+    if (lensCover.contact) {
+      for (let q = 0; q < 4; q++) quadrantCover[q] = qTotals[q] > 0 ? 1 - qOpen[q] / qTotals[q] : 0;
+    }
     const meanLuma = fullSamples > 0 ? fullLumaSum / fullSamples : 0;
     const fullDarkRatio = fullSamples > 0 ? fullDark / fullSamples : 0;
     const fullTissueRatio = fullSamples > 0 ? fullTissueCount / fullSamples : 0;
@@ -723,6 +759,8 @@ export class AdaptivePixelRoi {
       tissueRed: tissuePixels > 0 ? tissueRedSum / tissuePixels : 0,
       perfusionRatio: tissueEvaluated > 0 ? tissuePerfused / tissueEvaluated : 0,
       quadrantSeal,
+      lensCover,
+      quadrantCover,
       meanLuma,
       fullDarkRatio,
       roiX, roiY, roiW, roiH,

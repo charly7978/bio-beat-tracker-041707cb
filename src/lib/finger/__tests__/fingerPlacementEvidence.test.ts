@@ -9,8 +9,9 @@ import {
 const GOOD: EvidenceInput = {
   sealRatio: 0.62,
   perfusedFraction: 0.7,
-  centroidX: 0.5,
-  centroidY: 0.5,
+  openLight: 0,
+  openX: 0.5,
+  openY: 0.5,
   motionScore: 0.05,
   perfusionIndex: 0.004,
   dcLevel: 150,
@@ -54,7 +55,7 @@ describe('fingerPlacementEvidence — evidencia física de colocación', () => {
     expect(evidence.guidance.action).toBe('HOLD');
     expect(evidence.pressureScore).toBeGreaterThan(0.4);
     expect(evidence.pressureScore).toBeLessThan(0.6);
-    expect(evidence.placement).toBe('CENTERED');
+    expect(evidence.placement).toBe('COVERED');
   });
 
   it('sellado insuficiente → PRESS_MORE y explicación con la cobertura medida', () => {
@@ -119,8 +120,9 @@ describe('fingerPlacementEvidence — evidencia física de colocación', () => {
       dcLevel: 150,
       roiRedCv: 0.04,
       motionScore: 0.05,
-      centroidX: 0.5,
-      centroidY: 0.5,
+      openLight: 0,
+      openX: 0.5,
+      openY: 0.5,
     });
 
     expect(evidence.etiology.cause).toBe('VASOCONSTRICTION');
@@ -183,13 +185,14 @@ describe('fingerPlacementEvidence — evidencia física de colocación', () => {
     expect(fixed.failing).toHaveLength(0);
   });
 
-  it('contacto lateral con pulso útil no obliga a perseguir el centro', () => {
+  it('luz ajena por un borde con pulso útil no obliga a corregir', () => {
     const evidence = feed(45, {
-      centroidX: 0.05,
-      centroidY: 0.05,
+      openLight: 0.3,
+      openX: 0.05,
+      openY: 0.05,
     });
 
-    expect(evidence.placement).not.toBe('CENTERED');
+    expect(evidence.placement).not.toBe('COVERED');
     expect(evidence.failing.join(' ')).not.toMatch(/centra la yema/i);
     expect(evidence.readiness).toBe('READY');
     expect(evidence.guidance.action).toBe('HOLD');
@@ -245,21 +248,22 @@ describe('fingerPlacementEvidence — veredicto READY de la ventana', () => {
   });
 
   it.each([[0.08, 0.15], [0.25, 0.7], [0.8, 0.5], [0.92, 0.85]])(
-    'acepta una zona útil fuera del centro (%s, %s) con contacto y pulso suficientes', (centroidX, centroidY) => {
-      const evidence = feed(45, { centroidX, centroidY });
+    'acepta la colocación con luz ajena en (%s, %s) si hay contacto y pulso suficientes', (openX, openY) => {
+      const evidence = feed(45, { openLight: 0.2, openX, openY });
       expect(evidence.readiness).toBe('READY');
       expect(evidence.guidance.action).toBe('HOLD');
       expect(evidence.failing).toHaveLength(0);
     },
   );
 
-  it('pequeñas variaciones de posición no provocan órdenes de recentrado', () => {
-    feed(45, { centroidX: 0.8 });
+  it('pequeñas variaciones de la luz ajena no provocan órdenes de corrección', () => {
+    feed(45, { openLight: 0.1, openX: 0.8 });
     for (let i = 0; i < 90; i++) {
       const evidence = computePlacementEvidence({
         ...GOOD,
-        centroidX: 0.8 + 0.035 * Math.sin(i / 6),
-        centroidY: 0.5 + 0.025 * Math.cos(i / 6),
+        openLight: 0.1 + 0.03 * Math.sin(i / 5),
+        openX: 0.8 + 0.035 * Math.sin(i / 6),
+        openY: 0.5 + 0.025 * Math.cos(i / 6),
         motionScore: 0.08,
       });
       expect(evidence.readiness).toBe('READY');
@@ -267,17 +271,17 @@ describe('fingerPlacementEvidence — veredicto READY de la ventana', () => {
     }
   });
 
-  it('fuera de centro con pulso insuficiente no obtiene READY', () => {
-    const evidence = feed(45, { centroidX: 0.9, perfusionIndex: 0.0004, roiRedCv: 0.01 });
+  it('lente descubierta con pulso insuficiente no obtiene READY', () => {
+    const evidence = feed(45, { openLight: 0.5, openX: 0.9, perfusionIndex: 0.0004, roiRedCv: 0.01 });
     expect(evidence.readiness).not.toBe('READY');
     expect(evidence.guidance.action).not.toBe('HOLD');
   });
 
-  it('dedo sellado, centrado, con pulso y quieto → READY', () => {
+  it('dedo sellado, sin luz ajena, con pulso y quieto → READY', () => {
     const evidence = feed(45);
     expect(evidence.readiness).toBe('READY');
-    expect(evidence.placement).toBe('CENTERED');
-    expect(evidence.alignment).toBeGreaterThan(0.9);
+    expect(evidence.placement).toBe('COVERED');
+    expect(evidence.lensCover).toBeGreaterThan(0.95);
     expect(evidence.offset.x).toBeCloseTo(0, 6);
     expect(evidence.offset.y).toBeCloseTo(0, 6);
   });
@@ -293,13 +297,24 @@ describe('fingerPlacementEvidence — veredicto READY de la ventana', () => {
     expect(evidence.readiness).toBe('NO_CONTACT');
   });
 
-  it('el centroide manda la dirección de corrección (dedo a la derecha → corregir a la izquierda)', () => {
-    const evidence = feed(45, { centroidX: 0.8, centroidY: 0.5 });
+  it('la luz ajena manda la dirección de corrección (entra por la izquierda → llevar el dedo a la izquierda)', () => {
+    const evidence = feed(45, { openLight: 0.5, openX: 0.2, openY: 0.5 });
 
-    expect(evidence.centroid.x).toBeGreaterThan(0.75);
     expect(evidence.offset.x).toBeLessThan(-0.2);
     expect(evidence.offset.y).toBeCloseTo(0, 2);
-    expect(evidence.alignment).toBeLessThan(0.7);
+    expect(evidence.lensCover).toBeLessThan(0.7);
+    expect(evidence.placement).toBe('PARTIAL');
+    expect(evidence.readiness).toBe('READY');
+  });
+
+  it('un lado oscuro del cuadro no pide mover el dedo: sin luz ajena no hay corrección', () => {
+    // El centro de la luz ajena es irrelevante cuando casi no entra: lo que
+    // queda oscuro es el lado lejano al flash, no lente descubierta.
+    const evidence = feed(45, { openLight: 0.03, openX: 0.95, openY: 0.1 });
+
+    expect(evidence.offset.x).toBe(0);
+    expect(evidence.offset.y).toBe(0);
+    expect(evidence.placement).toBe('COVERED');
     expect(evidence.readiness).toBe('READY');
   });
 
@@ -309,7 +324,7 @@ describe('fingerPlacementEvidence — veredicto READY de la ventana', () => {
     expect(evidence.readiness).toBe('PRESSURE');
   });
 
-  it('pulso insuficiente impide READY aunque el dedo esté centrado', () => {
+  it('pulso insuficiente impide READY aunque la lente esté cubierta', () => {
     const evidence = feed(45, {
       sealRatio: 0.62,
       perfusedFraction: 0.2,
@@ -317,7 +332,7 @@ describe('fingerPlacementEvidence — veredicto READY de la ventana', () => {
       dcLevel: 150,
       roiRedCv: 0.02,
     });
-    expect(evidence.placement).toBe('CENTERED');
+    expect(evidence.placement).toBe('COVERED');
     expect(evidence.readiness).not.toBe('READY');
   });
 
@@ -331,18 +346,19 @@ describe('fingerPlacementEvidence — veredicto READY de la ventana', () => {
     expect(evidence.readiness).not.toBe('READY');
   });
 
-  it('contacto parcial descentrado prioriza alinear sobre pedir más presión', () => {
+  it('contacto parcial con luz ajena prioriza cubrir sobre pedir más presión', () => {
     const evidence = feed(30, {
       sealRatio: 0.24,
       perfusedFraction: 0.3,
-      centroidX: 0.88,
-      centroidY: 0.22,
+      openLight: 0.6,
+      openX: 0.88,
+      openY: 0.22,
       perfusionIndex: 0.001,
       dcLevel: 110,
       roiRedCv: 0.025,
     });
     expect(evidence.pressure).toBe('LIGHT');
-    expect(evidence.etiology.action).toBe('CENTER');
+    expect(evidence.etiology.action).toBe('COVER');
     expect(evidence.readiness).toBe('ALIGNING');
   });
 });

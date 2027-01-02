@@ -917,12 +917,9 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     }
 
     const emittedPeak = hasUsableContact && heartBeatResult.isPeak;
-    // La evidencia de colocación ya contiene el desplazamiento del centroide
-    // medido en el cuadro completo. Hasta ahora se actualizaba la huella, pero
-    // se descartaba este vector antes de llegar a la diana de la previsualización:
-    // la guía podía mostrar un dedo corrido sin decirle al usuario cómo
-    // corregirlo. Mantenerlo en el mismo paquete live evita estado React extra
-    // y conserva una única fuente de verdad para el procesador y la UI.
+    // La evidencia de colocación trae la corrección hacia la luz ajena medida
+    // en el cuadro completo (cero si la lente está cubierta). Viaja en el mismo
+    // paquete live: sin estado React extra y con una única fuente de verdad.
     const placementOffset = diag?.placementEvidence?.offset;
     ppgMeterRef?.current?.updatePreviewPlacement({
       opticalSignalVerified,

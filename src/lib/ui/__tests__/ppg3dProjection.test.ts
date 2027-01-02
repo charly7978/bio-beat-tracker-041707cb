@@ -10,9 +10,6 @@ import {
   traceAnatomicalFingerPath,
   anatomicalFingerPath,
   anatomicalFingerProfile,
-  silhouetteFingerProfile,
-  silhouetteCentroid,
-  blendFingerProfiles,
   drawWaveRibbon3D,
   backlightDepth,
   makeProjector,
@@ -22,7 +19,7 @@ import {
   previewVideoFrameKey,
 } from '../ppg3dProjection';
 import type { PpgRenderState } from '../ppgCanvasRenderer';
-import type { FingerSilhouette } from '../fingerSilhouetteTracker';
+import { createLensCoverField, type LensCoverField } from '@/lib/finger/lensCoverField';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -208,9 +205,8 @@ describe('visor de captura frontal', () => {
         diagnostics: {
           acquisitionStage: 'READY',
           placementEvidence: {
-            pressure: 'IDEAL', pressureScore: 0.5, seal: 0.7, alignment: 0.95,
-            placement: 'CENTERED', readiness: 'READY', pulsatility: 0.8,
-            centroid: { x: 0.5, y: 0.5 }, offset: { x: 0, y: 0 },
+            pressure: 'IDEAL', pressureScore: 0.5, seal: 0.7, lensCover: 0.95,
+            placement: 'COVERED', readiness: 'READY', pulsatility: 0.8, offset: { x: 0, y: 0 },
             guidance: { action: 'HOLD' }, etiology: { cause: 'OPTIMAL' },
           },
           sqm: { fpsEffective: 30 },
@@ -454,13 +450,12 @@ describe('visor de captura frontal', () => {
       state.props.diagnostics = {
         acquisitionStage: 'SEARCHING',
         placementEvidence: {
-          pressure: 'NONE', pressureScore: 0.5, seal: 0.01, alignment: 0,
-          placement: 'NO_FINGER', readiness: 'NO_CONTACT', pulsatility: 0,
-          centroid: { x: 0.5, y: 0.5 }, offset: { x: 0, y: 0 },
+          pressure: 'NONE', pressureScore: 0.5, seal: 0.01, lensCover: 0,
+          placement: 'NO_FINGER', readiness: 'NO_CONTACT', pulsatility: 0, offset: { x: 0, y: 0 },
           guidance: { action: 'REPOSITION' }, etiology: { cause: 'NO_CONTACT' },
         },
       } as unknown as PpgRenderState['props'];
-      const anim = { alpha: 1, expansion: 0.78, morph: 0 };
+      const anim = { alpha: 1, expansion: 0.78 };
       const scene = buildPreviewWellScene(state, source(), anim);
       expect(scene.geo.quad.nearRight.x - scene.geo.quad.nearLeft.x).toBeGreaterThan(160);
       const text = recordingContext();
@@ -478,9 +473,8 @@ describe('visor de captura frontal', () => {
         // referencia válida para mover la diana del usuario.
         roi: { x: 720, y: 180, width: 180, height: 180 },
         placementEvidence: {
-          pressure: 'IDEAL', pressureScore: 0.5, seal: 0.2, alignment: 0.4,
-          placement: 'EDGE', readiness: 'ALIGNING', pulsatility: 0.5,
-          centroid: { x: 0.72, y: 0.18 }, offset: { x: -0.22, y: 0.32 },
+          pressure: 'IDEAL', pressureScore: 0.5, seal: 0.2, lensCover: 0.4,
+          placement: 'EDGE', readiness: 'ALIGNING', pulsatility: 0.5, offset: { x: -0.22, y: 0.32 },
           guidance: { action: 'REPOSITION' }, etiology: { cause: 'MISALIGNED' },
         },
       } as unknown as PpgRenderState['props'];
@@ -648,157 +642,6 @@ describe('visor de captura frontal', () => {
 
   });
 
-  describe('perfil medido — la ventana adopta el contorno real del dedo', () => {
-    function silhouette(
-      left: number[],
-      right: number[],
-      vTop: number,
-      vBottom: number,
-    ): FingerSilhouette {
-      return {
-        left: new Float32Array(left),
-        right: new Float32Array(right),
-        size: left.length,
-        vTop,
-        vBottom,
-        coverage: 0.4,
-        confidence: 0.9,
-        exact: true,
-        uLeft: Math.min(...left),
-        uRight: Math.max(...right),
-        revision: 1,
-      };
-    }
-
-    it('muestrea los bordes y la extensión de la silueta medida', () => {
-      // 5 filas que representan el encuadre v=0, .25, .5, .75, 1: fuera del
-      // tejido (v=0 y v=1) el borde colapsa al centro, como manda el tracker.
-      const p = silhouetteFingerProfile(
-        silhouette(
-          [0.5, 0.2, 0.3, 0.4, 0.5],
-          [0.5, 0.8, 0.7, 0.6, 0.5],
-          0.25,
-          0.75,
-        ),
-      );
-      expect(p.vTop).toBeCloseTo(0.25, 6);
-      expect(p.vBottom).toBeCloseTo(0.75, 6);
-      expect(p.leftAt(0.25)).toBeCloseTo(0.2, 5);
-      expect(p.leftAt(0.5)).toBeCloseTo(0.3, 5);
-      expect(p.leftAt(0.75)).toBeCloseTo(0.4, 5);
-      expect(p.rightAt(0.25)).toBeCloseTo(0.8, 5);
-      expect(p.rightAt(0.5)).toBeCloseTo(0.7, 5);
-      expect(p.rightAt(0.75)).toBeCloseTo(0.6, 5);
-      // Fuera de la extensión el perfil colapsa al centro (no inventa anchura).
-      expect(p.leftAt(0.0)).toBeCloseTo(p.rightAt(0.0), 6);
-    });
-
-    it('mezcla sin saltos el perfil anatómico con el medido', () => {
-      const a = anatomicalFingerProfile();
-      const b = silhouetteFingerProfile(
-        silhouette(
-          [0.5, 0.2, 0.3, 0.4, 0.5],
-          [0.5, 0.8, 0.7, 0.6, 0.5],
-          0.25,
-          0.75,
-        ),
-      );
-      expect(blendFingerProfiles(a, b, 0)).toBe(a);
-      expect(blendFingerProfiles(a, b, 1)).toBe(b);
-
-      const m = blendFingerProfiles(a, b, 0.5);
-      expect(m.vTop).toBeCloseTo(0.125, 6);
-      expect(m.vBottom).toBeCloseTo(0.875, 6);
-      const v = 0.5;
-      expect(m.leftAt(v)).toBeCloseTo((a.leftAt(v) + b.leftAt(v)) / 2, 6);
-      expect(m.rightAt(v)).toBeCloseTo((a.rightAt(v) + b.rightAt(v)) / 2, 6);
-    });
-
-    it('la escena adopta el contorno medido cuando morph=1', () => {
-      const state = makeState();
-      state.props = {
-        isMonitoring: true,
-        diagnostics: { acquisitionStage: 'READY' },
-      } as unknown as PpgRenderState['props'];
-      const s = silhouette(
-        [0.5, 0.2, 0.3, 0.4, 0.5],
-        [0.5, 0.8, 0.7, 0.6, 0.5],
-        0.25,
-        0.75,
-      );
-      const scene = buildPreviewWellScene(state, null, {
-        alpha: 1,
-        expansion: 1,
-        morph: 1,
-        silhouette: s,
-      });
-      expect(scene.morph).toBe(1);
-      expect(scene.profile.vTop).toBeCloseTo(0.25, 6);
-      expect(scene.profile.vBottom).toBeCloseTo(0.75, 6);
-      // Sin silueta (o morph=0) la escena conserva el perfil anatómico de reserva.
-      const fallback = buildPreviewWellScene(state, null, {
-        alpha: 1,
-        expansion: 1,
-        morph: 0,
-        silhouette: s,
-      });
-      expect(fallback.profile.vTop).toBeCloseTo(0, 6);
-      expect(fallback.profile.vBottom).toBeCloseTo(1, 6);
-    });
-
-    it('silhouetteCentroid devuelve el centro del tejido ponderado por anchura', () => {
-      // Simétrico: centro exacto del encuadre.
-      const centered = silhouetteCentroid(
-        silhouette(
-          [0.5, 0.3, 0.3, 0.3, 0.5],
-          [0.5, 0.7, 0.7, 0.7, 0.5],
-          0.25,
-          0.75,
-        ),
-      );
-      expect(centered).not.toBeNull();
-      expect(centered!.u).toBeCloseTo(0.5, 5);
-      expect(centered!.v).toBeCloseTo(0.5, 5);
-
-      // Desplazado a la izquierda: el centroide acompaña al contorno.
-      const left = silhouetteCentroid(
-        silhouette(
-          [0.5, 0.1, 0.1, 0.1, 0.5],
-          [0.5, 0.5, 0.5, 0.5, 0.5],
-          0.25,
-          0.75,
-        ),
-      );
-      expect(left).not.toBeNull();
-      expect(left!.u).toBeCloseTo(0.3, 5);
-      expect(left!.v).toBeCloseTo(0.5, 5);
-    });
-
-    it('silhouetteCentroid rechaza siluetas no fiables y conserva las retenidas', () => {
-      const base = silhouette(
-        [0.5, 0.3, 0.3, 0.3, 0.5],
-        [0.5, 0.7, 0.7, 0.7, 0.5],
-        0.25,
-        0.75,
-      );
-      // Sin confianza ni marca exact: no hay ancla fiable.
-      expect(silhouetteCentroid({ ...base, exact: false, confidence: 0.1 })).toBeNull();
-      // Retenida tras sellar la lente: sigue siendo la última posición real.
-      const kept = silhouetteCentroid({ ...base, exact: false, retained: true });
-      expect(kept).not.toBeNull();
-      expect(kept!.u).toBeCloseTo(0.5, 5);
-      // Sin tejido (bordes colapsados al centro) no hay centroide.
-      const empty = silhouette(
-        [0.5, 0.5, 0.5, 0.5, 0.5],
-        [0.5, 0.5, 0.5, 0.5, 0.5],
-        0,
-        1,
-      );
-      expect(silhouetteCentroid(empty)).toBeNull();
-      expect(silhouetteCentroid(null)).toBeNull();
-    });
-  });
-
   describe('respuesta óptica anatómica impulsada por señal medida', () => {
     const video = () => ({
       readyState: 4, videoWidth: 1920, videoHeight: 1080,
@@ -812,9 +655,8 @@ describe('visor de captura frontal', () => {
           opticalSignalVerified: true,
           acquisitionStage: 'READY',
           placementEvidence: {
-            pressure: 'IDEAL', pressureScore: 0.5, seal: 0.8, alignment: 0.95,
-            placement: 'CENTERED', readiness: 'READY', pulsatility: 0.8,
-            centroid: { x: 0.5, y: 0.5 }, offset: { x: 0, y: 0 },
+            pressure: 'IDEAL', pressureScore: 0.5, seal: 0.8, lensCover: 0.95,
+            placement: 'COVERED', readiness: 'READY', pulsatility: 0.8, offset: { x: 0, y: 0 },
             guidance: { action: 'HOLD' }, etiology: { cause: 'OPTIMAL' },
           },
         },
@@ -826,16 +668,12 @@ describe('visor de captura frontal', () => {
     }
 
     it('mantiene en reposo la ventana y sólo se expande con evidencia del dedo', () => {
-      const silhouette = {
-        left: new Float32Array([0.5, 0.20, 0.22, 0.50]),
-        right: new Float32Array([0.5, 0.80, 0.78, 0.50]),
-        size: 4, vTop: 0.1, vBottom: 0.9, coverage: 0.85,
-        confidence: 0.9, exact: true, retained: false,
-        uLeft: 0.20, uRight: 0.80, revision: 1,
-      } as FingerSilhouette;
-      const idle = previewAdaptiveExpansion(false, silhouette, 1, 100, true);
-      const weak = previewAdaptiveExpansion(true, { ...silhouette, coverage: 0.25 }, 0.1, 20, false);
-      const stable = previewAdaptiveExpansion(true, silhouette, 0.9, 95, true);
+      const covered: LensCoverField = {
+        ...createLensCoverField(), tissue: 0.45, open: 0.02, blind: 0.53, contact: true, cover: 0.98,
+      };
+      const idle = previewAdaptiveExpansion(false, covered, 1, 100, true);
+      const weak = previewAdaptiveExpansion(true, { ...covered, contact: false, cover: 0, tissue: 0.04 }, 0.1, 20, false);
+      const stable = previewAdaptiveExpansion(true, covered, 0.9, 95, true);
       expect(idle).toBe(0.14);
       expect(weak).toBeGreaterThan(idle);
       expect(stable).toBeGreaterThan(weak);
@@ -844,32 +682,20 @@ describe('visor de captura frontal', () => {
       expect(uncertain).toBeLessThanOrEqual(0.62);
     });
 
-    it('una huella inclinada y pequeña abre el visor con señal fiable y mantiene su orientación', () => {
-      const tip = {
-        left: new Float32Array([0.5, 0.12, 0.28, 0.40, 0.5]),
-        right: new Float32Array([0.5, 0.42, 0.58, 0.70, 0.5]),
-        size: 5, vTop: 0.25, vBottom: 0.75,
-        coverage: 0.10, confidence: 0.9, exact: true, retained: false,
-        uLeft: 0.12, uRight: 0.70, revision: 17,
-      } as FingerSilhouette;
-      const visual = silhouetteFingerProfile(tip);
-      const centerTop = (visual.leftAt(0.25) + visual.rightAt(0.25)) / 2;
-      const centerBottom = (visual.leftAt(0.75) + visual.rightAt(0.75)) / 2;
-      expect(centerBottom).toBeGreaterThan(centerTop + 0.2);
-
-      const open = previewAdaptiveExpansion(true, tip, 0.9, 94, true);
-      const noSignal = previewAdaptiveExpansion(true, tip, 0.1, 15, false);
-      expect(open).toBeGreaterThan(0.7);
-      expect(open).toBeGreaterThan(noSignal);
-      expect(open).toBeLessThanOrEqual(0.97);
-      // La expansión no altera las coordenadas del borde obtenido por la cámara.
+    it('un dedo iluminado sólo de un lado abre la ventana igual que uno iluminado parejo', () => {
+      // Mismo dedo cubriendo toda la lente: en uno la luz del flash llega a todo
+      // el campo, en el otro a un tercio y el resto queda a oscuras. La ventana
+      // no puede tratar el lado oscuro como lente descubierta.
+      const even: LensCoverField = { ...createLensCoverField(), tissue: 0.98, open: 0, blind: 0.02, contact: true, cover: 1 };
+      const oneSided: LensCoverField = { ...createLensCoverField(), tissue: 0.33, open: 0, blind: 0.67, contact: true, cover: 1 };
+      expect(previewAdaptiveExpansion(true, oneSided, 0.9, 94, true))
+        .toBe(previewAdaptiveExpansion(true, even, 0.9, 94, true));
+      // La forma de la ventana es fija: no se deforma hacia la mancha de luz.
       const state = makeState();
       state.props = { isMonitoring: true } as PpgRenderState['props'];
-      const scene = buildPreviewWellScene(state, null, {
-        alpha: 1, expansion: open, morph: 1, silhouette: tip,
-      });
-      expect(scene.profile.leftAt(0.25)).toBeCloseTo(0.12, 5);
-      expect(scene.profile.rightAt(0.75)).toBeCloseTo(0.70, 5);
+      const scene = buildPreviewWellScene(state, null, { alpha: 1, expansion: 0.9 });
+      expect(scene.profile).toBe(anatomicalFingerProfile());
+      expect(scene.profile.leftAt(0.5) + scene.profile.rightAt(0.5)).toBeCloseTo(1, 6);
     });
 
     it('cada impulso usa un latido recibido, calidad y fuerza periférica reales', () => {

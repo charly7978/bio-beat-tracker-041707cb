@@ -88,7 +88,7 @@ export interface ProcessedSignal {
     photometry?: import('../lib/device/exposureRecovery').FingerExposurePhotometry;
     /** Telemetría óptica de encuadre para la guía visual de colocación. */
     previewOptics?: {
-      quadrantSeal: readonly [number, number, number, number];
+      quadrantCover: readonly [number, number, number, number];
       meanLuma: number;
       darkRatio: number;
       torchReliable: boolean;

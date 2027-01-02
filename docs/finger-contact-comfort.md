@@ -53,3 +53,12 @@ de recuperación después de un pequeño cambio natural de posición. Incluir
 dispositivos con distintas distribuciones de cámara/flash y dedos diferentes.
 Registrar calidad y cobertura además de comodidad: una mejora de la guía no
 demuestra por sí sola que haya mejorado la precisión de los signos vitales.
+
+## Actualización 2027-01: cobertura en lugar de centrado
+
+El "centrado" se retiró del modelo. Con la yema apoyada la cámara no ve la
+posición del dedo sino la luz que llega a la lente; el lado brillante es el del
+flash. La colocación se decide con el campo de cobertura
+(`src/lib/finger/lensCoverField.ts`): luz que atravesó tejido, luz ajena o sin
+información. Sólo la luz ajena descubre la lente y da una dirección.
+

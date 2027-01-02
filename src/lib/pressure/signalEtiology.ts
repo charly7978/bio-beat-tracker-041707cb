@@ -48,7 +48,7 @@ export type CaptureCondition = 'OK' | 'SATURATED' | 'UNDEREXPOSED' | 'LOW_FPS' |
 
 export type SignalCauseId =
   | 'NO_CONTACT'
-  | 'OFF_CENTER'
+  | 'LIGHT_LEAK'
   | 'EXCESS_PRESSURE'
   | 'INSUFFICIENT_CONTACT'
   | 'VASOCONSTRICTION'
@@ -61,7 +61,7 @@ export type SignalCauseId =
 /** Instrucción derivada de la causa. La UI no elige: la recibe. */
 export type SignalAction =
   | 'REPOSITION'
-  | 'CENTER'
+  | 'COVER'
   | 'PRESS_MORE'
   | 'RELEASE'
   | 'WARM'
@@ -98,8 +98,8 @@ export interface EtiologyEvidence {
   perfusedFraction: number;
   /** Quietud [0..1]: 1 = dedo quieto. */
   stillness: number;
-  /** Centrado [0..1]: 1 = yema centrada en la lente. */
-  centering: number;
+  /** Parte del campo de la lente libre de luz ajena [0..1]: 1 = lente cubierta. */
+  lensCover: number;
   /** Condición técnica de la captura. */
   capture: CaptureCondition;
 }
@@ -143,10 +143,10 @@ export interface SignalEtiology {
 const COUPLING_GATE = 0.5;
 
 /**
- * Centrado mínimo para descartar el descentrado como causa. Por encima de esto
- * la geometría está bien y no puede explicar una señal débil.
+ * Cobertura desde la que la luz ajena deja de ser una causa posible: por
+ * encima, lo que entra por el borde no alcanza para explicar una señal débil.
  */
-const CENTERING_GATE = 0.6;
+const LENS_COVER_GATE = VITAL_THRESHOLDS.PLACEMENT.COVERED_MIN;
 
 /**
  * Quietud mínima para que la lectura óptica describa sangre y no movimiento.
@@ -197,15 +197,15 @@ const CAUSES: Record<SignalCauseId, CauseSpec> = {
     // Se mide contra el PISO de contacto (COVER_MIN), no contra la cobertura
     // buena: así "no hay dedo" no se confunde con "el dedo cubre poco", que es
     // otra causa con otra instrucción.
-    weights: { belowContactFloor: 3.5, sealPresent: -2.0, pulseWeak: 0.4, offCenter: 0.5 },
+    weights: { belowContactFloor: 3.5, sealPresent: -2.0, pulseWeak: 0.4, openLight: 0.5 },
   },
-  OFF_CENTER: {
-    label: 'Contacto incompleto y descentrado',
-    action: 'CENTER',
-    // Precondición geométrica: si la yema está centrada, el descentrado no es
+  LIGHT_LEAK: {
+    label: 'Lente parcialmente descubierta',
+    action: 'COVER',
+    // Precondición óptica: sin luz ajena entrando a la lente, la fuga no es
     // una causa posible de la señal débil, por mucho residuo que quede.
-    eligible: (e) => finiteClamp01(e.centering) < CENTERING_GATE && !hasUsableOpticalContact(e),
-    weights: { sealMissing: 1.4, offCenter: 2.6, sealPresent: 0.8, pulseWeak: 0.5 },
+    eligible: (e) => finiteClamp01(e.lensCover) < LENS_COVER_GATE && !hasUsableOpticalContact(e),
+    weights: { sealMissing: 1.4, openLight: 2.6, sealPresent: 0.8, pulseWeak: 0.5 },
   },
   EXCESS_PRESSURE: {
     // Blanqueo mecánico: el pulso cae mientras el DC sube sobre el punto de
@@ -220,8 +220,8 @@ const CAUSES: Record<SignalCauseId, CauseSpec> = {
       pulseWeak: 1.2,
       // Una hipótesis que predice pulso débil no puede ganar con pulso fuerte.
       pulseStrong: -1.5,
-      // Si el dedo está descentrado, la geometría ya explica la señal débil.
-      offCenter: -1.0,
+      // Si entra luz ajena a la lente, esa fuga ya explica la señal débil.
+      openLight: -1.0,
       dcAbove: 2.2,
       blanching: 1.8,
       piFalling: 0.8,
@@ -239,7 +239,7 @@ const CAUSES: Record<SignalCauseId, CauseSpec> = {
       sealMissing: -2.5,
       pulseWeak: 1.4,
       pulseStrong: -2.0,
-      offCenter: -1.5,
+      openLight: -1.5,
       dcSteady: 1.8,
       piRising: 1.2,
       perfusedLow: 1.0,
@@ -290,7 +290,7 @@ const CAUSES: Record<SignalCauseId, CauseSpec> = {
       pulseWeak: -1.5,
       dcSteady: 1.4,
       stillness: 1.0,
-      centering: 0.6,
+      lensCover: 0.6,
       motion: -1.5,
     },
   },
@@ -320,11 +320,11 @@ function buildFeatures(e: EtiologyEvidence): Record<string, number> {
     piRising: e.piTrend > 0 ? 1 : 0,
     cvFlat: 1 - cvRatio,
     motion: 1 - finiteClamp01(e.stillness),
-    offCenter: 1 - finiteClamp01(e.centering),
+    openLight: 1 - finiteClamp01(e.lensCover),
     perfusedLow: 1 - perfused,
     noReference: e.hasReference ? 0 : 1,
     stillness: finiteClamp01(e.stillness),
-    centering: finiteClamp01(e.centering),
+    lensCover: finiteClamp01(e.lensCover),
     blanching: finiteClamp01(e.blanching),
     saturated: e.capture === 'SATURATED' ? 1 : 0,
     underexposed: e.capture === 'UNDEREXPOSED' ? 1 : 0,
@@ -372,8 +372,8 @@ function explain(
       return 'El dedo se mueve y el patrón óptico cambia entre fotogramas: lo que se mide es el movimiento, no el pulso. Sostén el dedo quieto.';
     case 'NO_CONTACT':
       return `Solo el ${sealPct}% de la lente está cubierto por tejido. Sin contacto no hay pulso: apoya el dedo sobre el cristal y el flash.`;
-    case 'OFF_CENTER':
-      return `La yema cubre ${sealPct}% de la lente pero está descentrada. La luz se escapa por el borde y el pulso se degrada: centra el dedo sobre la lente.`;
+    case 'LIGHT_LEAK':
+      return `Entra luz que no pasó por el dedo en el ${Math.round((1 - finiteClamp01(e.lensCover)) * 100)}% de la lente. Esa luz tapa el pulso: cubrí toda la cámara con la yema.`;
     case 'INSUFFICIENT_CONTACT':
       return `La lente está cubierta al ${sealPct}% y el pulso está al ${pulsPct}% de lo normal. Falta superficie de contacto: apoya un poco más para sellar la lente.`;
     case 'EXCESS_PRESSURE':

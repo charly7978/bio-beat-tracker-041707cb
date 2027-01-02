@@ -37,9 +37,10 @@ import {
   type TransmuralState,
 } from '@/lib/pressure/transmuralPressureModel';
 import { finiteClamp01 } from '@/utils/math';
+import { coverCorrection } from './lensCoverField';
 
 export type PressureVerdict = TransmuralState;
-export type PlacementVerdict = 'NO_FINGER' | 'EDGE' | 'OFF_CENTER' | 'CENTERED';
+export type PlacementVerdict = 'NO_FINGER' | 'EDGE' | 'PARTIAL' | 'COVERED';
 export type { SignalEtiology };
 
 /**
@@ -77,18 +78,12 @@ export interface FingerPlacementEvidence {
   perfusedFraction: number;
   placement: PlacementVerdict;
   /**
-   * Centroide SUAVIZADO del tejido en coordenadas del encuadre [0..1]
-   * (0,0 = esquina superior izquierda del frame). Es la posición REAL del dedo
-   * que ve la cámara: la guía visual se dibuja aquí, no en un vector inventado.
-   */
-  centroid: { x: number; y: number };
-  /**
-   * Vector de CORRECCIÓN: lo que hay que mover el dedo para llevar el centroide
-   * al centro óptico de la lente, en coordenadas del encuadre. `(0,0)` = centrado.
+   * Vector de CORRECCIÓN en coordenadas del encuadre: apunta hacia donde entra
+   * luz que no pasó por tejido (lente descubierta). `(0,0)` = no entra luz
+   * ajena. No existe "posición del dedo": en contacto la cámara ve luz, y el
+   * lado oscuro del cuadro es el lado lejano al flash, no un dedo corrido.
    */
   offset: { x: number; y: number };
-  /** [0..1]: 1 = perfectamente centrado (misma escala que `centering`). */
-  alignment: number;
   /** Veredicto agregado: sólo `READY` declara la colocación completa correcta. */
   readiness: PlacementReadiness;
   /** Guía ANTES `failing`. Se mantiene por compatibilidad con la UI existente. */
@@ -98,20 +93,21 @@ export interface FingerPlacementEvidence {
   /** Razonamiento causal completo: causa ganadora, alternativas y evidencia. */
   etiology: SignalEtiology;
   coverage: number;
-  centering: number;
+  /** Parte del campo de la lente libre de luz ajena [0..1], suavizada. */
+  lensCover: number;
   stability: number;
   motion: number;
 }
 
 const W_PULSE = 0.34;
 const W_COVER = 0.26;
-const W_CENTER = 0.18;
+const W_LENS = 0.18;
 const W_STABIL = 0.12;
 const W_MOTION = 0.10;
 
 const EMA_A = 0.22;
-/** Respuesta rápida del centroide visual mientras el usuario está alineando el dedo. */
-const CENTROID_ALIGN_EMA = 0.48;
+/** Respuesta rápida de la cobertura mientras el usuario todavía está tapando la lente. */
+const COVERING_EMA = 0.48;
 
 const {
   COVER_MIN,
@@ -121,7 +117,7 @@ const {
 } = VITAL_THRESHOLDS.PRESSURE;
 
 const {
-  CENTERED_MIN,
+  COVERED_MIN,
   EDGE_MAX,
   STILL_MIN,
 } = VITAL_THRESHOLDS.PLACEMENT;
@@ -131,25 +127,27 @@ const model: TransmuralModelState = createTransmuralState();
 
 /** Suavizados de colocación que no pertenecen al modelo de presión. */
 const ev = {
-  center: 0,
+  lens: 0,
   stab: 0,
   prevCover: 0,
   score: 0.5,
   scoreVerdict: 'NONE' as PressureVerdict,
-  /** Centroide suavizado del tejido (coordenadas del encuadre). */
-  cx: 0.5,
-  cy: 0.5,
+  /** Corrección suavizada hacia la luz ajena (coordenadas del encuadre). */
+  leakX: 0,
+  leakY: 0,
 };
+
+const leakScratch = { u: 0, v: 0 };
 
 export function resetPlacementEvidence(): void {
   resetTransmuralState(model);
-  ev.center = 0;
+  ev.lens = 0;
   ev.stab = 0;
   ev.prevCover = 0;
   ev.score = 0.5;
   ev.scoreVerdict = 'NONE';
-  ev.cx = 0.5;
-  ev.cy = 0.5;
+  ev.leakX = 0;
+  ev.leakY = 0;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -169,8 +167,11 @@ export interface EvidenceInput {
   sealRatio: number;
   /** Fracción del tejido que además está perfundido [0..1]. */
   perfusedFraction?: number;
-  centroidX: number;
-  centroidY: number;
+  /** Fracción del cuadro completo con luz que no pasó por tejido [0..1]. */
+  openLight: number;
+  /** Centro de esa luz ajena en el cuadro [0..1]. */
+  openX: number;
+  openY: number;
   motionScore: number;
   perfusionIndex: number;
   /** Nivel DC del rojo de los píxeles de tejido (misma escala 0–255). */
@@ -197,30 +198,24 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
 
   const d = 1 - EMA_A;
 
-  const dx = (input.centroidX - 0.5) * 2;
-  const dy = (input.centroidY - 0.5) * 2;
-  const dist = Math.min(1, Math.hypot(dx, dy) / 1.2);
-  ev.center = ev.center * d + (1 - dist) * EMA_A;
-
-  // Centroide SUAVIZADO del tejido: es la posición real del dedo en el frame y
-  // lo que dibuja la guía de la ventana. El primer frame arranca en la medida
-  // (no en el centro) para no arrastrar medio segundo de animación falsa.
-  // Mientras el dedo aún no cubre bien o no está centrado, responde más rápido
-  // para que mover el dedo se sienta inmediato en la previsualización.
-  const cxInst = finiteClamp01(input.centroidX);
-  const cyInst = finiteClamp01(input.centroidY);
-  const centroidAlpha = reading.seal < COVER_GOOD || ev.center < CENTERED_MIN ? CENTROID_ALIGN_EMA : EMA_A;
+  // Cobertura de la lente: parte del campo que no recibe luz ajena. Un lado
+  // oscuro (lejos del flash) no la baja; sólo la baja luz que no pasó por tejido.
+  const open = finiteClamp01(input.openLight);
+  const covering = reading.seal < COVER_GOOD || ev.lens < COVERED_MIN;
+  const lensAlpha = covering ? COVERING_EMA : EMA_A;
+  const leak = coverCorrection(open, input.openX, input.openY, leakScratch);
   if (model.frame <= 1) {
-    ev.cx = cxInst;
-    ev.cy = cyInst;
+    // El primer cuadro arranca en la medida, sin medio segundo de animación falsa.
+    ev.lens = 1 - open;
+    ev.leakX = leak.u;
+    ev.leakY = leak.v;
   } else {
-    ev.cx = ev.cx * (1 - centroidAlpha) + cxInst * centroidAlpha;
-    ev.cy = ev.cy * (1 - centroidAlpha) + cyInst * centroidAlpha;
+    ev.lens = ev.lens * (1 - lensAlpha) + (1 - open) * lensAlpha;
+    ev.leakX = ev.leakX * (1 - lensAlpha) + leak.u * lensAlpha;
+    ev.leakY = ev.leakY * (1 - lensAlpha) + leak.v * lensAlpha;
   }
-  // Vector de corrección: del centroide medido AL centro de la lente.
-  const offsetX = 0.5 - ev.cx;
-  const offsetY = 0.5 - ev.cy;
-  const alignment = finiteClamp01(ev.center);
+  const offsetX = ev.leakX;
+  const offsetY = ev.leakY;
 
   // Estabilidad: cambio de sellado frame a frame + quietud.
   const stabInst = clamp(
@@ -249,8 +244,8 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
 
   let placement: PlacementVerdict;
   if (model.frame < 12 || coverage < COVER_MIN) placement = 'NO_FINGER';
-  else if (ev.center >= CENTERED_MIN) placement = 'CENTERED';
-  else if (ev.center >= EDGE_MAX) placement = 'OFF_CENTER';
+  else if (ev.lens >= COVERED_MIN) placement = 'COVERED';
+  else if (ev.lens >= EDGE_MAX) placement = 'PARTIAL';
   else placement = 'EDGE';
 
   // ── Razonamiento causal: el sistema decide la causa, no una tabla de frases ──
@@ -269,7 +264,7 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
     cvRatio: reading.cvRatio,
     perfusedFraction: input.perfusedFraction ?? 0,
     stillness: reading.motion,
-    centering: ev.center,
+    lensCover: ev.lens,
     capture: input.capture ?? 'OK',
   });
 
@@ -279,7 +274,7 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
   // captura: un sensor saturado, subexpuesto o lento no puede dar READY aunque
   // el dedo esté perfecto (no se ve el lecho capilar).
   // Prioridad real: si hay colapso capilar (HEAVY), soltar manda siempre; si el
-  // dedo está descentrado/borde (CENTER/REPOSITION), alinear manda antes que
+  // dedo deja la lente descubierta (COVER/REPOSITION), cubrir manda antes que
   // pedir más presión sobre una lente a medio cubrir.
   const captureOk = (input.capture ?? 'OK') === 'OK';
   const usablePosition = hasUsableOpticalContact({
@@ -292,7 +287,7 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
   if (placement === 'NO_FINGER') readiness = 'NO_CONTACT';
   else if (
     pressure === 'IDEAL' &&
-    (placement === 'CENTERED' || usablePosition) &&
+    (placement === 'COVERED' || usablePosition) &&
     reading.motion >= STILL_MIN &&
     reading.pulsatility >= PULSE_OK &&
     captureOk
@@ -300,7 +295,7 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
     readiness = 'READY';
   } else if (pressure === 'HEAVY') {
     readiness = 'PRESSURE';
-  } else if (etiology.action === 'CENTER' || etiology.action === 'REPOSITION') {
+  } else if (etiology.action === 'COVER' || etiology.action === 'REPOSITION') {
     readiness = 'ALIGNING';
   } else if (pressure === 'LIGHT') {
     readiness = 'PRESSURE';
@@ -311,7 +306,7 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
   const score = clamp(
     W_PULSE * reading.pulsatility +
     W_COVER * norm(coverage, COVER_MIN, COVER_GOOD) +
-    W_CENTER * ev.center +
+    W_LENS * ev.lens +
     W_STABIL * ev.stab +
     W_MOTION * reading.motion,
     0,
@@ -329,7 +324,7 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
         ? 0.85 + 0.15 * reading.pulsatility
         : etiology.cause === 'EXCESS_PRESSURE'
           ? 1 - reading.blanching
-          : etiology.cause === 'INSUFFICIENT_CONTACT' || etiology.cause === 'OFF_CENTER'
+          : etiology.cause === 'INSUFFICIENT_CONTACT' || etiology.cause === 'LIGHT_LEAK'
             ? reading.sealNorm
             : 0.15,
     ),
@@ -356,15 +351,13 @@ export function computePlacementEvidence(input: EvidenceInput): FingerPlacementE
     pulsatility: reading.pulsatility,
     perfusedFraction: input.perfusedFraction ?? 0,
     placement,
-    centroid: { x: ev.cx, y: ev.cy },
     offset: { x: offsetX, y: offsetY },
-    alignment,
     readiness,
     failing,
     guidance,
     etiology,
     coverage,
-    centering: ev.center,
+    lensCover: ev.lens,
     stability: ev.stab,
     motion: reading.motion,
   };

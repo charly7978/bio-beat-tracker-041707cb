@@ -50,6 +50,7 @@ import {
   resetPlacementEvidence,
   type FingerPlacementEvidence,
 } from '../../lib/finger/fingerPlacementEvidence';
+import type { LensCoverField } from '../../lib/finger/lensCoverField';
 import type { CaptureCondition } from '../../lib/pressure/signalEtiology';
 import {
   isOpenFlashWithoutContact,
@@ -114,7 +115,9 @@ interface ROIMetrics {
   /** Fracción de píxeles del cuadro bajo el corte oscuro. */
   darkRatio: number;
   /** Sellado por cuadrante del cuadro completo [TL, TR, BL, BR]. */
-  quadrantSeal: [number, number, number, number];
+  /** Campo de cobertura de la lente (luz de tejido frente a luz ajena). */
+  lensCover: LensCoverField;
+  quadrantCover: [number, number, number, number];
   /** Luminancia media del cuadro completo (0..255). */
   meanLuma: number;
   /** Fracción del cuadro completo bajo el corte oscuro. */
@@ -1243,8 +1246,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.lastPlacementEvidence = computePlacementEvidence({
       sealRatio: roi.sealRatio,
       perfusedFraction: roi.perfusedFraction,
-      centroidX: roi.centroidX,
-      centroidY: roi.centroidY,
+      openLight: roi.lensCover.open,
+      openX: roi.lensCover.openX,
+      openY: roi.lensCover.openY,
       motionScore,
       // PI: se usa el último válido; con 0 el modelo no afirma nada.
       perfusionIndex: this.cachedPI,
@@ -1670,7 +1674,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
         clippedRatio: roi.clippedRatio,
       },
       previewOptics: {
-        quadrantSeal: roi.quadrantSeal,
+        quadrantCover: roi.quadrantCover,
         meanLuma: roi.meanLuma,
         darkRatio: roi.fullDarkRatio,
         torchReliable: this.cameraHints.torchReliable,
@@ -1723,7 +1727,8 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       tissueRed: frame.tissueRed,
       clippedRatio: frame.excludedSaturated / Math.max(1, frame.sampledPixels),
       darkRatio: frame.excludedUnderexposed / Math.max(1, frame.sampledPixels),
-      quadrantSeal: frame.quadrantSeal,
+      lensCover: frame.lensCover,
+      quadrantCover: frame.quadrantCover,
       meanLuma: frame.meanLuma,
       fullDarkRatio: frame.fullDarkRatio,
       roiX: frame.roiX,
