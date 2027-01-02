@@ -53,11 +53,6 @@ export function formatContactState(state?: string): string {
   }
 }
 
-export function formatAcquisitionStatus(status?: string): string {
-  if (!status) return '—';
-  return status.replace(/_/g, ' ');
-}
-
 export function formatArrhythmiaStatus(status?: string, count = 0): string {
   if (!status || status === 'NORMAL' || status === 'SINUS_RHYTHM') {
     return count > 0 ? `PULSO · ${count} eventos marcados` : 'SIN EVENTOS MARCADOS';

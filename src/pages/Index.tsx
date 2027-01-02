@@ -14,9 +14,10 @@ import PPGSignalMeter from "@/components/PPGSignalMeter";
 import { useAcquisitionLab } from "@/hooks/useAcquisitionLab";
 import type { AcquisitionVariant } from "@/lib/finger/acquisitionLabEvents";
 import { DisclaimerModal } from "@/components/DisclaimerModal";
+import type { StabilizationListener } from "@/components/SignalStabilizationScreen";
 import { resolveAcquisitionStatus } from "@/lib/acquisition/resolveAcquisitionStatus";
 import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
-import type { ContactState, ProcessedSignal } from "@/types/signal";
+import type { ContactState } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
@@ -210,8 +211,8 @@ const Index = () => {
   const setRouterIsMonitoringRef = router.setIsMonitoringRef;
   const setRouterVitalSigns = router.setVitalSigns;
   const setSessionResultsVisible = session.setLocalShowResults;
-  const stabilizationListenerRef = useRef<((signal: ProcessedSignal) => void) | null>(null);
-  const subscribeToStabilization = useCallback((listener: (signal: ProcessedSignal) => void) => {
+  const stabilizationListenerRef = useRef<StabilizationListener | null>(null);
+  const subscribeToStabilization = useCallback((listener: StabilizationListener) => {
     stabilizationListenerRef.current = listener;
     return () => {
       if (stabilizationListenerRef.current === listener) stabilizationListenerRef.current = null;
@@ -223,15 +224,17 @@ const Index = () => {
   const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
   const routeSignal = router.handleSignalRealtime;
   const recorderVitalsRef = router.vitalSignsRef;
+  const publishedStageRef = router.publishedStageRef;
   useEffect(() => {
     setSignalCallback((signal) => {
       // El grabador solo copia el cuadro; la medición sigue su camino intacta.
       recordFrame(signal, recorderVitalsRef.current.heartRate.value);
       routeSignal(signal);
-      stabilizationListenerRef.current?.(signal);
+      // La pantalla de estabilización muestra la misma etapa que el monitor.
+      stabilizationListenerRef.current?.(signal, publishedStageRef.current);
     });
     return () => setSignalCallback(null);
-  }, [setSignalCallback, routeSignal, recordFrame, recorderVitalsRef]);
+  }, [setSignalCallback, routeSignal, recordFrame, recorderVitalsRef, publishedStageRef]);
 
   // Una grabación por medición: empieza y termina con ella.
   const wasMonitoringRef = useRef(false);

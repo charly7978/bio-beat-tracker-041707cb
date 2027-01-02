@@ -1,5 +1,6 @@
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { ContactState } from '@/types/signal';
+import { clamp01 } from '@/utils/math';
 
 /**
  * ACQUISITION STABILIZER (módulo puro, sin estado global)
@@ -51,10 +52,6 @@ export function createAcquisitionState(): AcquisitionState {
     aboveEnterFrames: 0,
     belowExitFrames: 0,
   };
-}
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 /** Confianza instantánea fusionando las métricas del frame (sin memoria). */

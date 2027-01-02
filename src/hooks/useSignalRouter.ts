@@ -17,6 +17,7 @@ import { bpmFromEmittedRr } from '@/lib/measurement/peakEmitPolicy';
 import {
   createStabilizationState,
   updateStabilization,
+  type StabilizationStage,
 } from '@/lib/measurement/signalStabilization';
 import { VitalDisplayFilter } from '@/lib/measurement/displaySmoothing';
 import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsResult';
@@ -189,6 +190,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   // mientras la cámara/AE y el contacto se asientan). Una vez estabilizado, se
   // mantiene durante toda la sesión de contacto.
   const acqReadyLatchRef = useRef(false);
+  /** Etapa que se PUBLICA a la interfaz (criterio de convergencia); única para todas las pantallas. */
+  const publishedStageRef = useRef<StabilizationStage>('SEARCHING');
   const stabilizationRef = useRef(createStabilizationState());
 
   // Throttle timers
@@ -271,6 +274,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     pressureNoneSinceRef.current = 0;
     lastPressureHapticAtRef.current = 0;
     acqReadyLatchRef.current = false;
+    publishedStageRef.current = 'SEARCHING';
     stabilizationRef.current = createStabilizationState();
     setRRIntervals([]);
     setBeatMarker(0);
@@ -601,7 +605,8 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     const opticalSignalVerified = diag?.continuity?.valid === true && sampleValid && !staleStatus &&
       contactState === 'STABLE_CONTACT' && stab.stage === 'READY' && previewQualityReady;
     const md = mergedDiag as Record<string, unknown>;
-    md.acquisitionStage = hasUsableContact ? stab.stage : 'SEARCHING';
+    publishedStageRef.current = hasUsableContact ? stab.stage : 'SEARCHING';
+    md.acquisitionStage = publishedStageRef.current;
     md.acquisitionProgress = stab.progress;
     md.stabilizationReason = stab.reason;
     md.opticalSignalVerified = opticalSignalVerified;
@@ -1186,6 +1191,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     setIsMonitoringRef,
     bpmSanityRef,
     applyLiveDisplaySmooth,
+    publishedStageRef,
   };
 }
 

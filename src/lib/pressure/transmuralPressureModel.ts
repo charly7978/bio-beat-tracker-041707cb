@@ -60,6 +60,7 @@
  */
 
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
+import { finiteClamp01 } from '@/utils/math';
 
 const P = VITAL_THRESHOLDS.PRESSURE;
 
@@ -173,10 +174,6 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-function clamp01(v: number): number {
-  return Number.isFinite(v) ? clamp(v, 0, 1) : 0;
-}
-
 export function createTransmuralState(): TransmuralModelState {
   return {
     frame: 0,
@@ -274,8 +271,8 @@ export function observeTransmuralPressure(
   const dc = Math.max(0, sample.dcLevel);
   const cv = Math.max(0, sample.roiRedCv);
   const pi = Math.max(0, sample.perfusionIndex);
-  const seal = clamp01(sample.sealRatio);
-  const motionScore = clamp01(sample.motionScore);
+  const seal = finiteClamp01(sample.sealRatio);
+  const motionScore = finiteClamp01(sample.motionScore);
 
   if (state.frame === 1) {
     state.seal = seal;
@@ -289,7 +286,7 @@ export function observeTransmuralPressure(
     // El máximo de referencia NO se siembra con el primer cuadro: ese PI viene
     // del transitorio de apoyo/autoexposición y, al ser un máximo, nunca bajaba.
     state.piPeak = 0;
-    state.motion = 1 - clamp01(motionScore / MOTION_BAD);
+    state.motion = 1 - finiteClamp01(motionScore / MOTION_BAD);
   } else {
     const aFast = P.EMA_FAST;
     const aSlow = P.EMA_SLOW;
@@ -302,7 +299,7 @@ export function observeTransmuralPressure(
     // que se recalienta bajo el flash ve subir su PI de forma monótona; un dedo
     // aplastado no. Es el segundo signo que separa frío de presión mecánica.
     state.piSlow += (pi - state.piSlow) * aSlow;
-    const motionInst = 1 - clamp01(motionScore / MOTION_BAD);
+    const motionInst = 1 - finiteClamp01(motionScore / MOTION_BAD);
     state.motion += (motionInst - state.motion) * aFast;
     if (dc < state.dcMin || state.dcMin === 0) state.dcMin = dc;
   }
@@ -359,13 +356,13 @@ export function observeTransmuralPressure(
   }
 
   const hasReference = state.piPeak >= P.AC_PEAK_MIN_PI;
-  const coupling = clamp01(state.seal / Math.max(1e-6, P.COVER_GOOD));
-  const sealNorm = clamp01(
+  const coupling = finiteClamp01(state.seal / Math.max(1e-6, P.COVER_GOOD));
+  const sealNorm = finiteClamp01(
     (state.seal - P.COVER_MIN) / Math.max(1e-6, P.COVER_GOOD - P.COVER_MIN),
   );
-  const perfusionRatio = hasReference ? clamp01(state.piFast / state.piPeak) : 0;
+  const perfusionRatio = hasReference ? finiteClamp01(state.piFast / state.piPeak) : 0;
   const piDeficit = hasReference ? 1 - perfusionRatio : 0;
-  const pulsatility = clamp01(state.piFast / Math.max(1e-6, P.PI_REF));
+  const pulsatility = finiteClamp01(state.piFast / Math.max(1e-6, P.PI_REF));
 
   // ── DC: eje monótono de la fuerza (Teng 2004, Sensors 2024) ────────────────
   // Se compara contra el DC con el que el pulso fue máximo (`dcAtPeak`), que es
@@ -376,13 +373,13 @@ export function observeTransmuralPressure(
   const dcBaselineValid = dcBaseline >= P.DC_MIN_BASELINE;
   const dcSpan = Math.max(dcBaseline * P.DC_DYNAMIC_SPAN, P.DC_MIN_SPAN);
   const forceProxy = dcBaselineValid
-    ? clamp01((state.dcFast - dcBaseline) / dcSpan)
+    ? finiteClamp01((state.dcFast - dcBaseline) / dcSpan)
     : 0;
   const dcDelta = hasReference && dcBaselineValid
     ? (state.dcFast - state.dcAtPeak) / Math.max(state.dcAtPeak, P.DC_REF_FLOOR)
     : 0;
   const dcRise = dcBaselineValid
-    ? clamp01(
+    ? finiteClamp01(
       ((state.dcFast - state.dcSlow) / Math.max(state.dcSlow, 1)) / P.DC_RISE_FULL,
     )
     : 0;
@@ -397,7 +394,7 @@ export function observeTransmuralPressure(
     : 0;
 
   // Planitud del CV: 1 = sin pulsación, 0 = CV en el piso fisiológico.
-  const flat = 1 - clamp01(state.cv / Math.max(1e-6, P.CV_FLAT_REF));
+  const flat = 1 - finiteClamp01(state.cv / Math.max(1e-6, P.CV_FLAT_REF));
 
   // ── Blanqueo microvascular ────────────────────────────────────────────────
   // Requiere evidencia de FUERZA (DC subiendo o alto). Sin ese requisito, un
@@ -414,7 +411,7 @@ export function observeTransmuralPressure(
   const forceOk = dcHigh || dcRise >= P.DC_RISE_MIN;
   const blanchEligible = hasContact && couplingOk && forceOk;
   const blanching = blanchEligible
-    ? clamp01(
+    ? finiteClamp01(
       couplingFactor * (
         P.BLANCH_AC_WEIGHT * piDeficit +
         P.BLANCH_FLAT_WEIGHT * flat +
@@ -510,7 +507,7 @@ export function observeTransmuralPressure(
       piDeficit * 0.65,
       1 - pulsatility,
     );
-    fraction = 0.5 - 0.5 * clamp01(0.25 + 0.75 * lateral);
+    fraction = 0.5 - 0.5 * finiteClamp01(0.25 + 0.75 * lateral);
   } else if (axis === 'OPTIMAL') {
     fraction = 0.5 + clamp(dcDelta * 0.3, -0.06, 0.06);
   } else {
@@ -535,7 +532,7 @@ export function observeTransmuralPressure(
   } else {
     state.lastFraction = fraction;
   }
-  fraction = clamp01(fraction);
+  fraction = finiteClamp01(fraction);
 
   // ── Motivo ────────────────────────────────────────────────────────────────
   // Se deriva del veredicto ASENTADO, no del candidato instantáneo. Derivarlo del
@@ -557,7 +554,7 @@ export function observeTransmuralPressure(
   else if (!hasReference) reason = 'NO_REFERENCE';
   else reason = 'SETTLING';
 
-  const confidence = clamp01(
+  const confidence = finiteClamp01(
     0.34 * coupling +
     0.28 * perfusionRatio +
     0.18 * state.motion +
@@ -568,7 +565,7 @@ export function observeTransmuralPressure(
   // No se decide aquí ninguna instrucción: se exponen los tres signos que la
   // etiología necesita para razonar.
   const dcRatio = dcBaselineValid ? state.dcFast / Math.max(1e-6, dcBaseline) : 1;
-  const cvRatio = clamp01(state.cv / Math.max(1e-6, P.CV_FLAT_REF));
+  const cvRatio = finiteClamp01(state.cv / Math.max(1e-6, P.CV_FLAT_REF));
   const piTrend: -1 | 0 | 1 =
     state.piFast > state.piSlow * (1 + P.PI_TREND_MARGIN)
       ? 1

@@ -4,8 +4,11 @@ import { CAPTURE_TIMING_DEFAULTS } from '@/config/signalProcessing';
 import type { ProcessedSignal } from '@/types/signal';
 import './SignalStabilizationScreen.css';
 
+/** Recibe cada cuadro con la etapa publicada por el router (la misma del monitor). */
+export type StabilizationListener = (signal: ProcessedSignal, stage: AcquisitionStage) => void;
+
 interface SignalStabilizationScreenProps {
-  subscribe: (listener: (signal: ProcessedSignal) => void) => () => void;
+  subscribe: (listener: StabilizationListener) => () => void;
   isMonitoring: boolean;
   laboratory?: ReactNode;
   onClose: () => void;
@@ -195,7 +198,7 @@ export function SignalStabilizationScreen({ subscribe, isMonitoring, laboratory,
     setReplay(null);
 
     let paintRequest: number | null = null;
-    const unsubscribe = subscribe(signal => {
+    const unsubscribe = subscribe((signal, acquisitionStage) => {
       const { timestamp, diagnostics } = signal;
       if (!Number.isFinite(timestamp)) return;
       firstTimestampRef.current ??= timestamp;
@@ -211,7 +214,7 @@ export function SignalStabilizationScreen({ subscribe, isMonitoring, laboratory,
         elapsedMs,
         reading,
         epoch: diagnostics?.continuity?.epoch,
-        acquisitionStage: diagnostics?.acquisitionStage,
+        acquisitionStage,
         cancellerState: diagnostics?.motionCanceller?.state,
         contact: signal.contactState !== 'NO_CONTACT',
         motion: signal.motionArtifact === true,
