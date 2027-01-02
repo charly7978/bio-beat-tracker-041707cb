@@ -2,7 +2,7 @@ import type { ProcessedSignal, ProcessingError, SignalProcessor as SignalProcess
 import { BandpassFilter } from './BandpassFilter';
 import { MotionArtifactCanceller } from './MotionArtifactCanceller';
 import { PPGSignalSplitter } from './PPGSignalSplitter';
-import { createLogger, ppgPerf } from '../../utils/logger';
+import { createLogger, isLogLevelEnabled, ppgPerf } from '../../utils/logger';
 import { clamp } from '../../utils/math';
 import { RingF32 } from '../../utils/RingBuffer';
 import {
@@ -1013,7 +1013,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     this.stepAcquisition(fingerUi, !!transfer);
 
     const now = timestamp;
-    if (now - this.lastLogTime >= 2000) {
+    if (now - this.lastLogTime >= 2000 && isLogLevelEnabled('info')) {
       this.lastLogTime = now;
       const snap = ppgPerf.snapshot();
       const mcLog = this.motionCanceller.snapshot();

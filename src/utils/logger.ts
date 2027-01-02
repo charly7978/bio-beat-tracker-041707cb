@@ -36,8 +36,13 @@ export function getLogLevel(): LogLevel {
   return currentLevel;
 }
 
+/** Consultar antes de preparar estadísticas o textos costosos para un registro. */
+export function isLogLevelEnabled(level: LogLevel): boolean {
+  return level !== 'silent' && ORDER[level] >= ORDER[currentLevel];
+}
+
 function emit(level: LogLevel, scope: string, args: unknown[]) {
-  if (ORDER[level] < ORDER[currentLevel]) return;
+  if (!isLogLevelEnabled(level)) return;
   const tag = `[${level.toUpperCase()}][${scope}]`;
   const fn = level === 'error' ? console.error
     : level === 'warn' ? console.warn

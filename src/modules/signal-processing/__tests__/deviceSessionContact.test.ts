@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PPGSignalProcessor } from '../PPGSignalProcessor';
 import type { ProcessedSignal } from '../../../types/signal';
+import { getLogLevel, setLogLevel, ppgPerf } from '../../../utils/logger';
 import session from './fixtures/darkGreenDeviceSession.json';
 
 /**
@@ -34,6 +35,44 @@ function frameWithMeans(red: number, green: number, blue: number): ImageData {
 }
 
 describe('contacto estable con una medición real de canal verde oscuro', () => {
+  it('conserva muestras y diagnósticos de medición con el registro informativo apagado', () => {
+    const level = getLogLevel();
+    const consoleInfo = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const perfSnapshot = vi.spyOn(ppgPerf, 'snapshot');
+    const replay = (logging: 'info' | 'silent') => {
+      setLogLevel(logging);
+      ppgPerf.reset();
+      const samples: unknown[] = [];
+      const processor = new PPGSignalProcessor(signal => samples.push({
+        timestamp: signal.timestamp, raw: signal.rawValue, filtered: signal.filteredValue,
+        quality: signal.quality, contact: signal.contactState,
+        pressure: signal.diagnostics?.placementEvidence?.pressure,
+        ranking: signal.diagnostics?.sourceRanking,
+        motion: signal.diagnostics?.motionCanceller,
+      }));
+      processor.start();
+      try {
+        for (let i = 0; i < session.t_ms.length; i++) processor.processFrame(
+          frameWithMeans(session.red[i], session.green[i], session.blue[i]), 5000 + session.t_ms[i]);
+        return samples;
+      } finally { processor.stop(); }
+    };
+    try {
+      const withLogging = replay('info');
+      expect(perfSnapshot).toHaveBeenCalled();
+      perfSnapshot.mockClear();
+      const withoutLogging = replay('silent');
+      expect(withoutLogging.length).toBeGreaterThan(400);
+      expect(withoutLogging).toEqual(withLogging);
+      expect(perfSnapshot).not.toHaveBeenCalled();
+    } finally {
+      setLogLevel(level);
+      perfSnapshot.mockRestore(); consoleInfo.mockRestore(); consoleWarn.mockRestore();
+      ppgPerf.reset();
+    }
+  }, 120_000);
+
   it('mantiene el contacto estable mientras el dedo está quieto y el pulso es claro', () => {
     const signals: ProcessedSignal[] = [];
     const processor = new PPGSignalProcessor(s => signals.push(s));

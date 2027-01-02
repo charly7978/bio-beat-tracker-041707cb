@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PerfTracker } from '../logger';
+import { PerfTracker, getLogLevel, setLogLevel, isLogLevelEnabled } from '../logger';
 
 describe('PerfTracker ( snapshot / jitter / cached stats )', () => {
   it('calcula fps, jitter y p95 a partir de timestamps de frame', () => {
@@ -81,5 +81,24 @@ describe('PerfTracker ( snapshot / jitter / cached stats )', () => {
     // El compositor presentó 3 cuadros que el callback no vio.
     p.markFrame({ presentedFrames: 16, mediaTime: 1.400 }, 1400);
     expect(p.snapshot().droppedEstimate).toBe(3);
+  });
+});
+
+describe('niveles del registro de diagnóstico', () => {
+  it('respeta el nivel configurado antes de preparar un diagnóstico costoso', () => {
+    const level = getLogLevel();
+    try {
+      setLogLevel('info');
+      expect(isLogLevelEnabled('info')).toBe(true);
+      expect(isLogLevelEnabled('debug')).toBe(false);
+      setLogLevel('warn');
+      expect(isLogLevelEnabled('info')).toBe(false);
+      expect(isLogLevelEnabled('warn')).toBe(true);
+      expect(isLogLevelEnabled('error')).toBe(true);
+      setLogLevel('silent');
+      for (const candidate of ['debug', 'info', 'warn', 'error', 'silent'] as const) {
+        expect(isLogLevelEnabled(candidate)).toBe(false);
+      }
+    } finally { setLogLevel(level); }
   });
 });
