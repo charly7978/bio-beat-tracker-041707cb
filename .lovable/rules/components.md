@@ -108,6 +108,15 @@ import { BioMindAssistant } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a9
 | Prop | Type | Default |
 |---|---|---|
 | `signal` | any | `—` |
+| `active` | boolean | `false` |
+| `captureFrame` | function | `—` |
+| `getGuideStatus` | function | `—` |
+
+### BioMindDirector
+
+```ts
+import { BioMindDirector } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
+```
 
 ### BloodPressureProcessor
 
@@ -361,12 +370,6 @@ import { PoincarePlot } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-f
 | `rrIntervals` | any | `—` |
 | `width` | number | `240` |
 | `height` | number | `240` |
-
-### Ppg3DToggle
-
-```ts
-import { Ppg3DToggle } from "@ws-vcsctdejgnj0qbhyfxwn/d0b22276-d869-4f85-a933-fb27a8fb010d"
-```
 
 ### PpgToEcgEstimator
 
