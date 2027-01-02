@@ -36,8 +36,8 @@ PPG por contacto (dedo sobre cámara trasera + flash) en Vite + React 18 + TS, c
 
 ## Reglas del pipeline (heredadas y vigentes)
 - Mantén estimadores y publicación de RR libres de EMAs de presentación: un solo filtro de display, dueño por ref, vive en el signal router y suaviza las muestras aceptadas, para que la latencia de display nunca se apile.
-- Mantén snapshots crudos de vitales separados de los valores renderizados; nunca avances un filtro con estado dentro de un updater de React ni en un loop de animación de canvas (la cadencia de replay/render no debe afectar las mediciones).
-- Preserva los gates de señal, la aceptación fisiológica de RR y las funciones de límites clínicos al cambiar el suavizado de display; los tests A/B deterministas miden retardo de software, no exactitud clínica.
+- Snapshots crudos de vitales separados de lo renderizado; nunca avances un filtro con estado en un updater de React ni en un loop de canvas (el render no debe afectar mediciones).
+- Al cambiar el suavizado de display, preserva gates de señal, aceptación fisiológica de RR y límites clínicos; los tests A/B miden retardo, no exactitud clínica.
 - Presión = bucle cerrado: el veredicto canónico alimenta el gauge (2D y 3D) y los hápticos. El háptico se dispara solo en `useSignalRouter`, con settle + cooldown; todos los patrones viven en `src/utils/haptics.ts` (nunca llames `navigator.vibrate` fuera de ahí).
 - No inventes presión absoluta (mmHg/N): la cámara no mide fuerza. `HEAVY` exige lente sellada + AC colapsada/plana; en la zona intermedia se mantiene el veredicto (histéresis) para no pedir "aprieta más" cuando la AC ya cayó.
 
