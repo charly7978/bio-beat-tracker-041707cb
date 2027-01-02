@@ -20,6 +20,8 @@ PPG por contacto (dedo sobre cámara trasera + flash) en Vite + React 18 + TS, c
 - `Index.tsx` llama `cameraRef.optimizeForFinger(redLevel)` UNA vez al entrar en `STABLE_CONTACT`; el pipeline de colocación de dedo vive en `PPGSignalProcessor` (firma RGB + pulsátil), no en la cámara.
 - Presión: `src/lib/finger/fingerPlacementEvidence.ts` es el **ÚNICO** clasificador (modelo transmural). `DC` sube / `AC` se colapsa / varianza plana → `HEAVY`; cobertura baja o pulso débil sin colapso → `LIGHT`; PI cerca del mejor reciente → `IDEAL`. UI y hápticos leen `diagnostics.placementEvidence.pressure` y `pressureScore`. `check:architecture` prohíbe `estimateFingerPressure` y el campo `fingerPressure`.
 
+- **Retirados (enero 2027)**: cámara frontal/pulso facial y modelo instalable BioMind. No reintroducirlos; la medición usa solo cámara trasera + flash. El razonador de adquisición regional (determinista) sigue vigente.
+
 ## Fotometría de cámara (reglas duras)
 - **ISP lock diferido**: AE/AWB van en `continuous` mientras se coloca el dedo y se fijan en `manual` una sola vez en `STABLE_CONTACT` (`CameraView.optimizeForFinger`). No "arregles" esto bloqueando manual al abrir la cámara: congelar la escena vacía retrasaba la convergencia ~25–30 s.
 - **Orden de `applyConstraints`**: en `advanced`, un entry que falla impide aplicar los siguientes, y Chrome ignora el valor de exposición (iso/exposureTime/EC) enviado en la misma llamada que el cambio a `exposureMode: 'manual'`. Modo primero, valor después, en llamadas separadas; verifica el lock leyendo `getSettings()` tras aplicar (ya expuesto en `getDiagnostics`).

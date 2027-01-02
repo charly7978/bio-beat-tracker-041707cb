@@ -830,15 +830,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     // sustituye (mezcla gradual, sin escalón de fuente) a la mediana por región:
     // los saltos/rampas de AE por debajo de maxLogStep no se cuelan en el pulso.
     const pulse = this.blendFieldPulse(observedPulse, timestamp);
-    const pulseSource = { value: pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain,
-      label: `SPATIAL_${this.sourceRanker.active}`, strength: Math.abs(pulse) * 1000 };
+    const pulseOut = pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain;
+    const pulseStrength = Math.abs(pulse) * 1000;
     const morphSource = observed.green.pulse * OPTICAL_ANALYSIS_DEFAULTS.amplitudeGain;
 
     const jitterScale =
       1 -
       VITAL_THRESHOLDS.PIXEL_ROI.JITTER_ATTENUATION *
         roi.displacementPenalty;
-    const pulseValue = pulseSource.value * jitterScale;
+    const pulseValue = pulseOut * jitterScale;
     const morphValue = morphSource * jitterScale;
 
     // Acotamiento fisiológico de gradiente (Anti-Ringing Slew Limiter):
@@ -945,7 +945,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const metrics: SignalQualityMetrics = {
       sqi: 0,
       perfusionIndex: this.cachedPI,
-      snr: pulseSource.strength,
+      snr: pulseStrength,
       periodicity: this.cachedPeriodicity,
       motionScore: transfer ? this.motionScore : Math.max(this.motionScore, this.signalMotionScore),
       saturationRatio: roi.clippedRatio,
@@ -1017,7 +1017,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       const snap = ppgPerf.snapshot();
       const mcLog = this.motionCanceller.snapshot();
       log.info(
-        `[${pulseSource.label}] Filt=${enhanced.toFixed(3)} agc=${this.pulseAgcState.scale.toFixed(2)} Q=${displayQuality} raw=${this.signalQuality} ` +
+        `[SPATIAL_${this.sourceRanker.active}] Filt=${enhanced.toFixed(3)} agc=${this.pulseAgcState.scale.toFixed(2)} Q=${displayQuality} raw=${this.signalQuality} ` +
         `PI=${perfusionIndex.toFixed(4)} P=${this.cachedPeriodicity.toFixed(2)} Contact=${this.contactState} ` +
         `FPS=${this.cadence.fps.toFixed(1)} fs=${this.estimatedSampleRate.toFixed(1)} jitter=${this.cadence.jitterMs.toFixed(1)}ms ` +
         `roi=${(snap.stages.roi?.p95 ?? 0).toFixed(2)}ms ` +
@@ -1045,7 +1045,6 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const accelRespiration = this.getAccelRespirationEstimate(timestamp);
 
     const diagnostics = this.buildFingerDiagnostics(roi, displayStatus, {
-      message: `${pulseSource.label}:${pulseSource.strength.toFixed(1)} PI:${perfusionIndex.toFixed(4)} SQI:${Math.round(this.diagStatusState.smoothedSqi)} C:${(roi.coverageRatio * 100).toFixed(0)}% ${this.placementMode} ${this.contactState}${motionArtifact ? ' MOV' : ''}`,
       placementMode: this.placementMode, placementHint: placementHintText(this.placementMode),
       hasPulsatility: fingerUi && (SignalQualityIndex.isClinicallyValid(rawSqiOut, perfusionIndex) ||
         SignalQualityIndex.isAdequateForLiveVitals(rawSqiOut, perfusionIndex)),
@@ -1065,7 +1064,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     }
     this.onSignalReady({
       timestamp,
-      rawValue: signalPathActive ? pulseSource.value : 0,
+      rawValue: signalPathActive ? pulseOut : 0,
       filteredValue: signalPathActive ? filtered : 0,
       displayValue: signalPathActive ? enhanced : 0,
       cancellerInput: signalPathActive ? bandpassed : 0,
@@ -1607,8 +1606,9 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
           }
         : undefined,
       message:
-        extras?.message ??
-        `BUSCANDO DEDO · cobertura ${(coverageRatio * 100).toFixed(0)}%`,
+        // Etiqueta corta sin formateo numérico: nadie la lee por cuadro y armar
+        // texto con cifras en cada cuadro solo generaba basura para el recolector.
+        extras?.message ?? status,
       hasPulsatility: extras?.hasPulsatility ?? false,
       pulsatilityValue: extras?.pulsatilityValue ?? 0,
       coverageRatio,
