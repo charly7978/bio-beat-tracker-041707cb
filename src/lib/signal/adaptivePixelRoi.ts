@@ -639,6 +639,7 @@ export class AdaptivePixelRoi {
     qOpen.fill(0);
     let coverTissue = 0, coverOpen = 0, coverOpenX = 0, coverOpenY = 0;
     let coverRed = 0, coverGreen = 0, coverBlue = 0;
+    let openRed = 0, openGreen = 0, openBlue = 0;
     const acquisitionQuadrants = sampleAcquisitionOptics ? this.acquisitionQuadrants : undefined;
     if (acquisitionQuadrants) {
       for (const quadrant of acquisitionQuadrants) {
@@ -687,6 +688,7 @@ export class AdaptivePixelRoi {
           qOpen[qIdx]++;
           coverOpenX += x;
           coverOpenY += y;
+          openRed += r; openGreen += g; openBlue += b;
         }
         if (acquisitionQuadrants) {
           const quadrant = acquisitionQuadrants[qIdx];
@@ -711,6 +713,9 @@ export class AdaptivePixelRoi {
     lensCover.tissueRed = coverTissue > 0 ? coverRed / coverTissue : 0;
     lensCover.tissueGreen = coverTissue > 0 ? coverGreen / coverTissue : 0;
     lensCover.tissueBlue = coverTissue > 0 ? coverBlue / coverTissue : 0;
+    lensCover.openRed = coverOpen > 0 ? openRed / coverOpen : 0;
+    lensCover.openGreen = coverOpen > 0 ? openGreen / coverOpen : 0;
+    lensCover.openBlue = coverOpen > 0 ? openBlue / coverOpen : 0;
     resolveLensCover(lensCover, fullSamples, coverTissue, coverOpen, coverOpenX, coverOpenY, width, height);
     const quadrantCover: [number, number, number, number] = [0, 0, 0, 0];
     if (lensCover.contact) {

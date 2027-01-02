@@ -115,6 +115,17 @@ export const VITAL_THRESHOLDS = {
       CONTACT_LIGHT_MIN: 0.10,
       /** Fracción del campo con luz ajena desde la que la lente cuenta como descubierta. */
       OPEN_MIN: 0.08,
+      /**
+       * Nivel mínimo de verde+azul (media, 0–255) para afirmar luz ajena. Con
+       * poca luz la cámara pierde el color (el lado lejano al flash se ve gris
+       * rojizo) y un punto tenue de tejido parecía luz ajena. Medido en las 61
+       * grabaciones: los cuadros "no tejido" forman dos grupos, uno tenue
+       * (nivel 18–30, rojo 27–54, 93–99 % con el procesador viendo dedo
+       * apoyado) y otro de luz ajena real (nivel ≥ 72, rojo 90–221); entre 36
+       * y 66 casi no hay cuadros. El piso queda en el medio de ese valle. Lo
+       * que no lo alcanza es SIN INFORMACIÓN, nunca lente descubierta.
+       */
+      OPEN_LIGHT_MIN: 48,
     },
     /** Campo libre de luz ajena desde el que la lente está cubierta (1 − OPEN_MIN). */
     COVERED_MIN: 0.92,
@@ -140,8 +151,13 @@ export const VITAL_THRESHOLDS = {
       CUE_HOLD_MS: 4000,
       /** Sin señal ni causa identificada: se pide volver a apoyar. */
       RESEAT_AFTER_MS: 14000,
-      /** Sellado por debajo del cual la causa probable es lente descubierta. */
-      COVER_CUE_SEAL: 0.26,
+      /**
+       * Luz ajena sostenida este tiempo antes de pedir que se cubra la cámara.
+       * En las 61 grabaciones, 83 % de las entradas de luz ajena entre dos
+       * tramos de dedo apoyado terminan solas antes de 700 ms (61 % antes de
+       * 300 ms): son el gesto de apoyar o acomodar, no una mala colocación.
+       */
+      LEAK_SUSTAIN_MS: 700,
       /** "Capturando" exige un latido medido dentro de este plazo (1,25 × RR máximo). */
       BEAT_FRESH_MS: 2750,
     },

@@ -40,6 +40,9 @@ describe('classifyLight — qué clase de luz llega a cada punto', () => {
     [[190, 200, 205], LIGHT_OPEN, 'luz blanca de ambiente'],
     [[210, 150, 135], LIGHT_OPEN, 'piel iluminada de frente por el flash: el dedo todavía no está apoyado'],
     [[40, 90, 60], LIGHT_OPEN, 'escena sin rojo dominante'],
+    [[34, 24, 18], LIGHT_BLIND, 'penumbra rojiza (nivel medido en dedos reales a oscuras): el color no es fiable'],
+    [[45, 33, 25], LIGHT_BLIND, 'penumbra: verde y azul bajo el piso de luz ajena'],
+    [[90, 73, 64], LIGHT_OPEN, 'luz ajena tenue pero legible (percentil 5 de la luz ajena real)'],
     [[12, 6, 4], LIGHT_BLIND, 'oscuridad: sin información'],
     [[255, 255, 255], LIGHT_BLIND, 'quemado: el color ya no se puede leer'],
     [[255, 235, 215], LIGHT_BLIND, 'rojo en el tope con mucho verde: no se puede afirmar luz ajena'],
@@ -63,6 +66,29 @@ describe('measureLensCover — cobertura de la lente', () => {
     expect(field.contact).toBe(true);
     expect(field.cover).toBe(1);
     expect(coverCorrection(field.open, field.openX, field.openY, { u: 9, v: 9 })).toEqual({ u: 0, v: 0 });
+  });
+
+  it('la penumbra del lado lejano al flash no es luz ajena: no pide mover el dedo hacia lo oscuro', () => {
+    // Niveles medidos en dedos reales con poca luz: rojo 27–54 con verde y
+    // azul casi iguales (la cámara pierde el color). Antes contaban como luz
+    // ajena y la guía mandaba el dedo hacia el lado oscuro.
+    const light = flashFromLeft(W);
+    const withPenumbra = (x: number): Rgb => {
+      const [r, g, b] = light(x);
+      return r >= 60 ? [r, g, b] : [Math.max(r, 34), 24, 18];
+    };
+    const field = measureLensCover(frame(W, H, (x) => withPenumbra(x)), W, H, 1, createLensCoverField());
+    expect(field.open).toBe(0);
+    expect(field.cover).toBe(1);
+    expect(coverCorrection(field.open, field.openX, field.openY, { u: 9, v: 9 })).toEqual({ u: 0, v: 0 });
+  });
+
+  it('informa el color medio de la luz ajena para el archivo de datos', () => {
+    const field = measureLensCover(
+      frame(W, H, (x, y) => (y < 6 ? daylight : [200, 40, 12])), W, H, 1, createLensCoverField(),
+    );
+    expect(field.open).toBeCloseTo(0.25, 6);
+    expect([field.openRed, field.openGreen, field.openBlue]).toEqual(daylight);
   });
 
   it('la misma mano con el flash del otro lado da el mismo veredicto', () => {

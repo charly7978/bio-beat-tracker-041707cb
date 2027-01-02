@@ -74,3 +74,10 @@ La rama parte de una versión anterior a la restauración de la principal: se ap
 - [ ] Validar en teléfono: ventana llena con el dedo apoyado, sin pedido de mover; franja descubierta visible al destapar un borde.
 - [ ] Ajustar `OPEN_MIN` con cuadros reales (hoy de criterio) y estudiar en teléfono el costo de componer el lienzo del monitor.
 
+## Corrimiento restante y guía por luz ajena (2 de enero de 2027)
+
+- [x] Penumbra del lado lejano al flash ya no cuenta como luz ajena (`OPEN_LIGHT_MIN`, medido en las 61 grabaciones); antes la guía podía mandar el dedo hacia el lado oscuro.
+- [x] La guía acepta y pide cubrir sólo con luz ajena (no con cantidad de imagen roja), y sólo si se sostiene 700 ms; dirección en ocho rumbos; anillo de cobertura por luz ajena.
+- [x] Grabador formato 6: sellado y campo de cobertura del cuadro (fracciones, centro y color de la luz ajena).
+- [x] Comprobado en navegador con cámara de prueba: penumbra, cubierto y franja de luz de ambiente.
+- [ ] Validar en teléfono con archivos formato 6: `lens_open` ≈ 0 con el dedo bien apoyado; revisar `OPEN_LIGHT_MIN`, `OPEN_MIN` y el plazo de 4 s con esos datos.

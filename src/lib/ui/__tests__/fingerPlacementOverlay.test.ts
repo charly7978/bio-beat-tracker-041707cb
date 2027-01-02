@@ -136,7 +136,6 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
     action => {
       const v = view({
         evidence: evidence({
-          placement: 'EDGE',
           readiness: 'ALIGNING',
           guidance: { ...evidence().guidance, action },
         }),
@@ -150,7 +149,8 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
 
   it('con la lente descubierta el haz nace del lado cubierto y apunta a la luz ajena', () => {
     const v = view({
-      evidence: evidence({ placement: 'EDGE', seal: 0.2 }),
+      guide: { stage: 'ENTRY', uncovered: true },
+      evidence: evidence({ placement: 'EDGE', seal: 0.2, lensCover: 0.6 }),
       placementCorrection: { u: 0.15, v: -0.12 },
     });
     expect(v.phase).toBe('ALIGN');
@@ -162,14 +162,44 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
     expect(v.detail).toBe('Llevá el dedo hacia arriba y a la derecha.');
   });
 
-  it('un dedo corrido que ya sella la lente no recibe ninguna corrección', () => {
+  it('un dedo que cubre la lente con poca imagen roja no recibe ninguna corrección', () => {
+    // El lado lejano al flash queda oscuro: poco "tejido" en la imagen, pero
+    // no entra luz ajena. No hay nada que pedir.
     const v = view({
-      evidence: evidence({ placement: 'EDGE' }),
+      evidence: evidence({ placement: 'COVERED', seal: 0.2, lensCover: 1 }),
       placementCorrection: { u: 0.15, v: -0.12 },
     });
     expect(v.phase).toBe('HOLD');
     expect(v.ghostVisible).toBe(false);
     expect(v.directionHint).toBeUndefined();
+    expect(v.coverage).toBe(1);
+  });
+
+  it('la luz ajena del gesto de apoyar no corrige ni da el dedo por colocado', () => {
+    const v = view({
+      guide: { stage: 'ENTRY', uncovered: false },
+      evidence: evidence({ placement: 'PARTIAL', lensCover: 0.7 }),
+      placementCorrection: { u: 0.15, v: -0.12 },
+    });
+    expect(v.phase).toBe('SEARCH');
+    expect(v.instruction).toBe('Apoyá el dedo');
+    expect(v.ghostVisible).toBe(false);
+    expect(v.directionHint).toBeUndefined();
+    expect(v.correction).toEqual({ u: 0, v: 0 });
+  });
+
+  it.each([
+    [{ u: 0.02, v: -0.2 }, 'arriba'],
+    [{ u: -0.2, v: 0.03 }, 'la izquierda'],
+    [{ u: 0.2, v: 0.06 }, 'la derecha'],
+    [{ u: 0.12, v: 0.2 }, 'abajo y a la derecha'],
+  ] as const)('la dirección %j se dice en uno de ocho rumbos: %s', (placementCorrection, hint) => {
+    const v = view({
+      guide: { stage: 'ENTRY', uncovered: true },
+      evidence: evidence({ placement: 'PARTIAL', lensCover: 0.7 }),
+      placementCorrection,
+    });
+    expect(v.directionHint).toBe(hint);
   });
 
   it('con la colocación aceptada, un dedo corrido sin sellar tampoco se corrige', () => {

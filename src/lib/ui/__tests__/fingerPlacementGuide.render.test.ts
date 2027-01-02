@@ -186,6 +186,7 @@ describe('contrato de pintado de la guía', () => {
     });
     const input: WellGuideInput = {
       evidence: evidenceValue,
+      guide: { stage: 'ENTRY', uncovered: true },
       placementCorrection: { u: -0.13, v: -0.08 },
       hasVideo: true,
       nowMs: 1600,
@@ -245,7 +246,6 @@ describe('contrato de pintado de la guía', () => {
   it('una inferencia de centrado sin corrección calibrada no agrega flechas ni instrucciones', () => {
     const { ctx } = paint({
       evidence: evidence({
-        placement: 'EDGE',
         guidance: { action: 'COVER', headline: 'CENTRÁ EL DEDO', detail: '', progress: 0.4, confidence: 0.9 },
         failing: ['Sostén el dedo quieto'],
       }),

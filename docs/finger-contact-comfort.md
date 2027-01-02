@@ -62,3 +62,4 @@ flash. La colocación se decide con el campo de cobertura
 (`src/lib/finger/lensCoverField.ts`): luz que atravesó tejido, luz ajena o sin
 información. Sólo la luz ajena descubre la lente y da una dirección.
 
+> **2027-01 — la guía decide con luz ajena sostenida.** "Cubrí toda la cámara" aparece solo si entra luz que no pasó por el dedo durante 700 ms seguidos (`GUIDE.LEAK_SUSTAIN_MS`); la cantidad de imagen roja (`seal`) ya no acepta ni pide nada. La penumbra rojiza del lado lejano al flash es "sin información" (`COVER.OPEN_LIGHT_MIN`), no lente descubierta.

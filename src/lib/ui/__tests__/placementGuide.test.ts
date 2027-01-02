@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { PlacementGuide, type PlacementGuideSample } from '../placementGuide';
 
 const sealed: PlacementGuideSample = {
-  hasFinger: true, seal: 0.7, verified: false, pressure: 'IDEAL', stillness: 1,
+  hasFinger: true, lensOpen: false, verified: false, pressure: 'IDEAL', stillness: 1,
 };
-const none: PlacementGuideSample = { ...sealed, hasFinger: false, seal: 0 };
+const none: PlacementGuideSample = { ...sealed, hasFinger: false };
 
 /** Avanza la guía cada 50 ms con la misma muestra y devuelve la última decisión. */
 function run(guide: PlacementGuide, sample: PlacementGuideSample, fromMs: number, toMs: number) {
@@ -17,17 +17,17 @@ describe('PlacementGuide — la guía pide cubrir la cámara una sola vez', () =
   it('acepta la colocación cuando la lente queda sellada y deja de pedir', () => {
     const g = new PlacementGuide();
     expect(g.update(sealed, 0).stage).toBe('ENTRY');
-    expect(run(g, sealed, 50, 400)).toEqual({ stage: 'ACCEPTED', cue: undefined });
+    expect(run(g, sealed, 50, 400)).toEqual({ stage: 'ACCEPTED', cue: undefined, uncovered: false });
   });
 
   it('una señal verificada acepta de inmediato aunque el dedo esté de punta', () => {
     const g = new PlacementGuide();
-    expect(g.update({ ...sealed, seal: 0.18, verified: true }, 0).stage).toBe('ACCEPTED');
+    expect(g.update({ ...sealed, lensOpen: true, verified: true }, 0).stage).toBe('ACCEPTED');
   });
 
-  it('un dedo apoyado sin sellar se acepta a los 4 s: sigue trabajando la app', () => {
+  it('un dedo apoyado que deja entrar luz ajena se acepta a los 4 s: sigue trabajando la app', () => {
     const g = new PlacementGuide();
-    const tip = { ...sealed, seal: 0.3 };
+    const tip = { ...sealed, lensOpen: true };
     expect(run(g, tip, 0, 3900).stage).toBe('ENTRY');
     expect(run(g, tip, 3950, 4050).stage).toBe('ACCEPTED');
   });
@@ -49,8 +49,8 @@ describe('PlacementGuide — la guía pide cubrir la cámara una sola vez', () =
 
   it('mientras hay señal verificada nunca indica nada, aunque el dedo esté corrido', () => {
     const g = new PlacementGuide();
-    const offCenter = { ...sealed, seal: 0.15, verified: true, pressure: 'LIGHT' as const, stillness: 0.2 };
-    expect(run(g, offCenter, 0, 60000)).toEqual({ stage: 'ACCEPTED', cue: undefined });
+    const offCenter = { ...sealed, lensOpen: true, verified: true, pressure: 'LIGHT' as const, stillness: 0.2 };
+    expect(run(g, offCenter, 0, 60000)).toMatchObject({ stage: 'ACCEPTED', cue: undefined });
   });
 
   it('una indicación se sostiene 4 s aunque la causa probable cambie', () => {
@@ -74,6 +74,37 @@ describe('PlacementGuide — la guía pide cubrir la cámara una sola vez', () =
     expect(run(g, none, 450, 1200).stage).toBe('ACCEPTED');
     expect(run(g, sealed, 1250, 1300).stage).toBe('ACCEPTED');
     expect(run(g, none, 1350, 2300).stage).toBe('ENTRY');
+  });
+
+  it('una imagen oscura o roja de un solo lado se acepta igual: sin luz ajena no hay nada que pedir', () => {
+    const g = new PlacementGuide();
+    // La cantidad de imagen roja no entra en la decisión: sólo la luz ajena.
+    const dim = { ...sealed, pressure: 'LIGHT' as const };
+    expect(run(g, dim, 0, 400)).toEqual({ stage: 'ACCEPTED', cue: undefined, uncovered: false });
+  });
+
+  it('la luz ajena del gesto de apoyar el dedo (menos de 700 ms) no cuenta como lente descubierta', () => {
+    const g = new PlacementGuide();
+    const landing = { ...sealed, lensOpen: true };
+    expect(run(g, landing, 0, 650).uncovered).toBe(false);
+    expect(run(g, sealed, 700, 1100)).toEqual({ stage: 'ACCEPTED', cue: undefined, uncovered: false });
+  });
+
+  it('la luz ajena sostenida sí descubre la lente, y un cuadro suelto sin ella no reinicia la cuenta', () => {
+    const g = new PlacementGuide();
+    const open = { ...sealed, lensOpen: true };
+    run(g, open, 0, 400);
+    g.update(sealed, 450);
+    expect(run(g, open, 500, 750).uncovered).toBe(true);
+    expect(g.update(open, 800).stage).toBe('ENTRY');
+    // Cubierta el tiempo de aceptación: deja de estar descubierta.
+    expect(run(g, sealed, 850, 1200)).toEqual({ stage: 'ACCEPTED', cue: undefined, uncovered: false });
+  });
+
+  it('tras 6 s sin señal pide cubrir sólo si entra luz ajena sostenida', () => {
+    const g = new PlacementGuide();
+    run(g, sealed, 0, 400);
+    expect(run(g, { ...sealed, lensOpen: true }, 450, 6500).cue).toBe('COVER');
   });
 
   it('avanza por tiempo: la cadencia de pantalla no cambia la decisión', () => {

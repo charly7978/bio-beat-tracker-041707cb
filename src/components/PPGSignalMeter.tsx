@@ -791,7 +791,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       if (!p.isMonitoring || !hasVideo) guide.reset();
       const placementGuide = guide.update({
         hasFinger: hasContact,
-        seal: guideEvidence?.seal ?? 0,
+        // Misma medida que la dirección: el cuadro visible. Sin lectura del
+        // cuadro vale el veredicto del procesador (mismo clasificador).
+        lensOpen: cover
+          ? cover.open >= VITAL_THRESHOLDS.PLACEMENT.COVER.OPEN_MIN
+          : guideEvidence?.placement === 'EDGE' || guideEvidence?.placement === 'PARTIAL',
         verified: capturing,
         pressure: guideEvidence?.pressure ?? 'NONE',
         stillness: guideEvidence?.motion ?? 1,

@@ -1675,6 +1675,13 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       },
       previewOptics: {
         quadrantCover: roi.quadrantCover,
+        lensTissue: roi.lensCover.tissue,
+        lensOpen: roi.lensCover.open,
+        openX: roi.lensCover.openX,
+        openY: roi.lensCover.openY,
+        openRed: roi.lensCover.openRed,
+        openGreen: roi.lensCover.openGreen,
+        openBlue: roi.lensCover.openBlue,
         meanLuma: roi.meanLuma,
         darkRatio: roi.fullDarkRatio,
         torchReliable: this.cameraHints.torchReliable,

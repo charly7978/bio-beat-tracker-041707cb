@@ -6,7 +6,8 @@ import { entryPlacementDecision, type PlacementCue, type PlacementGuideDecision 
 import { finiteClamp01 } from '@/utils/math';
 
 const OV = VITAL_THRESHOLDS.PLACEMENT.OVERLAY;
-const { COVER_MIN, COVER_GOOD } = VITAL_THRESHOLDS.PRESSURE;
+const { COVER_MIN } = VITAL_THRESHOLDS.PRESSURE;
+const { COVERED_MIN, EDGE_MAX } = VITAL_THRESHOLDS.PLACEMENT;
 
 /**
  * Fracción del vídeo que se proyecta sobre la ventana. Se dibuja el CUADRO
@@ -73,7 +74,7 @@ export interface WellGuideView extends WellPlacementStatus {
   readiness: WellReadiness;
   /** Parte de la lente libre de luz ajena [0..1]: 1 = cubierta. */
   alignment: number;
-  /** Sellado normalizado [0..1]: 0 = nada de lente cubierta. */
+  /** Parte de la lente libre de luz ajena con el dedo apoyado [0..1]; 0 sin dedo. */
   coverage: number;
   /**
    * Origen del haz de corrección, en coordenadas del recorte: el centro
@@ -129,12 +130,18 @@ const CUE_COPY: Record<Exclude<PlacementCue, 'COVER'>, { instruction: string; de
   RESEAT: { instruction: 'Levantá el dedo y volvé a apoyarlo', detail: '' },
 };
 
-/** Traduce el desplazamiento calibrado a una indicación legible. */
+/** El eje menor se nombra sólo si se aparta más de 22,5° del mayor (ocho rumbos). */
+const MINOR_AXIS_MIN = Math.tan(Math.PI / 8);
+
+/** Traduce la corrección hacia la luz ajena a uno de ocho rumbos legibles. */
 function formatDirectionHint(u: number, v: number): string | undefined {
   if (!Number.isFinite(u) || !Number.isFinite(v) || Math.abs(u) > 1 || Math.abs(v) > 1) return;
-  const h = u < -OV.DEADBAND ? 'la izquierda' : u > OV.DEADBAND ? 'la derecha' : '';
-  const vert = v < -OV.DEADBAND ? 'arriba' : v > OV.DEADBAND ? 'abajo' : '';
-  if (!h && !vert) return;
+  const au = Math.abs(u), av = Math.abs(v);
+  const major = au > av ? au : av;
+  if (major <= OV.DEADBAND) return;
+  const minor = major * MINOR_AXIS_MIN;
+  const h = au > OV.DEADBAND && au >= minor ? (u < 0 ? 'la izquierda' : 'la derecha') : '';
+  const vert = av > OV.DEADBAND && av >= minor ? (v < 0 ? 'arriba' : 'abajo') : '';
   return [vert, h].filter(Boolean).join(' y a ');
 }
 
@@ -153,7 +160,7 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   const hasFinger = !!evidence && !(evidence.placement === 'NO_FINGER' && evidence.seal < COVER_MIN);
   const guide = input.guide ?? entryPlacementDecision({
     hasFinger,
-    seal: evidence?.seal ?? 0,
+    lensOpen: evidence?.placement === 'EDGE' || evidence?.placement === 'PARTIAL',
     verified: false,
     pressure: evidence?.pressure ?? 'NONE',
     stillness: evidence?.motion ?? 1,
@@ -163,17 +170,24 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
     return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Sentate · Manos limpias' };
   }
 
-  // La dirección sólo se dibuja mientras la lente está realmente descubierta:
-  // al entrar, o como causa probable tras un silencio largo.
-  if (guide.stage === 'ENTRY' || guide.cue === 'COVER') {
-    const directionHint = placementCorrection
-      && formatDirectionHint(placementCorrection.u, placementCorrection.v);
+  // Cubrir se pide sólo con luz ajena sostenida (al entrar, o como causa
+  // probable tras un silencio largo), y la dirección sólo mientras entra.
+  // Una imagen oscura o roja de un solo lado no es una lente descubierta.
+  const uncovered = guide.uncovered === true;
+  if (guide.cue === 'COVER' || (guide.stage === 'ENTRY' && uncovered)) {
+    const directionHint = uncovered && placementCorrection
+      ? formatDirectionHint(placementCorrection.u, placementCorrection.v)
+      : undefined;
     return {
       phase: 'ALIGN',
       instruction: 'Cubrí toda la cámara',
       detail: directionHint ? `Llevá el dedo hacia ${directionHint}.` : '',
       directionHint,
     };
+  }
+  // El dedo todavía se está apoyando: ni se corrige ni se da por colocado.
+  if (guide.stage === 'ENTRY') {
+    return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: '' };
   }
   if (guide.cue) return { phase: 'CUE', ...CUE_COPY[guide.cue] };
 
@@ -196,9 +210,11 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
   const rawU = frameToCrop(0.5 - correction.u);
   const rawV = frameToCrop(0.5 - correction.v);
   const ghost = { u: finiteClamp01(rawU), v: finiteClamp01(rawV) };
-  const coverage = finiteClamp01(
-    ((evidence?.seal ?? 0) - COVER_MIN) / Math.max(1e-6, COVER_GOOD - COVER_MIN),
-  );
+  // Cobertura = parte de la lente sin luz ajena, sólo con el dedo apoyado. La
+  // cantidad de imagen roja no entra: depende del flash, no de la colocación.
+  const coverage = evidence && evidence.placement !== 'NO_FINGER'
+    ? finiteClamp01(evidence.lensCover)
+    : 0;
   const pulsatility = finiteClamp01(evidence?.pulsatility ?? 0);
   const readiness: WellReadiness = status.phase === 'LOCKED'
     ? 'READY'
@@ -603,7 +619,8 @@ function drawOpticalTargetRing(
       { from: 0.14, to: Math.PI / 2 - 0.14, val: q[3] },
     ];
     for (const arc of arcs) {
-      const covered = finiteClamp01(arc.val / Math.max(1e-6, COVER_GOOD));
+      // `val` = parte del cuadrante libre de luz ajena.
+      const covered = finiteClamp01((arc.val - EDGE_MAX) / Math.max(1e-6, COVERED_MIN - EDGE_MAX));
       ctx.beginPath();
       strokeWellEllipse(ctx, geo, view.target.u, view.target.v, ru, rv, arc.from, arc.to, 18);
       ctx.lineWidth = covered >= 0.65 ? 2.6 : 1.6;

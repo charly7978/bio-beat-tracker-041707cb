@@ -18,10 +18,14 @@
  *  - TISSUE: luz que atravesó tejido (rojo dominante con poco verde/azul:
  *    la hemoglobina absorbe el resto). Es el dedo transiluminado.
  *  - OPEN:   luz que NO atravesó tejido (ambiente, o piel iluminada de frente
- *    por el flash mientras el dedo se acerca). Es lente descubierta.
- *  - BLIND:  sin información. Oscuridad (lejos del flash no llega luz) o
- *    quemado (el color ya no se puede leer). La falta de luz NO es falta de
- *    dedo: nunca cuenta como lente descubierta.
+ *    por el flash mientras el dedo se acerca). Es lente descubierta. Sólo se
+ *    afirma cuando su verde+azul alcanza un nivel en el que el color todavía
+ *    se puede leer (`OPEN_LIGHT_MIN`).
+ *  - BLIND:  sin información. Oscuridad (lejos del flash no llega luz),
+ *    penumbra (con poca luz la cámara pierde el color: el rojo tenue del lado
+ *    lejano al flash se lee casi gris) o quemado (el color ya no se puede
+ *    leer). La falta de luz NO es falta de dedo: nunca cuenta como lente
+ *    descubierta.
  *
  * La lente está cubierta cuando hay luz de tejido y no entra luz ajena. La
  * única dirección que se puede indicar con verdad es hacia donde entra la luz
@@ -50,6 +54,9 @@ export function classifyLight(r: number, g: number, b: number): LightClass {
   // Rojo en el tope: su valor real es mayor que el leído, así que el color
   // medido exagera el verde/azul. No se puede afirmar que sea luz ajena.
   if (r >= P.SATURATION_RED) return LIGHT_BLIND;
+  // Penumbra: el color de un punto tenue no es fiable (la cámara lo lleva al
+  // gris). Luz ajena es una afirmación positiva: exige verde+azul legibles.
+  if (foreign < C.OPEN_LIGHT_MIN) return LIGHT_BLIND;
   return LIGHT_OPEN;
 }
 
@@ -71,12 +78,17 @@ export interface LensCoverField {
   tissueRed: number;
   tissueGreen: number;
   tissueBlue: number;
+  /** Color medio de la luz ajena (0–255); 0 si no hay. Sólo para el archivo de datos. */
+  openRed: number;
+  openGreen: number;
+  openBlue: number;
 }
 
 export function createLensCoverField(): LensCoverField {
   return {
     tissue: 0, open: 0, blind: 1, contact: false, cover: 0,
     openX: 0.5, openY: 0.5, tissueRed: 0, tissueGreen: 0, tissueBlue: 0,
+    openRed: 0, openGreen: 0, openBlue: 0,
   };
 }
 
@@ -117,6 +129,7 @@ export function measureLensCover(
   const s = Math.max(1, Math.floor(step));
   let samples = 0, tissue = 0, open = 0, openX = 0, openY = 0;
   let red = 0, green = 0, blue = 0;
+  let openRed = 0, openGreen = 0, openBlue = 0;
   for (let y = 0; y < height; y += s) {
     for (let x = 0; x < width; x += s) {
       const i = (y * width + x) * 4;
@@ -130,12 +143,16 @@ export function measureLensCover(
       } else if (light === LIGHT_OPEN) {
         open++;
         openX += x + 0.5; openY += y + 0.5;
+        openRed += r; openGreen += g; openBlue += b;
       }
     }
   }
   out.tissueRed = tissue > 0 ? red / tissue : 0;
   out.tissueGreen = tissue > 0 ? green / tissue : 0;
   out.tissueBlue = tissue > 0 ? blue / tissue : 0;
+  out.openRed = open > 0 ? openRed / open : 0;
+  out.openGreen = open > 0 ? openGreen / open : 0;
+  out.openBlue = open > 0 ? openBlue / open : 0;
   return resolveLensCover(out, samples, tissue, open, openX, openY, width, height);
 }
 

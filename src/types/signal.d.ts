@@ -89,6 +89,14 @@ export interface ProcessedSignal {
     /** Telemetría óptica de encuadre para la guía visual de colocación. */
     previewOptics?: {
       quadrantCover: readonly [number, number, number, number];
+      /** Campo de cobertura del cuadro completo (`lensCoverField.ts`): fracciones, centro y color medio de la luz ajena. */
+      lensTissue?: number;
+      lensOpen?: number;
+      openX?: number;
+      openY?: number;
+      openRed?: number;
+      openGreen?: number;
+      openBlue?: number;
       meanLuma: number;
       darkRatio: number;
       torchReliable: boolean;

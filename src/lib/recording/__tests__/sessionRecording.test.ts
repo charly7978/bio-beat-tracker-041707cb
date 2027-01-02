@@ -37,7 +37,7 @@ describe('SessionRecorder', () => {
     }
     const { header, bytes } = rec.finish(context);
     const { header: read, columns } = decodeRecording(bytes);
-    expect(header.version).toBe(5);
+    expect(header.version).toBe(6);
     expect(read.enums.cutCause[columns.cut_cause[10]]).toBe('EXPOSURE_STEP');
     // Una causa que el formato no conoce queda como "sin dato", no como otra causa.
     expect(read.enums.cutCause[columns.cut_cause[160]]).toBe('NONE');
@@ -137,6 +137,29 @@ describe('SessionRecorder', () => {
     for (let i = 0; i < RECORDING_LIMITS.maxRows + 10; i++) rec.record(frame(i), 0);
     expect(rec.rowCount).toBe(RECORDING_LIMITS.maxRows);
     expect(rec.summarize().truncated).toBe(true);
+  });
+});
+
+describe('SessionRecorder — formato 6: colocación del dedo medida en el cuadro', () => {
+  it('copia el sellado y el campo de cobertura tal cual, y deja en 0 lo que no llegó', () => {
+    const rec = new SessionRecorder();
+    rec.start(new Date('2027-01-02T00:00:00Z'));
+    const measured = {
+      sealRatio: 0.75,
+      previewOptics: {
+        quadrantCover: [1, 1, 0.5, 0.5], meanLuma: 80, darkRatio: 0, torchReliable: true, wrongLensDark: false,
+        lensTissue: 0.5, lensOpen: 0.25, openX: 0.5, openY: 0.875, openRed: 190, openGreen: 200, openBlue: 205,
+      },
+    };
+    for (let i = 0; i < 200; i++) rec.record(frame(i, {}, i < 100 ? {} : measured), 70);
+    const { columns } = decodeRecording(rec.finish(context).bytes);
+    expect(columns.lens_open[10]).toBe(0);
+    expect(columns.seal[150]).toBe(0.75);
+    expect(columns.lens_tissue[150]).toBe(0.5);
+    expect(columns.lens_open[150]).toBe(0.25);
+    expect(columns.lens_open_x[150]).toBe(0.5);
+    expect(columns.lens_open_y[150]).toBe(0.875);
+    expect([columns.lens_open_r[150], columns.lens_open_g[150], columns.lens_open_b[150]]).toEqual([190, 200, 205]);
   });
 });
 

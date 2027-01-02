@@ -477,6 +477,7 @@ describe('visor de captura frontal', () => {
           placement: 'EDGE', readiness: 'ALIGNING', pulsatility: 0.5, offset: { x: -0.22, y: 0.32 },
           guidance: { action: 'REPOSITION' }, etiology: { cause: 'MISALIGNED' },
         },
+        placementGuide: { stage: 'ENTRY', uncovered: true },
       } as unknown as PpgRenderState['props'];
       const scene = buildPreviewWellScene(state, source(), { alpha: 1, expansion: 0.78 });
       expect(scene.view.target).toEqual({ u: 0.5, v: 0.5 });

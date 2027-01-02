@@ -2,10 +2,16 @@
  * ACUERDO DE COLOCACIÓN — la guía del dedo como contrato de una sola vez.
  *
  * La guía le pide al usuario UNA cosa: cubrir la cámara. En cuanto el dedo
- * cumple (lente sellada, señal ya verificada, o un plazo corto con el dedo
- * apoyado), la colocación queda ACEPTADA y la guía se calla: a partir de ahí
- * el trabajo es de la app (ROI adaptativa, exposición, cancelador), no del
+ * cumple (no entra luz ajena, señal ya verificada, o un plazo corto con el
+ * dedo apoyado), la colocación queda ACEPTADA y la guía se calla: a partir de
+ * ahí el trabajo es de la app (ROI adaptativa, exposición, cancelador), no del
  * usuario. Un dedo corrido que entrega señal no se corrige nunca.
+ *
+ * "Cubrir" se decide sólo con luz ajena (`lensCoverField.ts`): la cantidad de
+ * imagen roja depende de dónde está el flash y de la exposición, no de cómo
+ * está apoyado el dedo, así que una imagen oscura o roja de un solo lado nunca
+ * pide nada. Y la luz ajena tiene que sostenerse: la que dura menos que el
+ * gesto de apoyar o acomodar el dedo se va sola.
  *
  * Después de aceptar sólo existen dos motivos para volver a hablar:
  *  - el dedo se retiró de verdad (ausencia sostenida, no un microcorte);
@@ -20,7 +26,6 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { PressureVerdict } from '@/lib/finger/fingerPlacementEvidence';
 
 const G = VITAL_THRESHOLDS.PLACEMENT.GUIDE;
-const { COVER_GOOD } = VITAL_THRESHOLDS.PRESSURE;
 const { STILL_MIN } = VITAL_THRESHOLDS.PLACEMENT;
 
 export type PlacementCue = 'COVER' | 'SOFTER' | 'FIRMER' | 'REST_HAND' | 'RESEAT';
@@ -30,13 +35,15 @@ export interface PlacementGuideDecision {
   stage: PlacementGuideStage;
   /** Única indicación vigente; `undefined` = la guía no pide nada. */
   cue?: PlacementCue;
+  /** Entra luz ajena de forma sostenida: la lente está descubierta de verdad. */
+  uncovered?: boolean;
 }
 
 export interface PlacementGuideSample {
   /** Hay tejido sobre la lente. */
   hasFinger: boolean;
-  /** Sellado óptico [0..1]. */
-  seal: number;
+  /** En este cuadro entra luz que no pasó por el dedo (lente descubierta). */
+  lensOpen: boolean;
   /** Señal verificada con latido real reciente. */
   verified: boolean;
   pressure: PressureVerdict;
@@ -47,13 +54,15 @@ export interface PlacementGuideSample {
 /** Decisión sin memoria: lo que vale en el primer cuadro de un contacto. */
 export function entryPlacementDecision(sample: PlacementGuideSample): PlacementGuideDecision {
   return {
-    stage: sample.hasFinger && (sample.verified || sample.seal >= COVER_GOOD) ? 'ACCEPTED' : 'ENTRY',
+    stage: sample.hasFinger && (sample.verified || !sample.lensOpen) ? 'ACCEPTED' : 'ENTRY',
+    // Sin memoria no hay forma de saber si la luz ajena se sostiene.
+    uncovered: false,
   };
 }
 
 /** Causa física más probable de que no haya señal, o `undefined` si no hay una clara. */
-function probableCue(sample: PlacementGuideSample): PlacementCue | undefined {
-  if (sample.seal < G.COVER_CUE_SEAL) return 'COVER';
+function probableCue(sample: PlacementGuideSample, uncovered: boolean): PlacementCue | undefined {
+  if (uncovered) return 'COVER';
   if (sample.pressure === 'HEAVY') return 'SOFTER';
   if (sample.stillness < STILL_MIN) return 'REST_HAND';
   if (sample.pressure === 'LIGHT') return 'FIRMER';
@@ -64,15 +73,17 @@ export class PlacementGuide {
   private accepted = false;
   private fingerSince = -Infinity;
   private sealedSince = -Infinity;
+  private openSince = -Infinity;
   private absentSince = -Infinity;
   private usefulAt = -Infinity;
   private cue: PlacementCue | undefined;
   private cueAt = -Infinity;
-  private readonly out: PlacementGuideDecision = { stage: 'ENTRY', cue: undefined };
+  private readonly out: PlacementGuideDecision = { stage: 'ENTRY', cue: undefined, uncovered: false };
 
   reset(): void {
     this.accepted = false;
-    this.fingerSince = this.sealedSince = this.absentSince = this.usefulAt = this.cueAt = -Infinity;
+    this.fingerSince = this.sealedSince = this.openSince = -Infinity;
+    this.absentSince = this.usefulAt = this.cueAt = -Infinity;
     this.cue = undefined;
   }
 
@@ -85,20 +96,29 @@ export class PlacementGuide {
       if (this.absentSince === -Infinity) this.absentSince = nowMs;
       // Un microcorte no deshace el acuerdo; una ausencia real sí.
       if (!this.accepted || nowMs - this.absentSince >= G.RELEASE_MS) this.reset();
-      this.fingerSince = this.sealedSince = -Infinity;
+      this.fingerSince = this.sealedSince = this.openSince = -Infinity;
       out.stage = this.accepted ? 'ACCEPTED' : 'ENTRY';
       out.cue = this.cue;
+      out.uncovered = false;
       return out;
     }
     this.absentSince = -Infinity;
     if (this.fingerSince === -Infinity) this.fingerSince = nowMs;
 
+    // Luz ajena sostenida: sólo entonces la lente cuenta como descubierta. Un
+    // cuadro suelto sin luz ajena no reinicia la cuenta (la medida tiembla en
+    // el umbral); la reinicia la lente cubierta el tiempo que vale aceptarla.
+    if (sample.lensOpen) {
+      if (this.openSince === -Infinity) this.openSince = nowMs;
+      this.sealedSince = -Infinity;
+    } else {
+      if (this.sealedSince === -Infinity) this.sealedSince = nowMs;
+      if (nowMs - this.sealedSince >= G.ACCEPT_MS) this.openSince = -Infinity;
+    }
+    const uncovered = this.openSince !== -Infinity && nowMs - this.openSince >= G.LEAK_SUSTAIN_MS;
+    out.uncovered = uncovered;
+
     if (!this.accepted) {
-      if (sample.seal >= COVER_GOOD) {
-        if (this.sealedSince === -Infinity) this.sealedSince = nowMs;
-      } else {
-        this.sealedSince = -Infinity;
-      }
       this.accepted = sample.verified
         || (this.sealedSince !== -Infinity && nowMs - this.sealedSince >= G.ACCEPT_MS)
         || nowMs - this.fingerSince >= G.ENTRY_MAX_MS;
@@ -118,7 +138,7 @@ export class PlacementGuide {
       const silentMs = nowMs - this.usefulAt;
       const mayChange = this.cue === undefined || nowMs - this.cueAt >= G.CUE_HOLD_MS;
       if (silentMs >= G.CUE_AFTER_MS && mayChange) {
-        const next = probableCue(sample) ?? (silentMs >= G.RESEAT_AFTER_MS ? 'RESEAT' : undefined);
+        const next = probableCue(sample, uncovered) ?? (silentMs >= G.RESEAT_AFTER_MS ? 'RESEAT' : undefined);
         if (next !== this.cue) {
           this.cue = next;
           this.cueAt = next === undefined ? -Infinity : nowMs;

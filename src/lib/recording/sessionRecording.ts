@@ -21,6 +21,13 @@
  * señal, acumulado) y, en la cabecera, `session`: el resumen de estabilidad,
  * cortes y calidad de la medición (`sessionSummary.ts`).
  *
+ * Versión 6: agrega lo que la cámara midió sobre la colocación del dedo en el
+ * cuadro completo: `seal` (tejido en el área explorada) y el campo de cobertura
+ * de la lente (`lens_tissue`, `lens_open`, centro `lens_open_x/y` y color medio
+ * `lens_open_r/g/b` de la luz que no pasó por el dedo). Con esto se comprueba
+ * en mediciones reales cuándo la guía vio la lente descubierta y si esa luz
+ * era de verdad ajena.
+ *
  * Archivo (little-endian):
  *   "BBR1" | uint32 largoCabecera | cabecera JSON (UTF-8, alineada a 4 bytes)
  *   | Float32 por columnas (columna 0 completa, columna 1 completa, ...)
@@ -30,7 +37,7 @@
 import type { ProcessedSignal } from '@/types/signal';
 import { summarizeSession, type SessionSummary } from './sessionSummary';
 
-export const RECORDING_FORMAT_VERSION = 5;
+export const RECORDING_FORMAT_VERSION = 6;
 export const RECORDING_MAGIC = 'BBR1';
 
 export const RECORDING_ENUMS = {
@@ -85,6 +92,8 @@ export const RECORDING_COLUMNS = [
   'bridged_steps',
   'zone_r0', 'zone_r1', 'zone_r2', 'zone_r3', 'zone_r4', 'zone_r5', 'zone_r6', 'zone_r7', 'zone_r8',
   'zone_g0', 'zone_g1', 'zone_g2', 'zone_g3', 'zone_g4', 'zone_g5', 'zone_g6', 'zone_g7', 'zone_g8',
+  'seal', 'lens_tissue', 'lens_open', 'lens_open_x', 'lens_open_y',
+  'lens_open_r', 'lens_open_g', 'lens_open_b',
 ] as const;
 
 /** Zonas de la rejilla grabadas por color (3 × 3). */
@@ -272,6 +281,15 @@ export class SessionRecorder {
       d[o + C.zone_r0 + z] = finite(zones?.[z]);
       d[o + C.zone_g0 + z] = finite(zones?.[RECORDING_ZONES + z]);
     }
+    const lens = diag?.previewOptics;
+    d[o + C.seal] = finite(diag?.sealRatio);
+    d[o + C.lens_tissue] = finite(lens?.lensTissue);
+    d[o + C.lens_open] = finite(lens?.lensOpen);
+    d[o + C.lens_open_x] = finite(lens?.openX);
+    d[o + C.lens_open_y] = finite(lens?.openY);
+    d[o + C.lens_open_r] = finite(lens?.openRed);
+    d[o + C.lens_open_g] = finite(lens?.openGreen);
+    d[o + C.lens_open_b] = finite(lens?.openBlue);
     this.rows++;
   }
 

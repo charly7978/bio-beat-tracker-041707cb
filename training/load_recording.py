@@ -33,6 +33,12 @@ ax/ay/az (aceleración con gravedad, m/s²) y gx/gy/gz (giro, grados/s).
 Versión 5: agrega bridged_steps (saltos de luz absorbidos sin cortar la señal,
 acumulado) y header["session"]: resumen de estabilidad, cortes y calidad de la
 medición (mismas cifras que el archivo biobeat-resumen-*.csv que exporta la app).
+
+Versión 6: agrega la colocación del dedo medida en el cuadro completo: seal
+(fracción de tejido en el área explorada), lens_tissue y lens_open (fracción del
+cuadro con luz que pasó por el dedo / luz que no pasó por el dedo; el resto es
+oscuro, penumbra o quemado), lens_open_x / lens_open_y (centro de esa luz ajena,
+0..1, 0,5 si no hay) y lens_open_r/g/b (su color medio, 0..255; 0 si no hay).
 """
 import gzip
 import json
