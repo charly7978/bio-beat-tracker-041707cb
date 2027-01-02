@@ -41,8 +41,12 @@ export function getZlo(): { r: number; g: number; b: number; calibrated: boolean
   return { r: zloR, g: zloG, b: zloB, calibrated: zloCalibrated };
 }
 
-export function computeHistogramStats(grayPixels: Uint8ClampedArray): HistogramStats {
-  const hist = new Uint32Array(256);
+/** Histograma reutilizado: se limpia en cada llamada, sin reservar memoria por cuadro. */
+const histogramScratch = new Uint32Array(256);
+
+function computeHistogramStats(grayPixels: Uint8ClampedArray): HistogramStats {
+  const hist = histogramScratch;
+  hist.fill(0);
   for (let i = 0; i < grayPixels.length; i++) {
     hist[grayPixels[i]]++;
   }

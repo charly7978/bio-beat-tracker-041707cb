@@ -172,7 +172,7 @@ export class HeartBeatProcessor {
 
   private minNormalizeRange(): number {
     const base = PEAK_DETECTION_DEFAULTS.HEARTBEAT_NORM_MIN_RANGE;
-    return this.cameraHints.constrained ? base * 2.2 : base;
+    return base * PEAK_DETECTION_DEFAULTS.HEARTBEAT_NORM_RANGE_SCALE;
   }
 
   processSignal(filteredValue: number, timestamp?: number, sampleValid = true): {
@@ -302,7 +302,7 @@ export class HeartBeatProcessor {
 
       const minPeakConf =
         VITAL_THRESHOLDS.QUALITY.MIN_ENSEMBLE_CONF_FOR_PEAK *
-        (this.cameraHints.constrained ? 0.42 : 0.52);
+        PEAK_DETECTION_DEFAULTS.ENSEMBLE_PEAK_CONF_SCALE;
 
       const decision = decidePeakEmit({
         ens,

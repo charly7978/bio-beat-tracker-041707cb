@@ -89,42 +89,6 @@ export const MOTION_CANCELLER = {
   maxImuAgeMs: 250,
 } as const;
 
-/**
- * Copiloto de medición: filtro bayesiano de 7 condiciones sobre la evidencia por
- * cuadro. Decide la ÚNICA indicación al usuario, cuenta el tiempo útil y pide
- * reajustar la luz. Las escalas son de la evidencia ya normalizada del pipeline.
- */
-export const MEASUREMENT_COPILOT = {
-  /** Constante de tiempo de permanencia en una condición (inercia del modelo). */
-  stickinessMs: 900,
-  /** Cuadro de referencia para templar la verosimilitud por dt (independiente del fps). */
-  frameRefMs: 33,
-  maxStepMs: 250,
-  /** Tiempo sostenido antes de cambiar la indicación visible. */
-  dwellMs: { NO_FINGER: 450, CLEAN: 700, OTHER: 1_400 },
-  /**
-   * Una condición física (presión, movimiento) solo se le comunica al usuario si
-   * persiste este tiempo SIN ningún segundo útil: la app absorbe lo transitorio.
-   */
-  userCueAfterMs: 6_000,
-  /** Probabilidad de "señal limpia" a partir de la cual un cuadro cuenta como útil. */
-  usefulPosterior: 0.6,
-  /** Segundos útiles que completan la medición y techo de duración total. */
-  usefulTargetS: 60,
-  maxSessionS: 150,
-  /** Recorte sostenido que dispara un reajuste de exposición, y su enfriamiento. */
-  relightAfterMs: 2_500,
-  relightCooldownMs: 9_000,
-  relockAfterMs: 2_500,
-  /** Referencias personales (trackers de cuantil): semillas y velocidades. */
-  pulseRefSeed: 0.2, pulseRefFloor: 0.04, pulseRefRiseTauMs: 700, pulseRefFallTauMs: 15_000,
-  motionFloorSeed: 0.08, motionFloorFallTauMs: 700, motionFloorRiseTauMs: 4_000,
-  /** Movimiento mínimo absoluto que se considera "mover", sobre el piso aprendido. */
-  motionAbs: 0.12,
-  sqiRefSeed: 0.6, sqiRefRiseTauMs: 1_000, sqiRefFallTauMs: 20_000,
-  timelineSeconds: 150,
-} as const;
-
 /** Recuperación óptica previa al bloqueo manual, sin presuponer marca de cámara. */
 export const CAMERA_EXPOSURE_RECOVERY_DEFAULTS = {
   clippingDwellMs: 600,
@@ -172,8 +136,6 @@ export const SPO2_TIMING_DEFAULTS = {
 export const PEAK_DETECTION_DEFAULTS = {
   minBpm: VITAL_THRESHOLDS.HR.MIN,
   maxBpm: VITAL_THRESHOLDS.HR.MAX,
-  minPeakDistanceMs: VITAL_THRESHOLDS.HR.PHYSIOLOGICAL_RR_MIN_MS,
-  maxPeakDistanceMs: VITAL_THRESHOLDS.HR.PHYSIOLOGICAL_RR_MAX_MS,
   /** Ventana corta tipo Elgendi (~111 ms @ fs nominal) */
   peakWindowMs: 111,
   /** Ventana larga tipo Elgendi (~667 ms) — referencia del umbral MA_beat */
@@ -249,10 +211,6 @@ export const PEAK_DETECTION_DEFAULTS = {
   ensembleRunStrideFrames: 2,
   /** Ventana suficiente para varias pulsaciones sin recorrer 10 s de historial. */
   ensembleMaxWindowSamples: 180,
-  /** Ventana de integración para detección (~180 ms de pulso sistólico típico a 30 Hz) */
-  integrationWindowMs: 180,
-  /** Refractario máximo derivado de maxBpm */
-  refractoryMsFromMaxBpm: 60000 / VITAL_THRESHOLDS.HR.MAX,
   /** Re-muestreo uniforme si jitter de timestamps supera este factor × mediana Δt */
   RESAMPLE_JITTER_FACTOR: 1.45,
   RESAMPLE_DT_MIN_MS: 5,
@@ -262,6 +220,10 @@ export const PEAK_DETECTION_DEFAULTS = {
   /** Normalización robusta del latido para ensemble (escala ±) */
   HEARTBEAT_NORM_SCALE: 120,
   HEARTBEAT_NORM_MIN_RANGE: 0.032,
+  /** Escala del rango mínimo para captura web (sin garantía fotométrica). */
+  HEARTBEAT_NORM_RANGE_SCALE: 2.2,
+  /** Fracción de MIN_ENSEMBLE_CONF_FOR_PEAK exigida para emitir un pico en captura web. */
+  ENSEMBLE_PEAK_CONF_SCALE: 0.42,
   HEARTBEAT_NORM_FALLBACK_GAIN: 8,
   HEARTBEAT_WINDOW_WARMUP: 120,
   HEARTBEAT_WINDOW_STABLE: 180,
@@ -304,8 +266,6 @@ export const DSP_CONSTANTS = {
   SAMPLE_RATE_RETUNE_RESET_FRACTION: 0.25,
   /** Número máximo de intervalos RR almacenados para análisis de variabilidad. */
   MAX_RR_INTERVALS: 30,
-  /** Tamaño de búfer por fuente para ranking competitivo de canales. */
-  SOURCE_BUFFER_SIZE: 120,
 } as const;
 
 export const RESPIRATION_DEFAULTS = {

@@ -102,8 +102,6 @@ export const VITAL_THRESHOLDS = {
     CENTERED_MIN: 0.72,
     /** Por debajo de esto el tejido está en el borde del encuadre. */
     EDGE_MAX: 0.45,
-    /** Aviso de "centra la yema" por debajo de este valor. */
-    CENTER_HINT_MIN: 0.60,
     /** Quietud mínima (1 = totalmente quieto) para dar la colocación por buena. */
     STILL_MIN: 0.55,
 
@@ -264,8 +262,6 @@ export const VITAL_THRESHOLDS = {
     STABLE_FRAMES_REQ: 16,
     /** EMA del SQI mostrado en UI (0–1 por frame) */
     DISPLAY_SQI_EMA_ALPHA: 0.2,
-    /** Solo vaciar buffers DSP tras este tiempo en NO_CONTACT (evita “todo/nada”) */
-    BUFFER_RESET_AFTER_NO_CONTACT_FRAMES: 8,
     /** Overlay diagnóstico — evita parpadeo VALID ↔ LOW_SIGNAL_QUALITY */
     DIAG_SQI_EMA_ALPHA: 0.14,
     DIAG_ENTER_LOW_SQI: 22,
@@ -440,7 +436,6 @@ export const VITAL_THRESHOLDS = {
     CARRIER_HARMONIC_RATIO: 0.8,
     CARRIER_PRIOR_SIGMA_HZ: 0.12,
     AMPLITUDE_MIN: 3e-4,
-    AMPLITUDE_MAX: 0.08,
     AMP_CONCENTRATION_MIN: 0.25,
     AMP_CONCENTRATION_GOOD: 0.6,
     TISSUE_MIN: 0.16,
@@ -470,7 +465,6 @@ export const VITAL_THRESHOLDS = {
     PROOF_ENTER: 0.52,
     PROOF_EXIT: 0.32,
     PROOF_PROBE: 0.2,
-    ENTER_MS: 1200,
     EXIT_MS: 1200,
     TRACKING_DWELL_MS: 400,
     RELEASE_MS: 700,
@@ -510,12 +504,6 @@ export const VITAL_THRESHOLDS = {
     AC_DC_MAX: 0.03,
     /** Muestras mínimas antes de aplicar el filtro fisiológico (evita rechazo en frío). */
     MIN_STAT_SAMPLES: 10,
-    /** Píxeles fisiológicos mínimos para aceptar la máscara fisiológica; si no, fallback. */
-    MIN_PHYSIOLOGICAL_PIXELS: 12,
-    /** EMA de la OD media y de su varianza (≈0,67 s @30 fps). */
-    OD_EMA_ALPHA: 0.07,
-    /** |ΔOD| que satura la actividad diferencial de un píxel. */
-    DOD_ACTIVITY_REF: 0.002,
     /** Jaccard mínimo para considerar que la máscara no se desplazó. */
     MASK_CORRELATION_MIN: 0.45,
     /** Desplazamiento de centroide que satura la penalización (fracción del ROI). */
@@ -656,25 +644,24 @@ export const VITAL_THRESHOLDS = {
     MIN_RED_DOMINANCE: 5,
     MIN_RG_RATIO: 1.00,
     ENSEMBLE_FINGER_THRESHOLD: 0.50,
+    /** Rechazo UNDEREXPOSED con contacto: medias suavizadas por debajo de estos niveles. */
+    UNDEREXPOSED_RED_MAX: 8,
+    UNDEREXPOSED_GREEN_MAX: 6,
     MIN_COVERAGE: 0.09,
     /** R/B mínimo — dedo absorbe azul; flash sin dedo suele fallar esto */
     HEMOGLOBIN_MIN_RB: 1.15,
-    SOFT_COVERAGE_MULT: 0.85,
     /** Adquisición estricta */
     ACQUIRE_RB_STRICT: 1.2,
     ACQUIRE_INTENSITY_MIN: 68,
     ACQUIRE_INTENSITY_MAX: 780,
     ACQUIRE_SMOOTHED_FINGER_MIN: 0.14,
-    ACQUIRE_MAX_MOTION_STRICT: 0.85,
     /** Adquisición suave (parcial / flash desigual) */
     ACQUIRE_SOFT_MIN_RED: 28,
     ACQUIRE_SOFT_RG: 1.025,
     ACQUIRE_SOFT_RB: 1.16,
     ACQUIRE_SOFT_DOMINANCE: 8,
     ACQUIRE_SOFT_INTENSITY_MIN: 52,
-    ACQUIRE_SOFT_INTENSITY_MAX: 850,
     ACQUIRE_SOFT_FINGER_SCORE_ROI: 0.18,
-    ACQUIRE_SOFT_SMOOTHED_FINGER: 0.15,
     ACQUIRE_MAX_MOTION_SOFT: 0.90,
     /** Mantener contacto */
     MAINTAIN_MIN_RED: 28,
@@ -698,22 +685,9 @@ export const VITAL_THRESHOLDS = {
     PULSATILE_ACQUIRE_RG: 1.02,
     PULSATILE_ACQUIRE_RB: 1.05,
     PULSATILE_ACQUIRE_COVERAGE: 0.075,
-    PULSATILE_ACQUIRE_FINGER_ROI: 0.12,
-    PULSATILE_ACQUIRE_MAX_MOTION: 1.0,
     PULSATILE_ACQUIRE_MIN_DOMINANCE: 4.4,
     /** Número mínimo de regiones equivalentes con señal para considerar contacto. */
     MIN_FINGER_TILES_FOR_WEIGHTING: 2,
-    FINGER_CONFIRM_FRAMES: 5,
-    /** Tras perder firma instantánea: frames hasta degradar */
-    INSTANT_LOST_TO_UNSTABLE: 2,
-    INSTANT_LOST_TO_NO_CONTACT: 4,
-    FINGER_LOST_FRAMES_UI: 6,
-    UNSTABLE_GRACE_FRAMES: 0,
-    /** softHold al perder instantáneo — solo si la firma RGB aún es válida */
-    SOFT_HOLD_COVERAGE: 0.11,
-    SOFT_HOLD_DOMINANCE_DELTA: 6,
-    SOFT_HOLD_FINGER_SCORE: 0.14,
-    SOFT_HOLD_RG: 1.04,
   },
 
   /**
@@ -838,7 +812,6 @@ export const VITAL_THRESHOLDS = {
      * El primer aviso no espera asentamiento: si el dedo está mal apoyado hay
      * que decirlo ya. La repetición sí mantiene cadencia para no saturar.
      */
-    GUIDANCE_MIN_CONFIDENCE: 0.30,
     /**
      * El PRIMER aviso de cada estado es inmediato. Solo la repetición lleva
      * cadencia, y debe ser lo bastante rápida para que el usuario esté corrigiendo
@@ -894,7 +867,6 @@ export const VITAL_THRESHOLDS = {
     HR_PUSH_THROTTLE_MS: 80,
     VITALS_PUSH_THROTTLE_MS: 300,
     RR_PUSH_THROTTLE_MS: 250,
-    SIGNAL_PUSH_THROTTLE_MS: 16,
     DIAG_PUSH_THROTTLE_MS: 200,
     /** Duración del marcador de latido en UI (ms) */
     BEAT_MARKER_MS: 300,
@@ -906,8 +878,6 @@ export const VITAL_THRESHOLDS = {
     /** Escala y piso del PI mínimo aplicados en evaluateMeasurementReadiness */
     PI_MIN_READINESS_SCALE: 0.18,
     PI_MIN_READINESS_FLOOR: 0.04,
-    /** Confianza mínima de fusión dual-stream para usar su BPM de consenso (0–100) */
-    FUSION_CONSENSUS_MIN_CONF: 60,
     /** Confianza mínima del ensemble para alimentar arritmia desde el router */
     ARRHYTHMIA_MIN_CONF: 0.15,
   },

@@ -6,12 +6,9 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 
 const OPTICAL = VITAL_THRESHOLDS.OPTICAL;
 export interface CameraRuntimeHints {
-  /** Captura web sin garantía fotométrica: mantiene la tolerancia de contacto. */
-  constrained: boolean;
   torchReliable: boolean;
   minPiScale: number;
   ensembleConfScale: number;
-  liveFingerMissGrace: number;
   fingerConfirmFrames: number;
   instantLostToUnstable: number;
   instantLostToNoContact: number;
@@ -26,11 +23,10 @@ export interface CameraRuntimeHints {
 
 const TOLERANT_DEFAULT: Omit<
   CameraRuntimeHints,
-  'torchReliable' | 'constrained' | 'illuminantCctK'
+  'torchReliable' | 'illuminantCctK'
 > = {
   minPiScale: 0.1,
   ensembleConfScale: 0.5,
-  liveFingerMissGrace: 32,
   fingerConfirmFrames: 3,
   instantLostToUnstable: 22,
   instantLostToNoContact: 48,
@@ -60,20 +56,16 @@ export function inferCameraRuntimeHints(
       ? rawCct
       : null;
 
-  const constrained = true;
-
   let profile = { ...TOLERANT_DEFAULT };
   if ((Number.isFinite(fps) && fps > 0 && fps < 18) || (Number.isFinite(jitter) && jitter > 55)) {
     profile = {
       ...profile,
-      liveFingerMissGrace: 40,
       instantLostToNoContact: 60,
       bufferResetAfterNoContact: 70,
     };
   }
 
   return {
-    constrained,
     torchReliable,
     illuminantCctK,
     ...profile,

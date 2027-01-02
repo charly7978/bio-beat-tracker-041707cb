@@ -14,7 +14,6 @@ describe('cameraDeviceProfile', () => {
   it.each([{ fpsEffective: 16 }, { timestampJitterMs: 60 }])('adapta el contacto a la captura observada: %o', observation => {
     const normal = inferCameraRuntimeHints({ fpsEffective: 30, timestampJitterMs: 3 });
     const slow = inferCameraRuntimeHints(observation);
-    expect(slow.liveFingerMissGrace).toBeGreaterThan(normal.liveFingerMissGrace);
     expect(slow.instantLostToNoContact).toBeGreaterThan(normal.instantLostToNoContact);
   });
 

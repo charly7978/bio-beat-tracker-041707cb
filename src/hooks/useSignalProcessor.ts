@@ -77,6 +77,33 @@ export const useSignalProcessor = () => {
   const lastFrameSentAtRef = useRef(0);
   const lastFrameAckAtRef = useRef(0);
 
+  // Único punto de envío de cuadros al Worker: transfiere el buffer de píxeles sin copiar.
+  const postFrame = useCallback((frame: PendingPpgFrame) => {
+    const worker = workerRef.current;
+    if (
+      !worker ||
+      initializationState.current !== 'READY' ||
+      !isProcessingRef.current
+    ) return;
+
+    frameInFlightRef.current = true;
+    lastFrameSentAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    try {
+      const buffer = frame.imageData.data.buffer;
+      worker.postMessage({
+        type: 'processFrame',
+        data: {
+          imageData: frame.imageData,
+          timestamp: frame.timestamp,
+          captureState: frame.captureState,
+        }
+      }, [buffer]);
+    } catch (error) {
+      frameInFlightRef.current = false;
+      log.error('Could not transfer PPG frame to Worker:', error);
+    }
+  }, []);
+
   // El Worker DSP (~253 kB de bundle) se crea bajo demanda en el primer
   // startProcessing: antes se instanciaba en el mount aunque la cámara
   // estuviera apagada, robando CPU/memoria durante todo el arranque de la app.
@@ -121,32 +148,6 @@ export const useSignalProcessor = () => {
         }, delayMs);
       };
       recoverWorkerRef.current = scheduleWorkerRecovery;
-
-      const postFrame = (frame: PendingPpgFrame) => {
-        const worker = workerRef.current;
-        if (
-          !worker ||
-          initializationState.current !== 'READY' ||
-          !isProcessingRef.current
-        ) return;
-
-        frameInFlightRef.current = true;
-        lastFrameSentAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        try {
-          const buffer = frame.imageData.data.buffer;
-          worker.postMessage({
-            type: 'processFrame',
-            data: {
-              imageData: frame.imageData,
-              timestamp: frame.timestamp,
-              captureState: frame.captureState,
-            }
-          }, [buffer]);
-        } catch (error) {
-          frameInFlightRef.current = false;
-          log.error('Could not transfer PPG frame to Worker:', error);
-        }
-      };
 
       const releaseFrameAndFlushLatest = () => {
         frameInFlightRef.current = false;
@@ -276,7 +277,7 @@ export const useSignalProcessor = () => {
         }, 250);
       }
     }
-  }, []);
+  }, [postFrame]);
 
   // Al desmontar el hook, liberar el Worker si existe.
   useEffect(() => () => {
@@ -432,24 +433,8 @@ export const useSignalProcessor = () => {
       return;
     }
 
-    frameInFlightRef.current = true;
-    lastFrameSentAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    try {
-      // Transferir el ArrayBuffer de píxeles sin copiar.
-      const buffer = imageData.data.buffer;
-      workerRef.current.postMessage({
-        type: 'processFrame',
-        data: {
-          imageData,
-          timestamp: frameTimestampMs,
-        captureState,
-        }
-      }, [buffer]);
-    } catch (error) {
-      frameInFlightRef.current = false;
-      log.error('Could not transfer PPG frame to Worker:', error);
-    }
-  }, []);
+    postFrame({ imageData, timestamp: frameTimestampMs, captureState });
+  }, [postFrame]);
 
   const getRGBStats = useCallback(() => {
     return rgbStatsRef.current;
