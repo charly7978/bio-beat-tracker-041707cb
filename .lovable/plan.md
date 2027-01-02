@@ -24,7 +24,7 @@ Se elimina únicamente lo que cumple una de tres condiciones comprobadas: no se 
 10. El limitador de pendiente está escrito tres veces idéntico; el paquete de métricas de calidad se arma dos veces; el envío de cuadros al hilo está duplicado.
 11. La calibración de negro inicial vive como estado global compartido y casi nunca se activa.
 12. Configuración: 35 umbrales sin uso en el archivo de umbrales y 19 en el de procesamiento (incluido todo el bloque del copiloto, cuyo código ya no existe). Hay umbrales sueltos dentro del procesador y del perfil de cámara, fuera de la fuente única.
-13. Textos con acentos corruptos en 67 líneas de dos archivos.
+13. Textos con acentos corruptos en 67 líneas (`PPGSignalProcessor.ts` y `signal.d.ts`).
 14. Un validador de ventana de medición que nunca se instancia; funciones exportadas sin uso en utilidades de señal; 14 copias locales de la misma función de acotado.
 15. La estimación de respiración por acelerómetro vive dentro del procesador de señal y reserva memoria en cada muestra.
 16. La lectura de píxeles se hace en el hilo de la pantalla, a 320x240.
@@ -35,10 +35,10 @@ Se elimina únicamente lo que cumple una de tres condiciones comprobadas: no se 
 Correr la verificación completa y guardar, para cada grabación real, el porcentaje de contacto estable, cortes, calidad media y tiempo por cuadro.
 
 ### Paso 1. Retirar BioMind
-Quitar el asistente, el director, el cliente nativo y sus pruebas; el complemento Android, su registro, la biblioteca nativa y los permisos que solo usaba; el script y el documento del laboratorio BioMind; las menciones en el monitor. El razonador de adquisición regional (determinista, no es el modelo) y su panel de laboratorio se conservan, renombrando la variante para que no diga BioMind. Actualizar la memoria de arquitectura de IA.
+Quitar el asistente, el director, el cliente nativo y sus pruebas; el complemento Android, su registro, la biblioteca nativa y los permisos que solo usaba; el script y el documento del laboratorio BioMind; las menciones en el monitor. El razonador de adquisición regional (determinista, no es el modelo) y su panel de laboratorio se conservan, renombrando la variante para que no diga BioMind.
 
 ### Paso 2. Retirar la cámara frontal
-Quitar el canal facial, sus ajustes en la pantalla de Ajustes, la lectura "CARA" del monitor, el dato facial en el dibujado, sus pruebas y sus umbrales. Actualizar los documentos que lo citan.
+Quitar el canal facial, sus ajustes en la pantalla de Ajustes, la lectura "CARA" del monitor, el dato facial en el dibujado, sus pruebas y sus umbrales.
 
 ### Paso 3. Entrada de señal (Fase 0), línea por línea
 Archivos: vista de cámara, bucle de cuadros, reloj y cadencia de cuadros, selección de lente, registro de ajustes, recuperación de exposición, co-ubicación lente-flash, perfil de cámara, puente con el hilo y el hilo mismo.
@@ -86,4 +86,3 @@ Repetir la búsqueda automática de código sin uso y de reservas de memoria por
 - `PPGSignalProcessor.processFrame` (líneas 469-1130): `grayBuffer` a cuadro completo, `computeHistogramStats` con `new Uint32Array(256)`, tres bloques de limitador, `metrics` y `sqm` duplicados, `cachedRelativePower = cachedPeriodicity`, `snr: pulseSource.strength`, `frameCount < 28`, mensajes con `toFixed` por cuadro, `motionReferences` como arreglo nuevo.
 - Contadores sin lectura: `consecutiveNoContactFrames`, `fingerLostCount`; `stateSinceMs` en `cardiacModeLockIn.ts`.
 - Sin uso: `MEASUREMENT_COPILOT`, `DSP_CONSTANTS.SOURCE_BUFFER_SIZE`, claves `FINGER.*` reemplazadas por el perfil, `PIXEL_ROI.OD_EMA_ALPHA`, `CARDIAC_MODE.ENTER_MS`; `robustPercentile`, `derivativeCentral`, `movingWindowIntegration`, `bpmFromAutocorr` en `dsp.ts`; clase `MeasurementWindowValidator`.
-- Acentos corruptos: `PPGSignalProcessor.ts` (58 líneas), `signal.d.ts` (9).
