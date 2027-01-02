@@ -17,6 +17,7 @@ const EXTS = ['.ts', '.tsx', '.js', '.jsx'];
 const RESOLVE_EXTS = ['.ts', '.tsx', '.d.ts', '.js', '.jsx'];
 const ENTRYPOINTS = new Set([
   'src/main.tsx',
+  'src/index.ts',
   'src/App.tsx',
   'src/vite-env.d.ts',
   'src/integrations/supabase/client.ts',
