@@ -32,6 +32,7 @@ import {
 import { usePpg3dSettings } from '@/store/ppg3dSettings';
 import { FingerSilhouetteTracker } from '@/lib/ui/fingerSilhouetteTracker';
 import { deriveWellPlacementStatus, type WellPlacementStatus } from '@/lib/ui/fingerPlacementOverlay';
+import { PlacementGuide } from '@/lib/ui/placementGuide';
 import { PreviewStage, PulseFeedbackTracker, createPulseFeedbackFrame } from '@/lib/ui/previewFeedback';
 import { realSignalStrength } from '@/lib/ui/waveHonesty';
 import { PulseIndicator } from './PulseIndicator';
@@ -165,6 +166,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const previewAnimAtRef = useRef<number | null>(null);
   const previewSignalRef = useRef({ readyAt: -Infinity, beatAt: -Infinity });
   const previewStageRef = useRef<PreviewStage | null>(null);
+  const placementGuideRef = useRef<PlacementGuide | null>(null);
   const pulseFeedbackRef = useRef<PulseFeedbackTracker | null>(null);
   const pulseFrameRef = useRef(createPulseFeedbackFrame());
   const previewPlacementRef = useRef<LivePreviewPlacement | null>(null);
@@ -757,6 +759,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
         previewSignalRef.current.beatAt = -Infinity;
         pulseFeedbackRef.current?.reset();
         previewStageRef.current?.reset();
+        placementGuideRef.current?.reset();
       }
       // Recoge el borde durante la aproximación. Al sellarse la lente, el borde
       // puede desaparecer del encuadre y el tracker conserva el último perfil
@@ -766,7 +769,11 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       const preview = previewSignalRef.current;
       const ready = p.isMonitoring && hasVideo && liveDiagnostics?.opticalSignalVerified === true
         && rafTimestamp - preview.readyAt < 500;
-      if (!ready && renderState.props.diagnostics?.opticalSignalVerified) {
+      // "Capturando" exige además un latido MEDIDO reciente: calidad sin
+      // latidos no es captura.
+      const capturing = ready
+        && rafTimestamp - preview.beatAt <= VITAL_THRESHOLDS.PLACEMENT.GUIDE.BEAT_FRESH_MS;
+      if (!capturing && renderState.props.diagnostics?.opticalSignalVerified) {
         renderState.props.diagnostics = { ...renderState.props.diagnostics, opticalSignalVerified: false };
       }
 
@@ -786,7 +793,19 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
             placementCorrection: { u: 0.5 - fingerAnchor.u, v: 0.5 - fingerAnchor.v },
           }
         : renderState.props.diagnostics;
-      renderState.props.diagnostics = guideDiagnostics;
+      const guideEvidence = guideDiagnostics?.placementEvidence;
+      const guide = placementGuideRef.current ??= new PlacementGuide();
+      if (!p.isMonitoring || !hasVideo) guide.reset();
+      const placementGuide = guide.update({
+        hasFinger: hasContact,
+        seal: guideEvidence?.seal ?? 0,
+        verified: capturing,
+        pressure: guideEvidence?.pressure ?? 'NONE',
+        stillness: guideEvidence?.motion ?? 1,
+      }, rafTimestamp);
+      renderState.props.diagnostics = guideDiagnostics || p.isMonitoring
+        ? { ...guideDiagnostics, placementGuide }
+        : guideDiagnostics;
 
       // Destello y onda salen del mismo seguidor de ritmo; sin señal verificada no hay ninguno.
       const pulse = (pulseFeedbackRef.current ??= new PulseFeedbackTracker())
@@ -840,6 +859,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
                 v: renderState.props.diagnostics.placementEvidence.offset.y,
               }
             : undefined),
+        guide: placementGuide,
         isMonitoring: p.isMonitoring,
         hasVideo,
       });
@@ -861,7 +881,8 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
       };
       const wellScene = buildPreviewWellScene(renderState, video, wellAnim);
       const { phase, instruction, detail } = wellScene.view;
-      if (phase !== previewStatusRef.current?.phase || detail !== previewStatusRef.current?.detail) {
+      if (phase !== previewStatusRef.current?.phase || detail !== previewStatusRef.current?.detail
+        || instruction !== previewStatusRef.current?.instruction) {
         const status = { phase, instruction, detail };
         previewStatusRef.current = status;
         setPreviewStatus(status);
@@ -972,6 +993,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
     previewSignalRef.current.readyAt = previewSignalRef.current.beatAt = -Infinity;
     pulseFeedbackRef.current?.reset();
     previewStageRef.current?.reset();
+    placementGuideRef.current?.reset();
     previewPlacementRef.current = null;
     previewStatusRef.current = undefined;
     setPreviewStatus(undefined);
@@ -997,7 +1019,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
 
   const stage = isMonitoring ? diagnostics?.acquisitionStage : undefined;
   const ready = isMonitoring && previewStatus?.phase === 'LOCKED';
-  const needsAdjustment = isMonitoring && previewStatus?.phase === 'ALIGN';
+  const needsAdjustment = isMonitoring && (previewStatus?.phase === 'ALIGN' || previewStatus?.phase === 'CUE');
   const sessionLabel = viewport.inspecting ? 'Inspección' : !isMonitoring
     ? preserveResults ? 'Registro guardado' : 'Cámara en espera'
     : previewStatus && previewStatus.phase !== 'INACTIVE' ? previewStatus.instruction : 'Esperando cámara…';
@@ -1007,7 +1029,7 @@ const PPGSignalMeter = React.forwardRef<PPGSignalMeterHandle, PPGSignalMeterProp
   const feedback = layoutUi.feedback;
   const { morphology } = splitMorphologyPlot(layoutUi.plot, hybrid && hasSamples, layoutUi.contentBottom);
   const progress = diagnostics?.acquisitionProgress;
-  const showProgress = isMonitoring && previewStatus?.phase === 'SETTLING' && stage === 'STABILIZING'
+  const showProgress = isMonitoring && previewStatus?.phase === 'HOLD' && stage === 'STABILIZING'
     && typeof progress === 'number' && Number.isFinite(progress) && progress > 0;
   const acquisitionPercent = Math.round(Math.max(0, Math.min(1, progress ?? 0)) * 100);
 

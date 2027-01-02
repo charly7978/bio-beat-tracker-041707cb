@@ -162,8 +162,8 @@ describe('contrato de pintado de la guía', () => {
   it('la instrucción principal es la primera línea y el detalle la segunda', () => {
     const { ctx } = paint({});
     const texts = textCalls(ctx);
-    expect(texts[0].text).toBe('Buscando señal…');
-    expect(texts[1].text).toBe('Dejá el dedo donde está.');
+    expect(texts[0].text).toBe('Dedo en posición');
+    expect(texts[1].text).toBe('Dejalo quieto');
   });
 
   it('SEARCH: sin fantasma (no hay tejido) y con instrucción de colocación', () => {
@@ -255,7 +255,7 @@ describe('contrato de pintado de la guía', () => {
       }),
     }, 560);
     expect(ctx.calls.some((c) => c.op === 'S' && c.dash?.length === 2)).toBe(false);
-    expect(textCalls(ctx).map((t) => t.text)).toEqual(['Buscando señal…', 'Dejá el dedo donde está.']);
+    expect(textCalls(ctx).map((t) => t.text)).toEqual(['Dedo en posición', 'Dejalo quieto']);
   });
 
   it('el texto vive dentro de la banda del zócalo, no por encima de la ventana', () => {

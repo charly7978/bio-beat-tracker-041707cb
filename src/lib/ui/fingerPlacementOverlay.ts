@@ -2,6 +2,7 @@
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import type { FingerPlacementEvidence } from '@/lib/finger/fingerPlacementEvidence';
 import type { FloorPreviewGeometry, ProjPoint } from './ppg3dProjection';
+import { entryPlacementDecision, type PlacementCue, type PlacementGuideDecision } from './placementGuide';
 
 const OV = VITAL_THRESHOLDS.PLACEMENT.OVERLAY;
 const { COVER_MIN, COVER_GOOD } = VITAL_THRESHOLDS.PRESSURE;
@@ -60,7 +61,7 @@ export type WellReadiness =
   | 'READY';
 
 /** Fase de la guía: lo que la app sabe y lo que le dice al usuario. */
-export type WellPhase = 'INACTIVE' | 'OPENING' | 'SEARCH' | 'ALIGN' | 'SETTLING' | 'LOCKED';
+export type WellPhase = 'INACTIVE' | 'OPENING' | 'SEARCH' | 'ALIGN' | 'HOLD' | 'CUE' | 'LOCKED';
 
 export interface WellPlacementInput {
   evidence?: FingerPlacementEvidence;
@@ -68,6 +69,8 @@ export interface WellPlacementInput {
   opticalSignalVerified?: boolean;
   /** Desplazamiento calibrado en coordenadas normalizadas del cuadro. */
   placementCorrection?: { u: number; v: number };
+  /** Acuerdo de colocación vigente; sin él se usa la decisión sin memoria. */
+  guide?: PlacementGuideDecision;
   isMonitoring?: boolean;
   hasVideo: boolean;
 }
@@ -150,6 +153,13 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+const CUE_COPY: Record<Exclude<PlacementCue, 'COVER'>, { instruction: string; detail: string }> = {
+  SOFTER: { instruction: 'Apoyá más suave', detail: 'Sin apretar' },
+  FIRMER: { instruction: 'Apoyá un poco más firme', detail: '' },
+  REST_HAND: { instruction: 'Apoyá la mano en la mesa', detail: 'Teléfono quieto' },
+  RESEAT: { instruction: 'Levantá el dedo y volvé a apoyarlo', detail: '' },
+};
+
 /** Traduce el desplazamiento calibrado a una indicación legible. */
 function formatDirectionHint(u: number, v: number): string | undefined {
   if (!Number.isFinite(u) || !Number.isFinite(v) || Math.abs(u) > 1 || Math.abs(v) > 1) return;
@@ -171,22 +181,35 @@ export function deriveWellPlacementStatus(input: WellPlacementInput): WellPlacem
   }
 
   const { evidence, placementCorrection } = input;
-  if (!evidence || (evidence.placement === 'NO_FINGER' && evidence.seal < COVER_MIN)) {
+  const hasFinger = !!evidence && !(evidence.placement === 'NO_FINGER' && evidence.seal < COVER_MIN);
+  const guide = input.guide ?? entryPlacementDecision({
+    hasFinger,
+    seal: evidence?.seal ?? 0,
+    verified: false,
+    pressure: evidence?.pressure ?? 'NONE',
+    stillness: evidence?.motion ?? 1,
+  });
+  // Sin dedo y sin acuerdo vigente (un microcorte lo conserva): invitación inicial.
+  if (!hasFinger && guide.stage !== 'ACCEPTED') {
     return { phase: 'SEARCH', instruction: 'Apoyá el dedo', detail: 'Sentate · Manos limpias' };
   }
 
-  const directionHint = placementCorrection
-    && formatDirectionHint(placementCorrection.u, placementCorrection.v);
-  if (directionHint) {
+  // La dirección sólo se dibuja mientras la lente está realmente descubierta:
+  // al entrar, o como causa probable tras un silencio largo.
+  if (guide.stage === 'ENTRY' || guide.cue === 'COVER') {
+    const directionHint = placementCorrection
+      && formatDirectionHint(placementCorrection.u, placementCorrection.v);
     return {
       phase: 'ALIGN',
-      instruction: 'Mové apenas el dedo',
-      detail: `Hacia ${directionHint}.`,
+      instruction: 'Cubrí toda la cámara',
+      detail: directionHint ? `Llevá el dedo hacia ${directionHint}.` : '',
       directionHint,
     };
   }
+  if (guide.cue) return { phase: 'CUE', ...CUE_COPY[guide.cue] };
 
-  return { phase: 'SETTLING', instruction: 'Buscando señal…', detail: 'Dejá el dedo donde está.' };
+  // Colocación aceptada: la guía no pide nada más; el resto lo resuelve la app.
+  return { phase: 'HOLD', instruction: 'Dedo en posición', detail: 'Dejalo quieto' };
 }
 
 /** Traduce el estado del router y la evidencia óptica a la vista del cristal. */
@@ -225,7 +248,7 @@ export function deriveWellGuide(input: WellGuideInput): WellGuideView {
     correction,
     offset: Math.hypot(center.u - rawU, center.v - rawV),
     severity: clamp01(Math.hypot(correction.u, correction.v) / OV.MAX_OFFSET),
-    ghostVisible: status.phase === 'ALIGN',
+    ghostVisible: status.phase === 'ALIGN' && status.directionHint !== undefined,
     ghostScale: 0.58 + 0.42 * coverage,
     ghostAlpha: OV.GHOST_ALPHA * (0.65 + 0.35 * pulsatility),
     targetAlpha: OV.TARGET_ALPHA,
@@ -638,7 +661,7 @@ function drawOpticalTargetRing(
 
   // Arco de estabilización: cuando el dedo está bien apoyado y convergiendo,
   // muestra en tiempo real el avance hasta el bloqueo de señal.
-  if (view.phase === 'SETTLING' && !view.wrongLensDark && view.stabilizationProgress > 0.02) {
+  if (view.phase === 'HOLD' && !view.wrongLensDark && view.stabilizationProgress > 0.02) {
     const progSweep = Math.PI * 2 * clamp01(view.stabilizationProgress);
     ctx.beginPath();
     strokeWellEllipse(

@@ -1580,6 +1580,7 @@ export function buildPreviewWellScene(
     evidence,
     opticalSignalVerified: p.diagnostics?.opticalSignalVerified,
     placementCorrection,
+    guide: p.diagnostics?.placementGuide,
     // La ROI es adaptativa: sigue al tejido encontrado y por eso NO puede ser
     // la diana que el usuario debe alcanzar. La referencia de colocación es el
     // centro fijo del plano óptico; la ROI se conserva sólo como evidencia de

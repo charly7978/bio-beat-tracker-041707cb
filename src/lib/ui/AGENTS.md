@@ -4,3 +4,4 @@
 - `computeMonitorLayout` es la única fuente de zonas: cada control DOM y cada panel de canvas ocupa su propio rect (`toolbar`, `viewControls`, `plot`…) y nunca flota sobre la onda; `monitorLayout.test.ts` falla ante cualquier solape.
 - El panel de latidos superpuestos (`beatEnsemble.ts`) dibuja solo ciclos medidos entre RR confirmados; nunca un latido promedio ni una plantilla, porque ocultaría cambios reales de forma.
 - El toque háptico de botones sale de un único listener en `Index.tsx` → `triggerTapHaptic`.
+- `placementGuide.ts` es el único dueño de cuándo la guía habla: tras aceptar la colocación no hay correcciones de posición, y toda indicación nueva pasa por su silencio mínimo y su permanencia; agregar avisos por fuera vuelve a cargar al usuario.

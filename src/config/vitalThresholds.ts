@@ -106,6 +106,29 @@ export const VITAL_THRESHOLDS = {
     STILL_MIN: 0.55,
 
     /**
+     * Acuerdo de colocación (`placementGuide.ts`): cuándo la guía da el dedo
+     * por colocado y cuándo vuelve a pedir algo. Todo en tiempo, no en cuadros.
+     */
+    GUIDE: {
+      /** Lente sellada durante este tiempo = colocación aceptada. */
+      ACCEPT_MS: 300,
+      /** Dedo apoyado este tiempo sin sellar: se acepta igual y trabaja la app. */
+      ENTRY_MAX_MS: 4000,
+      /** Ausencia de tejido que deshace el acuerdo (un microcorte no). */
+      RELEASE_MS: 900,
+      /** Tiempo sin señal verificada antes de dar UNA indicación. */
+      CUE_AFTER_MS: 6000,
+      /** Permanencia mínima de una indicación antes de cambiarla. */
+      CUE_HOLD_MS: 4000,
+      /** Sin señal ni causa identificada: se pide volver a apoyar. */
+      RESEAT_AFTER_MS: 14000,
+      /** Sellado por debajo del cual la causa probable es lente descubierta. */
+      COVER_CUE_SEAL: 0.26,
+      /** "Capturando" exige un latido medido dentro de este plazo (1,25 × RR máximo). */
+      BEAT_FRESH_MS: 2750,
+    },
+
+    /**
      * Capa de guía dentro de la ventana (huella de registro). Es PRESENTACIÓN:
      * no altera ninguna medida, sólo traduce la evidencia a un dibujo.
      */

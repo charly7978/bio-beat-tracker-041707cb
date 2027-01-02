@@ -376,6 +376,8 @@ export interface PpgRenderProps {
     placementEvidence?: import('../finger/fingerPlacementEvidence').FingerPlacementEvidence;
     opticalSignalVerified?: boolean;
     placementCorrection?: { u: number; v: number };
+    /** Acuerdo de colocación del cuadro en curso (`placementGuide.ts`). */
+    placementGuide?: import('./placementGuide').PlacementGuideDecision;
     hasPulsatility?: boolean;
     acquisitionStage?: 'SEARCHING' | 'STABILIZING' | 'READY';
     acquisitionProgress?: number;

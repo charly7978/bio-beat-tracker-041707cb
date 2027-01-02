@@ -102,9 +102,9 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
 
   it('un dedo centrado con readiness READY no confirma pulso por sí solo', () => {
     const v = view();
-    expect(v.phase).toBe('SETTLING');
-    expect(v.instruction).toBe('Buscando señal…');
-    expect(v.detail).toBe('Dejá el dedo donde está.');
+    expect(v.phase).toBe('HOLD');
+    expect(v.instruction).toBe('Dedo en posición');
+    expect(v.detail).toBe('Dejalo quieto');
     expect(v.ghostVisible).toBe(false);
   });
 
@@ -129,7 +129,7 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
 
   it('retira la confirmación cuando el router deja de verificar la señal', () => {
     const v = view({ opticalSignalVerified: false, beatPulse: 1 });
-    expect(v.phase).toBe('SETTLING');
+    expect(v.phase).toBe('HOLD');
     expect(v.lock).toBe(0);
   });
 
@@ -144,7 +144,7 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
           guidance: { ...evidence().guidance, action },
         }),
       });
-      expect(v.phase).toBe('SETTLING');
+      expect(v.phase).toBe('HOLD');
       expect(v.ghostVisible).toBe(false);
       expect(v.directionHint).toBeUndefined();
       expect(v.correction).toEqual({ u: 0, v: 0 });
@@ -153,19 +153,58 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
 
   it('la corrección calibrada puede apuntar en dirección contraria al centro', () => {
     const v = view({
-      evidence: evidence({ placement: 'EDGE', centroid: { x: 0.75, y: 0.4 } }),
+      evidence: evidence({ placement: 'EDGE', seal: 0.2, centroid: { x: 0.75, y: 0.4 } }),
       placementCorrection: { u: 0.15, v: -0.12 },
     });
     expect(v.phase).toBe('ALIGN');
+    expect(v.instruction).toBe('Cubrí toda la cámara');
     expect(v.ghostVisible).toBe(true);
     expect(v.ghost).toEqual({ u: 0.75, v: 0.4 });
     expect(v.correction).toEqual({ u: 0.15, v: -0.12 });
-    expect(v.detail).toBe('Hacia arriba y a la derecha.');
+    expect(v.detail).toBe('Llevá el dedo hacia arriba y a la derecha.');
+  });
+
+  it('un dedo corrido que ya sella la lente no recibe ninguna corrección', () => {
+    const v = view({
+      evidence: evidence({ placement: 'EDGE', centroid: { x: 0.75, y: 0.4 } }),
+      placementCorrection: { u: 0.15, v: -0.12 },
+    });
+    expect(v.phase).toBe('HOLD');
+    expect(v.ghostVisible).toBe(false);
+    expect(v.directionHint).toBeUndefined();
+  });
+
+  it('con la colocación aceptada, un dedo corrido sin sellar tampoco se corrige', () => {
+    const v = view({
+      guide: { stage: 'ACCEPTED' },
+      evidence: evidence({ placement: 'EDGE', seal: 0.2, centroid: { x: 0.75, y: 0.4 } }),
+      placementCorrection: { u: 0.15, v: -0.12 },
+    });
+    expect(v.phase).toBe('HOLD');
+    expect(v.correction).toEqual({ u: 0, v: 0 });
+  });
+
+  it.each([
+    ['SOFTER', 'Apoyá más suave'],
+    ['FIRMER', 'Apoyá un poco más firme'],
+    ['REST_HAND', 'Apoyá la mano en la mesa'],
+    ['RESEAT', 'Levantá el dedo y volvé a apoyarlo'],
+  ] as const)('la indicación %s se muestra como una sola frase', (cue, instruction) => {
+    const v = view({ guide: { stage: 'ACCEPTED', cue } });
+    expect(v.phase).toBe('CUE');
+    expect(v.instruction).toBe(instruction);
+    expect(v.ghostVisible).toBe(false);
+  });
+
+  it('la señal verificada manda sobre cualquier indicación pendiente', () => {
+    const v = view({ guide: { stage: 'ACCEPTED', cue: 'SOFTER' }, opticalSignalVerified: true });
+    expect(v.phase).toBe('LOCKED');
+    expect(v.instruction).toBe('Capturando');
   });
 
   it.each([{ u: Number.NaN, v: 0 }, { u: 1.1, v: 0.3 }, { u: 0.01, v: -0.01 }])(
     'suprime una corrección inválida o imperceptible',
-    placementCorrection => expect(view({ placementCorrection }).phase).toBe('SETTLING'),
+    placementCorrection => expect(view({ placementCorrection }).phase).toBe('HOLD'),
   );
 
   it('la mira de exploración sigue el centro de la región óptica observada', () => {
@@ -177,7 +216,7 @@ describe('deriveWellGuide — colocación asistida por la señal observada', () 
   it('la búsqueda puede mostrar el progreso medido sin añadir texto', () => {
     const v = view({ acquisitionProgress: 0.65 });
     expect(v.stabilizationProgress).toBe(0.65);
-    expect(v.instruction).toBe('Buscando señal…');
+    expect(v.instruction).toBe('Dedo en posición');
   });
 
   it('con movimiento reducido el barrido se congela', () => {

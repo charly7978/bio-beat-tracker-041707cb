@@ -478,7 +478,7 @@ describe('visor de captura frontal', () => {
         // referencia válida para mover la diana del usuario.
         roi: { x: 720, y: 180, width: 180, height: 180 },
         placementEvidence: {
-          pressure: 'IDEAL', pressureScore: 0.5, seal: 0.7, alignment: 0.4,
+          pressure: 'IDEAL', pressureScore: 0.5, seal: 0.2, alignment: 0.4,
           placement: 'EDGE', readiness: 'ALIGNING', pulsatility: 0.5,
           centroid: { x: 0.72, y: 0.18 }, offset: { x: -0.22, y: 0.32 },
           guidance: { action: 'REPOSITION' }, etiology: { cause: 'MISALIGNED' },
