@@ -23,6 +23,12 @@ Versión 3: agrega cut_cause (índice en header["enums"]["cutCause"], 0 = sin
 corte o sin dato): causa del último corte de señal. El cuadro donde
 segment_breaks aumenta lleva la causa de ese corte. Desde esta versión la
 cámara se fija para el dedo antes de buscar el pulso (ver exposure_locked).
+
+Versión 4: agrega el brillo medio por zona de la imagen, zone_r0..zone_r8 y
+zone_g0..zone_g8 (rejilla 3 x 3, fila por fila; 0 = zona sin dato en ese
+cuadro), y un bloque de sensores de movimiento a su ritmo propio en
+header["imuData"]: t_ms (misma base que la columna t_ms de los cuadros),
+ax/ay/az (aceleración con gravedad, m/s²) y gx/gy/gz (giro, grados/s).
 """
 import gzip
 import json
@@ -44,6 +50,11 @@ def load_recording(path):
     rows = header["rows"]
     data = np.frombuffer(raw, dtype="<f4", offset=8 + header_len, count=rows * len(header["columns"]))
     table = data.reshape(len(header["columns"]), rows)
+    imu = header.get("imu") or {}
+    imu_rows, imu_cols = imu.get("rows", 0), imu.get("columns", [])
+    imu_table = np.frombuffer(raw, dtype="<f4", offset=8 + header_len + data.nbytes,
+                              count=imu_rows * len(imu_cols)).reshape(len(imu_cols), imu_rows)
+    header["imuData"] = {name: imu_table[i] for i, name in enumerate(imu_cols)}
     return header, {name: table[i] for i, name in enumerate(header["columns"])}
 
 

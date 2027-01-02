@@ -207,3 +207,80 @@ describe('PPGSignalSplitter', () => {
     });
   });
 });
+
+// Reglas medidas sobre el divisor (enero 2027). Las señales son tonos de prueba
+// con amplitud conocida: lo que se comprueba es la respuesta de cada canal.
+describe('PPGSignalSplitter — cada canal entrega lo que su signo vital necesita', () => {
+  const tone = (level: number, amp: number, hz: number, i: number, fs: number) =>
+    level + amp * Math.sin((2 * Math.PI * hz * i) / fs);
+  const halfRange = (values: number[]) => {
+    const tail = values.slice(Math.floor(values.length * 0.6));
+    return (Math.max(...tail) - Math.min(...tail)) / 2;
+  };
+
+  it('morfología: a cualquier cadencia real de cámara (13–30 cuadros/s) la salida es del tamaño del pulso', () => {
+    for (const fs of [13, 15, 18, 20, 22, 24, 26, 30]) {
+      const splitter = new PPGSignalSplitter(30);
+      splitter.setSampleRate(fs);
+      const out: number[] = [];
+      for (let i = 0; i < fs * 40; i++) out.push(splitter.process(tone(150, 2, 1.2, i, fs), 90, 30, 72).morphology);
+      const amplitude = halfRange(out);
+      expect(amplitude, `fs=${fs}`).toBeGreaterThan(1);
+      expect(amplitude, `fs=${fs}`).toBeLessThan(4);
+    }
+  });
+
+  it('respiración: deja pasar 6–24 respiraciones por minuto y rechaza el latido', () => {
+    const gain = (hz: number) => {
+      const splitter = new PPGSignalSplitter(30);
+      const out: number[] = [];
+      for (let i = 0; i < 30 * 90; i++) out.push(splitter.process(tone(150, 2, hz, i, 30), 90, 30, 0).respiration);
+      return halfRange(out) / 2;
+    };
+    expect(gain(0.1)).toBeGreaterThan(0.6);
+    expect(gain(0.2)).toBeGreaterThan(0.85);
+    expect(gain(0.4)).toBeGreaterThan(0.85);
+    expect(gain(1.2)).toBeLessThan(0.1);
+  });
+
+  it('tras un reinicio ningún canal pulsátil arranca con un escalón: la salida nunca supera el tamaño del pulso', () => {
+    const splitter = new PPGSignalSplitter(30);
+    for (let i = 0; i < 300; i++) splitter.process(tone(165, 1.5, 1.2, i, 30), tone(40, 0.5, 1.2, i, 30), 5, 72);
+    splitter.reset();
+    let peakHr = 0, peakAc = 0, peakArr = 0;
+    for (let i = 0; i < 300; i++) {
+      const out = splitter.process(tone(165, 1.5, 1.2, i, 30), tone(40, 0.5, 1.2, i, 30), 5, 72);
+      peakHr = Math.max(peakHr, Math.abs(out.filteredHR));
+      peakAc = Math.max(peakAc, Math.abs(out.spo2.acRed));
+      peakArr = Math.max(peakArr, Math.abs(out.arrhythmia));
+    }
+    // Sin cebado estos picos eran de 66 a 100 cuentas contra un pulso de 1,5.
+    expect(peakHr).toBeLessThan(3);
+    expect(peakAc).toBeLessThan(3);
+    expect(peakArr).toBeLessThan(3);
+  });
+
+  it('el nivel de continua sigue un cambio en el mismo tiempo a 15 y a 30 cuadros por segundo', () => {
+    const seconds = (fs: number) => {
+      const splitter = new PPGSignalSplitter(30);
+      splitter.setSampleRate(fs);
+      for (let i = 0; i < fs * 20; i++) splitter.process(150, 90, 30, 0);
+      let n = 0;
+      while (n < fs * 60 && splitter.process(165, 90, 30, 0).spo2.dcRed < 163.5) n++;
+      return n / fs;
+    };
+    const slow = seconds(15), fast = seconds(30);
+    expect(Math.abs(slow - fast)).toBeLessThan(0.2);
+  });
+
+  it('SpO2: el azul recibe el mismo tratamiento que el rojo (misma entrada, misma salida)', () => {
+    const splitter = new PPGSignalSplitter(30);
+    for (let i = 0; i < 400; i++) {
+      // Un pico aislado cada 50 cuadros: debe tratarse igual en los dos colores.
+      const v = tone(120, 2, 1.2, i, 30) + (i % 50 === 25 ? 40 : 0);
+      const out = splitter.process(v, 90, v, 72);
+      expect(out.spo2.acBlue).toBeCloseTo(out.spo2.acRed, 9);
+      expect(out.spo2.dcBlue).toBeCloseTo(out.spo2.dcRed, 9);
+    }
+  });
+});

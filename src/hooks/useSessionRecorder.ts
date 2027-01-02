@@ -39,12 +39,31 @@ export function useSessionRecorder(getCamera: () => unknown) {
     return () => window.clearTimeout(timer);
   }, []);
 
+  // Sensores de movimiento a su ritmo propio (más rápido que la cámara), solo
+  // mientras se graba. Escucha aparte de la del pipeline: grabar no lo toca.
+  const motionListenerRef = useRef<((event: DeviceMotionEvent) => void) | null>(null);
+  const stopMotion = useCallback(() => {
+    if (motionListenerRef.current) window.removeEventListener('devicemotion', motionListenerRef.current);
+    motionListenerRef.current = null;
+  }, []);
+  useEffect(() => stopMotion, [stopMotion]);
+
   const start = useCallback(() => {
     if (!isSessionRecordingEnabled()) return;
     if (!recorderRef.current) recorderRef.current = new SessionRecorder();
     cameraRef.current = {};
     recorderRef.current.start();
-  }, []);
+    stopMotion();
+    if (typeof DeviceMotionEvent === 'undefined') return;
+    const recorder = recorderRef.current;
+    const listener = (event: DeviceMotionEvent) => {
+      const acc = event.accelerationIncludingGravity;
+      const rot = event.rotationRate;
+      recorder.recordMotion(event.timeStamp, acc?.x, acc?.y, acc?.z, rot?.alpha, rot?.beta, rot?.gamma);
+    };
+    motionListenerRef.current = listener;
+    window.addEventListener('devicemotion', listener, { passive: true });
+  }, [stopMotion]);
 
   const record = useCallback((signal: ProcessedSignal, bpm: number | null | undefined, context?: RecordingContext) => {
     const recorder = recorderRef.current;
@@ -55,6 +74,7 @@ export function useSessionRecorder(getCamera: () => unknown) {
 
   const finish = useCallback((labels: Record<string, unknown>) => {
     const recorder = recorderRef.current;
+    stopMotion();
     if (!recorder || !recorder.isActive) return;
     if (!recorder.isWorthKeeping()) { recorder.stop(); return; }
     const { header, bytes } = recorder.finish({
@@ -63,7 +83,7 @@ export function useSessionRecorder(getCamera: () => unknown) {
     void queueRecording(header, bytes)
       .then(() => flushRecordings())
       .catch((error) => log.warn('No se pudo guardar la grabación de la sesión', error));
-  }, []);
+  }, [stopMotion]);
 
   return { start, record, finish };
 }

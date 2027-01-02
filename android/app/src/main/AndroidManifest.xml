@@ -39,6 +39,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Exportar mediciones a Documentos/BioBeat; desde Android 11 no hace falta permiso. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- Cámara: necesaria para getUserMedia en el WebView. Sin esto, Capacitor
          no puede pedir el permiso runtime y NINGUNA cámara abre en el APK. -->
     <uses-permission android:name="android.permission.CAMERA" />

@@ -37,7 +37,7 @@ describe('SessionRecorder', () => {
     }
     const { header, bytes } = rec.finish(context);
     const { header: read, columns } = decodeRecording(bytes);
-    expect(header.version).toBe(3);
+    expect(header.version).toBe(4);
     expect(read.enums.cutCause[columns.cut_cause[10]]).toBe('EXPOSURE_STEP');
     // Una causa que el formato no conoce queda como "sin dato", no como otra causa.
     expect(read.enums.cutCause[columns.cut_cause[160]]).toBe('NONE');
@@ -137,5 +137,57 @@ describe('SessionRecorder', () => {
     for (let i = 0; i < RECORDING_LIMITS.maxRows + 10; i++) rec.record(frame(i), 0);
     expect(rec.rowCount).toBe(RECORDING_LIMITS.maxRows);
     expect(rec.summarize().truncated).toBe(true);
+  });
+});
+
+describe('SessionRecorder — formato 4: zonas de la imagen y sensores de movimiento', () => {
+  it('copia el brillo de cada zona tal cual y deja en 0 lo que no llegó', () => {
+    const rec = new SessionRecorder();
+    rec.start(new Date('2027-01-02T00:00:00Z'));
+    const zones = Array.from({ length: 18 }, (_, z) => (z < 9 ? 160 + z : 20 + z));
+    for (let i = 0; i < 200; i++) rec.record(frame(i, i < 100 ? {} : { zoneLevels: zones }), 70);
+    const { columns } = decodeRecording(rec.finish(context).bytes);
+    expect(columns.zone_r0[10]).toBe(0);
+    expect(columns.zone_g8[10]).toBe(0);
+    for (let z = 0; z < 9; z++) {
+      expect(columns[`zone_r${z}`][150]).toBe(160 + z);
+      expect(columns[`zone_g${z}`][150]).toBe(29 + z);
+    }
+  });
+
+  it('guarda los sensores de movimiento a su propio ritmo, con el tiempo referido al primer cuadro', () => {
+    const rec = new SessionRecorder();
+    rec.start(new Date('2027-01-02T00:00:00Z'));
+    // Sensores a 100 muestras/s; la cámara a 25 cuadros/s (el primer cuadro llega en t = 5000).
+    for (let k = 0; k < 800; k++) rec.recordMotion(4990 + k * 10, 0.5, -0.25, 9.75, 1, 2, null);
+    for (let i = 0; i < 200; i++) rec.record(frame(i), 70);
+    rec.recordMotion(Number.NaN, 1, 1, 1, 1, 1, 1);
+    const { header, bytes } = rec.finish(context);
+    const read = decodeRecording(bytes);
+    expect(header.imu).toEqual({ rows: 800, columns: ['t_ms', 'ax', 'ay', 'az', 'gx', 'gy', 'gz'], truncated: false });
+    expect(read.imu.t_ms[0]).toBe(-10);
+    expect(read.imu.t_ms[1]).toBe(0);
+    expect(read.imu.t_ms[799]).toBe(7980);
+    expect(read.imu.ax[400]).toBe(0.5);
+    expect(read.imu.ay[400]).toBe(-0.25);
+    expect(read.imu.az[400]).toBe(9.75);
+    expect(read.imu.gy[400]).toBe(2);
+    // Un eje que el teléfono no informa queda en 0.
+    expect(read.imu.gz[400]).toBe(0);
+    // Las columnas por cuadro no se mueven de lugar por el bloque nuevo.
+    expect(read.columns.t_ms[199]).toBe(199 * 40);
+    expect(read.columns.raw_red[199]).toBe(200);
+  });
+
+  it('no graba sensores fuera de una medición y avisa cuando se llenó', () => {
+    const rec = new SessionRecorder();
+    rec.recordMotion(1, 1, 1, 1, 1, 1, 1);
+    expect(rec.motionRowCount).toBe(0);
+    rec.start();
+    for (let k = 0; k < RECORDING_LIMITS.maxImuRows + 5; k++) rec.recordMotion(k, 0, 0, 0, 0, 0, 0);
+    for (let i = 0; i < 200; i++) rec.record(frame(i), 70);
+    const { header } = rec.finish(context);
+    expect(header.imu?.rows).toBe(RECORDING_LIMITS.maxImuRows);
+    expect(header.imu?.truncated).toBe(true);
   });
 });

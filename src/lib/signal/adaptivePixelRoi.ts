@@ -297,6 +297,7 @@ export class AdaptivePixelRoi {
   private readonly matchedPrevious = new Float64Array(3);
 
   private readonly regionSize = S.regionColumns * S.regionRows;
+  private zonesMeasured = false;
   private readonly regionCounts = new Uint32Array(this.regionSize);
   private readonly regionBlueCounts = new Uint32Array(this.regionSize);
   // RGB current, previous, log change and baseline-relative absorbance.
@@ -319,6 +320,23 @@ export class AdaptivePixelRoi {
   private readonly previousRegionObservable = new Uint32Array(this.regionSize);
   private activeTransferGroup: (typeof this.transferGroups)[number] | undefined;
   private readonly transferModel = new TransferQualityModel();
+
+  /**
+   * Brillo medio del último cuadro en cada zona de la rejilla: primero el rojo
+   * de todas las zonas, después el verde (fila por fila, de izquierda a
+   * derecha). Una zona sin píxeles suficientes, o un cuadro sin medición por
+   * zona, queda en 0 ("sin dato"). Solo para el grabador: no decide nada.
+   */
+  readZoneLevels(): number[] {
+    const out = new Array<number>(this.regionSize * 2).fill(0);
+    if (!this.zonesMeasured) return out;
+    for (let region = 0; region < this.regionSize; region++) {
+      if (this.regionCounts[region] < S.minRegionPixels) continue;
+      out[region] = this.regionValues[region * 12];
+      out[this.regionSize + region] = this.regionValues[region * 12 + 1];
+    }
+    return out;
+  }
 
   reset(): void {
     this.clearHistory();
@@ -378,6 +396,7 @@ export class AdaptivePixelRoi {
     const height = imageData.height;
     const s = clamp(Math.round(stride), 1, 16);
     this.ensureBuffers(width, height, s);
+    this.zonesMeasured = false;
     let intervalMs = S.nominalFrameIntervalMs;
     if (timestampMs !== undefined && Number.isFinite(timestampMs)) {
       if (this.lastTimestamp !== null) {
@@ -526,6 +545,7 @@ export class AdaptivePixelRoi {
         if (channelCount > 0) this.regionValues[region * 12 + c] /= channelCount;
       }
     }
+    this.zonesMeasured = true;
     const red = this.observeChannel(0, matchedPixels, regionCount, matchedCurrent, matchedPrevious);
     const green = this.observeChannel(1, matchedPixels, regionCount, matchedCurrent, matchedPrevious);
     const blue = this.observeChannel(2, blueMatchedPixels, blueRegionCount, matchedCurrent, matchedPrevious);

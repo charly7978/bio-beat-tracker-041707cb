@@ -44,3 +44,10 @@ La rama parte de una versión anterior a la restauración de la principal: se ap
 - [ ] Validar con sesiones formato 3 del teléfono: dedo → fijado, dedo → pulso sostenido 3 s, sesiones oscuras tras fijar.
 - [ ] Siguiente (fase cero): sostener el pulso. 1240 cortes tras fijar en 59 sesiones (739 con el teléfono moviéndose, 354 saltos de luz con el teléfono quieto, 31 pausas de cuadros); la mitad de las sesiones corre a ~15 cuadros por segundo. Estudiar con `cut_cause` antes de cambiar. Estudio por causa inferida (sin grabaciones formato 3 todavía): 863 s sin pulso por cortes (29 % del contacto): teléfono movido 445 s, salto de luz con teléfono quieto 207 s, imagen oscura 67 s, sin causa visible 74 s, pausas de cuadros 50 s. La espera tras un corte (~1,1 s) ya es por tiempo. Propuestas registradas en memoria; ninguna implementada hasta leer la causa real.
 - [ ] Después: reemplazar la etapa actual por la verificada y el cierre por tiempo útil, solo con esa evidencia.
+
+## Regla de oro y archivo de datos del teléfono (pedido del 2 de enero de 2027)
+
+- [x] Regla de oro del dueño en memoria (la app mide todos los signos con argumentos, integral, todos los sensores, sin "no se puede", estudiar medicina y memoria antes de tocar).
+- [x] Divisor de señal revisado canal por canal: corregidos morfología inestable bajo 24 c/s, banda de respiración, escalón de arranque tras cada reinicio y ventanas en muestras; azul de SpO2 con el mismo tratamiento. 5 pruebas nuevas. Pendiente: decidir el filtro de picos con la entrada real grabada; conectar el divisor a los sensores de movimiento.
+- [x] Archivo de datos formato 4 (zonas de la imagen + sensores de movimiento a ritmo propio) y exportación desde Ajustes → Historial sin iniciar sesión. Comprobado en navegador; falta probar la escritura en Documentos/BioBeat en el teléfono.
+- [ ] Teoría de continuidad (plan del 2 de enero): pendiente de aprobación/validación.

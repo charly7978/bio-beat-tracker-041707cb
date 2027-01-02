@@ -11,13 +11,21 @@
  * estado de exposición) corresponden al mismo cuadro. En la versión 1 `bpm` era
  * el valor publicado tras el cuadro anterior y esas columnas no existían.
  *
+ * Versión 4: agrega el brillo por zona de la imagen (`zone_r0..8`, `zone_g0..8`)
+ * y un segundo bloque con los sensores de movimiento a su ritmo propio (más
+ * rápido que la cámara). Son los datos que permiten comprobar si el latido es
+ * común a todas las zonas y el deslizamiento no, y si el latido se ve en el
+ * movimiento de la mano.
+ *
  * Archivo (little-endian):
  *   "BBR1" | uint32 largoCabecera | cabecera JSON (UTF-8, alineada a 4 bytes)
  *   | Float32 por columnas (columna 0 completa, columna 1 completa, ...)
+ *   | (versión 4) bloque de movimiento: Float32 por columnas, `header.imu.rows`
+ *     filas × `header.imu.columns`
  */
 import type { ProcessedSignal } from '@/types/signal';
 
-export const RECORDING_FORMAT_VERSION = 3;
+export const RECORDING_FORMAT_VERSION = 4;
 export const RECORDING_MAGIC = 'BBR1';
 
 export const RECORDING_ENUMS = {
@@ -69,7 +77,19 @@ export const RECORDING_COLUMNS = [
   'published_stage', 'verified_state', 'verified_evidence', 'useful_ms',
   'exposure_revision', 'exposure_settling', 'exposure_locked',
   'cut_cause',
+  'zone_r0', 'zone_r1', 'zone_r2', 'zone_r3', 'zone_r4', 'zone_r5', 'zone_r6', 'zone_r7', 'zone_r8',
+  'zone_g0', 'zone_g1', 'zone_g2', 'zone_g3', 'zone_g4', 'zone_g5', 'zone_g6', 'zone_g7', 'zone_g8',
 ] as const;
+
+/** Zonas de la rejilla grabadas por color (3 × 3). */
+export const RECORDING_ZONES = 9;
+
+/**
+ * Bloque de movimiento: tiempo relativo al primer cuadro (misma base que
+ * `t_ms`), aceleración con gravedad en m/s² y velocidad de giro en grados/s.
+ */
+export const RECORDING_IMU_COLUMNS = ['t_ms', 'ax', 'ay', 'az', 'gx', 'gy', 'gz'] as const;
+const IMU_COLS = RECORDING_IMU_COLUMNS.length;
 export type RecordingColumn = (typeof RECORDING_COLUMNS)[number];
 
 const COLS = RECORDING_COLUMNS.length;
@@ -78,6 +98,8 @@ const C = Object.fromEntries(RECORDING_COLUMNS.map((name, i) => [name, i])) as R
 export const RECORDING_LIMITS = {
   /** ≈ 2 min a 60 cuadros/s; la sesión termina antes. */
   maxRows: 8192,
+  /** ≈ 2 min de sensores de movimiento a 100 muestras/s. */
+  maxImuRows: 12288,
   /** Mínimo para que la sesión sirva de ejemplo: cuadros totales y con dedo. */
   minRows: 150,
   minContactRows: 90,
@@ -111,6 +133,8 @@ export interface RecordingHeader {
   device: Record<string, unknown>;
   camera: Record<string, unknown>;
   appVersion: string;
+  /** Bloque de sensores de movimiento a ritmo propio (versión 4). */
+  imu?: { rows: number; columns: readonly string[]; truncated: boolean };
 }
 
 function indexOf(list: readonly string[], value: unknown): number {
@@ -133,12 +157,22 @@ export class SessionRecorder {
   private startedAt = '';
   private truncated = false;
   private active = false;
+  private imu: Float32Array | null = null;
+  private imuTime: Float64Array | null = null;
+  private imuRows = 0;
+  private imuTruncated = false;
 
   get rowCount(): number { return this.rows; }
   get isActive(): boolean { return this.active; }
 
   start(startedAt: Date = new Date()): void {
     if (!this.data) this.data = new Float32Array(RECORDING_LIMITS.maxRows * COLS);
+    if (!this.imu) {
+      this.imu = new Float32Array(RECORDING_LIMITS.maxImuRows * (IMU_COLS - 1));
+      this.imuTime = new Float64Array(RECORDING_LIMITS.maxImuRows);
+    }
+    this.imuRows = 0;
+    this.imuTruncated = false;
     this.rows = 0;
     this.firstTimestamp = 0;
     this.truncated = false;
@@ -147,6 +181,24 @@ export class SessionRecorder {
   }
 
   stop(): void { this.active = false; }
+
+  /**
+   * Copia una lectura de los sensores de movimiento tal como la entrega el
+   * teléfono. `timestampMs` es el reloj del evento (misma base que el de los
+   * cuadros). Un eje que el teléfono no informa queda en 0.
+   */
+  recordMotion(timestampMs: number, ax: unknown, ay: unknown, az: unknown, gx: unknown, gy: unknown, gz: unknown): void {
+    const d = this.imu, t = this.imuTime;
+    if (!this.active || !d || !t || !Number.isFinite(timestampMs)) return;
+    if (this.imuRows >= RECORDING_LIMITS.maxImuRows) { this.imuTruncated = true; return; }
+    const o = this.imuRows * (IMU_COLS - 1);
+    t[this.imuRows] = timestampMs;
+    d[o] = finite(ax); d[o + 1] = finite(ay); d[o + 2] = finite(az);
+    d[o + 3] = finite(gx); d[o + 4] = finite(gy); d[o + 5] = finite(gz);
+    this.imuRows++;
+  }
+
+  get motionRowCount(): number { return this.imuRows; }
 
   /** Copia un cuadro. `bpm` es la frecuencia publicada en ese momento (0 = sin valor). */
   record(signal: ProcessedSignal, bpm: number | null | undefined, context?: RecordingContext): void {
@@ -206,6 +258,11 @@ export class SessionRecorder {
     d[o + C.exposure_settling] = flag(context?.exposureSettling);
     d[o + C.exposure_locked] = flag(context?.exposureLocked);
     d[o + C.cut_cause] = indexOf(E.cutCause, diag?.continuity?.cuts?.lastCause);
+    const zones = signal.zoneLevels;
+    for (let z = 0; z < RECORDING_ZONES; z++) {
+      d[o + C.zone_r0 + z] = finite(zones?.[z]);
+      d[o + C.zone_g0 + z] = finite(zones?.[RECORDING_ZONES + z]);
+    }
     this.rows++;
   }
 
@@ -269,13 +326,20 @@ export class SessionRecorder {
       startedAt: this.startedAt,
       summary: this.summarize(),
       ...context,
+      imu: { rows: this.imuRows, columns: RECORDING_IMU_COLUMNS, truncated: this.imuTruncated },
     };
-    return { header, bytes: encodeRecording(header, this.data ?? new Float32Array(0), COLS) };
+    // Bloque de movimiento por filas, con el tiempo referido al primer cuadro.
+    const imu = new Float32Array(this.imuRows * IMU_COLS);
+    for (let r = 0; r < this.imuRows; r++) {
+      imu[r * IMU_COLS] = this.imuTime![r] - this.firstTimestamp;
+      for (let c = 1; c < IMU_COLS; c++) imu[r * IMU_COLS + c] = this.imu![r * (IMU_COLS - 1) + c - 1];
+    }
+    return { header, bytes: encodeRecording(header, this.data ?? new Float32Array(0), COLS, imu) };
   }
 }
 
 /** `rowMajor` viene por filas; el archivo se escribe por columnas. */
-export function encodeRecording(header: RecordingHeader, rowMajor: Float32Array, cols: number): Uint8Array {
+export function encodeRecording(header: RecordingHeader, rowMajor: Float32Array, cols: number, imuRowMajor?: Float32Array): Uint8Array {
   let json = new TextEncoder().encode(JSON.stringify(header));
   const padded = Math.ceil(json.length / 4) * 4;
   if (padded !== json.length) {
@@ -284,7 +348,9 @@ export function encodeRecording(header: RecordingHeader, rowMajor: Float32Array,
     json = grown;
   }
   const rows = header.rows;
-  const out = new Uint8Array(8 + json.length + rows * cols * 4);
+  const imuRows = header.imu?.rows ?? 0;
+  const imuCols = header.imu?.columns.length ?? 0;
+  const out = new Uint8Array(8 + json.length + rows * cols * 4 + imuRows * imuCols * 4);
   const view = new DataView(out.buffer);
   for (let i = 0; i < 4; i++) out[i] = RECORDING_MAGIC.charCodeAt(i);
   view.setUint32(4, json.length, true);
@@ -293,10 +359,15 @@ export function encodeRecording(header: RecordingHeader, rowMajor: Float32Array,
   for (let c = 0; c < cols; c++) {
     for (let r = 0; r < rows; r++) { view.setFloat32(at, rowMajor[r * cols + c], true); at += 4; }
   }
+  for (let c = 0; c < imuCols; c++) {
+    for (let r = 0; r < imuRows; r++) { view.setFloat32(at, imuRowMajor ? imuRowMajor[r * imuCols + c] : 0, true); at += 4; }
+  }
   return out;
 }
 
-export function decodeRecording(bytes: Uint8Array): { header: RecordingHeader; columns: Record<string, Float32Array> } {
+export function decodeRecording(bytes: Uint8Array): {
+  header: RecordingHeader; columns: Record<string, Float32Array>; imu: Record<string, Float32Array>;
+} {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
   if (magic !== RECORDING_MAGIC) throw new Error('Not a session recording');
@@ -309,5 +380,12 @@ export function decodeRecording(bytes: Uint8Array): { header: RecordingHeader; c
     for (let r = 0; r < header.rows; r++) { col[r] = view.getFloat32(at, true); at += 4; }
     columns[name] = col;
   }
-  return { header, columns };
+  const imu: Record<string, Float32Array> = {};
+  const imuRows = header.imu?.rows ?? 0;
+  for (const name of header.imu?.columns ?? []) {
+    const col = new Float32Array(imuRows);
+    for (let r = 0; r < imuRows; r++) { col[r] = view.getFloat32(at, true); at += 4; }
+    imu[name] = col;
+  }
+  return { header, columns, imu };
 }

@@ -17,7 +17,7 @@
  * │  ┌──────────────────────────────────────────────────────────────────┐  │
  * │  │ CANAL 2: SpO2 (AC/DC separados)                                  │  │
  * │  │   • AC:  Butterworth BP 0.5–3.5 Hz + Hampel online (ventana 5)   │  │
- * │  │   • DC:  Promedio móvil 200 samples (≈6.7 s a 30 fps)            │  │
+ * │  │   • DC:  doble media exponencial, constante de tiempo ≈2,2 s     │  │
  * │  │   → { acRed, dcRed, acGreen, dcGreen } limpios para ratio R/G    │  │
  * │  └──────────────────────────────────────────────────────────────────┘  │
  * │                                                                          │
@@ -31,7 +31,7 @@
  * │                                                                          │
  * │  ┌──────────────────────────────────────────────────────────────────┐  │
  * │  │ CANAL 4: RESPIRACIÓN                                             │  │
- * │  │   • LP Butterworth 4° < 0.55 Hz + HPF simple 0.08 Hz            │  │
+ * │  │   • Butterworth BP 0.08–0.55 Hz (5–33 resp/min) + HPF 0.08 Hz   │  │
  * │  │   • Dual-path RIIV: modulación de amplitud del pulso cardiaco    │  │
  * │  │   → respiration: modalidad RIIV de la Smart Fusion respiratoria  │  │
  * │  └──────────────────────────────────────────────────────────────────┘  │
@@ -49,7 +49,12 @@
  *   1. No-op seguro: NaN/Inf en cualquier canal retorna 0 (sin propagar error)
  *   2. Stateful: cada instancia mantiene estado entre frames
  *   3. Bajo acoplamiento: no conoce HeartBeatProcessor ni VitalSignsProcessor
- *   4. Adaptativo a fs: reconfigura filtros si cambia el sample rate
+ *   4. Adaptativo a fs: TODA ventana se define en segundos y se re-sintoniza
+ *      con la cadencia real (los teléfonos entregan 13–30 cuadros/s)
+ *   6. Cebado: tras un reinicio cada pasabanda arranca en el nivel de la
+ *      primera muestra, no en cero (sin escalón de arranque)
+ *   7. Mismo trato a los tres colores del canal de SpO2: lo que se compara
+ *      es su cociente, y un tratamiento distinto lo sesga
  *   5. Sin ANC inter-canal: NO se usa el azul como referencia LMS. En PPG de
  *      dedo con flash los 3 canales R/G/B están dominados por el MISMO pulso y
  *      altamente correlacionados, así que un LMS con referencia azul converge a
@@ -119,11 +124,20 @@ class RunningMean {
   private head = 0;
   private sum = 0;
   private count = 0;
-  private readonly n: number;
+  private n: number;
 
-  constructor(windowSize: number) {
+  /** `capacity` fija la memoria reservada; `windowSize` puede cambiar con la cadencia. */
+  constructor(windowSize: number, capacity = windowSize) {
+    this.buf = new Float64Array(Math.max(1, capacity, windowSize));
     this.n = Math.max(1, windowSize);
-    this.buf = new Float64Array(this.n);
+  }
+
+  /** Cambia la ventana (en muestras). Empieza de nuevo: no mezcla dos cadencias. */
+  resize(windowSize: number): void {
+    const next = Math.min(this.buf.length, Math.max(1, Math.round(windowSize)));
+    if (next === this.n) return;
+    this.n = next;
+    this.reset();
   }
 
   push(v: number): number {
@@ -152,10 +166,15 @@ export class DoubleEmaTracker {
   private ema1 = 0;
   private ema2 = 0;
   private initialized = false;
-  private readonly alpha: number;
+  private alpha: number;
 
   constructor(alpha = 0.015) {
     this.alpha = alpha;
+  }
+
+  /** Ajusta el coeficiente por muestra (para mantener la constante de tiempo al cambiar la cadencia). */
+  setAlpha(alpha: number): void {
+    if (Number.isFinite(alpha) && alpha > 0 && alpha < 1) this.alpha = alpha;
   }
 
   push(x: number): number {
@@ -195,13 +214,18 @@ export class DoubleEmaTracker {
 class SimpleHPF {
   private prev = 0;
   private prevOut = 0;
-  private readonly alpha: number;
+  private alpha = 0;
+  private readonly fc: number;
 
   /** @param fc Frecuencia de corte en Hz */
   constructor(fc: number, fs: number) {
-    const rc = 1 / (2 * Math.PI * fc);
-    const dt = 1 / fs;
-    this.alpha = rc / (rc + dt);
+    this.fc = fc;
+    this.setSampleRate(fs);
+  }
+
+  setSampleRate(fs: number): void {
+    const rc = 1 / (2 * Math.PI * this.fc);
+    this.alpha = rc / (rc + 1 / fs);
   }
 
   filter(x: number): number {
@@ -216,6 +240,23 @@ class SimpleHPF {
 }
 
 // ─── Clase principal ──────────────────────────────────────────────────────────
+
+/** Ventanas en segundos: valen igual a cualquier cadencia de cámara. */
+const SPLITTER_WINDOWS = {
+  /** Cadencia máxima para la que se reserva memoria. */
+  maxSampleRateHz: 120,
+  /** Constante de tiempo del nivel de continua (equivale a alpha 0,015 a 30 cuadros/s). */
+  dcTimeConstantS: -1 / (30 * Math.log(1 - 0.015)),
+  morphDetrendS: 6,
+  riivEnvelopeS: 2,
+  arrhythmiaIntegrationS: 0.18,
+  respirationLowHz: 0.08,
+  respirationHighHz: 0.55,
+} as const;
+
+function dcAlpha(fs: number): number {
+  return 1 - Math.exp(-1 / (SPLITTER_WINDOWS.dcTimeConstantS * fs));
+}
 
 export class PPGSignalSplitter {
   private readonly morphHPF: SimpleHPF;
@@ -233,6 +274,7 @@ export class PPGSignalSplitter {
   private readonly spo2DcBlue: DoubleEmaTracker;
   private readonly spo2HampelRed: HampelOnlineState;   // Ventana 5, σ=2.5
   private readonly spo2HampelGreen: HampelOnlineState; // Ventana 5, σ=2.5
+  private readonly spo2HampelBlue: HampelOnlineState;  // Ventana 5, σ=2.5
 
   // === Canal 3: Morfología/PA ===
   private readonly morphBessel: BesselFilter;    // Bessel BP 0.5–12 Hz
@@ -255,40 +297,48 @@ export class PPGSignalSplitter {
   private fs: number;
 
   constructor(sampleRate = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE) {
+    const W = SPLITTER_WINDOWS;
     this.fs = sampleRate;
 
     // Canal 1 — HR
-    this.hrBP = new BandpassFilter(sampleRate, 4.5);
+    this.hrBP = new BandpassFilter(sampleRate, 4.5, 0.5, true);
     this.hrHampel = createHampelState(7);
 
     // Canal 2 — SpO2
     const spo2HighCut = 3.5;
-    this.spo2BpRed = new BandpassFilter(sampleRate, spo2HighCut);
-    this.spo2BpGreen = new BandpassFilter(sampleRate, spo2HighCut);
-    this.spo2BpBlue = new BandpassFilter(sampleRate, spo2HighCut);
-    this.spo2DcRed = new DoubleEmaTracker(0.015);
-    this.spo2DcGreen = new DoubleEmaTracker(0.015);
-    this.spo2DcBlue = new DoubleEmaTracker(0.015);
+    this.spo2BpRed = new BandpassFilter(sampleRate, spo2HighCut, 0.5, true);
+    this.spo2BpGreen = new BandpassFilter(sampleRate, spo2HighCut, 0.5, true);
+    this.spo2BpBlue = new BandpassFilter(sampleRate, spo2HighCut, 0.5, true);
+    this.spo2DcRed = new DoubleEmaTracker(dcAlpha(sampleRate));
+    this.spo2DcGreen = new DoubleEmaTracker(dcAlpha(sampleRate));
+    this.spo2DcBlue = new DoubleEmaTracker(dcAlpha(sampleRate));
     this.spo2HampelRed = createHampelState(5);
     this.spo2HampelGreen = createHampelState(5);
+    this.spo2HampelBlue = createHampelState(5);
 
     // Canal 3 — Morfología/PA (Bessel para fase lineal)
     this.morphBessel = new BesselFilter(sampleRate, 0.5, 12.0);
-    this.morphDcMa = new RunningMean(180);
+    this.morphDcMa = new RunningMean(
+      Math.round(sampleRate * W.morphDetrendS), W.maxSampleRateHz * W.morphDetrendS);
     this.morphHampel = createHampelState(7);
     this.morphHPF = new SimpleHPF(0.5, sampleRate);
 
-    // Canal 4 — Respiración (BP muy bajo: 0.08–0.55 Hz)
-    this.respLP = new BandpassFilter(sampleRate, 0.55);
-    this.respHPF = new SimpleHPF(0.08, sampleRate);
-    this.riivMa = new RunningMean(Math.round(sampleRate * 2)); // ventana 2 s
+    // Canal 4 — Respiración: banda 0.08–0.55 Hz. El pasa-altos debe ir en 0.08 Hz:
+    // con el de 0.5 Hz por defecto la banda quedaba en 0.5–0.55 Hz y una
+    // respiración de 12 por minuto salía atenuada 40 veces.
+    this.respLP = new BandpassFilter(sampleRate, W.respirationHighHz, W.respirationLowHz, true);
+    this.respHPF = new SimpleHPF(W.respirationLowHz, sampleRate);
+    this.riivMa = new RunningMean(
+      Math.round(sampleRate * W.riivEnvelopeS), W.maxSampleRateHz * W.riivEnvelopeS);
 
     // Canal 5 — Arritmias
-    this.arrBP = new BandpassFilter(sampleRate, 3.5);
+    this.arrBP = new BandpassFilter(sampleRate, 3.5, 0.5, true);
     this.arrNotch = createAdaptiveNotchState(sampleRate, 18);
     this.arrHampel = createHampelState(11);
-    // MWI: ventana ~180 ms a fs=30 Hz → 6 frames
-    this.arrMwi = new RunningMean(Math.max(3, Math.round(sampleRate * 0.18)));
+    // MWI: ventana ~180 ms
+    this.arrMwi = new RunningMean(
+      Math.max(3, Math.round(sampleRate * W.arrhythmiaIntegrationS)),
+      Math.ceil(W.maxSampleRateHz * W.arrhythmiaIntegrationS));
   }
 
   /**
@@ -304,7 +354,6 @@ export class PPGSignalSplitter {
     const g = isFinite(rawGreen) ? rawGreen : 0;
     const b = isFinite(rawBlue) ? rawBlue : 0;
 
-    const acBlue = safeFilter(() => this.spo2BpBlue.filter(b));
 
     // Canal 1: HR — Butterworth BP + Hampel, filtrado independiente (sin ANC).
     const rHampel = applyHampelOnline(this.hrHampel, r, 3.0);
@@ -316,8 +365,10 @@ export class PPGSignalSplitter {
     const dcBlue = this.spo2DcBlue.push(b);
     const rHampelSpo2 = applyHampelOnline(this.spo2HampelRed, r, 2.5);
     const gHampelSpo2 = applyHampelOnline(this.spo2HampelGreen, g, 2.5);
+    const bHampelSpo2 = applyHampelOnline(this.spo2HampelBlue, b, 2.5);
     const acRed = safeFilter(() => this.spo2BpRed.filter(rHampelSpo2));
     const acGreen = safeFilter(() => this.spo2BpGreen.filter(gHampelSpo2));
+    const acBlue = safeFilter(() => this.spo2BpBlue.filter(bHampelSpo2));
 
     // Canal 3: Morfología/PA
     const morphDc = this.morphDcMa.push(r);
@@ -334,7 +385,9 @@ export class PPGSignalSplitter {
     const riivInstant = Math.abs(filteredHR);
     const riivSmoothed = this.riivMa.push(riivInstant);
     const respPathB = riivSmoothed;
-    const pulseStrength = clamp(Math.abs(filteredHR) / 10, 0, 1);
+    // Peso por la envolvente suavizada, no por el valor instantáneo: |pulso|
+    // oscila al doble del ritmo cardíaco y metía el latido en este canal.
+    const pulseStrength = clamp(riivSmoothed / 10, 0, 1);
     const respiration = respPathA * (1 - pulseStrength * 0.4) + respPathB * (pulseStrength * 0.4);
 
     // Canal 5: Arritmias
@@ -370,7 +423,20 @@ export class PPGSignalSplitter {
     this.morphBessel.setSampleRate(fs);
     this.respLP.setSampleRate(fs);
     this.arrBP.setSampleRate(fs);
+    // Todo lo que estaba definido en muestras se vuelve a expresar en segundos.
+    const W = SPLITTER_WINDOWS;
+    const alpha = dcAlpha(fs);
+    this.spo2DcRed.setAlpha(alpha);
+    this.spo2DcGreen.setAlpha(alpha);
+    this.spo2DcBlue.setAlpha(alpha);
+    this.morphDcMa.resize(fs * W.morphDetrendS);
+    this.riivMa.resize(fs * W.riivEnvelopeS);
+    this.arrMwi.resize(Math.max(3, Math.round(fs * W.arrhythmiaIntegrationS)));
+    this.morphHPF.setSampleRate(fs);
+    this.respHPF.setSampleRate(fs);
     this.respHPF.reset();
+    this.arrNotch.fs = fs;
+    this.arrNotch.currentNotchHz = 0; // se recalcula con el próximo BPM
   }
 
   reset(): void {
@@ -384,6 +450,7 @@ export class PPGSignalSplitter {
     this.spo2DcBlue.reset();
     resetHampelState(this.spo2HampelRed);
     resetHampelState(this.spo2HampelGreen);
+    resetHampelState(this.spo2HampelBlue);
     this.morphBessel.reset();
     this.morphDcMa.reset();
     resetHampelState(this.morphHampel);

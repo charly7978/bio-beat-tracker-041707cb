@@ -2,14 +2,24 @@
  * Cola y subida de grabaciones de sesión. Cada grabación entra primero a una
  * cola en el teléfono (IndexedDB) y sale de ahí solo cuando quedó subida y
  * registrada; sin sesión iniciada o sin red espera al próximo intento.
+ *
+ * Además, las últimas mediciones quedan guardadas en el teléfono aunque ya se
+ * hayan subido o no haya sesión iniciada, para poder pasarlas a un archivo con
+ * un toque (`saveKeptRecordingsToDevice`).
  */
 import { supabase } from '@/integrations/supabase/client';
+import { isNative } from '@/lib/device/platform';
 import type { RecordingHeader } from './sessionRecording';
 
 const DB_NAME = 'ppg-recordings';
 const STORE = 'pending';
 const BUCKET = 'ppg-recordings';
 const MAX_PENDING = 30;
+const KEPT_DB_NAME = 'ppg-recordings-kept';
+/** Mediciones que se conservan en el teléfono para exportar (≈ 1 MB cada una). */
+export const MAX_KEPT_RECORDINGS = 12;
+/** Carpeta dentro de Documentos donde la app deja los archivos. */
+export const DEVICE_EXPORT_FOLDER = 'BioBeat';
 const PREF_KEY = 'ppg_session_recording';
 
 interface PendingRecording {
@@ -29,9 +39,9 @@ export function setSessionRecordingEnabled(enabled: boolean): void {
   try { localStorage.setItem(PREF_KEY, enabled ? '1' : '0'); } catch { /* almacenamiento no disponible */ }
 }
 
-function open(): Promise<IDBDatabase> {
+function open(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(name, 1);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(STORE)) {
         req.result.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
@@ -42,8 +52,12 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
-function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T> | null): Promise<T | undefined> {
-  return open().then((db) => new Promise<T | undefined>((resolve, reject) => {
+function run<T>(
+  mode: IDBTransactionMode,
+  work: (store: IDBObjectStore) => IDBRequest<T> | null,
+  dbName: string = DB_NAME,
+): Promise<T | undefined> {
+  return open(dbName).then((db) => new Promise<T | undefined>((resolve, reject) => {
     const tx = db.transaction(STORE, mode);
     const req = work(tx.objectStore(STORE));
     tx.oncomplete = () => { db.close(); resolve(req ? req.result : undefined); };
@@ -74,6 +88,75 @@ export async function queueRecording(header: RecordingHeader, bytes: Uint8Array)
     overflow.forEach((item) => s.delete(item.id!));
     return s.add({ fileId, encoding: packed.encoding, bytes: packed.bytes, header } satisfies PendingRecording);
   });
+  // Copia para exportar desde el teléfono. Si falla, la subida no se ve afectada.
+  try {
+    const kept = (await run<PendingRecording[]>('readonly', (s) => s.getAll(), KEPT_DB_NAME)) ?? [];
+    const old = kept.slice(0, Math.max(0, kept.length + 1 - MAX_KEPT_RECORDINGS));
+    await run('readwrite', (s) => {
+      old.forEach((item) => s.delete(item.id!));
+      return s.add({ fileId, encoding: packed.encoding, bytes: packed.bytes, header } satisfies PendingRecording);
+    }, KEPT_DB_NAME);
+  } catch { /* sin almacenamiento: queda solo la cola de subida */ }
+}
+
+/** Cuántas mediciones hay guardadas en el teléfono para exportar. */
+export async function keptRecordingCount(): Promise<number> {
+  try { return (await run<number>('readonly', (s) => s.count(), KEPT_DB_NAME)) ?? 0; } catch { return 0; }
+}
+
+export function recordingFileName(fileId: string, encoding: 'gzip' | 'identity'): string {
+  return `biobeat-${fileId}.bbr${encoding === 'gzip' ? '.gz' : ''}`;
+}
+
+function toBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+export interface SavedToDevice {
+  saved: number;
+  /** Dónde quedaron: carpeta de Documentos en el teléfono, o descargas del navegador. */
+  location: 'documents' | 'downloads';
+}
+
+/**
+ * Pasa a archivos las mediciones guardadas en el teléfono: la última o todas.
+ * En la app instalada van a Documentos/BioBeat; en el navegador se descargan.
+ * Lanza si no se pudo escribir ninguna.
+ */
+export async function saveKeptRecordingsToDevice(scope: 'latest' | 'all'): Promise<SavedToDevice> {
+  const kept = (await run<PendingRecording[]>('readonly', (s) => s.getAll(), KEPT_DB_NAME)) ?? [];
+  const items = scope === 'latest' ? kept.slice(-1) : kept;
+  if (items.length === 0) return { saved: 0, location: isNative() ? 'documents' : 'downloads' };
+  if (isNative()) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    let saved = 0;
+    for (const item of items) {
+      await Filesystem.writeFile({
+        path: `${DEVICE_EXPORT_FOLDER}/${recordingFileName(item.fileId, item.encoding)}`,
+        data: toBase64(item.bytes),
+        directory: Directory.Documents,
+        recursive: true,
+      });
+      saved++;
+    }
+    return { saved, location: 'documents' };
+  }
+  for (const item of items) {
+    const url = URL.createObjectURL(new Blob([item.bytes], { type: 'application/octet-stream' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = recordingFileName(item.fileId, item.encoding);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+  return { saved: items.length, location: 'downloads' };
 }
 
 let flushing = false;

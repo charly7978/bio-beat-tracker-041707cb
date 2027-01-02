@@ -1070,6 +1070,7 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
       displayValue: signalPathActive ? enhanced : 0,
       cancellerInput: signalPathActive ? bandpassed : 0,
       motionReferences: [mcRefs[0], mcRefs[1], mcRefs[2], mcRefs[3], mcRefs[4], mcRefs[5]],
+      zoneLevels: this.pixelRoi.readZoneLevels(),
       morphologyValue: signalPathActive ? morphFiltered : 0,
       // Canales del banco de filtros especializado por signo vital
       morphologyFiltered: signalPathActive && splitOut ? splitOut.morphology : 0,

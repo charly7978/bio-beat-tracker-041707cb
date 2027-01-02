@@ -21,6 +21,8 @@ export interface ProcessedSignal {
   cancellerInput?: number;
   /** Referencias de movimiento del cuadro: centroide x/y, cobertura, aceleración x/y/z sin gravedad. */
   motionReferences?: number[];
+  /** Brillo medio por zona de la rejilla del cuadro: rojo de cada zona y después verde (0 = zona sin dato). */
+  zoneLevels?: number[];
   /** Realce exclusivamente visual, excluido de estimadores y SQI. */
   displayValue?: number;
   /** Señal verde suavizada para morfología PA (menos AGC que HR) */

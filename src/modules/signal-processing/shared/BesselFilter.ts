@@ -85,7 +85,10 @@ export class BesselFilter {
   private computeCoefficients(): void {
     const fs = this.sampleRate;
     this.computeHPF(this.lowCutHz, fs);
-    this.computeLPF(this.highCutHz, fs);
+    // Por encima de Nyquist la transformación bilineal da un filtro inestable
+    // (tan() cambia de signo): a menos de 24 cuadros/s un corte de 12 Hz
+    // devolvía valores de miles de millones. Mismo tope que `BandpassFilter`.
+    this.computeLPF(Math.min(this.highCutHz, fs * 0.45), fs);
     this.initialized = true;
   }
 

@@ -31,11 +31,28 @@ export class BandpassFilter {
 
   private sampleRate: number;
   private highCutFreq: number;
+  private readonly lowCutFreq: number;
   private initialized = false;
+  /**
+   * Cebado: la primera muestra tras construir o reiniciar se toma como el nivel
+   * que la entrada tenía desde siempre. Sin cebar, una entrada con nivel de
+   * continua (p. ej. 165 cuentas) entra como un escalón desde cero y el filtro
+   * tarda segundos en dejar de oscilar, tapando un pulso cien veces menor.
+   */
+  private readonly primeOnFirstSample: boolean;
+  private primePending: boolean;
 
-  constructor(sampleRate: number = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE, highCutFreq: number = 4.5) {
+  constructor(
+    sampleRate: number = DSP_CONSTANTS.DEFAULT_SAMPLE_RATE,
+    highCutFreq: number = 4.5,
+    lowCutFreq: number = 0.5,
+    primeOnFirstSample = false,
+  ) {
     this.sampleRate = sampleRate;
     this.highCutFreq = highCutFreq;
+    this.lowCutFreq = lowCutFreq;
+    this.primeOnFirstSample = primeOnFirstSample;
+    this.primePending = primeOnFirstSample;
 
     // Inicializar coeficientes (2 biquads por etapa = 4º orden)
     this.hpfB = [[0, 0, 0], [0, 0, 0]];
@@ -67,9 +84,8 @@ export class BandpassFilter {
   private computeCoefficients(): void {
     const fs = this.sampleRate;
 
-    // === PASA-ALTOS a 0.5Hz (estándar clínico para HR) ===
-    const fcHp = 0.5;
-    this.computeHPF(fcHp, fs);
+    // === PASA-ALTOS (0.5 Hz por defecto: estándar clínico para HR) ===
+    this.computeHPF(this.lowCutFreq, fs);
 
     // === PASA-BAJOS configurable ===
     this.computeLPF(Math.min(this.highCutFreq, fs * 0.45), fs);
@@ -164,6 +180,13 @@ export class BandpassFilter {
     if (!this.initialized || !isFinite(value)) {
       return 0;
     }
+    if (this.primePending) {
+      // Estado estacionario exacto de un pasa-altos ante entrada constante:
+      // memoria de entrada = nivel, memoria de salida = 0.
+      const x = this.hpfState[0].x;
+      x[0] = value; x[1] = value; x[2] = value;
+      this.primePending = false;
+    }
 
     const hpFiltered = this.applyStage(value, this.hpfB, this.hpfA, this.hpfState);
     const bpFiltered = this.applyStage(hpFiltered, this.lpfB, this.lpfA, this.lpfState);
@@ -180,6 +203,7 @@ export class BandpassFilter {
       { x: [0, 0, 0], y: [0, 0, 0] },
       { x: [0, 0, 0], y: [0, 0, 0] },
     ];
+    this.primePending = this.primeOnFirstSample;
   }
 
   /**
