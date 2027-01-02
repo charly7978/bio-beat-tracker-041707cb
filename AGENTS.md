@@ -41,10 +41,8 @@ PPG por contacto (dedo sobre cámara trasera + flash) en Vite + React 18 + TS, c
 - Presión = bucle cerrado: el veredicto canónico alimenta el gauge (2D y 3D) y los hápticos. El háptico se dispara solo en `useSignalRouter`, con settle + cooldown; todos los patrones viven en `src/utils/haptics.ts` (nunca llames `navigator.vibrate` fuera de ahí).
 - No inventes presión absoluta (mmHg/N): la cámara no mide fuerza. `HEAVY` exige lente sellada + AC colapsada/plana; en la zona intermedia se mantiene el veredicto (histéresis) para no pedir "aprieta más" cuando la AC ya cayó.
 
-- `BeatVerifiedReadiness` (señal lista por latido + tiempo útil) corre EN SOMBRA: solo diagnóstico y grabador. La etapa que decide pantalla sigue siendo `signalStabilization`; no conectar la verificada a UI, estado del pulso ni cierre sin sesiones reales en formato 2 que lo respalden (no debe haber dos máquinas decidiendo).
-
 ## Riesgos y limitaciones
-- Edge proxy compatibility must validate each user session and forward that user's JWT with the public key; never use administrative credentials or cross-user caches, so database row policies remain effective.
-- Calibration presentation updates must preserve measurement status, precision and missing values; never fill missing modalities or clamp outputs to normal ranges, because calibration is not evidence of a measurement.
+- Edge proxy: validate each session and forward that user's JWT with the public key; never admin credentials or cross-user caches (row policies must apply).
+- Calibration display must keep status, precision and missing values; never fill missing modalities or clamp to normal ranges (calibration is not a measurement).
 - SpO₂ y PA no tienen validación clínica: la PA usa un MLP con etiquetas sintéticas generadas en `training/` (Python); nunca presentes estados `VALID` como exactitud clínica.
 - `docs/medical-validation.md` NO existe en este repo; si un protocolo lo cita como referencia, es aspiracional, no una fuente real.
