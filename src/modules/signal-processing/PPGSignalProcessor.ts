@@ -667,14 +667,15 @@ export class PPGSignalProcessor implements SignalProcessorInterface {
     const liveFinger = this.isLiveFingerFrame(roi);
 
     if (this.contactState !== 'NO_CONTACT' && !liveFinger) {
+      // Ambas rutas degradan contacto, pero difieren en la continuidad óptica
+      // y su contador. La reconciliación con PI del frame ocurre más adelante.
+      this.contactState = 'UNSTABLE_CONTACT';
       if (this.shouldHoldFingerContinuity(roi, timestamp)) {
         // Dedo aún presente ópticamente: conservar filtros/adquisición, pero
         // fingerUi permanece falso mientras liveFinger sea falso.
         this.liveFingerMissStreak = 0;
-        this.contactState = 'UNSTABLE_CONTACT';
       } else {
         this.liveFingerMissStreak++;
-        this.contactState = 'UNSTABLE_CONTACT';
         this.fingerDetected =
           this.fingerConfidenceCount >= this.getFingerConfirmFrames() || this.fingerDetected;
       }

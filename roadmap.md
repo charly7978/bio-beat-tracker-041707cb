@@ -5,11 +5,13 @@ Hecho (enero 2027): línea de base (1046 pruebas); retiro de BioMind y cámara f
 
 Segunda pasada, cámara y estabilización (enero 2027): `clamp01`/`finiteClamp01` únicas en `utils/math` (8 copias fuera); `prefersReducedMotion` y `formatAcquisitionStatus` sin llamadas, fuera; la pantalla de estabilización muestra la etapa publicada por el router (antes la del procesador: dos pantallas podían discrepar); guía de colocación de una sola vez (`placementGuide.ts`). Cámara (`CameraView`, `useFrameLoop`, `lib/device`): sin bloques duplicados ni exportaciones muertas.
 
-En espera de decisión del dueño: calibración de negro (`calibrateZlo`, valores nunca leídos); `MeasurementWindowValidator` (nunca instanciada, fuera del tramo cámara→estabilización).
+Decisión del dueño: conservar la calibración de negro (`calibrateZlo`) tal como está, sin conectarla a nuevos cálculos. `MeasurementWindowValidator` queda fuera del tramo cámara→estabilización.
+
+Revisión del estado de contacto: escritura limitada al procesador canónico; detección óptica, continuidad viva, reconciliación fisiológica y pérdida/reset tienen responsabilidades distintas. Se unificó solo la asignación idéntica a UNSTABLE de las dos ramas de continuidad. Tres pruebas caracterizan estas rutas antes y después; no cambian umbrales, contadores ni puertas de pulso.
 
 Pendiente (cambian comportamiento: cada uno se valida contra las sesiones reales `deviceSession*.test.ts`):
 - [ ] Paso 3: un solo mensaje por cuadro entre hilos y diagnóstico pesado a 5 Hz; lectura de píxeles en el Worker (capability-gated, medir antes); texto de diagnóstico (`message`) fuera del camino por cuadro.
-- [ ] Paso 4: único dueño de `contactState` (hoy lo escriben `updateContactState`, el bloque `liveFinger` de `processFrame`, `reconcileStableContact`, `setNoContact`); contadores de cuadros → tiempo; un solo recorrido del cuadro (ROI + campo cardíaco + grises); calibración de negro (`calibrateZlo`): conectar o retirar.
+- [ ] Paso 4: evaluar cambios de comportamiento de las etapas de `contactState` solo con evidencia de conflicto (las escrituras actuales son secuenciales dentro del mismo procesador); contadores de cuadros → tiempo; un solo recorrido del cuadro (ROI + campo cardíaco + grises). Calibración de negro conservada por decisión del dueño.
 - [ ] Paso 5: partir `processFrame` en etapas; SNR real y quitar la cuenta doble `relativePower = periodicity` (recalibrar SQI); una sola máquina SEARCHING/STABILIZING/READY (`AcquisitionStabilizer` vs `signalStabilization`); respiración por acelerómetro a módulo propio sin asignaciones.
 - [ ] Paso 6: umbrales sueltos restantes en `PPGSignalProcessor` y `cameraDeviceProfile` a `vitalThresholds`; `clamp` de 3 argumentos (5 copias locales: difieren de `utils/math` si lo > hi, verificar llamadas antes de unir); `MeasurementWindowValidator` (clase sin instanciar); umbrales sin uso fuera de alcance (SPO2/BP/ARRHYTHMIA/CALIBRATION_CONFIG).
 - [ ] Paso 7: segunda y tercera pasada completas; prueba en teléfono real.

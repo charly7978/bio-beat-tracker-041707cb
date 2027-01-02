@@ -46,6 +46,55 @@ describe('PPGSignalProcessor', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  describe('responsables de contacto: pérdida de evidencia viva', () => {
+    // Aislar esta etapa conserva la decisión óptica previa y evita que la
+    // reconciliación fisiológica posterior oculte su transición intermedia.
+    interface ContactInternals {
+      contactState: ProcessedSignal['contactState'];
+      fingerDetected: boolean;
+      fingerConfidenceCount: number;
+      liveFingerMissStreak: number;
+      updateContactState(): void;
+      reconcileStableContact(): void;
+      isLiveFingerFrame(): boolean;
+      shouldHoldFingerContinuity(): boolean;
+    }
+
+    it.each([true, false])('degrada STABLE sin borrar el dedo confirmado; continuidad=%s', (hold) => {
+      const state = proc as unknown as ContactInternals;
+      state.contactState = 'STABLE_CONTACT';
+      state.fingerDetected = true;
+      state.fingerConfidenceCount = 3;
+      state.liveFingerMissStreak = 4;
+      vi.spyOn(state, 'updateContactState').mockImplementation(() => undefined);
+      vi.spyOn(state, 'reconcileStableContact').mockImplementation(() => undefined);
+      vi.spyOn(state, 'isLiveFingerFrame').mockReturnValue(false);
+      vi.spyOn(state, 'shouldHoldFingerContinuity').mockReturnValue(hold);
+
+      processFrameAt30Fps(makeFrame(64, 64, 180, 95, 75));
+
+      expect(state.contactState).toBe('UNSTABLE_CONTACT');
+      expect(state.fingerDetected).toBe(true);
+      expect(state.liveFingerMissStreak).toBe(hold ? 0 : 5);
+    });
+
+    it('NO_CONTACT no adquiere contacto por la etapa de continuidad', () => {
+      const state = proc as unknown as ContactInternals;
+      state.liveFingerMissStreak = 4;
+      vi.spyOn(state, 'updateContactState').mockImplementation(() => undefined);
+      vi.spyOn(state, 'isLiveFingerFrame').mockReturnValue(false);
+      const continuity = vi.spyOn(state, 'shouldHoldFingerContinuity');
+
+      processFrameAt30Fps(makeFrame(64, 64, 5, 5, 5));
+
+      expect(continuity).not.toHaveBeenCalled();
+      expect(state.contactState).toBe('NO_CONTACT');
+      expect(state.fingerDetected).toBe(false);
+      expect(state.liveFingerMissStreak).toBe(0);
+      expect(signals.at(-1)?.quality).toBe(0);
+    });
+  });
+
   it('reports NO_CONTACT and quality=0 on dark/empty frames', () => {
     for (let i = 0; i < 10; i++) processFrameAt30Fps(makeFrame(64, 64, 5, 5, 5));
     expect(signals.length).toBeGreaterThan(0);
