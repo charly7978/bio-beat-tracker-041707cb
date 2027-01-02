@@ -52,8 +52,8 @@ obtenga una lectura **clínicamente defendible** con mínima fricción.
 - Onda: buffer circular, ventana 1–8 s (default 4 s), amplitud honesta
   (`waveHonesty.ts`: producto perfusión×periodicidad — protegido por
   tests; objeto inerte SIN periodicidad → plano, es a propósito).
-- Cámara frontal (pulso facial): opt-in en Ajustes, OFF por defecto —
-  costaba una 2ª cámara + getImageData a 15 fps y congelaba gama media.
+- Cámara frontal (pulso facial): RETIRADA (enero 2027) junto con el modelo
+  instalable BioMind. No reintroducir sin pedido explícito del dueño.
 - ISP lock diferido, torch por co-ubicación, microcortes por época de
   ROI — reglas duras en AGENTS.md.
 

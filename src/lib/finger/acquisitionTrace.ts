@@ -4,7 +4,7 @@ import type { AcquisitionProbe, AcquisitionSnapshot } from './acquisitionReasone
 export const ACQUISITION_TRACE_FORMAT = 'bio-beat-acquisition@1' as const;
 export const ACQUISITION_TRACE_MAX_EVENTS = 2048;
 
-export type AcquisitionTraceVariant = 'baseline' | 'biomind';
+export type AcquisitionTraceVariant = 'baseline' | 'assisted';
 export type AcquisitionTraceEnd = 'completed' | 'stopped' | 'camera_error' | 'timeout' | 'interrupted';
 export type AcquisitionTraceOutcome = 'verified' | 'not_recovered' | 'inconclusive';
 

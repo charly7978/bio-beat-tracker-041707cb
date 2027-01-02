@@ -22,7 +22,7 @@ const RESULTS: Record<AcquisitionTrace['endReason'], string> = {
 
 const VARIANTS: ReadonlyArray<{ id: AcquisitionVariant; label: string; detail: string }> = [
   { id: 'baseline', label: 'Captura base', detail: 'Usa la búsqueda habitual de la cámara.' },
-  { id: 'biomind', label: 'Con asistente', detail: 'Compara regiones y puede reubicar la búsqueda.' },
+  { id: 'assisted', label: 'Con asistente', detail: 'Compara regiones y puede reubicar la búsqueda.' },
 ];
 
 const seconds = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
@@ -41,7 +41,7 @@ function download(trace: AcquisitionTrace): void {
 }
 
 export function AcquisitionLabPanel({ isMonitoring, isRecording, completed, onStart, onStop }: AcquisitionLabPanelProps) {
-  const [variant, setVariant] = useState<AcquisitionVariant>('biomind');
+  const [variant, setVariant] = useState<AcquisitionVariant>('assisted');
   const [exportError, setExportError] = useState(false);
   const afterCamera = completed?.firstSignal && completed.cameraReadyMs !== undefined
     ? Math.max(0, completed.firstSignal.atMs - completed.cameraReadyMs) : undefined;
@@ -51,7 +51,7 @@ export function AcquisitionLabPanel({ isMonitoring, isRecording, completed, onSt
       <div className="acquisition-lab-header">
         <FlaskConical aria-hidden="true" size={20} />
         <div>
-          <h2 id="acquisition-lab-title">BioMind Lab</h2>
+          <h2 id="acquisition-lab-title">Laboratorio de adquisición</h2>
           <p>Compará cómo se obtiene la primera señal. El registro incluye tiempos y estadísticas ópticas. Queda en este dispositivo hasta que lo exportes.</p>
         </div>
       </div>

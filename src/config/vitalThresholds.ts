@@ -896,8 +896,6 @@ export const VITAL_THRESHOLDS = {
     RR_PUSH_THROTTLE_MS: 250,
     SIGNAL_PUSH_THROTTLE_MS: 16,
     DIAG_PUSH_THROTTLE_MS: 200,
-    FACE_PUSH_THROTTLE_MS: 100,
-    DUAL_STREAM_PUSH_THROTTLE_MS: 250,
     /** Duración del marcador de latido en UI (ms) */
     BEAT_MARKER_MS: 300,
     /** Cooldown entre toasts de señal sospechosa (ms) */

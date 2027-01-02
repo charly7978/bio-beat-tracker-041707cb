@@ -4,7 +4,7 @@
  * Traduce una medición completa (vitales + calidad de señal + incidentes de
  * integridad) a un veredicto estructurado y honesto: qué tan confiable es el
  * conjunto, qué falta, qué cautelas aplican. Es la semilla de la capa
- * interpretativa de BioMind: reglas de dominio explícitas y auditables,
+ * interpretativa: reglas de dominio explícitas y auditables,
  * nunca una afirmación clínica que la cámara no puede sostener.
  *
  * Principios del repo aplicados aquí:

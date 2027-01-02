@@ -19,8 +19,6 @@ import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
 import type { ContactState, ProcessedSignal } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
-import { useFacePulseChannel } from '@/hooks/useFacePulseChannel';
-import { useFacePulseEnabled } from '@/hooks/useFacePulseEnabled';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
@@ -33,8 +31,6 @@ const SignalStabilizationScreen = React.lazy(() =>
   import("@/components/SignalStabilizationScreen").then(m => ({ default: m.SignalStabilizationScreen })));
 const AcquisitionLabPanel = React.lazy(() =>
   import("@/components/AcquisitionLabPanel").then(m => ({ default: m.AcquisitionLabPanel })));
-const BioMindAssistant = React.lazy(() =>
-  import("@/components/BioMindAssistant").then(m => ({ default: m.BioMindAssistant })));
 const SettingsModal = React.lazy(() =>
   import("@/components/SettingsModal").then(m => ({ default: m.SettingsModal })));
 const ResultsModal = React.lazy(() =>
@@ -53,8 +49,6 @@ const Index = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const ppgMeterRef = useRef<import('@/components/PPGSignalMeter').PPGSignalMeterHandle>(null);
-  const capturePreviewFrame = useCallback(() => ppgMeterRef.current?.capturePreviewFrame() ?? null, []);
-  const getGuideStatus = useCallback(() => ppgMeterRef.current?.getPreviewStatus(), []);
 
   if (!canvasRef.current && typeof document !== 'undefined') {
     const c = document.createElement('canvas');
@@ -226,15 +220,6 @@ const Index = () => {
 
   // Conectar handleSignalRealtime al pipeline
   const recorder = useSessionRecorder(() => cameraRef.current?.getDiagnostics?.() ?? {});
-  // Canal cardíaco facial (rPPG): paralelo e independiente del dedo.
-  // Arranca solo cuando el dedo ya está en la cámara: pedir dos streams a la vez
-  // al abrir el monitoreo hace competir a los getUserMedia por el hardware y la
-  // trasera podía fallar. Con contacto confirmado, la trasera ya está establecida.
-  // La segunda cámara (frontal) es opt-in: en gama media duplica la carga del
-  // sensor/ISP y puede saturar el pipeline completo durante la medición.
-  const facePulseEnabled = useFacePulseEnabled();
-  const faceActive = session.isMonitoring && !isLocalCapture() && !!lastSignal?.fingerDetected && facePulseEnabled;
-  const facePulse = useFacePulseChannel(faceActive);
   const { start: startRecording, record: recordFrame, finish: finishRecording } = recorder;
   const routeSignal = router.handleSignalRealtime;
   const recorderVitalsRef = router.vitalSignsRef;
@@ -616,29 +601,8 @@ const Index = () => {
                 ...(router.currentDiagnostics as import('@/components/PPGSignalMeter').PPGSignalMeterProps['diagnostics']),
                 roi: lastSignal?.roi,
                 frameSize: { width: canvasRef.current?.width ?? 320, height: canvasRef.current?.height ?? 240 },
-                facePulse: facePulse.getReading(),
               }}
             />
-            {faceActive && (() => {
-              const fp = facePulse.getReading();
-              const label =
-                fp.state === 'TRACKING' ? `CARA ${Math.round(fp.bpm)} BPM`
-                : fp.state === 'WARMUP' ? 'CARA: CALENTANDO'
-                : fp.state === 'WEAK_SIGNAL' ? 'CARA: SEÑAL DEBIL'
-                : fp.state === 'NO_FACE' ? 'CARA: SIN ROSTRO'
-                : 'CARA: SIN CAMARA';
-              return (
-                <div
-                  className="absolute bottom-2 left-2 z-20 rounded-md px-2 py-1 text-[10px] font-mono"
-                  style={{
-                    background: 'rgba(0,0,0,0.55)',
-                    color: fp.state === 'TRACKING' ? '#7CFC98' : '#9fb3c8',
-                  }}
-                >
-                  {label}
-                </div>
-              );
-            })()}
           </div>
 
           {showStabilization && (
@@ -647,13 +611,6 @@ const Index = () => {
               subscribe={subscribeToStabilization}
               isMonitoring={session.isMonitoring}
               laboratory={
-                <>
-                  <BioMindAssistant
-                    signal={lastSignal}
-                    active={session.isMonitoring}
-                    captureFrame={capturePreviewFrame}
-                    getGuideStatus={getGuideStatus}
-                  />
                   <AcquisitionLabPanel
                     isMonitoring={session.isMonitoring}
                     isRecording={lab.isRecording}
@@ -661,7 +618,6 @@ const Index = () => {
                     onStart={startLabCapture}
                     onStop={stopCapture}
                   />
-                </>
               }
               onClose={closeStabilization}
             />

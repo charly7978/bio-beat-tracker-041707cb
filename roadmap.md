@@ -1,40 +1,10 @@
-# Fase 1: adquisición (cámara, reloj por frame, ROI)
-- [x] Cadencia real en el Worker: fps, jitter y frames perdidos desde los timestamps de muestra (hoy el Worker lee un contador que solo se alimenta en el hilo principal).
-- [x] Retune de filtros sin reinicio ante cambios pequeños de sample rate.
-- [x] SQI: fracción real de píxeles recortados (hoy siempre 0).
-- [x] Cámara: registro por fase de constraints pedidas/confirmadas, flags de soporte y selección de lente con torch.
-- [x] Tests de cada regla + check:all.
-- [ ] Validación en dispositivo físico (requiere teléfono real; no verificable en el sandbox).
-
-# Pendiente (fuera de Fase 1)
-- [ ] Telemetría `perf_snapshots.stages`: los tiempos por etapa se miden en el Worker y el flush lee el hilo principal.
-- [ ] Panel técnico en vivo (fuente activa, puntaje por fuente, recorte, presión): los datos ya salen en `diagnostics`, falta mostrarlos.
-
-# Fase 2: presión, ranking de fuentes y recorte graduado
-- [x] Presión del modelo transmural dentro del SQI (graduada; excesiva con tope bajo el umbral clínico).
-- [x] Ranking de fuentes de pulso (rojo, verde, mezcla) con histéresis y fundido.
-- [x] Penalización graduada del recorte alto y bajo en el SQI.
-- [ ] Validación en dispositivo físico de los umbrales nuevos.
-
-# Microcortes (dedo "perdido", números que desaparecen, medición que reinicia)
-- [x] Una pausa breve de la cámara o un corte de segmento no debe borrar el contacto ni los valores ya medidos.
-- [x] Registro de causas de cada corte, para leerlo tras una medición en el teléfono.
-- [ ] Leer el registro de cortes de una medición real para saber qué causa domina en el teléfono.
-- [ ] Estabilizador que aprende en vivo en el teléfono (resta el micromovimiento en vez de descartar la imagen).
-- [ ] Grabador de sesiones para entrenar después una red con grabaciones reales.
-
-# Reparación de acceso
-- [x] Evitar llamadas Auth dentro del listener de sesión y refrescar el historial fuera de él.
-- [x] Registro con retorno al sitio, reenvío de confirmación y recuperación de contraseña; conservar perfil existente.
-- [x] Pruebas de acceso y navegador: rechazo de credenciales, recuperación y cuenta real reconocida; confirmación de correo conservada.
-- [ ] Completar acceso con la contraseña del usuario y abrir enlace de correo (requiere acción del usuario; no se solicita su contraseña).
-
-# Flujo completo de cuentas
-- [x] Restablecer creación automática del perfil y completar perfiles faltantes, sin sobrescribir datos; comprobado con cuenta temporal nueva.
-- [x] Confirmación visible al volver desde el correo, con validación de la cuenta.
-- [x] Recuperación robusta al abrir y recargar el enlace, sin perder el formulario ni pedir la contraseña anterior.
-- [x] Registro habilitado, remitente predeterminado y enlaces permitidos comprobados.
-- [x] 13 pruebas de regresión; navegador comprobó cuenta confirmada, enlaces vencidos y retorno sin bucles.
-- [x] Solicitud de recuperación del correo elegido aceptada desde la vista previa (HTTP 200), sin cambiar su contraseña.
-- [ ] Abrir el enlace y completar recuperación: requiere que el usuario abra su correo.
-- [ ] Entrega y confirmación de un registro nuevo: el correo elegido ya existe y está confirmado; requiere otro correo del usuario.
+# Roadmap — depuración Fases 0 a 2
+Plan: `.lovable/plan/plan-de-depuración-de-la-cámara-a-la-señal-estabilizada-fase-2027-01-02.md`
+- [ ] Paso 0. Línea de base
+- [ ] Paso 1. Retirar BioMind
+- [ ] Paso 2. Retirar cámara frontal
+- [ ] Paso 3. Entrada de señal (Fase 0)
+- [ ] Paso 4. Detección de dedo (Fase 1)
+- [ ] Paso 5. Extracción y estabilización (Fase 2)
+- [ ] Paso 6. Configuración y utilidades
+- [ ] Paso 7. Segunda y tercera pasada

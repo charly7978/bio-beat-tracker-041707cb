@@ -29,7 +29,7 @@ describe('AcquisitionTraceRecorder', () => {
       format: 'bio-beat-acquisition@1', variant: 'baseline', endReason: 'camera_error', durationMs: 100,
       referenceAvailable: false, frames: { acked: 0, timed: 0, gapsOver100Ms: 0 }, events: [], droppedEvents: 0,
     });
-    recorder.start('biomind', 300);
+    recorder.start('assisted', 300);
     recorder.markCameraReady(320);
     recorder.recordFrameAck(0, 340, 350);
     const trace = recorder.finish('timeout', 420);
@@ -40,10 +40,10 @@ describe('AcquisitionTraceRecorder', () => {
 
   it('records router confirmation once and never infers it from a model observation', () => {
     const recorder = new AcquisitionTraceRecorder();
-    recorder.start('biomind', 100);
+    recorder.start('assisted', 100);
     recorder.recordObservation(0, { ...observation(105), verified: true, verifiedRegion: 1 }, 110);
     expect(recorder.finish('stopped', 125)?.firstSignal).toBeUndefined();
-    recorder.start('biomind', 130);
+    recorder.start('assisted', 130);
     recorder.markSignalConfirmed(0, 150);
     recorder.markSignalConfirmed(2, 155);
     expect(recorder.finish('completed', 170)?.firstSignal).toEqual({ atMs: 20, epoch: 0 });
@@ -65,7 +65,7 @@ describe('AcquisitionTraceRecorder', () => {
 
   it('normalizes monotonic timestamps and requires matching observation, proposal, and applied probe', () => {
     const recorder = new AcquisitionTraceRecorder();
-    recorder.start('biomind', 100);
+    recorder.start('assisted', 100);
     const probe = proposal(110);
     recorder.recordProbe(2, probe, 111);
     recorder.recordObservation(2, { ...observation(110), interruptedAt: 102 }, 112);
@@ -88,7 +88,7 @@ describe('AcquisitionTraceRecorder', () => {
 
   it('copies only the known optical fields and clears active and completed data', () => {
     const recorder = new AcquisitionTraceRecorder();
-    recorder.start('biomind', 100);
+    recorder.start('assisted', 100);
     const source = { ...observation(100), userId: 'identifier', rawPixels: [1, 2, 3], healthHistory: { x: 1 } };
     const rawQuadrant = Object.assign(source.optics.quadrants[0], { serial: 'camera-serial' });
     recorder.recordObservation(0, source, 120);

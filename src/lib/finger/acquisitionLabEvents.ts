@@ -1,6 +1,6 @@
 import type { AcquisitionProbe, AcquisitionSnapshot } from './acquisitionReasoner';
 
-export type AcquisitionVariant = 'baseline' | 'biomind';
+export type AcquisitionVariant = 'baseline' | 'assisted';
 
 export interface AcquisitionLabOptions {
   token: number;

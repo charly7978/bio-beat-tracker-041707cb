@@ -1,7 +1,7 @@
 /**
  * MEASUREMENT WORLD — estado estructurado y versionado de una medición.
  *
- * Es el "mundo" que cualquier cerebro cognitivo (BioMind futuro, depurador,
+ * Es el "mundo" que cualquier cerebro cognitivo (depurador,
  * analista) recibe en lugar de datos crudos: un snapshot compacto, determinista
  * y con procedencia, desde el cual se puede razonar sin acceso al vídeo.
  *

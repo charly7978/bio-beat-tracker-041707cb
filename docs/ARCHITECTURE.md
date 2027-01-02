@@ -29,7 +29,7 @@ ProcessedSignal
 Index.tsx → PPGSignalMeter + DebugTelemetryPanel + Supabase
 ```
 
-El canal facial opt-in se muestra como lectura separada; no se fusiona con el BPM de dedo ni alimenta los signos vitales del procesador.
+La cámara frontal (pulso facial) y el modelo instalable BioMind fueron retirados (enero 2027): la medición usa solo la cámara trasera con flash.
 
 ## Fuentes de verdad (anti-duplicación)
 
