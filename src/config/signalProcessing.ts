@@ -32,6 +32,25 @@ export const SPATIAL_OBSERVATION_DEFAULTS = {
   transferAgreementMs: 850, transferMemoryMs: 250, transferMinGlobalOverlap: 0.4,
 };
 
+/**
+ * PUENTE DE SALTO DE LUZ. Un salto de brillo de un cuadro al siguiente (el dedo
+ * se acomoda, cambia la presión) ya no borra lo aprendido: el cuadro del salto
+ * no se publica ni alimenta la onda, el escalón se descuenta de los cuadros
+ * siguientes y el análisis continúa. El corazón no se detuvo; la app tampoco.
+ * Medido reproduciendo 58 mediciones reales: 81 % de los cortes eran este salto.
+ * Límites (si alguno se pasa, corte completo como antes):
+ */
+export const STEP_BRIDGE_DEFAULTS = {
+  /** Saltos seguidos: menos que el intervalo más corto entre dos latidos (180 lpm). */
+  maxBridgeMs: 300,
+  /** Presupuesto: cada cuadro puenteado suma su duración; cada cuadro válido descuenta `loadLeak` de la suya. */
+  maxLoadMs: 500, loadLeak: 0.25,
+  /** Un cambio del rojo mayor que este es otra luz (dedo levantado, linterna): no se puentea. */
+  maxRedLogStep: 0.25,
+  /** Tras un salto, el puente sigue mientras el cambio por cuadro supere este valor. */
+  releaseLogStep: 0.04,
+};
+
 export const OPTICAL_ANALYSIS_DEFAULTS = {
   maxLogStep: 0.08, amplitudeGain: 4400, greenWeight: 0.75,
   perfusionWindowMs: 2500, minObservedPerfusionMs: 1000,

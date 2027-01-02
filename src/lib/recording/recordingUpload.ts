@@ -9,7 +9,8 @@
  */
 import { supabase } from '@/integrations/supabase/client';
 import { isNative } from '@/lib/device/platform';
-import type { RecordingHeader } from './sessionRecording';
+import { decodeRecording, type RecordingHeader } from './sessionRecording';
+import { sessionSummariesToCsv, summarizeSession, type SessionSummary } from './sessionSummary';
 
 const DB_NAME = 'ppg-recordings';
 const STORE = 'pending';
@@ -123,6 +124,26 @@ export interface SavedToDevice {
   location: 'documents' | 'downloads';
 }
 
+/** Escribe un archivo en Documentos/BioBeat (app instalada) o lo descarga (navegador). */
+async function writeToDevice(name: string, bytes: ArrayBuffer, type: string): Promise<SavedToDevice['location']> {
+  if (isNative()) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    await Filesystem.writeFile({
+      path: `${DEVICE_EXPORT_FOLDER}/${name}`, data: toBase64(bytes), directory: Directory.Documents, recursive: true,
+    });
+    return 'documents';
+  }
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  return 'downloads';
+}
+
 /**
  * Pasa a archivos las mediciones guardadas en el teléfono: la última o todas.
  * En la app instalada van a Documentos/BioBeat; en el navegador se descargan.
@@ -131,32 +152,43 @@ export interface SavedToDevice {
 export async function saveKeptRecordingsToDevice(scope: 'latest' | 'all'): Promise<SavedToDevice> {
   const kept = (await run<PendingRecording[]>('readonly', (s) => s.getAll(), KEPT_DB_NAME)) ?? [];
   const items = scope === 'latest' ? kept.slice(-1) : kept;
-  if (items.length === 0) return { saved: 0, location: isNative() ? 'documents' : 'downloads' };
-  if (isNative()) {
-    const { Filesystem, Directory } = await import('@capacitor/filesystem');
-    let saved = 0;
-    for (const item of items) {
-      await Filesystem.writeFile({
-        path: `${DEVICE_EXPORT_FOLDER}/${recordingFileName(item.fileId, item.encoding)}`,
-        data: toBase64(item.bytes),
-        directory: Directory.Documents,
-        recursive: true,
-      });
-      saved++;
-    }
-    return { saved, location: 'documents' };
-  }
+  let location: SavedToDevice['location'] = isNative() ? 'documents' : 'downloads';
   for (const item of items) {
-    const url = URL.createObjectURL(new Blob([item.bytes], { type: 'application/octet-stream' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = recordingFileName(item.fileId, item.encoding);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    location = await writeToDevice(recordingFileName(item.fileId, item.encoding), item.bytes, 'application/octet-stream');
   }
-  return { saved: items.length, location: 'downloads' };
+  return { saved: items.length, location };
+}
+
+async function unpack(item: PendingRecording): Promise<Uint8Array> {
+  if (item.encoding === 'identity') return new Uint8Array(item.bytes);
+  const stream = new Blob([item.bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/**
+ * Resumen de cada medición guardada en el teléfono, la más vieja primero. Se
+ * calcula del archivo completo, así que también sirve para mediciones grabadas
+ * antes de que la cabecera trajera el resumen. Una que no se puede leer se omite.
+ */
+export async function keptSessionSummaries(): Promise<SessionSummary[]> {
+  const kept = (await run<PendingRecording[]>('readonly', (s) => s.getAll(), KEPT_DB_NAME)) ?? [];
+  const out: SessionSummary[] = [];
+  for (const item of kept) {
+    try {
+      const { header, columns, imu } = decodeRecording(await unpack(item));
+      out.push(summarizeSession(header, columns, imu.t_ms));
+    } catch { /* archivo ilegible: no entra en la comparación */ }
+  }
+  return out;
+}
+
+/** Guarda la tabla comparativa (una fila por medición) como archivo CSV. */
+export async function saveSessionSummaryToDevice(sessions: SessionSummary[]): Promise<SavedToDevice> {
+  if (sessions.length === 0) return { saved: 0, location: isNative() ? 'documents' : 'downloads' };
+  const stamp = sessions[sessions.length - 1].started_at.replace(/[^0-9]/g, '').slice(0, 14);
+  const bytes = new TextEncoder().encode(sessionSummariesToCsv(sessions)).buffer as ArrayBuffer;
+  const location = await writeToDevice(`biobeat-resumen-${stamp}.csv`, bytes, 'text/csv');
+  return { saved: 1, location };
 }
 
 let flushing = false;

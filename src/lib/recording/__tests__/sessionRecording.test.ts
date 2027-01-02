@@ -37,7 +37,7 @@ describe('SessionRecorder', () => {
     }
     const { header, bytes } = rec.finish(context);
     const { header: read, columns } = decodeRecording(bytes);
-    expect(header.version).toBe(4);
+    expect(header.version).toBe(5);
     expect(read.enums.cutCause[columns.cut_cause[10]]).toBe('EXPOSURE_STEP');
     // Una causa que el formato no conoce queda como "sin dato", no como otra causa.
     expect(read.enums.cutCause[columns.cut_cause[160]]).toBe('NONE');

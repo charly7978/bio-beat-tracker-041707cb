@@ -72,7 +72,9 @@ export interface ProcessedSignal {
       transferMargin?: number; transferActive?: boolean; opticalSource?: string;
       model?: { learnedPairs: number; selectedScore: number | null };
       /** Registro de cortes de la sesión: cuántos y la causa del último. */
-      cuts?: { segmentBreaks: number; contactLosses: number; lastCause: string } };
+      cuts?: { segmentBreaks: number; contactLosses: number; lastCause: string;
+        /** Saltos de luz puenteados sin cortar la señal. */
+        bridgedSteps?: number } };
     message: string;
     hasPulsatility: boolean;
     pulsatilityValue: number;

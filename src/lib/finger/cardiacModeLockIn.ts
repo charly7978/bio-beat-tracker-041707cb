@@ -214,6 +214,8 @@ export class CardiacModeLockIn {
   private readonly hannFull = new Float64Array(WINDOW);
   private readonly order = new Int32Array(WINDOW);
   private readonly agg = new Float64Array(WINDOW);
+  private readonly purityScratch = new Float64Array(WINDOW);
+  private readonly puritySort = new Float64Array(WINDOW);
 
   // ── Demodulación por candidato ────────────────────────────────────────────
   private readonly candZ = new Float64Array(MAX_EVAL * N_SERIES * 2);
@@ -1070,26 +1072,52 @@ export class CardiacModeLockIn {
   }
 
   private computePurity(hz: number, n: number): number {
+    // Un sacudón aislado (el dedo se acomoda) no repite; el latido sí. Las
+    // muestras que se alejan de la mediana más que `PURITY_OUTLIER_MAD` veces la
+    // dispersión típica se acotan antes de juzgar la pureza: si no, un solo
+    // sacudón dejaba sin evidencia toda la ventana (5 a 8 s) aunque el pulso
+    // siguiera ahí. Una onda de pulso nunca llega a ese límite (≈3 veces su amplitud).
+    const x = this.purityScratch;
+    const median = medianOf(this.agg, n, this.puritySort);
+    for (let t = 0; t < n; t++) this.puritySort[t] = Math.abs(this.agg[t] - median);
+    const limit = P.PURITY_OUTLIER_MAD * 1.4826 * medianInPlace(this.puritySort, n);
+    for (let t = 0; t < n; t++) {
+      const d = this.agg[t] - median;
+      x[t] = limit > 0 ? median + Math.max(-limit, Math.min(limit, d)) : this.agg[t];
+    }
     let mean = 0;
-    for (let t = 0; t < n; t++) mean += this.agg[t];
+    for (let t = 0; t < n; t++) mean += x[t];
     mean /= n;
     let variance = 0;
-    for (let t = 0; t < n; t++) { const d = this.agg[t] - mean; variance += d * d; }
+    for (let t = 0; t < n; t++) { const d = x[t] - mean; variance += d * d; }
     variance /= n;
     if (variance < 1e-14) return 0;
     const t0 = this.histTs[this.order[0]];
-    let re = 0, im = 0, wsum = 0;
-    for (let t = 0; t < n; t++) {
-      const w = this.hannFull[t];
-      const phase = 2 * Math.PI * hz * (this.histTs[this.order[t]] - t0);
-      const v = this.agg[t] - mean;
-      re += w * v * Math.cos(phase);
-      im -= w * v * Math.sin(phase);
-      wsum += w;
+    // Un latido no es un tono puro: la subida rápida y la bajada lenta reparten
+    // su energía entre la frecuencia cardíaca y sus dos armónicos siguientes.
+    // La pureza mide la fracción de la onda explicada por ese peine, no por una
+    // sola línea (que castigaba al pulso real por tener forma de pulso).
+    const span = this.histTs[this.order[n - 1]] - t0;
+    const nyquist = span > 0 ? (0.45 * (n - 1)) / span : 0;
+    let narrowband = 0;
+    for (let k = 1; k <= P.PURITY_HARMONICS; k++) {
+      const f = hz * k;
+      if (k > 1 && (f > P.LP_HZ || f > nyquist)) break;
+      let re = 0, im = 0, wsum = 0;
+      for (let t = 0; t < n; t++) {
+        const w = this.hannFull[t];
+        const phase = 2 * Math.PI * f * (this.histTs[this.order[t]] - t0);
+        const v = x[t] - mean;
+        re += w * v * Math.cos(phase);
+        im -= w * v * Math.sin(phase);
+        wsum += w;
+      }
+      if (wsum <= 1e-9) return 0;
+      const amp = (2 * Math.hypot(re, im)) / wsum;
+      // El armónico solo suma si la fundamental está: sin ella no hay latido.
+      if (k === 1 && (amp * amp) / 2 / variance < P.PURITY_FUNDAMENTAL_MIN) return 0;
+      narrowband += (amp * amp) / 2 / variance;
     }
-    if (wsum <= 1e-9) return 0;
-    const amp = (2 * Math.hypot(re, im)) / wsum;
-    const narrowband = (amp * amp) / 2 / variance;
     return clamp01(ramp(narrowband, P.PURITY_MIN, P.PURITY_GOOD));
   }
 

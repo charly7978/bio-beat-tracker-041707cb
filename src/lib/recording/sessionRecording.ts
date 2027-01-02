@@ -17,6 +17,10 @@
  * común a todas las zonas y el deslizamiento no, y si el latido se ve en el
  * movimiento de la mano.
  *
+ * Versión 5: agrega `bridged_steps` (saltos de luz absorbidos sin cortar la
+ * señal, acumulado) y, en la cabecera, `session`: el resumen de estabilidad,
+ * cortes y calidad de la medición (`sessionSummary.ts`).
+ *
  * Archivo (little-endian):
  *   "BBR1" | uint32 largoCabecera | cabecera JSON (UTF-8, alineada a 4 bytes)
  *   | Float32 por columnas (columna 0 completa, columna 1 completa, ...)
@@ -24,8 +28,9 @@
  *     filas × `header.imu.columns`
  */
 import type { ProcessedSignal } from '@/types/signal';
+import { summarizeSession, type SessionSummary } from './sessionSummary';
 
-export const RECORDING_FORMAT_VERSION = 4;
+export const RECORDING_FORMAT_VERSION = 5;
 export const RECORDING_MAGIC = 'BBR1';
 
 export const RECORDING_ENUMS = {
@@ -77,6 +82,7 @@ export const RECORDING_COLUMNS = [
   'published_stage', 'verified_state', 'verified_evidence', 'useful_ms',
   'exposure_revision', 'exposure_settling', 'exposure_locked',
   'cut_cause',
+  'bridged_steps',
   'zone_r0', 'zone_r1', 'zone_r2', 'zone_r3', 'zone_r4', 'zone_r5', 'zone_r6', 'zone_r7', 'zone_r8',
   'zone_g0', 'zone_g1', 'zone_g2', 'zone_g3', 'zone_g4', 'zone_g5', 'zone_g6', 'zone_g7', 'zone_g8',
 ] as const;
@@ -135,6 +141,8 @@ export interface RecordingHeader {
   appVersion: string;
   /** Bloque de sensores de movimiento a ritmo propio (versión 4). */
   imu?: { rows: number; columns: readonly string[]; truncated: boolean };
+  /** Resumen de estabilidad, cortes y calidad de la sesión (versión 5). */
+  session?: SessionSummary;
 }
 
 function indexOf(list: readonly string[], value: unknown): number {
@@ -258,6 +266,7 @@ export class SessionRecorder {
     d[o + C.exposure_settling] = flag(context?.exposureSettling);
     d[o + C.exposure_locked] = flag(context?.exposureLocked);
     d[o + C.cut_cause] = indexOf(E.cutCause, diag?.continuity?.cuts?.lastCause);
+    d[o + C.bridged_steps] = finite(diag?.continuity?.cuts?.bridgedSteps);
     const zones = signal.zoneLevels;
     for (let z = 0; z < RECORDING_ZONES; z++) {
       d[o + C.zone_r0 + z] = finite(zones?.[z]);
@@ -334,6 +343,15 @@ export class SessionRecorder {
       imu[r * IMU_COLS] = this.imuTime![r] - this.firstTimestamp;
       for (let c = 1; c < IMU_COLS; c++) imu[r * IMU_COLS + c] = this.imu![r * (IMU_COLS - 1) + c - 1];
     }
+    const columns: Record<string, Float32Array> = {};
+    RECORDING_COLUMNS.forEach((name, c) => {
+      const column = new Float32Array(n);
+      for (let r = 0; r < n; r++) column[r] = this.data![r * COLS + c];
+      columns[name] = column;
+    });
+    const imuTime = new Float32Array(this.imuRows);
+    for (let r = 0; r < this.imuRows; r++) imuTime[r] = imu[r * IMU_COLS];
+    header.session = summarizeSession(header, columns, imuTime);
     return { header, bytes: encodeRecording(header, this.data ?? new Float32Array(0), COLS, imu) };
   }
 }

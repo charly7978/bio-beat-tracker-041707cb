@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Database, Download, FolderDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, Database, Download, FolderDown, Minus, Table2 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import {
   downloadLatestRecording,
@@ -7,11 +7,26 @@ import {
   isSessionRecordingEnabled,
   keptRecordingCount,
   pendingRecordingCount,
+  keptSessionSummaries,
   saveKeptRecordingsToDevice,
+  saveSessionSummaryToDevice,
   DEVICE_EXPORT_FOLDER,
   setSessionRecordingEnabled,
   uploadedRecordingCount,
 } from '@/lib/recording/recordingUpload';
+import { compareSessions, type SessionSummary, type SessionTrend } from '@/lib/recording/sessionSummary';
+
+function Trend({ trend }: { trend: SessionTrend | undefined }) {
+  if (trend === 'better') return <ArrowUp aria-label="mejor que la anterior" className="inline h-3 w-3 text-emerald-400" />;
+  if (trend === 'worse') return <ArrowDown aria-label="peor que la anterior" className="inline h-3 w-3 text-rose-400" />;
+  return <Minus aria-label="igual que la anterior" className="inline h-3 w-3 text-zinc-600" />;
+}
+
+function sessionLabel(startedAt: string): string {
+  const date = new Date(startedAt);
+  return Number.isNaN(date.getTime()) ? startedAt
+    : date.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
 
 /** Interruptor y estado del grabador de sesiones (Ajustes → Historial). */
 export function SessionRecordingSettings({ signedIn }: { signedIn: boolean }) {
@@ -21,6 +36,7 @@ export function SessionRecordingSettings({ signedIn }: { signedIn: boolean }) {
   const [busy, setBusy] = useState(false);
   const [kept, setKept] = useState(0);
   const [savedNote, setSavedNote] = useState('');
+  const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
 
   const refresh = useCallback(async () => {
     if (signedIn) await flushRecordings();
@@ -59,6 +75,28 @@ export function SessionRecordingSettings({ signedIn }: { signedIn: boolean }) {
       }
     } catch {
       setSavedNote('No se pudo guardar el archivo en el teléfono.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const compare = async () => {
+    if (sessions) { setSessions(null); return; }
+    setBusy(true);
+    try { setSessions(await keptSessionSummaries()); } catch { setSessions([]); } finally { setBusy(false); }
+  };
+
+  const saveSummary = async () => {
+    if (!sessions) return;
+    setBusy(true);
+    try {
+      const result = await saveSessionSummaryToDevice(sessions);
+      setSavedNote(result.saved === 0 ? 'Todavía no hay mediciones para resumir.'
+        : result.location === 'documents'
+          ? `Resumen guardado en Documentos/${DEVICE_EXPORT_FOLDER}.`
+          : 'Resumen guardado en Descargas.');
+    } catch {
+      setSavedNote('No se pudo guardar el resumen en el teléfono.');
     } finally {
       setBusy(false);
     }
@@ -123,6 +161,54 @@ export function SessionRecordingSettings({ signedIn }: { signedIn: boolean }) {
             TODAS
           </button>
         </div>
+        <button
+          type="button"
+          onClick={compare}
+          disabled={busy || kept === 0}
+          aria-expanded={sessions !== null}
+          className="flex w-full items-center justify-center gap-1 rounded-lg settings-secondary px-2 py-1.5 font-bold disabled:opacity-50"
+        >
+          <Table2 className="w-3 h-3" /> {sessions ? 'OCULTAR COMPARACIÓN' : 'COMPARAR SESIONES'}
+        </button>
+        {sessions && sessions.length === 0 && <p>No se pudo leer ninguna medición guardada.</p>}
+        {sessions && sessions.length > 0 && (
+          <div className="space-y-1.5">
+            <table data-testid="session-comparison" className="w-full text-left tabular-nums">
+              <thead>
+                <tr className="text-zinc-500">
+                  <th className="font-normal">Medición</th>
+                  <th className="font-normal text-right">Estable</th>
+                  <th className="font-normal text-right">Cortes/min</th>
+                  <th className="font-normal text-right">Pulso</th>
+                  <th className="font-normal text-right">Calidad</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sessions.map((s, i) => {
+                  const trend = i > 0 ? compareSessions(s, sessions[i - 1]) : undefined;
+                  return (
+                    <tr key={`${s.started_at}-${i}`} className="text-zinc-300">
+                      <td>{sessionLabel(s.started_at)}</td>
+                      <td className="text-right">{s.stable_pct}% <Trend trend={trend?.stable} /></td>
+                      <td className="text-right">{s.cuts_per_min} <Trend trend={trend?.cuts} /></td>
+                      <td className="text-right">{s.pulse_pct}% <Trend trend={trend?.pulse} /></td>
+                      <td className="text-right">{s.sqi_median ?? '--'} <Trend trend={trend?.quality} /></td>
+                    </tr>
+                  );
+                }).reverse()}
+              </tbody>
+            </table>
+            <p className="text-zinc-500">Flecha: comparada con la medición anterior. Estable y pulso, sobre el tiempo con el dedo apoyado.</p>
+            <button
+              type="button"
+              onClick={saveSummary}
+              disabled={busy}
+              className="flex w-full items-center justify-center gap-1 rounded-lg settings-secondary px-2 py-1.5 font-bold disabled:opacity-50"
+            >
+              <FolderDown className="w-3 h-3" /> GUARDAR RESUMEN (PLANILLA)
+            </button>
+          </div>
+        )}
         {savedNote && <p role="status" data-testid="recording-saved" className="text-emerald-300">{savedNote}</p>}
       </div>
     </div>

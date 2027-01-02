@@ -494,6 +494,12 @@ export const VITAL_THRESHOLDS = {
     TIME_MIN: 0.35,
     TIME_GOOD: 0.8,
     PURITY_MIN: 0.22,
+    /** La pureza suma la frecuencia cardíaca y sus armónicos (forma real del pulso). */
+    PURITY_HARMONICS: 3,
+    /** Fracción mínima en la fundamental para que los armónicos cuenten. */
+    PURITY_FUNDAMENTAL_MIN: 0.08,
+    /** Muestras más lejos de la mediana que esto (en dispersiones típicas) se acotan al medir pureza. */
+    PURITY_OUTLIER_MAD: 3,
     PURITY_GOOD: 0.6,
     SIGMA_FLOOR: 5e-5,
     WEIGHT_CAP_RATIO: 4,

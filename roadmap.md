@@ -51,3 +51,12 @@ La rama parte de una versión anterior a la restauración de la principal: se ap
 - [x] Divisor de señal revisado canal por canal: corregidos morfología inestable bajo 24 c/s, banda de respiración, escalón de arranque tras cada reinicio y ventanas en muestras; azul de SpO2 con el mismo tratamiento. 5 pruebas nuevas. Pendiente: decidir el filtro de picos con la entrada real grabada; conectar el divisor a los sensores de movimiento.
 - [x] Archivo de datos formato 4 (zonas de la imagen + sensores de movimiento a ritmo propio) y exportación desde Ajustes → Historial sin iniciar sesión. Comprobado en navegador; falta probar la escritura en Documentos/BioBeat en el teléfono.
 - [ ] Teoría de continuidad (plan del 2 de enero): pendiente de aprobación/validación.
+
+## Estabilización: cortes reproducidos y puente de salto de luz (2 de enero de 2027)
+
+- [x] Reproducción de las 58 mediciones reales por el procesador actual: 81 % de los cortes eran saltos de luz de un cuadro (el dedo acomodándose); 44 % de los cuadros con dedo quedaban sin evidencia de pulso por zonas.
+- [x] Puente de salto de luz y pureza robusta. Antes → después en las 58 sesiones: cortes 1568 → 819, contacto estable 1594 → 1776 s, pulso con contacto estable 1408 → 1577 s; ninguna sesión peor. Prueba permanente con sesión real (`deviceSessionStepBridge.test.ts`).
+- [x] Resumen por sesión (estable, cortes, pulso, calidad), comparación con la medición anterior y exportación CSV desde Ajustes → Historial; grabador formato 5.
+- [x] Decisión del dueño: no conectar acelerómetro/giróscopo al divisor hasta que resuelvan algo medido de la fase cero (no se escribió).
+- [ ] Validar en teléfono con el APK nuevo: comparar `cuts_per_min`, `stable_pct` y `bridged_steps` contra las sesiones de diciembre.
+- [ ] Siguiente freno medido: 985 s con señal válida sin contacto estable (factores de la evidencia por zonas) y 488 saltos fuera de los límites del puente. Los factores espaciales necesitan archivos formato 4/5 del teléfono.

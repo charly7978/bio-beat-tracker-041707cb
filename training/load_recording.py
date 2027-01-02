@@ -29,6 +29,10 @@ zone_g0..zone_g8 (rejilla 3 x 3, fila por fila; 0 = zona sin dato en ese
 cuadro), y un bloque de sensores de movimiento a su ritmo propio en
 header["imuData"]: t_ms (misma base que la columna t_ms de los cuadros),
 ax/ay/az (aceleración con gravedad, m/s²) y gx/gy/gz (giro, grados/s).
+
+Versión 5: agrega bridged_steps (saltos de luz absorbidos sin cortar la señal,
+acumulado) y header["session"]: resumen de estabilidad, cortes y calidad de la
+medición (mismas cifras que el archivo biobeat-resumen-*.csv que exporta la app).
 """
 import gzip
 import json
