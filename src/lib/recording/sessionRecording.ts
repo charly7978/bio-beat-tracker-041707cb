@@ -6,13 +6,18 @@
  * Solo copia lo que el pipeline ya midió; no deriva ni rellena valores: un dato
  * ausente queda en 0 con su bandera de estado al lado.
  *
- * Archivo (v1, little-endian):
+ * Versión 2: el cuadro se graba DESPUÉS de enrutarlo, así que `bpm` y las
+ * columnas de contexto (etapa publicada, verificación por latido, tiempo útil,
+ * estado de exposición) corresponden al mismo cuadro. En la versión 1 `bpm` era
+ * el valor publicado tras el cuadro anterior y esas columnas no existían.
+ *
+ * Archivo (little-endian):
  *   "BBR1" | uint32 largoCabecera | cabecera JSON (UTF-8, alineada a 4 bytes)
  *   | Float32 por columnas (columna 0 completa, columna 1 completa, ...)
  */
 import type { ProcessedSignal } from '@/types/signal';
 
-export const RECORDING_FORMAT_VERSION = 1;
+export const RECORDING_FORMAT_VERSION = 2;
 export const RECORDING_MAGIC = 'BBR1';
 
 export const RECORDING_ENUMS = {
@@ -20,7 +25,28 @@ export const RECORDING_ENUMS = {
   activeSource: ['RED', 'GREEN', 'RG'],
   pressureState: ['NONE', 'LIGHT', 'IDEAL', 'HEAVY'],
   cancellerState: ['WARMING', 'IDLE', 'LEARNING', 'CANCELLING', 'FROZEN'],
+  /** Etapa que hoy decide la pantalla. El índice 0 es "sin dato". */
+  publishedStage: ['UNKNOWN', 'SEARCHING', 'STABILIZING', 'READY'],
+  /** Verificación por latido, en sombra. El índice 0 es "sin dato". */
+  verifiedState: ['UNKNOWN', 'SEARCHING', 'GATHERING', 'VERIFIED', 'HOLD'],
+  /** Banderas de exposición (exposure_settling, exposure_locked). */
+  flag: ['UNKNOWN', 'NO', 'YES'],
 } as const;
+
+/**
+ * Lo que el enrutador y la cámara publicaron para el mismo cuadro. El grabador
+ * lo copia tal cual; un campo ausente queda como "sin dato".
+ */
+export interface RecordingContext {
+  publishedStage?: string;
+  verifiedState?: string;
+  verifiedEvidence?: number;
+  usefulMs?: number;
+  /** Cambia con cada ajuste de la cámara (fijado, recuperación, restauración). */
+  exposureRevision?: number;
+  exposureSettling?: boolean;
+  exposureLocked?: boolean;
+}
 
 export const RECORDING_COLUMNS = [
   't_ms',
@@ -35,6 +61,8 @@ export const RECORDING_COLUMNS = [
   'motion_model_state', 'motion_model_gain', 'motion_model_activity',
   'fps', 'segment_breaks', 'epoch',
   'bpm',
+  'published_stage', 'verified_state', 'verified_evidence', 'useful_ms',
+  'exposure_revision', 'exposure_settling', 'exposure_locked',
 ] as const;
 export type RecordingColumn = (typeof RECORDING_COLUMNS)[number];
 
@@ -88,6 +116,10 @@ function finite(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
+function flag(value: boolean | undefined): number {
+  return value === undefined ? 0 : value ? 2 : 1;
+}
+
 export class SessionRecorder {
   private data: Float32Array | null = null;
   private rows = 0;
@@ -111,7 +143,7 @@ export class SessionRecorder {
   stop(): void { this.active = false; }
 
   /** Copia un cuadro. `bpm` es la frecuencia publicada en ese momento (0 = sin valor). */
-  record(signal: ProcessedSignal, bpm: number | null | undefined): void {
+  record(signal: ProcessedSignal, bpm: number | null | undefined, context?: RecordingContext): void {
     const d = this.data;
     if (!this.active || !d || !Number.isFinite(signal.timestamp)) return;
     if (this.rows >= RECORDING_LIMITS.maxRows) { this.truncated = true; return; }
@@ -159,6 +191,14 @@ export class SessionRecorder {
     d[o + C.segment_breaks] = finite(diag?.continuity?.cuts?.segmentBreaks);
     d[o + C.epoch] = finite(diag?.continuity?.epoch);
     d[o + C.bpm] = finite(bpm);
+    d[o + C.published_stage] = indexOf(E.publishedStage, context?.publishedStage);
+    d[o + C.verified_state] = indexOf(E.verifiedState, context?.verifiedState);
+    d[o + C.verified_evidence] = finite(context?.verifiedEvidence);
+    d[o + C.useful_ms] = finite(context?.usefulMs);
+    d[o + C.exposure_revision] = finite(context?.exposureRevision);
+    // Índices de `flag`: 0 = sin dato, 1 = no, 2 = sí (un ausente queda en 0, como el resto).
+    d[o + C.exposure_settling] = flag(context?.exposureSettling);
+    d[o + C.exposure_locked] = flag(context?.exposureLocked);
     this.rows++;
   }
 

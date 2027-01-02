@@ -20,6 +20,7 @@ import {
   type StabilizationStage,
 } from '@/lib/measurement/signalStabilization';
 import { VitalDisplayFilter } from '@/lib/measurement/displaySmoothing';
+import { BeatVerifiedReadiness, type BeatEvidenceSample } from '@/lib/measurement/beatVerifiedReadiness';
 import { createDefaultVitalSignsResult } from '@/lib/vitals/defaultVitalSignsResult';
 import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
 import { VitalsSanityChecker } from '@/lib/sanity/vitalsSanity';
@@ -193,6 +194,13 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
   /** Etapa que se PUBLICA a la interfaz (criterio de convergencia); única para todas las pantallas. */
   const publishedStageRef = useRef<StabilizationStage>('SEARCHING');
   const stabilizationRef = useRef(createStabilizationState());
+  // Verificación de señal lista por latido, EN SOMBRA: solo observa. Se publica
+  // en el diagnóstico y en el grabador; no decide pantalla, estado ni cierre.
+  const beatReadinessRef = useRef<BeatVerifiedReadiness | null>(null);
+  if (beatReadinessRef.current === null) beatReadinessRef.current = new BeatVerifiedReadiness();
+  const beatEvidenceSampleRef = useRef<BeatEvidenceSample>({
+    timestampMs: 0, hasContact: false, opticsValid: false, epoch: -1, lastPeakMs: 0, pulseQuality: false,
+  });
 
   // Throttle timers
   const lastHrPushRef = useRef(0);
@@ -602,6 +610,15 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       (lastSignal.perfusionIndex ?? 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PI &&
       (typeof sqm.periodicity === 'number' ? sqm.periodicity : 0) >= VITAL_THRESHOLDS.STABILIZATION.MIN_PERIODICITY &&
       (typeof sqm.motionScore === 'number' ? sqm.motionScore : Infinity) <= VITAL_THRESHOLDS.STABILIZATION.MAX_MOTION;
+    // Mismo cuadro, mismo reloj de muestra que el detector de latidos.
+    const beatSample = beatEvidenceSampleRef.current;
+    beatSample.timestampMs = frameTimeMs;
+    beatSample.hasContact = hasUsableContact;
+    beatSample.opticsValid = sampleValid;
+    beatSample.epoch = typeof epoch === 'number' ? epoch : -1;
+    beatSample.lastPeakMs = heartBeatResult.rrData?.lastPeakTime ?? 0;
+    beatSample.pulseQuality = previewQualityReady;
+    const verifiedReading = beatReadinessRef.current!.observe(beatSample);
     const opticalSignalVerified = diag?.continuity?.valid === true && sampleValid && !staleStatus &&
       contactState === 'STABLE_CONTACT' && stab.stage === 'READY' && previewQualityReady;
     const md = mergedDiag as Record<string, unknown>;
@@ -615,6 +632,12 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
       lastDiagPushRef.current = nowT;
       const integritySnapshot = getIntegritySnapshot();
       md.integrity = integritySnapshot;
+      md.verifiedReadiness = {
+        state: verifiedReading.state,
+        evidence: verifiedReading.evidence,
+        usefulMs: verifiedReading.usefulMs,
+        expectedPeriodMs: verifiedReading.expectedPeriodMs,
+      };
       // WARN_USER / CRITICAL → un toast por episodio (dedup por firstSeenAt).
       for (const inc of integritySnapshot.incidents) {
         if (inc.action !== 'WARN_USER' && inc.severity !== 'CRITICAL') continue;
@@ -1192,6 +1215,7 @@ export function useSignalRouter({ processHeartBeat, processVitalSigns, cameraHin
     bpmSanityRef,
     applyLiveDisplaySmooth,
     publishedStageRef,
+    beatReadinessRef,
   };
 }
 

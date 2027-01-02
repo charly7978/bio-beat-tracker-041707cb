@@ -26,6 +26,33 @@ function frame(i: number, over: Partial<ProcessedSignal> = {}, diag: Record<stri
 const context = { labels: { heartRate: { value: 72, status: 'VALID' } }, device: {}, camera: {}, appVersion: 't' };
 
 describe('SessionRecorder', () => {
+  it('copia el contexto del mismo cuadro y marca como sin dato lo que no llegó', () => {
+    const rec = new SessionRecorder();
+    rec.start(new Date('2027-01-02T00:00:00Z'));
+    for (let i = 0; i < 200; i++) {
+      rec.record(frame(i), 70, i < 100 ? undefined : {
+        publishedStage: 'READY', verifiedState: 'HOLD', verifiedEvidence: 3, usefulMs: 1234.5,
+        exposureRevision: 4, exposureSettling: false, exposureLocked: true,
+      });
+    }
+    const { header, bytes } = rec.finish(context);
+    const { header: read, columns } = decodeRecording(bytes);
+    expect(header.version).toBe(2);
+    // Sin contexto: todo queda como "sin dato", nunca un valor supuesto.
+    expect(read.enums.publishedStage[columns.published_stage[10]]).toBe('UNKNOWN');
+    expect(read.enums.verifiedState[columns.verified_state[10]]).toBe('UNKNOWN');
+    expect(read.enums.flag[columns.exposure_settling[10]]).toBe('UNKNOWN');
+    expect(read.enums.flag[columns.exposure_locked[10]]).toBe('UNKNOWN');
+    // Con contexto: copia exacta.
+    expect(read.enums.publishedStage[columns.published_stage[150]]).toBe('READY');
+    expect(read.enums.verifiedState[columns.verified_state[150]]).toBe('HOLD');
+    expect(columns.verified_evidence[150]).toBe(3);
+    expect(columns.useful_ms[150]).toBe(1234.5);
+    expect(columns.exposure_revision[150]).toBe(4);
+    expect(read.enums.flag[columns.exposure_settling[150]]).toBe('NO');
+    expect(read.enums.flag[columns.exposure_locked[150]]).toBe('YES');
+  });
+
   it('guarda cada cuadro con su canal, recorte y presión, y el archivo se lee igual', () => {
     const rec = new SessionRecorder();
     rec.start(new Date('2026-12-02T01:00:00Z'));

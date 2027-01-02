@@ -10,6 +10,14 @@ Como módulo:
 
 Las columnas de estado (contact_state, active_source, pressure_state,
 motion_model_state) son índices dentro de header["enums"].
+
+Versión 2 (header["version"] == 2): agrega published_stage y verified_state
+(índices en header["enums"]["publishedStage"] / ["verifiedState"], 0 = sin
+dato), verified_evidence, useful_ms, exposure_revision, y exposure_settling /
+exposure_locked (índices en header["enums"]["flag"]: 0 = sin dato, 1 = no, 2 = sí). Desde la versión 2 `bpm` y
+estas columnas corresponden al mismo cuadro; en la versión 1 `bpm` era el valor
+publicado tras el cuadro anterior. Consultar las columnas por nombre: las
+grabaciones de la versión 1 no traen las nuevas.
 """
 import gzip
 import json

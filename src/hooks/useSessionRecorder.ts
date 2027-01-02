@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { ProcessedSignal } from '@/types/signal';
-import { SessionRecorder } from '@/lib/recording/sessionRecording';
+import { SessionRecorder, type RecordingContext } from '@/lib/recording/sessionRecording';
 import { flushRecordings, isSessionRecordingEnabled, queueRecording } from '@/lib/recording/recordingUpload';
 import { createLogger } from '@/utils/logger';
 
@@ -46,10 +46,10 @@ export function useSessionRecorder(getCamera: () => unknown) {
     recorderRef.current.start();
   }, []);
 
-  const record = useCallback((signal: ProcessedSignal, bpm: number | null | undefined) => {
+  const record = useCallback((signal: ProcessedSignal, bpm: number | null | undefined, context?: RecordingContext) => {
     const recorder = recorderRef.current;
     if (!recorder || !recorder.isActive) return;
-    recorder.record(signal, bpm);
+    recorder.record(signal, bpm, context);
     if (recorder.rowCount === CAMERA_SNAPSHOT_ROW) cameraRef.current = plain(getCameraRef.current());
   }, []);
 

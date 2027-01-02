@@ -387,6 +387,30 @@ export const VITAL_THRESHOLDS = {
    * movimiento. El progreso refleja el PEOR de los criterios (eslabón débil) → es
    * honesto: si la convergencia o la calidad no avanzan, el progreso se estanca.
    */
+  /**
+   * VERIFICACIÓN DE SEÑAL LISTA POR LATIDO (en sombra: solo diagnóstico y grabador).
+   * Todo se mide en latidos o en fracciones del período esperado, nunca en
+   * cuadros: el resultado no depende de la cadencia de la cámara.
+   */
+  READINESS: {
+    /** Intervalos limpios netos para dar la señal por verificada (ritmo regular). */
+    ENTER_INTERVALS: 2,
+    /** Ídem cuando los dos últimos intervalos discrepan: se pide más evidencia, no se bloquea. */
+    ENTER_INTERVALS_IRREGULAR: 4,
+    /** Tope de evidencia: acota cuántos latidos ausentes sostiene la retención. */
+    EVIDENCE_MAX: 5,
+    /**
+     * Un latido se da por ausente cuando pasa (1 + MISS_GRACE) períodos esperados
+     * desde el último confirmado. El margen cubre la variabilidad latido a latido
+     * y el retardo de detección; también acota el tiempo con "verificada" sin latido.
+     */
+    MISS_GRACE: 0.75,
+    /** Diferencia relativa entre los dos últimos intervalos a partir de la cual el ritmo se trata como irregular. */
+    IRREGULAR_FRACTION: 0.25,
+    /** Intervalos limpios recientes que definen el período esperado (mediana). */
+    RHYTHM_WINDOW: 5,
+  },
+
   STABILIZATION: {
     /** Ventana deslizante de BPM para medir convergencia (ms). */
     WINDOW_MS: 4500,

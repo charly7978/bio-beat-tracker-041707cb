@@ -32,3 +32,13 @@ La rama parte de una versión anterior a la restauración de la principal: se ap
 - [ ] Pendiente, cambia la regla de exposición (hoy: fijar una sola vez en contacto estable): devolver la exposición a automático si queda saturada u oscura después de fijar, y volver a fijar con señal lista.
 - [ ] Pendiente, depende del enrutador anterior (11 a 14 choques por archivo): «Señal lista» exigiendo dos intervalos confirmados, tiempo útil contado solo con verificación, menos renderizados del enrutador (71 → 19 en su prueba).
 - [ ] Pendiente menor: respaldo de captura a los 180 ms siguiendo el contador de cuadros decodificados (hoy el respaldo entra a 1,5 s).
+
+## Fase cero: exposición recuperable y señal lista por latido (plan aprobado el 2 de enero de 2027)
+
+- [x] Estudio de exposición sobre 61 grabaciones reales. La compuerta no se cumplió: 0 episodios sostenidos de imagen quemada u oscura después del primer contacto estable (umbral 0,5); con umbral 0,2, 9,8 s en 4 sesiones sobre 2959 s de contacto. No se escribió la recuperación. La saturación aparece antes del primer contacto estable (66 s de 691 s); tiempo hasta contacto estable: mediana 9 s, percentil 90 25 s.
+- [x] Grabador en formato 2: etapa publicada, estado verificado, evidencia, tiempo útil, revisión de exposición, asentando y fijada; el cuadro se graba después de enrutarlo.
+- [x] Verificación de señal lista por latido, en sombra (`beatVerifiedReadiness.ts`, 11 pruebas de propiedades). Se agregó la regla de latido calificado tras encontrar 11 % de tiempo verificado sobre ruido; quedó en 1,8 %.
+- [x] Comparación sobre las grabaciones (reproducción aproximada): actual 916 s lista con 69 s sin latido vigente, 40 sesiones, mediana 31 s; nueva 1002 s verificada con 0 s sin latido vigente, 43 sesiones, mediana 23 s. Tiempo útil verificado por sesión: mediana 6 s; 3 de 61 sesiones llegan a 60 s.
+- [x] Validación: 1083 pruebas; grabación real 537/537 cuadros estables, 4592,9 ms; verificación completa en verde; medición con cámara de prueba en navegador sin errores.
+- [ ] Siguiente (fase cero): acortar el tiempo hasta el primer contacto estable y sostener el pulso verificado; medirlo con sesiones del teléfono en formato 2.
+- [ ] Después: reemplazar la etapa actual por la verificada y el cierre por tiempo útil, solo con esa evidencia.

@@ -20,6 +20,7 @@ import { inferCameraRuntimeHints } from "@/lib/device/cameraDeviceProfile";
 import type { ContactState } from "@/types/signal";
 import type { VitalSignsResult } from "@/modules/vital-signs/VitalSignsProcessor";
 import { useSessionRecorder } from '@/hooks/useSessionRecorder';
+import type { RecordingContext } from '@/lib/recording/sessionRecording';
 import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
@@ -225,16 +226,33 @@ const Index = () => {
   const routeSignal = router.handleSignalRealtime;
   const recorderVitalsRef = router.vitalSignsRef;
   const publishedStageRef = router.publishedStageRef;
+  const recordingContextRef = useRef<RecordingContext>({});
+  // Exposición fijada para el dedo actual (lo escribe el efecto de contacto estable).
+  const exposureLockedRef = useRef(false);
   useEffect(() => {
     setSignalCallback((signal) => {
-      // El grabador solo copia el cuadro; la medición sigue su camino intacta.
-      recordFrame(signal, recorderVitalsRef.current.heartRate.value);
-      routeSignal(signal);
+      try {
+        routeSignal(signal);
+      } finally {
+        // El grabador solo copia: el cuadro y, del mismo cuadro, lo que el
+        // enrutador publicó. Se graba aunque el enrutado falle.
+        const context = recordingContextRef.current;
+        const reading = router.beatReadinessRef.current?.current();
+        const capture = cameraRef.current?.getAcquisitionState?.();
+        context.publishedStage = publishedStageRef.current;
+        context.verifiedState = reading?.state;
+        context.verifiedEvidence = reading?.evidence;
+        context.usefulMs = reading?.usefulMs;
+        context.exposureRevision = capture?.revision;
+        context.exposureSettling = capture?.settling;
+        context.exposureLocked = exposureLockedRef.current;
+        recordFrame(signal, recorderVitalsRef.current.heartRate.value, context);
+      }
       // La pantalla de estabilización muestra la misma etapa que el monitor.
       stabilizationListenerRef.current?.(signal, publishedStageRef.current);
     });
     return () => setSignalCallback(null);
-  }, [setSignalCallback, routeSignal, recordFrame, recorderVitalsRef, publishedStageRef]);
+  }, [setSignalCallback, routeSignal, recordFrame, recorderVitalsRef, publishedStageRef, router.beatReadinessRef]);
 
   // Una grabación por medición: empieza y termina con ella.
   const wasMonitoringRef = useRef(false);
@@ -259,9 +277,15 @@ const Index = () => {
     setRouterIsMonitoringRef(session.isMonitoring);
   }, [session.isMonitoring, setRouterIsMonitoringRef]);
 
+  // Una medición nueva empieza sin tiempo útil ni ritmo heredados de la anterior.
+  // El efecto corre al confirmarse el inicio, antes de que llegue el primer cuadro.
+  const beatReadinessRef = router.beatReadinessRef;
+  useEffect(() => {
+    if (session.isMonitoring) beatReadinessRef.current?.reset();
+  }, [session.isMonitoring, beatReadinessRef]);
+
   // Al estabilizarse el contacto, bloquear la exposición de la cámara a la
   // escena real del dedo iluminado. Frena la deriva del auto-exposure.
-  const exposureLockedRef = useRef(false);
   const lastRawRedRef = useRef(0);
   if (typeof lastSignal?.rawRed === 'number') lastRawRedRef.current = lastSignal.rawRed;
 
