@@ -23,7 +23,8 @@ function setup(
   const pixels = { data: new Uint8ClampedArray(48 * 48 * 4), width: 48, height: 48 } as ImageData;
   const ctx = { drawImage: vi.fn(), getImageData: vi.fn(() => pixels) };
   const processFrame = vi.fn();
-  const cameraRef = { current: { getVideoElement: () => video, getAcquisitionState: () => captureState } as unknown as CameraViewHandle };
+  const recover = vi.fn();
+  const cameraRef = { current: { getVideoElement: () => video, getAcquisitionState: () => captureState, recoverStalledStream: recover } as unknown as CameraViewHandle };
   const canvasRef = { current: { width: 48, height: 48 } as HTMLCanvasElement };
   const ctxRef = { current: ctx as unknown as CanvasRenderingContext2D };
   let loop!: ReturnType<typeof useFrameLoop>;
@@ -37,6 +38,8 @@ function setup(
     loop,
     processFrame,
     onFrameStall,
+    recover,
+    currentSource: () => source,
     ctx,
     callbacks,
     fire,
@@ -151,6 +154,48 @@ describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
       expect(h.processFrame).toHaveBeenCalledTimes(1);
       expect(h.onFrameStall).toHaveBeenCalledTimes(1);
     } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
+  it('pide reabrir la cámara tras 3 s sin cuadros nuevos, nunca antes y sin repetir el cuadro viejo', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.useFakeTimers();
+    const h = setup();
+    try {
+      h.loop.startFrameLoop();
+      h.processFrame.mockClear();
+      // 1,5 s sin vídeo nuevo: se avisa el corte, todavía no se reabre.
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(h.onFrameStall).toHaveBeenCalledTimes(1);
+      expect(h.recover).not.toHaveBeenCalled();
+      // 3 s: se pide la reapertura del stream observado.
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(h.recover).toHaveBeenCalledTimes(1);
+      expect(h.recover).toHaveBeenCalledWith(h.currentSource());
+      expect(h.processFrame).not.toHaveBeenCalled();
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
+  it('un cuadro nuevo reinicia la cuenta y la app oculta no reabre la cámara', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.useFakeTimers();
+    const h = setup();
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    try {
+      h.loop.startFrameLoop();
+      act(() => { vi.advanceTimersByTime(1500); });
+      // El vídeo avanza: el respaldo lo captura y la cuenta vuelve a cero.
+      h.advanceVideo(1);
+      act(() => { vi.advanceTimersByTime(1500); });
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(h.recover).not.toHaveBeenCalled();
+      // Con la app oculta el navegador pausa la cámara: no es una cámara trabada.
+      hidden.mockReturnValue(true);
+      act(() => { vi.advanceTimersByTime(6000); });
+      expect(h.recover).not.toHaveBeenCalled();
+      hidden.mockReturnValue(false);
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(h.recover).toHaveBeenCalledTimes(1);
+    } finally { hidden.mockRestore(); h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
   });
 
   it('descarta el frame viejo al cambiar de stream y retoma con identidad nueva', () => {

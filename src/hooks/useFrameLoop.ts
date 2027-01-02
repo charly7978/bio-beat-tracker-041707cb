@@ -1,3 +1,4 @@
+import { CAPTURE_TIMING_DEFAULTS as timing } from '@/config/signalProcessing';
 import type { CameraCaptureState } from '@/types/measurements';
 import { useRef, useCallback, useEffect } from 'react';
 import type { CameraViewHandle } from '@/components/CameraView';
@@ -53,6 +54,16 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       }
     };
 
+    // Aviso de corte al router y, si el stream publicado lleva demasiado sin un
+    // cuadro nuevo con la app visible, pedido de reapertura a la cámara. Nunca
+    // se repite un cuadro viejo para tapar el hueco.
+    const reportStall = (now: number) => {
+      if (observedSource && now - lastAcceptedFrameAt >= timing.reopenAfterMs && !document.hidden) {
+        try { cameraRef.current?.recoverStalledStream?.(observedSource); } catch { /* conservar bucle */ }
+      }
+      try { onFrameStallRef.current?.(); } catch { /* el watchdog no debe detener el bucle */ }
+    };
+
     const hasReliableVideoIdentity = (video: HTMLVideoElement): boolean => {
       const presentedFrames = video.getVideoPlaybackQuality?.()?.totalVideoFrames;
       return (typeof presentedFrames === 'number' && Number.isFinite(presentedFrames) && presentedFrames > 0) ||
@@ -64,6 +75,8 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
       if (source === observedSource) return false;
       const hadActiveSource = observedSource !== undefined && observedSource !== null;
       observedSource = source;
+      // Un stream nuevo empieza su propia cuenta: no hereda el corte del anterior.
+      if (source !== null) lastAcceptedFrameAt = performance.now();
       frameIdentityRef.current = createVideoFrameIdentityState();
       ++videoCallbackToken;
       clearStallWatchdog();
@@ -119,6 +132,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
         scheduleNext(video);
         return false;
       }
+      lastAcceptedFrameAt = performance.now();
       scheduleNext(video);
       return true;
     };
@@ -162,7 +176,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
           // sample. The fallback is allowed only when the browser exposes a
           // new video identity that rVFC failed to deliver.
           if (video.readyState < 2 || video.videoWidth <= 0 || !hasReliableVideoIdentity(video)) {
-            try { onFrameStallRef.current?.(); } catch { /* el watchdog no debe detener el bucle */ }
+            reportStall(performance.now());
             scheduleNext(video);
             return;
           }
@@ -175,9 +189,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
             mediaTime: video.currentTime,
           };
           const captured = captureOneFrame(fallbackNow, fallbackIdentity);
-          if (!captured) {
-            try { onFrameStallRef.current?.(); } catch { /* el watchdog no debe detener el bucle */ }
-          }
+          if (!captured) reportStall(fallbackNow);
         }, FRAME_STALL_TIMEOUT_MS);
       } else {
         const tick = (ts: number) => {
@@ -197,7 +209,7 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
             ts - lastStallNotifiedAt >= FRAME_STALL_TIMEOUT_MS
           ) {
             lastStallNotifiedAt = ts;
-            try { onFrameStallRef.current?.(); } catch { /* el watchdog no debe detener el bucle */ }
+            reportStall(ts);
           }
         };
         frameLoopRef.current = requestAnimationFrame(tick);

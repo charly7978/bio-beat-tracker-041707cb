@@ -1,4 +1,5 @@
 import { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
+import { CAPTURE_TIMING_DEFAULTS as timing } from '@/config/signalProcessing';
 import { createLogger } from "@/utils/logger";
 import { clamp } from "@/utils/math";
 import { Camera } from '@capacitor/camera';
@@ -14,6 +15,8 @@ const log = createLogger("CameraView");
 
 export interface CameraViewHandle {
   getVideoElement: () => HTMLVideoElement | null;
+  /** Reabre el stream publicado si dejó de entregar cuadros. Ignora fuentes que ya no son la actual. */
+  recoverStalledStream?: (source: MediaProvider) => void;
   getDiagnostics: () => Record<string, unknown>;
   getAcquisitionState: () => CameraCaptureState;
   /**
@@ -223,6 +226,8 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 ) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [cameraRestartToken, setCameraRestartToken] = useState(0);
+  const restartRef = useRef<((source: MediaProvider) => boolean) | null>(null);
+  const restartsRef = useRef<number[]>([]);
   // El efecto de ciclo de vida de la cámara solo debe reaccionar a isMonitoring
   // y al reinicio por pista caída; la identidad del callback puede cambiar en
   // cada render del padre sin desarmar el hardware en plena adquisición.
@@ -246,6 +251,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
 
   useImperativeHandle(ref, () => ({
     getVideoElement: () => videoRef.current,
+    recoverStalledStream: source => { restartRef.current?.(source); },
     getAcquisitionState: () => exposureRecoveryRef.current.getAcquisitionState(),
     getDiagnostics: () => {
       const track = streamRef.current?.getVideoTracks?.()[0];
@@ -316,6 +322,23 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     const abort = new AbortController();
     const ownsCamera = () => cameraGenerationRef.current === generation && !abort.signal.aborted;
     let detachTrackEnded: () => void = () => undefined;
+    let restarting = false;
+    let published: MediaStream | null = null;
+    // El bucle de captura y la pista pueden observar la misma caída. Solo el
+    // stream publicado por esta apertura puede pedir reabrirla, una vez, y con
+    // un tope por ventana para no encadenar reaperturas sobre una cámara rota.
+    const restart = (source: MediaProvider): boolean => {
+      if (!ownsCamera() || !published || published !== source || streamRef.current !== source) return false;
+      if (restarting) return true;
+      const now = performance.now();
+      const recent = restartsRef.current.filter(t => now - t < timing.restartWindowMs);
+      if (recent.length >= timing.maxRestarts) return false;
+      restartsRef.current = [...recent, now];
+      restarting = true;
+      setCameraRestartToken(value => value + 1);
+      return true;
+    };
+    restartRef.current = restart;
 
     const stopCamera = () => {
       const recovery = exposureRecoveryRef.current;
@@ -468,6 +491,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
         // vídeo ya estuviera disponible. El estado de adquisición informa al
         // procesador cuándo terminan los controles, así que no se adelanta
         // ninguna validación fisiológica.
+        published = stream;
         onStreamReadyRef.current?.(stream);
 
         const track = stream.getVideoTracks()[0];
@@ -479,7 +503,9 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
           const onTrackEnded: EventListener = () => {
             if (!ownsCamera()) return;
             log.warn('La pista de cámara terminó durante la medición; reintentando adquisición');
-            setCameraRestartToken(value => value + 1);
+            if (!restart(stream)) {
+              window.dispatchEvent(new CustomEvent('camera-error', { detail: { type: 'not_readable' } }));
+            }
           };
           if (typeof trackWithEvents.addEventListener === 'function') {
             trackWithEvents.addEventListener('ended', onTrackEnded);
@@ -536,7 +562,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     };
 
     if (isMonitoring) void startCamera();
-    else void stopCamera();
+    else { restartsRef.current = []; void stopCamera(); }
     const releaseCamera = () => {
       detachTrackEnded();
       if (cameraGenerationRef.current === generation) {
@@ -545,6 +571,7 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
       }
     };
     return () => {
+      if (restartRef.current === restart) restartRef.current = null;
       abort.abort();
       releaseCamera();
     };

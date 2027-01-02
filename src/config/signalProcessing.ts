@@ -14,6 +14,13 @@ export const CAPTURE_TIMING_DEFAULTS = {
    * (el contacto se conserva). Más larga = reinicio completo.
    */
   maxResumeGapMs: 2000,
+  /**
+   * Cámara trabada: sin cuadros nuevos durante este tiempo, con la app visible,
+   * se pide reabrir el stream. Como máximo `maxRestarts` reaperturas por ventana.
+   */
+  reopenAfterMs: 3000,
+  restartWindowMs: 30_000,
+  maxRestarts: 2,
   motionRecoveryMs: 650,
 };
 

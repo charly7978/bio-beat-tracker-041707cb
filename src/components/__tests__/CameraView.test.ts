@@ -289,4 +289,47 @@ describe('CameraView: controles y ciclo de adquisición', () => {
     expect(h.ref.current?.getVideoElement()?.srcObject).toBe(second.stream);
     expect(second.track.stop).not.toHaveBeenCalled();
   });
+
+  it('un bloqueo del mismo stream dispara una sola reapertura y descarta avisos tardíos', async () => {
+    const first = camera();
+    const second = camera();
+    const media = vi.fn().mockResolvedValueOnce(first.stream).mockResolvedValueOnce(second.stream);
+    const h = await renderCamera(media);
+    act(() => {
+      h.ref.current?.recoverStalledStream?.(first.stream);
+      h.ref.current?.recoverStalledStream?.(first.stream);
+    });
+    await act(flush);
+    // Aviso tardío sobre el stream ya reemplazado: no reabre el nuevo.
+    act(() => h.ref.current?.recoverStalledStream?.(first.stream));
+    await act(flush);
+    expect(media).toHaveBeenCalledTimes(2);
+    expect(h.ready).toHaveBeenLastCalledWith(second.stream);
+    expect(second.track.stop).not.toHaveBeenCalled();
+  });
+
+  it('limita las reaperturas: la tercera caída en la misma ventana avisa el error en vez de insistir', async () => {
+    const cams = [camera(), camera(), camera()];
+    const media = vi.fn()
+      .mockResolvedValueOnce(cams[0].stream).mockResolvedValueOnce(cams[1].stream).mockResolvedValueOnce(cams[2].stream);
+    const failed = vi.fn();
+    window.addEventListener('camera-error', failed);
+    try {
+      const h = await renderCamera(media);
+      act(() => h.ref.current?.recoverStalledStream?.(cams[0].stream));
+      await act(flush);
+      act(() => h.ref.current?.recoverStalledStream?.(cams[1].stream));
+      await act(flush);
+      expect(media).toHaveBeenCalledTimes(3);
+      // Agotado el tope, un bloqueo no reabre y una pista caída informa el error.
+      act(() => h.ref.current?.recoverStalledStream?.(cams[2].stream));
+      await act(flush);
+      expect(media).toHaveBeenCalledTimes(3);
+      expect(failed).not.toHaveBeenCalled();
+      act(() => { cams[2].emitTrackEvent('ended'); });
+      await act(flush);
+      expect(media).toHaveBeenCalledTimes(3);
+      expect(failed).toHaveBeenCalledTimes(1);
+    } finally { window.removeEventListener('camera-error', failed); }
+  });
 });

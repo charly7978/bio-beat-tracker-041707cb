@@ -19,3 +19,16 @@ Pendiente (cambian comportamiento: cada uno se valida contra las sesiones reales
 - [ ] Paso 5: partir `processFrame` en etapas; SNR real y quitar la cuenta doble `relativePower = periodicity` (recalibrar SQI); una sola máquina SEARCHING/STABILIZING/READY (`AcquisitionStabilizer` vs `signalStabilization`); respiración por acelerómetro a módulo propio sin asignaciones.
 - [ ] Paso 6: umbrales sueltos restantes en `PPGSignalProcessor` y `cameraDeviceProfile` a `vitalThresholds`; `clamp` de 3 argumentos (5 copias locales: difieren de `utils/math` si lo > hi, verificar llamadas antes de unir); `MeasurementWindowValidator` (clase sin instanciar); umbrales sin uso fuera de alcance (SPO2/BP/ARRHYTHMIA/CALIBRATION_CONFIG).
 - [ ] Paso 7: segunda y tercera pasada completas; prueba en teléfono real.
+
+## Integración de la rama reciente (`lovable-before-restore-9a33e09a…`, 11 cambios del 31 dic y 1 ene)
+
+La rama parte de una versión anterior a la restauración de la principal: se apoya en piezas que la principal ya no tiene (captura nativa Camera2, bucle de captura y enrutador anteriores). Por eso no se une entera; cada parte útil se trae por separado, con pruebas antes y después. Línea de base: 1062 pruebas; grabación real 537/537 cuadros estables, primera estabilidad a 4592,9 ms.
+
+- [x] Tanda 1 — sin cambio de resultado en la grabación real (537/537, 4592,9 ms): memoria reutilizada en el lock-in cardíaco y en la ROI adaptativa; selector de canal que refresca por tiempo (no por cuadros), conserva 4 s completos hasta 120 Hz y pausa el fundido con movimiento; el detector de latidos descarta la serie de intervalos vencida tras 4,2 s sin picos (antes el primer pico posterior volvía a publicar el pulso viejo) y calcula mediana/variabilidad una vez por latido. Pruebas de la rama incorporadas: 1067 en total.
+- [x] Tanda 2 — cámara trabada: tras 3 s sin cuadros nuevos con la app visible, el bucle pide reabrir el stream publicado; máximo 2 reaperturas cada 30 s, también para pista caída (agotado el tope se informa el error en vez de insistir). Reescrito sobre el bucle actual, no copiado. Cuatro pruebas nuevas. Sin probar en teléfono físico.
+- [x] Ya equivalente en la principal: señal y confirmación de cuadro en un solo mensaje; medición de etapas de captura.
+- [ ] No aplicable hoy: conversión YUV nativa y sondeo Camera2 (la principal no tiene captura nativa).
+- [ ] Pendiente, cambia lo que se informa al usuario (requiere decisión y validación con sesiones reales): ritmo evaluado una vez por latido y estado «ritmo no evaluable»; resumen por ventanas evaluadas y «último pulso» en vez de promedio; remuestreo pareado de respiración.
+- [ ] Pendiente, cambia la regla de exposición (hoy: fijar una sola vez en contacto estable): devolver la exposición a automático si queda saturada u oscura después de fijar, y volver a fijar con señal lista.
+- [ ] Pendiente, depende del enrutador anterior (11 a 14 choques por archivo): «Señal lista» exigiendo dos intervalos confirmados, tiempo útil contado solo con verificación, menos renderizados del enrutador (71 → 19 en su prueba).
+- [ ] Pendiente menor: respaldo de captura a los 180 ms siguiendo el contador de cuadros decodificados (hoy el respaldo entra a 1,5 s).
