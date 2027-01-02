@@ -97,6 +97,40 @@ describe('useSignalProcessor: continuidad del Worker DSP', () => {
     }
   });
 
+  it('entrega la señal antes de enviar el cuadro pendiente, incluso si el consumidor falla', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('Worker', FakePpgWorker);
+    let processor!: ReturnType<typeof useSignalProcessor>;
+    function Harness() { processor = useSignalProcessor(); return null; }
+    const root = createRoot(document.createElement('div'));
+    act(() => root.render(createElement(Harness)));
+    try {
+      const order: string[] = [];
+      const callback = vi.fn(() => { order.push('signal'); throw new Error('consumer failure'); });
+      act(() => { processor.setSignalCallback(callback); processor.startProcessing(); });
+      await flushWorkerInit();
+      const worker = fakeWorkers[0];
+      const first = { data: new Uint8ClampedArray(4) } as ImageData;
+      const latest = { data: new Uint8ClampedArray(4) } as ImageData;
+      act(() => {
+        processor.processFrame(first, 100);
+        processor.processFrame(latest, 200);
+      });
+      expect(worker.messages.filter(message => message.type === 'processFrame')).toHaveLength(1);
+      const signal = { timestamp: 100, rawValue: 0.25, contactState: 'STABLE_CONTACT', fingerDetected: true };
+      worker.postMessage.mockImplementation(message => { worker.messages.push(message); order.push(message.type); });
+      act(() => {
+        worker.onmessage?.({ data: { type: 'frameProcessed', data: {
+          result: { signal, rgbStats: null, backpressureState: null },
+        } } } as MessageEvent);
+      });
+      expect(callback).toHaveBeenCalledExactlyOnceWith(signal);
+      expect(order).toEqual(['signal', 'processFrame']);
+      expect(processor.lastSignal).toEqual(signal);
+      expect(worker.messages.filter(message => message.type === 'processFrame')).toHaveLength(2);
+    } finally { act(() => { processor.stopProcessing(); root.unmount(); }); }
+  });
+
   it('recupera un Worker que queda colgado durante la inicialización', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('Worker', FakePpgWorker);

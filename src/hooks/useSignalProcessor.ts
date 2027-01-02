@@ -158,6 +158,52 @@ export const useSignalProcessor = () => {
         }
       };
 
+      const receiveSignal = (result: {
+        signal: ProcessedSignal;
+        rgbStats: typeof rgbStatsRef.current | null;
+        backpressureState: typeof backpressureStateRef.current | null;
+      }) => {
+        if (initializationState.current !== 'READY') return;
+        workerRecoveryAttemptsRef.current = 0;
+        const { signal, rgbStats, backpressureState } = result;
+
+        // Actualizar las caches de telemetría.
+        if (rgbStats) rgbStatsRef.current = rgbStats;
+        if (backpressureState) {
+          backpressureStateRef.current = backpressureState;
+          setCurrentStride((prev) =>
+            prev !== backpressureState.pixelStride ? backpressureState.pixelStride : prev
+          );
+        }
+
+        // 1) Hot path: callback síncrono (DSP, ringbuffers, refs en Index).
+        const cb = realtimeCbRef.current;
+        if (cb) {
+          try {
+            cb(signal);
+          } catch {
+            log.warn('Realtime callback threw — signal may be stale');
+          }
+        }
+
+        // 2) Snapshot UI throttleado a ~10 Hz para HUD/diagnóstico.
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const contactChanged =
+          signal.fingerDetected !== lastUiContactRef.current.finger ||
+          signal.contactState !== lastUiContactRef.current.contact;
+        if (contactChanged) {
+          lastUiContactRef.current = {
+            finger: signal.fingerDetected,
+            contact: signal.contactState,
+          };
+            lastUiPushRef.current = nowMs;
+            setLastSignal(signal);
+          } else if (nowMs - lastUiPushRef.current >= UI_SNAPSHOT_INTERVAL_MS) {
+            lastUiPushRef.current = nowMs;
+            setLastSignal(signal);
+          }
+      };
+
       worker.onmessage = (event: MessageEvent) => {
         if (workerRef.current !== worker) return;
         const { type, data } = event.data;
@@ -172,50 +218,18 @@ export const useSignalProcessor = () => {
             workerRef.current?.postMessage({ type: 'start', data: { acquisitionLab: acquisitionLabOptions.current } });
           }
         } else if (type === 'signalReady') {
-          if (initializationState.current !== 'READY') return;
-          workerRecoveryAttemptsRef.current = 0;
-          const { signal, rgbStats, backpressureState } = data;
-
-          // Actualizar las caches de telemetría.
-          if (rgbStats) rgbStatsRef.current = rgbStats;
-          if (backpressureState) {
-            backpressureStateRef.current = backpressureState;
-            setCurrentStride((prev) =>
-              prev !== backpressureState.pixelStride ? backpressureState.pixelStride : prev
-            );
-          }
-
-          // 1) Hot path: callback síncrono (DSP, ringbuffers, refs en Index).
-          const cb = realtimeCbRef.current;
-          if (cb) {
-            try {
-              cb(signal);
-            } catch {
-              log.warn('Realtime callback threw — signal may be stale');
-            }
-          }
-
-          // 2) Snapshot UI throttleado a ~10 Hz para HUD/diagnóstico.
-          const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-          const contactChanged =
-            signal.fingerDetected !== lastUiContactRef.current.finger ||
-            signal.contactState !== lastUiContactRef.current.contact;
-          if (contactChanged) {
-            lastUiContactRef.current = {
-              finger: signal.fingerDetected,
-              contact: signal.contactState,
-            };
-            lastUiPushRef.current = nowMs;
-            setLastSignal(signal);
-          } else if (nowMs - lastUiPushRef.current >= UI_SNAPSHOT_INTERVAL_MS) {
-            lastUiPushRef.current = nowMs;
-            setLastSignal(signal);
-          }
+          receiveSignal(data);
         } else if (type === 'frameProcessed') {
-          // ACK separado del payload: libera exactamente una imagen por captura.
-          lastFrameAckAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
-          releaseFrameAndFlushLatest();
-          if (data) acquisitionLabListener.current?.(data as AcquisitionLabMessage);
+          try {
+            if (data?.result) receiveSignal(data.result);
+          } finally {
+            // Consumir la señal antes de liberar la imagen; ningún error de UI
+            // debe bloquear la cola del siguiente cuadro.
+            lastFrameAckAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            releaseFrameAndFlushLatest();
+          }
+          const acquisitionLab = data?.acquisitionLab ?? (data?.event ? data : undefined);
+          if (acquisitionLab) acquisitionLabListener.current?.(acquisitionLab as AcquisitionLabMessage);
         } else if (type === 'acquisitionLabEvent') {
           acquisitionLabListener.current?.(data as AcquisitionLabMessage);
         } else if (type === 'backpressureConfigChanged') {

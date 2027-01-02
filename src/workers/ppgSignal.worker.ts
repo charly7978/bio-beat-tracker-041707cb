@@ -10,6 +10,11 @@ let ecgEstimator: PpgToEcgEstimator | null = null;
 let acquisitionBroker: AcquisitionBroker | null = null;
 let labOptions: AcquisitionLabOptions | null = null;
 let labFrameId = 0;
+let frameResult: {
+  signal: ProcessedSignal;
+  rgbStats: ReturnType<PPGSignalProcessor['getRGBStats']> | null;
+  backpressureState: ReturnType<PPGSignalProcessor['getBackpressureState']> | null;
+} | undefined;
 
 function recordLabEvent(event: AcquisitionLabEvent): void {
   if (!labOptions) return;
@@ -42,15 +47,12 @@ self.onmessage = async (event: MessageEvent) => {
               modelId: 'ppg-to-ecg', status: 'INSUFFICIENT', samples: [], latencyMs: 0, reason: 'MODEL_ERROR',
             };
           }
-          // Serializar el resultado junto con las estadísticas necesarias
-          self.postMessage({
-            type: 'signalReady',
-            data: {
-              signal,
-              rgbStats: processor ? processor.getRGBStats() : null,
-              backpressureState: processor ? processor.getBackpressureState() : null
-            }
-          });
+          // processFrame emite de forma síncrona: enviar muestra y ACK juntos.
+          frameResult = {
+            signal,
+            rgbStats: processor ? processor.getRGBStats() : null,
+            backpressureState: processor ? processor.getBackpressureState() : null,
+          };
         };
 
         const onError = (error: ProcessingError) => {
@@ -94,6 +96,7 @@ self.onmessage = async (event: MessageEvent) => {
         break;
 
       case 'processFrame': {
+        frameResult = undefined;
         if (!processor || !processor.isProcessing) {
           self.postMessage({ type: 'frameProcessed' });
           return;
@@ -102,13 +105,13 @@ self.onmessage = async (event: MessageEvent) => {
         try {
           processor.processFrame(imageData, timestamp, captureState);
         } finally {
-          // ACK único por frame: signalReady es dato, frameProcessed es control
-          // de flujo. Así un error accesorio nunca libera dos veces la misma imagen.
-          const data = labOptions ? {
+          // Una entrega por cuadro, incluso sin señal o si el DSP falla.
+          const acquisitionLab = labOptions ? {
             token: labOptions.token,
             event: { type: 'frame', frameId: ++labFrameId, captureTimestamp: timestamp } satisfies AcquisitionLabEvent,
           } : undefined;
-          self.postMessage({ type: 'frameProcessed', data });
+          self.postMessage({ type: 'frameProcessed', data: { result: frameResult, acquisitionLab } });
+          frameResult = undefined;
         }
         acquisitionBroker?.afterFrame(labOptions !== null);
         break;
