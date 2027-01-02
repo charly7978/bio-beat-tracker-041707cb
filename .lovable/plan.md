@@ -32,7 +32,7 @@ Se elimina únicamente lo que cumple una de tres condiciones comprobadas: no se 
 ## Pasos, en orden
 
 ### Paso 0. Línea de base
-Correr la verificación completa y guardar, para cada grabación real, el porcentaje de contacto estable, cortes, calidad media y tiempo por cuadro. Todo paso posterior se compara contra estos números.
+Correr la verificación completa y guardar, para cada grabación real, el porcentaje de contacto estable, cortes, calidad media y tiempo por cuadro.
 
 ### Paso 1. Retirar BioMind
 Quitar el asistente, el director, el cliente nativo y sus pruebas; el complemento Android, su registro, la biblioteca nativa y los permisos que solo usaba; el script y el documento del laboratorio BioMind; las menciones en el monitor. El razonador de adquisición regional (determinista, no es el modelo) y su panel de laboratorio se conservan, renombrando la variante para que no diga BioMind. Actualizar la memoria de arquitectura de IA.
@@ -76,7 +76,7 @@ Repetir la búsqueda automática de código sin uso y de reservas de memoria por
 - Verificación completa del proyecto en verde.
 - Las pruebas con sesiones reales de teléfono mantienen o mejoran el contacto estable.
 - Tiempo por cuadro y memoria reservada por cuadro iguales o menores que la línea de base.
-- Cada paso queda guardado por separado, para poder volver atrás uno solo.
+- Cada paso se guarda por separado.
 
 ## Detalles técnicos
 - BioMind: `src/lib/biomind/*`, `BioMindAssistant.tsx`, `BioMindPlugin.kt`, `MainActivity.java`, `AndroidManifest.xml`, `android/app/build.gradle` (litertlm), `scripts/biomind-lab*.mjs`, `docs/biomind-lab.md`, prop de captura en `PPGSignalMeter.tsx`, variante `'biomind'` en `acquisitionTrace.ts`/`acquisitionLabEvents.ts`.
@@ -85,8 +85,5 @@ Repetir la búsqueda automática de código sin uso y de reservas de memoria por
 - `useSignalRouter.ts:604` sobrescribe `diagnostics.acquisitionStage` de `AcquisitionStabilizer` con `signalStabilization`.
 - `PPGSignalProcessor.processFrame` (líneas 469-1130): `grayBuffer` a cuadro completo, `computeHistogramStats` con `new Uint32Array(256)`, tres bloques de limitador, `metrics` y `sqm` duplicados, `cachedRelativePower = cachedPeriodicity`, `snr: pulseSource.strength`, `frameCount < 28`, mensajes con `toFixed` por cuadro, `motionReferences` como arreglo nuevo.
 - Contadores sin lectura: `consecutiveNoContactFrames`, `fingerLostCount`; `stateSinceMs` en `cardiacModeLockIn.ts`.
-- Estado global: `resetZlo/calibrateZlo/getZlo` en `fingerContactSignature.ts`.
 - Sin uso: `MEASUREMENT_COPILOT`, `DSP_CONSTANTS.SOURCE_BUFFER_SIZE`, claves `FINGER.*` reemplazadas por el perfil, `PIXEL_ROI.OD_EMA_ALPHA`, `CARDIAC_MODE.ENTER_MS`; `robustPercentile`, `derivativeCentral`, `movingWindowIntegration`, `bpmFromAutocorr` en `dsp.ts`; clase `MeasurementWindowValidator`.
-- `useSignalProcessor.ts`: `postFrame` y `processFrame` repiten el mismo `postMessage`.
 - Acentos corruptos: `PPGSignalProcessor.ts` (58 líneas), `signal.d.ts` (9).
-- Guardarraíles vigentes: `check:architecture`, `check:no-sim`, `check:orphans`; no se crean módulos paralelos, se reemplaza el canónico.
