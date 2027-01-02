@@ -150,6 +150,57 @@ describe('HeartBeatProcessor', () => {
     expect(resumedPeaks).toHaveLength(2);
   });
 
+  it('un hueco observado de 700 ms conserva el ritmo aprendido y ningún intervalo lo cruza', () => {
+    hbp.setFingerContactConfirmed(true);
+    const { filtered, times } = makeSignal(72, 30, 8, 0, 520);
+    let gapStart = -1;
+    for (let i = 0; i < 300; i++) {
+      if (hbp.processSignal(filtered[i], times[i]).isPeak && hbp.getRRIntervals().length >= 4) { gapStart = i + 1; break; }
+    }
+    expect(gapStart).toBeGreaterThan(0);
+    const before = hbp.getRRIntervals().slice();
+    const bpmBefore = bpmFromEmittedRr(before);
+    // 21 cuadros seguidos rechazados (700 ms): la cámara no se detuvo.
+    const gapEnd = gapStart + 21;
+    for (let i = gapStart; i < gapEnd; i++) {
+      const rejected = hbp.processSignal(filtered[i], times[i], false);
+      expect(rejected.isPeak).toBe(false);
+      expect(rejected.filteredValue).toBe(0);
+    }
+    const resumed = hbp.processSignal(filtered[gapEnd], times[gapEnd]);
+    // El pulso sigue siendo el medido antes del hueco, no cero ni uno nuevo.
+    expect(hbp.getRRIntervals()).toEqual(before);
+    expect(resumed.isPeak).toBe(false);
+    const period = 60_000 / 72;
+    const peaks: number[] = [];
+    for (let i = gapEnd + 1; i < times.length && peaks.length < 3; i++) {
+      const result = hbp.processSignal(filtered[i], times[i]);
+      if (result.bpm > 0) expect(Math.abs(result.bpm - bpmBefore)).toBeLessThan(3);
+      if (result.isPeak) peaks.push(hbp.getLastPeakTime());
+    }
+    expect(peaks).toHaveLength(3);
+    expect(peaks[0]).toBeGreaterThan(times[gapEnd - 1]);
+    const after = hbp.getRRIntervals();
+    // Solo se agregaron intervalos entre latidos posteriores al hueco.
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(after.length).toBe(before.length + 2);
+    for (const rr of after.slice(before.length)) expect(Math.abs(rr - period)).toBeLessThan(period * 0.15);
+  });
+
+  it('una pausa de cámara dentro de los cuadros rechazados reinicia el ritmo', () => {
+    hbp.setFingerContactConfirmed(true);
+    const { filtered, times } = makeSignal(72, 30, 8, 0, 400);
+    for (let i = 0; i < 300; i++) hbp.processSignal(filtered[i], times[i]);
+    expect(hbp.getRRIntervals().length).toBeGreaterThan(2);
+    hbp.processSignal(filtered[300], times[300], false);
+    // 500 ms sin ningún cuadro: ese tramo no lo observó nadie.
+    hbp.processSignal(filtered[301], times[300] + 500, false);
+    const resumed = hbp.processSignal(1, times[300] + 540);
+    expect(resumed.bpm).toBe(0);
+    expect(hbp.getRRIntervals()).toEqual([]);
+    expect(hbp.getLastPeakTime()).toBe(0);
+  });
+
   it('does not emit beats from a flat frame stream even with confirmed contact', () => {
     hbp.setFingerContactConfirmed(true);
     let peaks = 0;

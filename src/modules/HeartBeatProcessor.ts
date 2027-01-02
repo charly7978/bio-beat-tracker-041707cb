@@ -34,6 +34,9 @@ export class HeartBeatProcessor {
   private readonly rrIntervals: number[] = [];
   private rrStats = { bpm: 0, medianMs: 0, cv: 0 };
   private rrGapThroughMs: number | null = null;
+  /** Último cuadro recibido, válido o no: distingue un hueco observado de una pausa de cámara. */
+  private lastFrameMs = 0;
+  private capturePauseInGap = false;
 
   private audioContext: AudioContext | null = null;
   private audioUnlocked = false;
@@ -208,10 +211,26 @@ export class HeartBeatProcessor {
     // No reusar el último valor ni inventar muestras en un frame descartado.
     let validObservation = sampleValid && Number.isFinite(filteredValue) && Number.isFinite(now);
     const previousTimestamp = this.timestampBuffer[this.timestampBuffer.length - 1];
+    // Una pausa de cámara dentro de un hueco: nadie observó ese tramo.
+    if (Number.isFinite(now) && now > this.lastFrameMs) {
+      if (this.lastFrameMs > 0 && now - this.lastFrameMs > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs) this.capturePauseInGap = true;
+      this.lastFrameMs = now;
+    }
     if (validObservation && previousTimestamp !== undefined) {
       if (now <= previousTimestamp) validObservation = false;
-      else if (now - previousTimestamp > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs) this.resetPeakTracking();
+      else if (now - previousTimestamp > CAPTURE_TIMING_DEFAULTS.maxFrameGapMs) {
+        // Hueco OBSERVADO (la cámara siguió entregando cuadros, rechazados uno a
+        // uno: el dedo se acomodó, un salto de luz): el corazón no se detuvo. Se
+        // descarta la onda partida, no el ritmo aprendido; el hueco ya está
+        // marcado y ningún intervalo lo cruza. Una pausa de cámara o un hueco
+        // más largo que la vigencia del pulso reinician todo, como antes.
+        const observed = !this.capturePauseInGap && this.rrGapThroughMs !== null &&
+          this.rrGapThroughMs > previousTimestamp && now - previousTimestamp < this.BPM_PUBLISH_HOLD_MS;
+        if (observed) this.breakWaveKeepingRhythm();
+        else this.resetPeakTracking();
+      }
     }
+    if (validObservation) this.capturePauseInGap = false;
     if (validObservation) {
       this.signalBuffer.push(filteredValue);
       this.timestampBuffer.push(now);
@@ -591,7 +610,21 @@ export class HeartBeatProcessor {
   }
 
   /** Limpia estado de picos/RR al quitar el dedo o al volver a colocarlo. */
+  /** Onda nueva tras un hueco observado: se conservan los intervalos, el último latido y la marca del hueco. */
+  private breakWaveKeepingRhythm(): void {
+    this.signalBuffer = [];
+    this.timestampBuffer = [];
+    this.frameTick = 0;
+    this.cachedGateRange = 0;
+    this.sampleRateInitialized = false;
+    this.cachedPeriodicity = { bpm: 0, score: 0 };
+    this.gateRelaxUntilMs = 0;
+    this.reacquireModeUntilMs = 0;
+  }
+
   resetPeakTracking(): void {
+    this.lastFrameMs = 0;
+    this.capturePauseInGap = false;
     this.signalBuffer = [];
     this.timestampBuffer = [];
     this.updateRrWindow(null);
