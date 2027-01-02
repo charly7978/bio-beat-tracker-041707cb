@@ -136,6 +136,8 @@ export const CAMERA_EXPOSURE_RECOVERY_DEFAULTS = {
    * completo a 40 lpm: la quietud no se cumple con medio latido.
    */
   lockDwellMs: 1_500,
+  /** Excursión verde acotada (doble del régimen): solo con rojo útil y retorno al nivel inicial. */
+  lockGreenExcursionLog: 0.16,
   /**
    * AJUSTE TRAS FIJAR. En 14 de 59 sesiones la imagen quedó oscura al fijar
    * (rojo del tejido < 140) y pasó 15 % del tiempo de contacto sin pulso; con

@@ -16,10 +16,10 @@ import { VITAL_THRESHOLDS } from '@/config/vitalThresholds';
  *    que antes. La regla nueva nunca fija más tarde que la anterior.
  *  - Fijado anticipado: lente cubierta, sin movimiento, sin ajuste de cámara en
  *    curso, imagen no quemada (mientras lo esté, la corrección automática sigue
- *    trabajando) y rojo y verde dentro de un mismo régimen fotométrico durante
- *    `lockDwellMs`. "Mismo régimen" usa el mismo límite con el que el análisis
- *    decide que la luz cambió (`maxLogStep`): el latido queda por debajo, un
- *    reajuste automático de la cámara queda por encima.
+ *    trabajando) y rojo dentro de un mismo régimen fotométrico durante
+ *    `lockDwellMs`. Verde: conserva el límite original, salvo oscilación acotada
+ *    con rojo útil (ni oscuro ni cerca del recorte), sin saltos y con retorno al
+ *    nivel inicial. Esto verifica quietud de captura, NO prueba un latido.
  *
  * No mira pulso ni calidad: no puede relajar ningún criterio de señal.
  */
@@ -45,6 +45,15 @@ export class FingerLockPolicy {
   private redMax = 0;
   private greenMin = 0;
   private greenMax = 0;
+  private greenAnchor = 0;
+  private previousGreen = 0;
+  // Ventana original conservada: la vía acotada puede adelantar, nunca retrasar
+  // la fijación cuando una deriva termina asentándose en un nivel nuevo.
+  private strictStartMs: number | null = null;
+  private strictRedMin = 0;
+  private strictRedMax = 0;
+  private strictGreenMin = 0;
+  private strictGreenMax = 0;
 
   get isLocked(): boolean { return this.locked; }
 
@@ -52,12 +61,32 @@ export class FingerLockPolicy {
     this.locked = false;
     this.lastMs = null;
     this.dwellStartMs = null;
+    this.strictStartMs = null;
   }
 
   private beginDwell(o: FingerLockObservation): void {
     this.dwellStartMs = o.timestampMs;
     this.redMin = this.redMax = o.red;
     this.greenMin = this.greenMax = o.green;
+    this.greenAnchor = this.previousGreen = o.green;
+  }
+
+  private strictWindowReady(o: FingerLockObservation, continuous: boolean): boolean {
+    if (continuous && this.strictStartMs !== null) {
+      this.strictRedMin = Math.min(this.strictRedMin, o.red);
+      this.strictRedMax = Math.max(this.strictRedMax, o.red);
+      this.strictGreenMin = Math.min(this.strictGreenMin, o.green);
+      this.strictGreenMax = Math.max(this.strictGreenMax, o.green);
+      const bound = OPTICAL_ANALYSIS_DEFAULTS.maxLogStep;
+      if (Math.log(this.strictRedMax / this.strictRedMin) <= bound &&
+          Math.log(this.strictGreenMax / this.strictGreenMin) <= bound) {
+        return o.timestampMs - this.strictStartMs >= C.lockDwellMs;
+      }
+    }
+    this.strictStartMs = o.timestampMs;
+    this.strictRedMin = this.strictRedMax = o.red;
+    this.strictGreenMin = this.strictGreenMax = o.green;
+    return false;
   }
 
   observe(o: FingerLockObservation): FingerLockAction {
@@ -76,6 +105,7 @@ export class FingerLockPolicy {
     const t = o.timestampMs;
     if (!Number.isFinite(t)) {
       this.dwellStartMs = null;
+      this.strictStartMs = null;
       return 'none';
     }
     // El mismo cuadro observado dos veces no aporta tiempo ni evidencia.
@@ -89,7 +119,13 @@ export class FingerLockPolicy {
       Number.isFinite(o.red) && o.red > 0 && Number.isFinite(o.green) && o.green > 0;
     if (!eligible) {
       this.dwellStartMs = null;
+      this.strictStartMs = null;
       return 'none';
+    }
+    if (this.strictWindowReady(o, continuous)) {
+      this.locked = true;
+      this.dwellStartMs = null;
+      return 'lock';
     }
     if (!continuous || this.dwellStartMs === null) {
       this.beginDwell(o);
@@ -100,12 +136,24 @@ export class FingerLockPolicy {
     this.greenMin = Math.min(this.greenMin, o.green);
     this.greenMax = Math.max(this.greenMax, o.green);
     const bound = OPTICAL_ANALYSIS_DEFAULTS.maxLogStep;
-    if (Math.log(this.redMax / this.redMin) > bound || Math.log(this.greenMax / this.greenMin) > bound) {
+    const greenRange = Math.log(this.greenMax / this.greenMin);
+    // El rojo casi saturado puede ocultar un reajuste: ahí el verde sigue
+    // teniendo poder de veto completo. Tampoco usar como testigo un rojo oscuro.
+    const boundedGreenOscillation = this.redMin >= C.darkTissueRed &&
+      this.redMax < C.clippedTissueRedMin && greenRange <= C.lockGreenExcursionLog &&
+      Math.abs(Math.log(o.green / this.previousGreen)) <= bound;
+    this.previousGreen = o.green;
+    if (Math.log(this.redMax / this.redMin) > bound || (greenRange > bound && !boundedGreenOscillation)) {
       // La luz cambió de régimen: la quietud se vuelve a contar desde este cuadro.
       this.beginDwell(o);
       return 'none';
     }
     if (t - this.dwellStartMs >= C.lockDwellMs) {
+      // Una deriva sin retorno no es oscilación: exigir otra ventana completa.
+      if (greenRange > bound && Math.abs(Math.log(o.green / this.greenAnchor)) > bound) {
+        this.beginDwell(o);
+        return 'none';
+      }
       this.locked = true;
       this.dwellStartMs = null;
       return 'lock';

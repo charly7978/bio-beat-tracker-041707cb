@@ -60,3 +60,8 @@ La rama parte de una versión anterior a la restauración de la principal: se ap
 - [x] Decisión del dueño: no conectar acelerómetro/giróscopo al divisor hasta que resuelvan algo medido de la fase cero (no se escribió).
 - [ ] Validar en teléfono con el APK nuevo: comparar `cuts_per_min`, `stable_pct` y `bridged_steps` contra las sesiones de diciembre.
 - [ ] Siguiente freno medido: 985 s con señal válida sin contacto estable (factores de la evidencia por zonas) y 488 saltos fuera de los límites del puente. Los factores espaciales necesitan archivos formato 4/5 del teléfono.
+
+## Espera de cámara (2 de enero de 2027)
+
+- [x] Reducidos reinicios de la espera fotométrica: mantiene 1,5 s, cobertura, movimiento, recorte y todos los gates de señal; permite solo oscilación verde acotada con rojo útil y retorno, sin saltos. Se conserva la ventana original como garantía de no retrasar el fijado tras una deriva. Dos trazas reales aisladas: 12089,5 → 3139,3 ms y 17982,2 → 17814,7 ms; no representa hardware ni tiempo hasta pulso. Regresiones de cadencia, límites, gates y comparación anterior/nueva; monitor abre sin errores.
+- [ ] Verificación de hardware: medir dedo → fijado y dedo → pulso con archivos formato 5 del teléfono; las trazas fotométricas no reproducen la respuesta de exposición al fijar.
