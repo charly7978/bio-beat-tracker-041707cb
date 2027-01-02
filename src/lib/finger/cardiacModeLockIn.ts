@@ -205,6 +205,7 @@ export class CardiacModeLockIn {
   // ── Banco de portadoras ───────────────────────────────────────────────────
   private readonly carrierHz = new Float64Array(MAX_CARRIERS);
   private readonly carrierPower = new Float64Array(MAX_CARRIERS);
+  private readonly usedCarrierScratch = new Uint8Array(MAX_CARRIERS);
   private carrierCount = 0;
 
   // ── Tablas de trabajo ─────────────────────────────────────────────────────
@@ -218,6 +219,9 @@ export class CardiacModeLockIn {
   private readonly candZ = new Float64Array(MAX_EVAL * N_SERIES * 2);
   private readonly candZ1 = new Float64Array(MAX_EVAL * N_SERIES * 2);
   private readonly candZ2 = new Float64Array(MAX_EVAL * N_SERIES * 2);
+  private readonly sumWeightScratch = new Float64Array(N_SERIES);
+  private readonly sumWeightFirstScratch = new Float64Array(N_SERIES);
+  private readonly sumWeightSecondScratch = new Float64Array(N_SERIES);
   private readonly evalHz = new Float64Array(MAX_EVAL);
   private evalCount = 0;
 
@@ -232,6 +236,7 @@ export class CardiacModeLockIn {
   private readonly tileY = new Float64Array(N_TILES);
   private readonly tileTissue = new Float64Array(N_TILES);
   private readonly weightScratch = new Float64Array(N_TILES);
+  private readonly positiveWeightScratch = new Float64Array(N_TILES);
   private readonly weightsOut = new Float32Array(N_TILES);
 
   // ── Estado temporal ───────────────────────────────────────────────────────
@@ -593,7 +598,8 @@ export class CardiacModeLockIn {
 
     // Top candidatos por potencia.
     this.evalCount = 0;
-    const used = new Uint8Array(this.carrierCount);
+    const used = this.usedCarrierScratch;
+    used.fill(0, 0, this.carrierCount);
     for (let pick = 0; pick < MAX_EVAL; pick++) {
       let best = -1, bestI = -1;
       for (let i = 0; i < this.carrierCount; i++) {
@@ -728,9 +734,12 @@ export class CardiacModeLockIn {
       this.sinTable[t] = Math.sin(phase);
     }
     const half = Math.floor(n / 2);
-    const sumW = new Float64Array(N_SERIES);
-    const sumW1 = new Float64Array(N_SERIES);
-    const sumW2 = new Float64Array(N_SERIES);
+    const sumW = this.sumWeightScratch;
+    const sumW1 = this.sumWeightFirstScratch;
+    const sumW2 = this.sumWeightSecondScratch;
+    sumW.fill(0);
+    sumW1.fill(0);
+    sumW2.fill(0);
     for (let t = 0; t < n; t++) {
       const idx = this.order[t] * N_SERIES;
       const c = this.cosTable[t];
@@ -1206,10 +1215,14 @@ export class CardiacModeLockIn {
       sumW += this.weightScratch[k];
     }
     if (sumW <= 1e-12) { this.weightsOut.fill(0); return; }
-    const positives: number[] = [];
-    for (let k = 0; k < N_TILES; k++) if (this.weightScratch[k] > 0) positives.push(this.weightScratch[k]);
-    positives.sort((a, b) => a - b);
-    const median = positives.length > 0 ? positives[positives.length >> 1] : 0;
+    const positives = this.positiveWeightScratch;
+    let positiveCount = 0;
+    for (let k = 0; k < N_TILES; k++) {
+      if (this.weightScratch[k] > 0) positives[positiveCount++] = this.weightScratch[k];
+    }
+    positives.fill(Infinity, positiveCount);
+    positives.sort();
+    const median = positiveCount > 0 ? positives[positiveCount >> 1] : 0;
     const cap = median > 0 ? median * P.WEIGHT_CAP_RATIO : Infinity;
     let norm = 0;
     for (let k = 0; k < N_TILES; k++) {

@@ -31,7 +31,8 @@ export class HeartBeatProcessor {
   private timestampBuffer: number[] = [];
 
   private lastPeakTime = 0;
-  private rrIntervals: number[] = [];
+  private readonly rrIntervals: number[] = [];
+  private rrStats = { bpm: 0, medianMs: 0, cv: 0 };
   private rrGapThroughMs: number | null = null;
 
   private audioContext: AudioContext | null = null;
@@ -139,6 +140,21 @@ export class HeartBeatProcessor {
     return clamp(Math.max(localSqi, blended), 0, 100);
   }
 
+  // La ventana cambia sólo ante un intervalo confirmado o un corte. Entre
+  // latidos, la mediana, el coeficiente de variación y el BPM son idénticos.
+  private updateRrWindow(intervalMs: number | null): void {
+    const rr = this.rrIntervals;
+    if (intervalMs === null) {
+      rr.length = 0;
+      this.rrStats = { bpm: 0, medianMs: 0, cv: 0 };
+      return;
+    }
+    rr.push(intervalMs);
+    if (rr.length > DSP_CONSTANTS.MAX_RR_INTERVALS) rr.shift();
+    const medianMs = rr.length >= 3 ? [...rr].sort((a, b) => a - b)[Math.floor(rr.length / 2)]! : 0;
+    this.rrStats = { bpm: bpmFromEmittedRr(rr), medianMs, cv: computeRrHrv(rr).cv };
+  }
+
   /**
    * Beat-window (W2 de Elgendi) adaptado al ritmo YA detectado: a baja HR se
    * ensancha para que el umbral se asiente bajo el pico sistólico lento/ancho.
@@ -146,12 +162,8 @@ export class HeartBeatProcessor {
    * alta queda en 667 ms (no cambia lo que ya anda bien).
    */
   private adaptiveBeatWindowMs(): number {
-    const rr = this.rrIntervals;
-    let medRr = 0;
-    if (rr.length >= 3) {
-      const sorted = [...rr].sort((a, b) => a - b);
-      medRr = sorted[Math.floor(sorted.length / 2)] ?? 0;
-    } else if (this.cachedPeriodicity.bpm > 0 && this.cachedPeriodicity.score >= 0.3) {
+    let medRr = this.rrStats.medianMs;
+    if (!medRr && this.cachedPeriodicity.bpm > 0 && this.cachedPeriodicity.score >= 0.3) {
       // Aún sin RR emitidos: usa la estimación espectral (autocorr) para que la
       // ventana se ensanche desde el ARRANQUE a baja frecuencia (no solo al sostener).
       medRr = 60000 / this.cachedPeriodicity.bpm;
@@ -217,7 +229,7 @@ export class HeartBeatProcessor {
       const peakAgeMs = this.lastPeakTime > 0 ? now - this.lastPeakTime : Infinity;
       const heldBpm =
         this.fingerContactConfirmed && peakAgeMs >= 0 && peakAgeMs < this.BPM_PUBLISH_HOLD_MS
-          ? bpmFromEmittedRr(this.rrIntervals)
+          ? this.rrStats.bpm
           : 0;
       return {
         bpm: heldBpm,
@@ -236,6 +248,11 @@ export class HeartBeatProcessor {
       return { bpm: 0, confidence: 0, isPeak: false, filteredValue: 0, sqi: 0, internalSqi: 0, externalSqi: 0, ensembleDiagnostics: {} };
     }
 
+    // La cámara puede seguir entregando cuadros sin emitir picos. Al vencer
+    // el pulso, el próximo pico abre una serie nueva sin perder el búfer óptico.
+    if (this.rrIntervals.length && now - this.lastPeakTime >= this.BPM_PUBLISH_HOLD_MS) {
+      this.updateRrWindow(null);
+    }
     this.frameTick++;
 
     if (this.frameTick % 4 === 0 || this.cachedGateRange === 0) {
@@ -345,10 +362,7 @@ export class HeartBeatProcessor {
         if (prevEmitted > 0 && rrGap === null) {
           const rrMs = decision.peakTimeMs - prevEmitted;
           if (rrMs >= this.MIN_PEAK_INTERVAL_MS && rrMs <= this.MAX_PEAK_INTERVAL_MS) {
-            this.rrIntervals.push(rrMs);
-            if (this.rrIntervals.length > DSP_CONSTANTS.MAX_RR_INTERVALS) {
-              this.rrIntervals = this.rrIntervals.slice(-DSP_CONSTANTS.MAX_RR_INTERVALS);
-            }
+            this.updateRrWindow(rrMs);
           }
         }
 
@@ -386,14 +400,13 @@ export class HeartBeatProcessor {
       this.consecutivePeaks = 0;
     }
 
-    const rrBpm = bpmFromEmittedRr(this.rrIntervals);
     let publishBpm = 0;
     if (
       this.fingerContactConfirmed &&
       peakAgeMs < this.BPM_PUBLISH_HOLD_MS
     ) {
       // RR median remains the estimator; no extra presentation EMA or rounding.
-      publishBpm = rrBpm;
+      publishBpm = this.rrStats.bpm;
     }
 
     const confidence = this.calculateConfidence(ensembleConf, isPeak);
@@ -503,8 +516,7 @@ export class HeartBeatProcessor {
 
     let rrFactor = 0;
     if (this.rrIntervals.length >= 3) {
-      const cv = computeRrHrv(this.rrIntervals).cv;
-      rrFactor = Math.max(0, 1 - cv * 2) * 24;
+      rrFactor = Math.max(0, 1 - this.rrStats.cv * 2) * 24;
     }
 
     const peakFactor = Math.min(1, this.consecutivePeaks / 4) * 22;
@@ -529,10 +541,7 @@ export class HeartBeatProcessor {
       return clamp(sqiFactor * 0.22 + peakSupport * 0.22 + ens * 0.36 + peakBoost, 0, 0.85);
     }
 
-    const mean = this.rrIntervals.reduce((a, b) => a + b, 0) / this.rrIntervals.length;
-    const variance = this.rrIntervals.reduce((a, rr) => a + (rr - mean) ** 2, 0) / this.rrIntervals.length;
-    const cv = Math.sqrt(variance) / Math.max(1, mean);
-    const rrStability = clamp(1 - cv * 1.5, 0, 1);
+    const rrStability = clamp(1 - this.rrStats.cv * 1.5, 0, 1);
 
     return clamp(
       rrStability * 0.32 + peakSupport * 0.22 + sqiFactor * 0.2 + ens * 0.16 + peakBoost,
@@ -585,7 +594,7 @@ export class HeartBeatProcessor {
   resetPeakTracking(): void {
     this.signalBuffer = [];
     this.timestampBuffer = [];
-    this.rrIntervals = [];
+    this.updateRrWindow(null);
     this.rrGapThroughMs = null;
     this.lastPeakTime = 0;
     this.lastEmittedPeakTime = 0;

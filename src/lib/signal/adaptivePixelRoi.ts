@@ -291,6 +291,10 @@ export class AdaptivePixelRoi {
   private readonly acquisitionQuadrants = Array.from({ length: 4 }, () => ({
     redSum: 0, greenSum: 0, clipped: 0, underexposed: 0, tissueX: 0, tissueY: 0,
   }));
+  private readonly quadrantCounts = new Uint32Array(4);
+  private readonly quadrantTotals = new Uint32Array(4);
+  private readonly matchedCurrent = new Float64Array(3);
+  private readonly matchedPrevious = new Float64Array(3);
 
   private readonly regionSize = S.regionColumns * S.regionRows;
   private readonly regionCounts = new Uint32Array(this.regionSize);
@@ -420,14 +424,16 @@ export class AdaptivePixelRoi {
     this.regionObservable.fill(0);
     this.regionBlueCounts.fill(0);
     this.regionValues.fill(0);
+    const matchedCurrent = this.matchedCurrent;
+    const matchedPrevious = this.matchedPrevious;
+    matchedCurrent.fill(0);
+    matchedPrevious.fill(0);
     let sampled = 0, exposed = 0, saturated = 0, underexposed = 0;
     let nonPhysiological = 0, physiologicalPixels = 0;
     let tissuePixels = 0, tissueRedSum = 0, tissueEvaluated = 0, tissuePerfused = 0;
     let redSum = 0, greenSum = 0, blueSum = 0, qualitySum = 0;
     let sumX = 0, sumY = 0, minX = width, minY = height, maxX = -1, maxY = -1;
     let observablePixels = 0, matchedPixels = 0, blueMatchedPixels = 0;
-    const matchedCurrent = [0, 0, 0];
-    const matchedPrevious = [0, 0, 0];
 
     for (let gy = gy0; gy <= gy1; gy++) {
       const y = gy * s;
@@ -593,8 +599,10 @@ export class AdaptivePixelRoi {
     const fullStep = Math.max(2, s * 2);
     const midX = width * 0.5;
     const midY = height * 0.5;
-    const qCounts = [0, 0, 0, 0];
-    const qTotals = [0, 0, 0, 0];
+    const qCounts = this.quadrantCounts;
+    const qTotals = this.quadrantTotals;
+    qCounts.fill(0);
+    qTotals.fill(0);
     const acquisitionQuadrants = sampleAcquisitionOptics ? this.acquisitionQuadrants : undefined;
     if (acquisitionQuadrants) {
       for (const quadrant of acquisitionQuadrants) {
@@ -828,7 +836,7 @@ export class AdaptivePixelRoi {
   }
 
   private observeChannel(
-    channel: number, pixels: number, regions: number, current: number[], previous: number[],
+    channel: number, pixels: number, regions: number, current: ArrayLike<number>, previous: ArrayLike<number>,
     subset?: readonly number[],
   ): SpatialChannelObservation {
     return {

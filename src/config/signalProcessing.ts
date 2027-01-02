@@ -37,7 +37,7 @@ export const OPTICAL_ANALYSIS_DEFAULTS = {
 export const PULSE_SOURCE_RANKING = {
   bandHighHz: 4.5,
   windowMs: 4_000, minWindowMs: 2_500, settleMs: 1_000, segmentGapMs: 1_000,
-  refreshEveryFrames: 8,
+  refreshMs: 8 * 1000 / 30,
   minBpm: 40, maxBpm: 200,
   /** Puntaje: periodicidad, fracción de potencia en banda y amplitud pulsátil. */
   periodicityWeight: 0.5, periodicityFloor: 0.2, periodicitySpan: 0.6,
