@@ -102,8 +102,15 @@ export function useFrameLoop({ cameraRef, canvasRef, ctxRef, processFrame, onFra
           scheduleNext(video);
           return false;
         }
+        // Medir la captura en este hilo: el singleton del Worker es independiente.
+        // No usar el reloj de muestreo del sensor para medir costes de ejecución.
+        const drawStart = performance.now();
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const readStart = performance.now();
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const readEnd = performance.now();
+        ppgPerf.recordStage('captureDraw', readStart - drawStart);
+        ppgPerf.recordStage('captureRead', readEnd - readStart);
         const captureState = cameraRef.current?.getAcquisitionState?.();
         if (captureState) processFrame(imageData, frameTimestampMs, { ...captureState });
         else processFrame(imageData, frameTimestampMs);

@@ -144,11 +144,17 @@ export class PerfTracker {
     const t0 = now();
     return () => {
       const dt = now() - t0;
-      let r = this.stages.get(stage);
-      if (!r) { r = new Ring(); this.stages.set(stage, r); }
-      r.push(dt);
+      this.recordStage(stage, dt);
       return dt;
     };
+  }
+
+  /** Registra una duración medida sin crear un cierre por cuadro. */
+  recordStage(stage: string, durationMs: number): void {
+    if (!Number.isFinite(durationMs) || durationMs < 0) return;
+    let ring = this.stages.get(stage);
+    if (!ring) { ring = new Ring(); this.stages.set(stage, ring); }
+    ring.push(durationMs);
   }
 
   /**

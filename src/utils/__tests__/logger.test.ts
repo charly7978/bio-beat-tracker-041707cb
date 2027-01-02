@@ -46,6 +46,16 @@ describe('PerfTracker ( snapshot / jitter / cached stats )', () => {
     expect(s.stages.roi?.max).toBeGreaterThanOrEqual(0);
   });
 
+  it('registra duraciones sin cierres y descarta valores inválidos', () => {
+    const p = new PerfTracker();
+    p.recordStage('captureRead', 1);
+    p.recordStage('captureRead', 3);
+    p.recordStage('captureRead', Number.NaN);
+    p.recordStage('captureRead', Infinity);
+    p.recordStage('captureRead', -1);
+    expect(p.snapshot().stages.captureRead).toEqual({ mean: 2, p50: 3, p95: 3, max: 3, n: 2 });
+  });
+
   it('reset limpia frames, etapas y estimación de frames perdidos', () => {
     const p = new PerfTracker();
     p.markFrame({ mediaTime: 1 }, 1000);

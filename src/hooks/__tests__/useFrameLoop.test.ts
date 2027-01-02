@@ -2,6 +2,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useFrameLoop } from '../useFrameLoop';
+import { ppgPerf } from '@/utils/logger';
 import type { CameraViewHandle } from '@/components/CameraView';
 
 function setup(
@@ -20,7 +21,7 @@ function setup(
     cancelVideoFrameCallback: vi.fn(),
   };
   const pixels = { data: new Uint8ClampedArray(48 * 48 * 4), width: 48, height: 48 } as ImageData;
-  const ctx = { drawImage: vi.fn(), getImageData: () => pixels };
+  const ctx = { drawImage: vi.fn(), getImageData: vi.fn(() => pixels) };
   const processFrame = vi.fn();
   const cameraRef = { current: { getVideoElement: () => video, getAcquisitionState: () => captureState } as unknown as CameraViewHandle };
   const canvasRef = { current: { width: 48, height: 48 } as HTMLCanvasElement };
@@ -65,6 +66,40 @@ describe('useFrameLoop: cuadros del sensor y ciclos de captura', () => {
       expect(h.processFrame).toHaveBeenLastCalledWith(expect.objectContaining({ width: 48 }), 13_036);
       expect(h.processFrame).toHaveBeenCalledTimes(91);
     } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); }
+  });
+
+  it('mide dibujo y lectura sin alterar píxeles, timestamp ni contabilizar duplicados', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    ppgPerf.reset();
+    const h = setup();
+    try {
+      h.loop.startFrameLoop();
+      h.fire(1, 1, 5000);
+      const pixels = h.ctx.getImageData.mock.results[0].value;
+      expect(h.processFrame).toHaveBeenCalledExactlyOnceWith(pixels, 5000);
+      expect(h.ctx.getImageData).toHaveBeenCalledExactlyOnceWith(0, 0, 48, 48);
+      expect(ppgPerf.snapshot().stages.captureDraw.n).toBe(1);
+      expect(ppgPerf.snapshot().stages.captureRead.n).toBe(1);
+      h.fire(2, 1, 5033);
+      expect(h.ctx.getImageData).toHaveBeenCalledTimes(1);
+      expect(ppgPerf.snapshot().stages.captureRead.n).toBe(1);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); ppgPerf.reset(); }
+  });
+
+  it('no publica píxeles ni tiempos de lectura completada si getImageData falla', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    ppgPerf.reset();
+    const h = setup();
+    try {
+      h.ctx.getImageData.mockImplementationOnce(() => { throw new Error('video teardown'); });
+      h.loop.startFrameLoop();
+      h.fire(1, 1, 5000);
+      expect(h.processFrame).not.toHaveBeenCalled();
+      expect(ppgPerf.snapshot().stages.captureRead).toBeUndefined();
+      h.fire(2, 2, 5033);
+      expect(h.processFrame).toHaveBeenCalledTimes(1);
+      expect(ppgPerf.snapshot().stages.captureRead.n).toBe(1);
+    } finally { h.loop.stopFrameLoop(); act(() => h.root.unmount()); ppgPerf.reset(); }
   });
 
   it('asocia la revisión ISP al cuadro y conserva su snapshot', () => {
