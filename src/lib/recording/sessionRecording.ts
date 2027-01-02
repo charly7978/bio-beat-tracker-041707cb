@@ -17,7 +17,7 @@
  */
 import type { ProcessedSignal } from '@/types/signal';
 
-export const RECORDING_FORMAT_VERSION = 2;
+export const RECORDING_FORMAT_VERSION = 3;
 export const RECORDING_MAGIC = 'BBR1';
 
 export const RECORDING_ENUMS = {
@@ -31,6 +31,11 @@ export const RECORDING_ENUMS = {
   verifiedState: ['UNKNOWN', 'SEARCHING', 'GATHERING', 'VERIFIED', 'HOLD'],
   /** Banderas de exposición (exposure_settling, exposure_locked). */
   flag: ['UNKNOWN', 'NO', 'YES'],
+  /**
+   * Causa del último corte de señal (versión 3). El cuadro donde `segment_breaks`
+   * aumenta lleva la causa de ese corte. El índice 0 es "sin corte o sin dato".
+   */
+  cutCause: ['NONE', 'FRAME_GAP', 'ROI_SHIFT', 'CAMERA_CHANGE', 'CAMERA_SETTLING', 'EXPOSURE_STEP', 'OPTICAL_GAP'],
 } as const;
 
 /**
@@ -63,6 +68,7 @@ export const RECORDING_COLUMNS = [
   'bpm',
   'published_stage', 'verified_state', 'verified_evidence', 'useful_ms',
   'exposure_revision', 'exposure_settling', 'exposure_locked',
+  'cut_cause',
 ] as const;
 export type RecordingColumn = (typeof RECORDING_COLUMNS)[number];
 
@@ -199,6 +205,7 @@ export class SessionRecorder {
     // Índices de `flag`: 0 = sin dato, 1 = no, 2 = sí (un ausente queda en 0, como el resto).
     d[o + C.exposure_settling] = flag(context?.exposureSettling);
     d[o + C.exposure_locked] = flag(context?.exposureLocked);
+    d[o + C.cut_cause] = indexOf(E.cutCause, diag?.continuity?.cuts?.lastCause);
     this.rows++;
   }
 

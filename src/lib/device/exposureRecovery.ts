@@ -16,6 +16,39 @@ interface ExposureSettings {
   exposureCompensation?: number;
 }
 
+interface ControlRange { min?: number; max?: number; step?: number }
+
+interface ManualCapabilities {
+  iso?: ControlRange;
+  exposureTime?: ControlRange;
+}
+
+interface ManualSettings {
+  exposureMode?: string;
+  iso?: number;
+  exposureTime?: number;
+  frameRate?: number;
+}
+
+/** `exposureTime` se expresa en unidades de 100 µs (norma de captura de imagen). */
+const EXPOSURE_UNITS_PER_SECOND = 10_000;
+
+/**
+ * Mayor valor alcanzable hacia `wanted`, sobre la grilla del control y sin pasar
+ * `cap`. Devuelve `undefined` si no hay un valor mayor que el actual.
+ */
+function raisedValue(current: unknown, wanted: number, range: ControlRange | undefined, cap: number): number | undefined {
+  if (!range || typeof current !== 'number' || !Number.isFinite(current) || current <= 0) return undefined;
+  const min = typeof range.min === 'number' && Number.isFinite(range.min) ? range.min : current;
+  const max = typeof range.max === 'number' && Number.isFinite(range.max) ? range.max : current;
+  const top = Math.min(max, cap);
+  if (!Number.isFinite(wanted) || !(top > current)) return undefined;
+  let target = Math.min(top, wanted);
+  const step = typeof range.step === 'number' && Number.isFinite(range.step) && range.step > 0 ? range.step : 0;
+  if (step > 0) target = min + Math.floor((target - min) / step + 1e-6) * step;
+  return target > current + 1e-6 ? target : undefined;
+}
+
 type RecoveryStatus = 'idle' | 'waiting' | 'adjusting' | 'locked' | 'unsupported' | 'blocked';
 
 function isAutomatic(mode: string | undefined): boolean {
@@ -53,6 +86,13 @@ export class FingerExposureRecovery {
   private attempts = 0;
   private status: RecoveryStatus = 'idle';
   private reason = 'waiting-for-photometry';
+  // Ajuste tras fijar: solo corre con la cámara ya fijada para este dedo.
+  private lockSettled = false;
+  private trimBlocked = false;
+  private trimSteps = 0;
+  private trimLastObservationMs: number | null = null;
+  private darkSinceMs: number | null = null;
+  private trimPreviousRed: number | null = null;
 
   clear(): void {
     this.generation++;
@@ -69,6 +109,12 @@ export class FingerExposureRecovery {
     this.attempts = 0;
     this.status = 'idle';
     this.reason = 'waiting-for-photometry';
+    this.lockSettled = false;
+    this.trimBlocked = false;
+    this.trimSteps = 0;
+    this.trimLastObservationMs = null;
+    this.darkSinceMs = null;
+    this.trimPreviousRed = null;
   }
 
   private bind(track: MediaStreamTrack): void {
@@ -145,9 +191,115 @@ export class FingerExposureRecovery {
       await lock(isCurrent, markChange);
       if (isCurrent()) {
         this.status = 'locked';
-        this.reason = 'stable-contact-lock';
+        this.reason = 'finger-lock';
+        this.lockSettled = true;
       }
     });
+  }
+
+  /**
+   * AJUSTE TRAS FIJAR. Fijar puede dejar la imagen más oscura que la escena
+   * automática (medido: rojo del tejido por debajo de `darkTissueRed` en 14 de
+   * 59 sesiones, con 15 % del tiempo de contacto sin pulso). Con la cámara ya
+   * en manual nada más lo corrige, así que se sube la exposición por pasos:
+   *
+   *  - Solo con la cámara fijada, la lente cubierta, la imagen oscura y NINGÚN
+   *    pulso saliendo, todo sostenido `trimDwellMs`. Con pulso no se toca nada.
+   *  - El paso se calcula hacia `targetTissueRed` con la curva de respuesta
+   *    supuesta y se acota para que, aun si el sensor respondiera linealmente
+   *    (el caso que más sube), el rojo previsto no pase `trimCeilingRed`: un
+   *    paso nunca puede quemar la imagen.
+   *  - Primero sensibilidad (no alarga el cuadro); si no hay margen, tiempo de
+   *    exposición sin pasar la duración de un cuadro (no baja la cadencia).
+   *  - Cada paso se confirma leyendo lo que la cámara aceptó y, antes del paso
+   *    siguiente, midiendo que la imagen subió. Sin respuesta, no se insiste.
+   *  - Como máximo `maxTrimSteps` por colocación, separados por una espera
+   *    completa. Cada paso avisa el cambio de cámara: la señal se corta ahí.
+   */
+  trimLocked(track: MediaStreamTrack, p: FingerExposurePhotometry, timestampMs: number, pulsatile: boolean): Promise<void> {
+    if (this.track !== track || !this.lockSettled || this.trimBlocked || track.readyState !== 'live') {
+      return Promise.resolve();
+    }
+    if (this.pending) return this.pending;
+    if (!Number.isFinite(timestampMs) || timestampMs <= 0 || !validPhotometry(p)) {
+      this.darkSinceMs = null;
+      return Promise.resolve();
+    }
+    if (this.trimLastObservationMs !== null) {
+      if (timestampMs === this.trimLastObservationMs) return Promise.resolve();
+      if (timestampMs < this.trimLastObservationMs || timestampMs - this.trimLastObservationMs > C.observationGapMs) {
+        this.darkSinceMs = null;
+      }
+    }
+    this.trimLastObservationMs = timestampMs;
+    const dark = !pulsatile && p.sealRatio >= VITAL_THRESHOLDS.PRESSURE.COVER_GOOD &&
+      p.tissueRed > 0 && p.tissueRed < C.darkTissueRed;
+    if (!dark) {
+      this.darkSinceMs = null;
+      return Promise.resolve();
+    }
+    this.darkSinceMs ??= timestampMs;
+    if (timestampMs - this.darkSinceMs < C.trimDwellMs) return Promise.resolve();
+    if (this.trimSteps >= C.maxTrimSteps) {
+      this.trimBlocked = true; this.reason = 'trim-step-limit'; return Promise.resolve();
+    }
+    if (this.trimPreviousRed !== null && p.tissueRed - this.trimPreviousRed < C.minImageLevelProgress) {
+      this.trimBlocked = true; this.reason = 'trim-no-image-progress'; return Promise.resolve();
+    }
+    // El paso siguiente exige otra espera completa, contada después de este.
+    this.darkSinceMs = null;
+    const generation = this.generation;
+    const operation = this.transition(track, generation, async (_isCurrent, markChange) => {
+      await this.applyTrim(track, p.tissueRed, generation, markChange);
+    }).finally(() => {
+      if (this.pending === operation) this.pending = null;
+    });
+    this.pending = operation;
+    return operation;
+  }
+
+  private async applyTrim(track: MediaStreamTrack, tissueRed: number, generation: number, markChange: () => void): Promise<void> {
+    const current = () => this.generation === generation && this.track === track && track.readyState === 'live';
+    try {
+      const caps = (track.getCapabilities?.() ?? {}) as ManualCapabilities;
+      const before = (track.getSettings?.() ?? {}) as ManualSettings;
+      if (before.exposureMode !== 'manual') {
+        this.trimBlocked = true; this.reason = 'trim-needs-manual-exposure'; return;
+      }
+      // tissueRed < darkTissueRed < targetTissueRed < trimCeilingRed: el factor siempre es > 1.
+      const factor = Math.min(
+        C.maxTrimFactor,
+        C.trimCeilingRed / tissueRed,
+        Math.pow(C.targetTissueRed / tissueRed, C.responseGamma),
+      );
+      const frameCap = typeof before.frameRate === 'number' && Number.isFinite(before.frameRate) && before.frameRate > 0
+        ? EXPOSURE_UNITS_PER_SECOND / before.frameRate
+        : Infinity;
+      const iso = raisedValue(before.iso, (before.iso ?? 0) * factor, caps.iso, Infinity);
+      const exposureTime = iso === undefined
+        ? raisedValue(before.exposureTime, (before.exposureTime ?? 0) * factor, caps.exposureTime, frameCap)
+        : undefined;
+      const key = iso !== undefined ? 'iso' : exposureTime !== undefined ? 'exposureTime' : null;
+      const target = iso ?? exposureTime;
+      if (key === null || target === undefined) {
+        this.trimBlocked = true; this.reason = 'trim-upper-bound'; return;
+      }
+      this.trimSteps++;
+      this.trimPreviousRed = tissueRed;
+      this.reason = 'raise-dark-finger-exposure';
+      markChange();
+      await track.applyConstraints({ advanced: [{ [key]: target } as MediaTrackConstraintSet] });
+      if (!current()) return;
+      const after = (track.getSettings?.() ?? {}) as ManualSettings;
+      const applied = after[key];
+      if (after.exposureMode !== 'manual' || typeof applied !== 'number' || !Number.isFinite(applied) ||
+        Math.abs(applied - target) > Math.max(1e-6, Math.abs(target) * 1e-6)) {
+        this.trimBlocked = true; this.reason = 'trim-change-unverified'; return;
+      }
+      this.reason = 'trim-awaiting-image-response';
+    } catch {
+      if (current()) { this.trimBlocked = true; this.reason = 'trim-request-rejected'; }
+    }
   }
 
   observe(track: MediaStreamTrack, p: FingerExposurePhotometry, timestampMs: number): Promise<void> {

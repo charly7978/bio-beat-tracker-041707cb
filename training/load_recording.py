@@ -18,6 +18,11 @@ exposure_locked (índices en header["enums"]["flag"]: 0 = sin dato, 1 = no, 2 = 
 estas columnas corresponden al mismo cuadro; en la versión 1 `bpm` era el valor
 publicado tras el cuadro anterior. Consultar las columnas por nombre: las
 grabaciones de la versión 1 no traen las nuevas.
+
+Versión 3: agrega cut_cause (índice en header["enums"]["cutCause"], 0 = sin
+corte o sin dato): causa del último corte de señal. El cuadro donde
+segment_breaks aumenta lleva la causa de ese corte. Desde esta versión la
+cámara se fija para el dedo antes de buscar el pulso (ver exposure_locked).
 """
 import gzip
 import json

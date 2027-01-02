@@ -16,7 +16,7 @@ function frame(i: number, over: Partial<ProcessedSignal> = {}, diag: Record<stri
       placementEvidence: { pressure: 'IDEAL', pressureScore: 0.5 },
       motionCanceller: { state: 'CANCELLING', gain: 0.5, activity: 1 },
       sqm: { sqi: 80, saturationRatio: 0.25, clipLowRatio: 0.125, fpsEffective: 25 },
-      continuity: { epoch: 2, cuts: { segmentBreaks: 3 } },
+      continuity: { epoch: 2, cuts: { segmentBreaks: 3, contactLosses: 0, lastCause: i < 150 ? 'EXPOSURE_STEP' : 'CAUSA_DESCONOCIDA' } },
       ...diag,
     },
     ...over,
@@ -37,7 +37,10 @@ describe('SessionRecorder', () => {
     }
     const { header, bytes } = rec.finish(context);
     const { header: read, columns } = decodeRecording(bytes);
-    expect(header.version).toBe(2);
+    expect(header.version).toBe(3);
+    expect(read.enums.cutCause[columns.cut_cause[10]]).toBe('EXPOSURE_STEP');
+    // Una causa que el formato no conoce queda como "sin dato", no como otra causa.
+    expect(read.enums.cutCause[columns.cut_cause[160]]).toBe('NONE');
     // Sin contexto: todo queda como "sin dato", nunca un valor supuesto.
     expect(read.enums.publishedStage[columns.published_stage[10]]).toBe('UNKNOWN');
     expect(read.enums.verifiedState[columns.verified_state[10]]).toBe('UNKNOWN');

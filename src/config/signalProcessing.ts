@@ -109,6 +109,30 @@ export const CAMERA_EXPOSURE_RECOVERY_DEFAULTS = {
   stepEv: 0.5,
   minImageLevelProgress: 3,
   minClippedFractionProgress: 0.05,
+  /**
+   * FIJADO ANTICIPADO. La cámara se fija cuando el dedo cubre la lente y la
+   * escena quedó quieta, ANTES de buscar el pulso. Medido en 60 sesiones reales:
+   * fijar al encontrar el pulso lo destruía 0,1 s después (la imagen cambia al
+   * fijar) y había que encontrarlo otra vez. La espera cubre un ciclo cardíaco
+   * completo a 40 lpm: la quietud no se cumple con medio latido.
+   */
+  lockDwellMs: 1_500,
+  /**
+   * AJUSTE TRAS FIJAR. En 14 de 59 sesiones la imagen quedó oscura al fijar
+   * (rojo del tejido < 140) y pasó 15 % del tiempo de contacto sin pulso; con
+   * rojo entre 150 y 165 el pulso volvía en 1 s. Se sube la exposición manual
+   * por pasos medidos, como máximo `maxTrimSteps` por colocación.
+   */
+  darkTissueRed: 140,
+  targetTissueRed: 165,
+  /** Tope del rojo previsto si el sensor respondiera linealmente (peor caso): sin recorte. */
+  trimCeilingRed: 200,
+  /** Curva de respuesta supuesta para calcular el paso; el tope lineal acota el error. */
+  responseGamma: 2.2,
+  maxTrimFactor: 2,
+  maxTrimSteps: 2,
+  /** Oscuro y sin pulso durante este tiempo antes de corregir; también separa dos pasos. */
+  trimDwellMs: 1_500,
 };
 
 /** Ventanas y validez temporal de observaciones IMU con reloj de adquisición. */

@@ -25,6 +25,7 @@ import { usePerfTelemetry } from "@/hooks/usePerfTelemetry";
 import { triggerCalibrationCompleteHaptic, triggerTapHaptic } from "@/utils/haptics";
 import { createLogger } from "@/utils/logger";
 
+import { FingerLockPolicy } from '@/lib/device/fingerLockPolicy';
 // Code-splitting: modales y paneles pesados se cargan bajo demanda para
 // reducir el parse/execución del chunk inicial en dispositivos gama media.
 // Los que se montan siempre usan un latch "montar una vez" para conservar su
@@ -227,7 +228,7 @@ const Index = () => {
   const recorderVitalsRef = router.vitalSignsRef;
   const publishedStageRef = router.publishedStageRef;
   const recordingContextRef = useRef<RecordingContext>({});
-  // Exposición fijada para el dedo actual (lo escribe el efecto de contacto estable).
+  // Exposición fijada para el dedo actual (lo escribe el efecto que fija la cámara).
   const exposureLockedRef = useRef(false);
   useEffect(() => {
     setSignalCallback((signal) => {
@@ -284,35 +285,55 @@ const Index = () => {
     if (session.isMonitoring) beatReadinessRef.current?.reset();
   }, [session.isMonitoring, beatReadinessRef]);
 
-  // Al estabilizarse el contacto, bloquear la exposición de la cámara a la
-  // escena real del dedo iluminado. Frena la deriva del auto-exposure.
+  // Fijar la cámara para el dedo: en cuanto cubre la lente y la escena quedó
+  // quieta, ANTES de buscar el pulso (fijar cambia la imagen y corta la señal;
+  // hacerlo después destruía el pulso recién encontrado). La decisión es de
+  // `FingerLockPolicy`; acá solo se ejecuta.
   const lastRawRedRef = useRef(0);
   if (typeof lastSignal?.rawRed === 'number') lastRawRedRef.current = lastSignal.rawRed;
+  const fingerLockPolicyRef = useRef<FingerLockPolicy | null>(null);
+  if (fingerLockPolicyRef.current === null) fingerLockPolicyRef.current = new FingerLockPolicy();
+  const hintTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (hintTimerRef.current !== null) window.clearTimeout(hintTimerRef.current);
+  }, []);
 
   useEffect(() => {
-    const cs = lastSignal?.contactState;
-    if (cs === 'NO_CONTACT' || cs == null) {
-      if (exposureLockedRef.current) cameraRef.current?.resumeFingerAcquisition();
-      exposureLockedRef.current = false;
-      return;
-    }
-    if (!exposureLockedRef.current && cs === 'STABLE_CONTACT') {
-      exposureLockedRef.current = true;
-      cameraRef.current?.optimizeForFinger?.(lastRawRedRef.current);
-      // Tras el lock ISP, refrescar la CCT medida para que la mBLL use la
-      // temperatura de color realmente fijada, no la de la escena previa.
-      const hintTimer = window.setTimeout(syncCameraHints, 1500);
-      return () => window.clearTimeout(hintTimer);
-    }
-    return undefined;
-  }, [lastSignal?.contactState, syncCameraHints]);
-
-  // Recuperar recorte sostenido mientras AE sigue automático. También se recibe
-  // fotometría en NO_CONTACT: un ROI recortado aún no puede confirmar pulso.
-  useEffect(() => {
-    if (!session.isMonitoring || exposureLockedRef.current) return;
+    const camera = cameraRef.current;
     const photometry = lastSignal?.diagnostics?.photometry;
-    if (photometry && lastSignal) {
+    const action = fingerLockPolicyRef.current!.observe({
+      timestampMs: lastSignal?.timestamp ?? NaN,
+      contactState: lastSignal?.contactState,
+      motionArtifact: lastSignal?.motionArtifact === true,
+      cameraSettling: camera?.getAcquisitionState?.().settling === true,
+      sealRatio: photometry?.sealRatio ?? NaN,
+      clippedRatio: photometry?.clippedRatio ?? NaN,
+      red: lastSignal?.rawRed ?? NaN,
+      green: lastSignal?.rawGreen ?? NaN,
+    });
+    if (action === 'release') {
+      exposureLockedRef.current = false;
+      camera?.resumeFingerAcquisition();
+    } else if (action === 'lock') {
+      exposureLockedRef.current = true;
+      camera?.optimizeForFinger?.(lastRawRedRef.current);
+      // Tras fijar, refrescar la temperatura de color medida para que el
+      // cálculo óptico use la realmente fijada, no la de la escena previa.
+      if (hintTimerRef.current !== null) window.clearTimeout(hintTimerRef.current);
+      hintTimerRef.current = window.setTimeout(syncCameraHints, 1500);
+    }
+  }, [lastSignal, syncCameraHints]);
+
+  // Antes de fijar: bajar la exposición si el dedo queda quemado (también en
+  // NO_CONTACT: una imagen quemada aún no puede confirmar pulso). Después de
+  // fijar: subirla si quedó oscura y no sale pulso.
+  useEffect(() => {
+    if (!session.isMonitoring) return;
+    const photometry = lastSignal?.diagnostics?.photometry;
+    if (!photometry || !lastSignal) return;
+    if (exposureLockedRef.current) {
+      cameraRef.current?.trimLockedExposure?.(photometry, lastSignal.timestamp, (lastSignal.perfusionIndex ?? 0) > 0);
+    } else {
       cameraRef.current?.recoverFingerExposure(photometry, lastSignal.timestamp);
     }
   }, [lastSignal, session.isMonitoring]);

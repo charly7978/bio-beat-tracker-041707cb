@@ -20,14 +20,17 @@ export interface CameraViewHandle {
   getDiagnostics: () => Record<string, unknown>;
   getAcquisitionState: () => CameraCaptureState;
   /**
-   * Fija los valores medidos ya convergidos, una vez en STABLE_CONTACT.
-   * El bloqueo no cambia la ganancia hacia un brillo objetivo.
+   * Fija los valores medidos ya convergidos, una vez por colocación: con el
+   * dedo cubriendo y la escena quieta, antes de buscar el pulso (lo decide
+   * `FingerLockPolicy`).
    */
   optimizeForFinger: (redLevel: number) => void;
   /** Restaura AE/AWB continuos al perder el contacto y cancela locks pendientes. */
   resumeFingerAcquisition: () => void;
   /** Compensa recorte sostenido con AE automático, antes de fijar la escena. */
   recoverFingerExposure: (photometry: FingerExposurePhotometry, timestampMs: number) => void;
+  /** Con la cámara ya fijada: sube la exposición si la imagen quedó oscura y no sale pulso. */
+  trimLockedExposure: (photometry: FingerExposurePhotometry, timestampMs: number, pulsatile: boolean) => void;
 }
 
 interface CameraViewProps {
@@ -300,6 +303,13 @@ const CameraView = forwardRef<CameraViewHandle, CameraViewProps>((
     recoverFingerExposure: (photometry, timestampMs) => {
       const track = streamRef.current?.getVideoTracks?.()[0];
       if (track) void exposureRecoveryRef.current.observe(track, photometry, timestampMs);
+    },
+    trimLockedExposure: (photometry, timestampMs, pulsatile) => {
+      const track = streamRef.current?.getVideoTracks?.()[0];
+      if (track) {
+        void exposureRecoveryRef.current.trimLocked(track, photometry, timestampMs, pulsatile)
+          .catch(error => log.warn('No se pudo ajustar la exposición fijada', error));
+      }
     },
     resumeFingerAcquisition: () => {
       const track = streamRef.current?.getVideoTracks?.()[0];
